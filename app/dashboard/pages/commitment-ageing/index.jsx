@@ -8,6 +8,7 @@ import { bucketRank, exactDisplay, panelStateForFailure, orderBuckets, typedCoun
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 // Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
 // chart and the first preview of groups on Overview; the full coverage and
@@ -499,6 +500,7 @@ function Exports({ companies, version, generationRef, onError }) {
 }
 
 function Page({ view }) {
+  const origin = useDataOrigin('commitment-ageing');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -809,7 +811,7 @@ function Page({ view }) {
   const loadingPanel = !snapshot && !error ? <ReportStatePanel state="loading" skeleton="table" /> : null;
   const scopeBar = (
     <section className="commitment-ageing-intro" aria-label="Applied scope">
-      <p className="commitment-ageing-synthetic">Synthetic calculation · not reconciled or certified to SAP</p>
+      <p className="commitment-ageing-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this age snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined across companies or currencies.</p>

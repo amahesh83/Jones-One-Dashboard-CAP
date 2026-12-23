@@ -45,7 +45,7 @@ export const REPORT_DEFINITIONS = {
   invoiced: 'Supplier invoices signed and net of tax, with credit memos and linked reversals netted, by posting date; PO and non-PO origins stay separate.',
   paid: 'Vendor cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
   'invoice-timing': 'The lag in days between an unambiguous goods receipt posting date and the invoice posting date; ambiguous invoices are unscored and counted separately.',
-  'payables-ageing': 'Synthetic open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
+  'payables-ageing': 'Open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
   'down-payment-summary': 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',
   'dpc-chain-list': 'Every published down payment chain with its period measures, and the certified running total shown separately.',
   'supplier-classes': 'Invoiced spend split into exclusive supplier classes by basis, company and currency; credits and reversals stay signed and unknown suppliers remain unclassified.',

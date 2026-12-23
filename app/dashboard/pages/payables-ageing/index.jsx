@@ -21,6 +21,7 @@ import {
   groupAmountProps,
   valueText,
 } from './view.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
 // age-bucket groups on Rows, and an honest unsupported state on Exports (the service has no
@@ -506,6 +507,7 @@ function AgeingFilters({ draft, options, onChange, onApply, onClear }) {
 }
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const origin = useDataOrigin('payables-ageing');
   const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -666,8 +668,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   ) : null;
   const scopeBar = (
     <section className="payables-ageing-intro scopeband panel" aria-label="Applied scope">
-      <p className="payables-ageing-synthetic">Synthetic aggregate publication · not SAP-certified</p>
-      <p>This publication stores synthetic aggregate age buckets only. No full as-of reconstruction from cash, credits and clearing events; no due-date ageing; whether AR is in the first finance pack is unclear. Age basis and as-of date are shown verbatim as published, never defaulted or inferred. Currencies and amount bases are never combined; no reporting-currency or group total is shown. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+      <p className="payables-ageing-synthetic">{originText(origin, 'Synthetic aggregate publication · not SAP-certified', 'Aggregate publication · not SAP-certified')}</p>
+      <p>{originText(origin, 'This publication stores synthetic aggregate age buckets only.', 'This publication stores aggregate age buckets only.', 'This publication stores aggregate age buckets only. Some data in this system is synthetic.')} No full as-of reconstruction from cash, credits and clearing events; no due-date ageing; whether AR is in the first finance pack is unclear. Age basis and as-of date are shown verbatim as published, never defaulted or inferred. Currencies and amount bases are never combined; no reporting-currency or group total is shown. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
       <p>Invoice age — open since posting date; never a due date and never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never treated as Jones down-payment chains (/SAPPCE DPC tables). Due-date ageing is unavailable (payment terms, baseline date and net due date are not loaded). Finance decision 0.9 sets the invoice-age basis and remains pending when no age basis is published.</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this as-of publication.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
@@ -898,7 +900,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       definitionDetails={[
         { label: 'Age basis', text: ageBasisDescription },
         { label: 'As of', text: asOfDefinition },
-        { label: 'Publication', text: 'Synthetic aggregate publication · not SAP-certified' },
+        { label: 'Publication', text: originText(origin, 'Synthetic aggregate publication · not SAP-certified', 'Aggregate publication · not SAP-certified') },
         { label: 'Invoice age wording', text: AGEING_CONTRACT_FACTS.invoiceAge },
         { label: 'Normal and special G/L', text: AGEING_CONTRACT_FACTS.specialGl },
         { label: 'Due-date ageing', text: AGEING_CONTRACT_FACTS.dueDate },
@@ -940,8 +942,8 @@ function Page({ view, routeTab = null, onRouteState }) {
       rows={rowsPanel}
       exports={exportsPanel}
       footNote={data && data.version !== null
-        ? <>Source: PayablesAgeingService · Synthetic aggregate publication, not SAP-certified · Version {data.version} · Read only · subject to reconciliation</>
-        : 'Source: PayablesAgeingService · Synthetic aggregate publication, not SAP-certified · Read only · subject to reconciliation'}
+        ? <>Source: PayablesAgeingService · {originText(origin, 'Synthetic aggregate publication, not SAP-certified', 'Aggregate publication, not SAP-certified')} · Version {data.version} · Read only · subject to reconciliation</>
+        : `Source: PayablesAgeingService · ${originText(origin, 'Synthetic aggregate publication, not SAP-certified', 'Aggregate publication, not SAP-certified')} · Read only · subject to reconciliation`}
     />
   </div>;
 }

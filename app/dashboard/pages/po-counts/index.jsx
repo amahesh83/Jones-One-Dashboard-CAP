@@ -22,6 +22,7 @@ import { json, request, text } from '../../api.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const PO_COUNTS_NOTES = notesFor('po-counts');
@@ -249,10 +250,11 @@ function Exports({ companies, version, generationRef, onError }) {
 }
 
 function AppliedScope({ view, data }) {
+  const origin = useDataOrigin('po-counts');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
     <section className="po-counts-applied-scope panel" aria-label="Applied scope">
-      <p className="po-counts-synthetic">Synthetic calculation · not certified or reconciled to SAP</p>
+      <p className="po-counts-synthetic">{originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
       <p>The selected dashboard date range is not applied to these service counts. Each row shows the service publication coverage used for its values.</p>
       <p>PO headers count distinct documents from the same eligible line population shown as eligible PO lines. Vendor ORDERED PO counts remain separate by company, vendor code and currency. PO documents and eligible lines are not added together, and service totals are not split into monthly counts.</p>

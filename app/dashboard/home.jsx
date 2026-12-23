@@ -33,6 +33,7 @@ import {
 } from './compare-dialogs.jsx';
 import { JoDialog } from './compare-common.jsx';
 import styles from './home-styles.js';
+import { originText, useDataOrigin } from './data-origin.js';
 
 const SECTION_LABELS = {
   indicators: 'Business indicators',
@@ -465,6 +466,9 @@ export function HomePage({
   amountMode, onAmountModeChange, chartMode: chartModeProp, onChartModeChange, numberPreferences,
 }) {
   const data = useHomeOverviewData(view);
+  // Nothing to label until a scope puts figures on the screen.
+  const origin = useDataOrigin(...(data.hasScope
+    ? ['invoiced', 'paid', 'committed', 'open-commitment', 'fiscal-periods', 'po-counts'] : []));
   const platformPreferences = useHomeNumberPreferences(numberPreferences);
   const panel = useMemo(() => scopedStateMap(data), [
     data.invoiced, data.paid, data.committed, data.open, data.fiscal, data.poCompanies, data.poVendors,
@@ -907,7 +911,7 @@ export function HomePage({
           </>
         )}
         <footer className="jo-footer">
-          <span>Synthetic data · not reconciled or certified to SAP</span>
+          <span>{originText(origin, 'Synthetic data · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</span>
           <span>Read only · subject to reconciliation</span>
           <span>Each panel shows its service version</span>
         </footer>

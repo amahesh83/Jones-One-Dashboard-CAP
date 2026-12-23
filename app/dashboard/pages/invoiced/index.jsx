@@ -44,6 +44,7 @@ import {
   summaryErrorInfo,
   unresolvedOrigins,
 } from './view.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const INVOICED_NOTES = notesFor('invoiced');
@@ -344,6 +345,7 @@ function SupplierClassGroup({ group, onSlice, dates, valueState = 'ready' }) {
 }
 
 function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, localRange, onLocalRangeChange, valueState = 'ready' }) {
+  const origin = useDataOrigin('invoiced');
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -437,7 +439,7 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
     <section className="supplier-class-panel" aria-label="Supplier classes">
       <div className="supplier-class-heading">
         <div><p className="eyebrow">INVOICED BREAKDOWN</p><h2>Supplier classes</h2></div>
-        <span className="supplier-class-tag">Synthetic calculation</span>
+        <span className="supplier-class-tag">{originText(origin, 'Synthetic calculation', 'Not reconciled to SAP')}</span>
       </div>
       <p className="supplier-class-note" role="note">
         Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.

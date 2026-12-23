@@ -17,6 +17,7 @@ import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom
 import { IDENTITY, identityProblems } from './identity.js';
 import { CHAIN_MEASURES, chainAmount, chainCount } from './present.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
@@ -325,6 +326,7 @@ function groupSliceToRoute(slice) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const origin = useDataOrigin('down-payment-chains');
   const [data, setData] = useState(null);
   const [failure, setFailure] = useState(null);
   const [identity, setIdentity] = useState(null);
@@ -624,7 +626,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         definitionDetails={[
           { label: 'Chain identity', text: 'Rows are keyed by company_code, currency and chain_id; missing or non-unique identities are flagged and still shown.' },
           { label: 'Dates and currency', text: 'No date applies to the dashboard range. Document currency only, separate per company and currency; no Group EUR.' },
-          { label: 'Synthetic status', text: 'Synthetic list · source mapping unverified · not reconciled or certified to SAP' },
+          { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic list · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP') },
         ]}
         availableFilters={['company_code', 'currency']}
         dateSemantics="none"
@@ -639,7 +641,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         coverage={coverageInfo}
         scopeBar={(
           <section className="dpcl-intro scopeband panel" aria-label="Applied scope">
-            <p className="dpcl-synthetic">Synthetic list · source mapping unverified · not reconciled or certified to SAP</p>
+            <p className="dpcl-synthetic">{originText(origin, 'Synthetic list · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP')}</p>
             <p>Dashboard dates ({dates}) are not applied. Each row is one published chain of the live version, with its own
               period measures; the Certified running total is shown separately and is not added to them.</p>
             <p>Vendor codes are shown. Vendor and company names follow the role rule and are not requested by this list.</p>

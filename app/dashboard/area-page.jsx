@@ -29,6 +29,7 @@ import {
 import styles from './area-page-styles.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
+import { originText, useDataOrigin } from './data-origin.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -2148,6 +2149,7 @@ function FiscalColumns({ slots, widths, onNavigate, reportTitle }) {
 }
 
 function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasScope, onNavigate, onRetry }) {
+  const origin = useDataOrigin('allocation');
   const totals = allocationSummaryRows(summaryResult);
   const coverage = allocationCoverageRows(coverageResult);
   const summaryState = panelState({ hasScope, result: summaryResult, count: totals.length });
@@ -2159,7 +2161,7 @@ function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasSc
       <div className="area-panel-head">
         <div>
           <h2>Live Allocation</h2>
-          <p className="area-panel-sub">Planned amounts shared across purchase order account assignments exactly once. Synthetic calculation, not reconciled to SAP; saved account scope documents are not applied by the service. Totals stay separate by company, basis and currency; no cross-currency total is combined.</p>
+          <p className="area-panel-sub">Planned amounts shared across purchase order account assignments exactly once. {originText(origin, 'Synthetic calculation, not reconciled to SAP', 'Not reconciled to SAP', 'Not reconciled to SAP, and some of the data is synthetic')}; saved account scope documents are not applied by the service. Totals stay separate by company, basis and currency; no cross-currency total is combined.</p>
         </div>
         <button type="button" className="area-link-btn" onClick={() => onNavigate('allocation')}
           aria-label={`Open report — the ${reportTitle} report`}>

@@ -50,9 +50,9 @@ export const REPORT_NOTES = {
     },
   },
   'payables-ageing': {
-    definition: 'Synthetic open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
+    definition: 'Open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
     calculation: {
-      valuation: 'Published aggregate buckets by company, basis, currency and age bucket with exact total_text and line_count; amounts preserve their input sign and exact currency precision, and currencies and amount bases are never combined. Synthetic aggregate publication only, with no reference numeric parity claim.',
+      valuation: 'Published aggregate buckets by company, basis, currency and age bucket with exact total_text and line_count; amounts preserve their input sign and exact currency precision, and currencies and amount bases are never combined. Aggregate publication only, with no reference numeric parity claim.',
       exclusions: 'Cleared items do not contribute; absent ageing groups stay absent rather than zero; explicitly controlled empty company/basis/currency slices remain coverage only. Publication stores aggregate buckets and count coverage, not invoice-item keys. Full as-of reconstruction from payment, credit and clearing events is not implemented; due-date ageing is not implemented; AR scope is unclear.',
       dateRule: 'Whole days from invoice posting date to the supplied as-of date in inclusive buckets 0-30, 31-60, 61-90 and 91+. age_basis is a required runtime setting with no default; only posting_date is supported today, and Finance decision 0.9 must set the invoice-age basis before use.',
       asOf: 'as_of and age_basis are returned exactly as published on each coverage and group row; the service never defaults or infers them. When no age basis is published the page shows Finance basis decision pending.',

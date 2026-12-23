@@ -23,6 +23,7 @@ import SortByControl from '../../sort-control.jsx';
 import { sortRecords } from '../../sort-utils.js';
 import { classLabel, postingDates, supplierAmount } from './present.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
@@ -284,6 +285,7 @@ function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table
 }
 
 function AppliedScope({ view, summary, coverage }) {
+  const origin = useDataOrigin('invoiced');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dateLabel = view.from && view.to ? `${view.from} to ${view.to}` : 'All posting dates';
   return (
@@ -295,7 +297,7 @@ function AppliedScope({ view, summary, coverage }) {
           Data version {summary.version} · supplier-class request pinned to this version · published coverage: {coverage}
         </p>
       )}
-      <p className="supplier-classes-synthetic" role="note">Synthetic calculation · not certified or reconciled to SAP</p>
+      <p className="supplier-classes-synthetic" role="note">{originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
       <p className="supplier-classes-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
     </section>
   );
@@ -313,6 +315,7 @@ function groupMatchesSearch(group, needle) {
 const EMPTY_STATE = { summary: null, spend: null, spendError: null, error: null };
 
 function Page({ view, routeTab = null, onRouteState }) {
+  const origin = useDataOrigin('invoiced');
   const [state, setState] = useState({ ...EMPTY_STATE, loading: true });
   const [selected, setSelected] = useState(null);
   const [groupSort, setGroupSort] = useState(DEFAULT_GROUP_SORT);
@@ -732,7 +735,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         definitionDetails={[
           { label: 'Published coverage', text: coverage !== 'unavailable' ? coverage : 'Unavailable until the Invoiced summary loads' },
           { label: 'Currency basis', text: 'Document and Local bases are returned as separate groups by company and currency. The basis control selects the first returned group for that basis; amounts are never converted or combined.' },
-          { label: 'Synthetic status', text: 'Synthetic calculation · not certified or reconciled to SAP' },
+          { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP') },
         ]}
         availableFilters={['company_code', 'posting_date']}
         dateSemantics="posting-date"

@@ -15,6 +15,7 @@ import {
   resolveNumberPreferences,
 } from './logic.js';
 import styles from './styles.js';
+import { originText, useDataOrigin } from '../../data-origin.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
@@ -232,6 +233,7 @@ function ExportDialog({ disclosure, onCancel, onConfirm, returnFocusRef }) {
 }
 
 function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
+  const origin = useDataOrigin('allocation');
   const preferences = resolveNumberPreferences(numberPreferences);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -364,7 +366,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
 
   const scopeBar = (
     <section className="allocation-intro panel" aria-label="Applied scope">
-      <p className="allocation-synthetic">Synthetic calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP</p>
+      <p className="allocation-synthetic">{originText(origin, 'Synthetic calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP', 'Calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP')}</p>
       <p className="allocation-scope-line">
         Applied company scope: <strong>{companies}</strong>
         {' · '}Scope change applies here and to every tab and export below; the global dashboard date range ({dashboardDates}) does not filter this publication.
@@ -592,8 +594,8 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data && data.version !== null
-          ? <>Source: AllocationService · Coverage: the applied company scope · Version {data.version} · Read only · synthetic calculation not reconciled to SAP</>
-          : 'Source: AllocationService · Coverage: the applied company scope · Read only · synthetic calculation not reconciled to SAP'}
+          ? <>Source: AllocationService · Coverage: the applied company scope · Version {data.version} · Read only · {originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}</>
+          : `Source: AllocationService · Coverage: the applied company scope · Read only · ${originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}`}
       />
       {pendingDisclosure && (
         <ExportDialog

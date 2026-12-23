@@ -8,11 +8,12 @@ const LINES = 'jod.mart.InvoiceLines';
 
 export interface Live { version: number; load_id: string; published: string[]; missing: string[]; noActivity: string[] }
 
-// A company with no rows is a verified zero (published, as nothing) only when the load can be shown to have read it
+// A company with no rows is "no activity" (published, as nothing) only when the load can be shown to have read it
 // (AUD-18): the loader recorded the load complete, which it does only for a whole-client load (a company-limited canary
 // is discarded), and the company is in that load's T001. T001 alone is no proof: it lists every company of the client.
 // A synthetic fixture load reads no client, so it never proves a zero.
-// Only Invoiced, whose checked version was compared with the source's totals for all companies at once.
+// Only Invoiced, whose checked version was compared with the source's totals for all companies at once. It is what the
+// load saw, not a check against SAP: a company the source access cannot read looks the same.
 async function quietCompanies(db: any, load_id: string, codes: string[]): Promise<string[]> {
   if (!codes.length) return [];
   const { SELECT } = (cds as any).ql;
@@ -22,7 +23,16 @@ async function quietCompanies(db: any, load_id: string, codes: string[]): Promis
   const rows = await db.run(SELECT.from('jod.raw.T001').columns('BUKRS')
     .where({ load_id, MANDT: load.client, BUKRS: { in: codes } }));
   const covered = new Set(rows.map((r: any) => r.BUKRS));
-  return codes.filter((code) => covered.has(code));
+  // The build can leave invoices out and only note them: a company with anything left out is not a zero, whatever
+  // the reason. Both tables are read, the build's own notes and the listed records.
+  const left = await Promise.all([
+    db.run(SELECT.from('jod.core.InvoiceNotes').columns('company_code')
+      .where({ load_id, kind: 'excluded', company_code: { in: codes } })),
+    db.run(SELECT.from('jod.core.DataNotes').columns('company_code')
+      .where({ load_id, measure: 'invoiced', company_code: { in: codes } })),
+  ]);
+  const incomplete = new Set(left.flat().map((r: any) => r.company_code));
+  return codes.filter((code) => covered.has(code) && !incomplete.has(code));
 }
 
 // The live version of a measure, and which of the chosen companies it holds. None of them: nothing is published.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { rollback } from '../srv/admin-snapshots.ts';
+import { republish, rollback } from '../srv/admin-snapshots.ts';
 import { activeVersion, publishMeasure, rollbackChain, rollbackMeasure, stageMeasure } from '../srv/publish.ts';
 import { addUser, startServer } from './server.js';
 
@@ -213,4 +213,93 @@ test('the update refuses if either member of the confirmed pair changes after th
     assert.deepEqual(await history(), moves, 'no rollback history row');
     assert.deepEqual(await audit(), events, 'no rollback audit row');
   }
+});
+
+// AUD-28: a rollback could only be undone by a new load.
+const republishRequest = (user, data) => call(user, 'snapshots/republishMeasure', { method: 'POST', headers: json, body: JSON.stringify(data) });
+const republishCall = (user, measure, live, target) => republishRequest(user, {
+  measure, expected_live_version: live, expected_target_version: target,
+});
+const offer = async (measure) => (await overview()).find((r) => r.measure === measure);
+const state = async (measure) => JSON.stringify([await active(measure), await audit(),
+  await db.run(SELECT.from('jod.mart.ActiveHistory').where({ measure }).orderBy('seq'))]);
+
+test('only an admin may publish a rolled-back version again', async () => {
+  await publishTwo(db, 'republish-a');
+  assert.equal((await rollbackCall('root', 'republish-a')).status, 204);
+  const before = await state('republish-a');
+  for (const user of ['viewer', 'tech', 'nobody']) assert.equal((await republishCall(user, 'republish-a', 1, 2)).status, 403, user);
+  assert.equal((await republishCall(null, 'republish-a', 1, 2)).status, 401);
+  assert.equal(await state('republish-a'), before);
+});
+
+test('rolled-back versions are published again one at a time, each audited, and can be rolled back again', async () => {
+  await publishTwo(db, 'republish-b');
+  const three = await stage(db, 'republish-b', ['S001', 'S002']);
+  await publishMeasure(db, 'republish-b', three.version);
+  assert.equal((await offer('republish-b')).republish_version, null);
+  assert.equal((await rollbackCall('root', 'republish-b', 3, 2)).status, 204);
+  assert.equal((await rollbackCall('root', 'republish-b', 2, 1)).status, 204);
+  assert.equal((await offer('republish-b')).republish_version, 2);
+  const events = (await audit()).length;
+  assert.equal((await republishCall('root', 'republish-b', 1, 2)).status, 204);
+  assert.deepEqual([await activeVersion(db, 'republish-b'), (await offer('republish-b')).republish_version], [2, 3]);
+  assert.equal((await republishCall('root', 'republish-b', 2, 3)).status, 204);
+  const [pointer] = await active('republish-b');
+  assert.deepEqual([pointer.version, pointer.previous], [3, 2]);
+  const after = await offer('republish-b');
+  assert.deepEqual([after.republish_version, after.rollback_targets], [null, [2, 1]]);
+  const added = (await audit()).slice(events);
+  assert.deepEqual(added.map((e) => [e.user_id, e.subject, e.filter]), [
+    ['root', 'snapshot:republish-b', '{"after":{"live":2},"before":{"live":1},"republish":true,"setting":"snapshot:republish-b"}'],
+    ['root', 'snapshot:republish-b', '{"after":{"live":3},"before":{"live":2},"republish":true,"setting":"snapshot:republish-b"}'],
+  ]);
+  assert.equal((await rollbackCall('root', 'republish-b', 3, 2)).status, 204);
+  assert.equal((await offer('republish-b')).republish_version, 3);
+});
+
+test('publishing again is refused when nothing was rolled back, once a newer version is published, and for a stale pair', async () => {
+  const refused = async (measure, live, target, status, code) => {
+    const before = await state(measure);
+    const response = await republishCall('root', measure, live, target);
+    assert.equal(response.status, status, JSON.stringify(response.body));
+    if (code) assert.equal(response.body.error.code, code);
+    assert.equal(await state(measure), before, 'nothing changed');
+  };
+  await publishTwo(db, 'republish-c');
+  await refused('republish-c', 2, 1, 409, 'NothingToRepublish'); // an earlier version is not one that was rolled back
+  await refused('republish-never', 1, 2, 404, 'NotPublished');
+  await refused('Paid', 1, 2, 400);
+  assert.equal((await rollbackCall('root', 'republish-c')).status, 204);
+  for (const pair of [{}, { expected_live_version: 1 }, { expected_target_version: 2 }, { expected_live_version: 0, expected_target_version: 2 }]) {
+    assert.equal((await republishRequest('root', { measure: 'republish-c', ...pair })).status, 400);
+  }
+  for (const [live, target] of [[2, 2], [1, 3], [1, 1]]) await refused('republish-c', live, target, 409, 'VersionChanged');
+  // A newer load publishes over the rollback: the old version must not come back over it.
+  const three = await stage(db, 'republish-c', ['S001', 'S002']);
+  await publishMeasure(db, 'republish-c', three.version);
+  await refused('republish-c', 3, 2, 409, 'NothingToRepublish');
+  assert.equal((await offer('republish-c')).republish_version, null);
+});
+
+test('publishing again stands or falls with its audit row, and refuses a concurrent change', async () => {
+  await publishTwo(db, 'republish-d');
+  assert.equal((await rollbackCall('root', 'republish-d')).status, 204);
+  const before = await state('republish-d');
+  await db.run('CREATE TRIGGER audit_down BEFORE INSERT ON jod_audit_Events BEGIN SELECT RAISE(ABORT, \'audit down\'); END');
+  try {
+    const response = await republishCall('root', 'republish-d', 1, 2);
+    assert.ok(response.status >= 500, `status ${response.status}`);
+  } finally { await db.run('DROP TRIGGER audit_down'); }
+  assert.equal(await state('republish-d'), before, 'no audit, no publish');
+  const racing = {
+    run: async (query) => {
+      if (query.UPDATE) await db.run(cds.ql.UPDATE('jod.mart.Active').set({ version: 99 }).where({ measure: 'republish-d' }));
+      return db.run(query);
+    },
+  };
+  const events = await audit();
+  await assert.rejects(republish(racing, 'root', 'republish-d', 1, 2), { status: 409, code: 'VersionChanged' });
+  assert.equal((await active('republish-d'))[0].version, 99, 'only the concurrent change stands');
+  assert.deepEqual(await audit(), events);
 });

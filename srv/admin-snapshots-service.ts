@@ -1,5 +1,5 @@
 import cds from '@sap/cds';
-import { rollback, snapshotOverview, snapshotVersions } from './admin-snapshots.ts';
+import { republish, rollback, snapshotOverview, snapshotVersions } from './admin-snapshots.ts';
 
 export default class SnapshotsService extends (cds as any).ApplicationService {
   init(): Promise<void> {
@@ -10,6 +10,10 @@ export default class SnapshotsService extends (cds as any).ApplicationService {
     (this as any).on('rollbackMeasure', async (req: any) => {
       const { measure, expected_live_version, expected_target_version } = req.data;
       await rollback((cds as any).db, req.user.id, measure, expected_live_version, expected_target_version);
+    });
+    (this as any).on('republishMeasure', async (req: any) => {
+      const { measure, expected_live_version, expected_target_version } = req.data;
+      await republish((cds as any).db, req.user.id, measure, expected_live_version, expected_target_version);
     });
     return super.init();
   }

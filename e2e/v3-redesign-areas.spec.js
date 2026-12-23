@@ -165,13 +165,13 @@ test('Projects & Margins: no real-data project margin claim without evidence; ex
   for (const report of ['Down Payment Chains', 'Down Payment Chain List']) {
     expect(text).toContain(report);
   }
-  const chains = page.getByRole('button', { name: 'Down Payment Chains', exact: true })
-    .or(page.getByRole('link', { name: 'Down Payment Chains', exact: true })).first();
+  const chains = page.getByRole('button', { name: /^Down Payment Chains — FY2025 activity/ })
+    .or(page.getByRole('link', { name: /^Down Payment Chains — FY2025 activity/ })).first();
   await chains.click();
-  await expect(page.getByRole('heading', { name: 'Down Payment Chains', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Down Payment Chains — FY2025 activity', exact: true, level: 1 })).toBeVisible();
 });
 
-test('Suppliers: ranked PO-count bars and a vendor profile scoped to the selected supplier identity', async ({ page }) => {
+test('Suppliers: ranked PO-count bars open the supplier report; no profile is shown until one is published', async ({ page }) => {
   await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'] });
@@ -185,20 +185,15 @@ test('Suppliers: ranked PO-count bars and a vendor profile scoped to the selecte
   // Order frequency, not spend, is the ranking measure.
   expect(text).toMatch(/PO count|POs?|orders/i);
   expect(text).not.toMatch(/spend rank/i);
+  // No supplier profile is published, so the page says so instead of building one.
+  expect(text).toContain('A supplier profile needs an authorised stable supplier identity');
+  expect(text).toContain('None are published');
 
   const vendor = page.getByRole('button', { name: /Synthetic Supplier 01|0000900001/ })
     .or(page.getByRole('link', { name: /Synthetic Supplier 01|0000900001/ })).first();
   await vendor.click();
-  const profile = page.getByRole('dialog').or(page.getByRole('region', { name: /Supplier profile|Synthetic Supplier 01/i })).first();
-  await expect(profile).toBeVisible();
-  const profileText = await profile.innerText();
-  expect(profileText).toMatch(/0000900001|Synthetic Supplier 01/);
-  expect(profileText).toMatch(/7|PO count|Purchase orders/i);
-  expect(profileText).toMatch(/invoice|order|commitment/i);
-  // Identity scope: no other supplier's code or name appears inside this profile.
-  expect(profileText).not.toContain('0000900002');
-  expect(profileText).not.toContain('Synthetic Supplier 02');
-  expect(profileText).not.toContain('0000900003');
+  await expect(page.getByRole('heading', { name: 'Suppliers by PO count', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('Group finance: ISO selection drives one-currency chart/average; month opens matching Invoiced rows', async ({ page }) => {

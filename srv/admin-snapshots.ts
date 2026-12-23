@@ -5,7 +5,7 @@
 import cds from '@sap/cds';
 import { settingValue } from './admin-settings.ts';
 import { recordAdminChange } from './audit.ts';
-import { rollbackChain, rollbackOn } from './publish.ts';
+import { republishOn, rollbackChain, rollbackOn, rolledBack } from './publish.ts';
 import { refuse } from './scope.ts';
 
 const SHOWN = 20; // versions listed per measure: nightly loads add one a day for each measure
@@ -19,7 +19,9 @@ export async function snapshotOverview(db: any) {
   const rows: any[] = await db.run((cds as any).ql.SELECT.from('jod.mart.Active').orderBy('measure'));
   return Promise.all(rows.map(async (row) => {
     const rollback_targets = await targets(db, row.measure);
+    const republish_version = (await rolledBack(db, row.measure)).at(-1) ?? null;
     return {
+      republish_version,
       measure: row.measure, live_version: row.version, live_since: row.changed_at,
       previous_version: rollback_targets[0] ?? null, rollback_targets, can_roll_back: rollback_targets.length > 0,
     };
@@ -41,19 +43,24 @@ export async function snapshotVersions(db: any, measure: unknown) {
   }));
 }
 
-export async function rollback(db: any, actor: string, measure: unknown, live: unknown, target: unknown): Promise<void> {
-  const { SELECT } = (cds as any).ql;
-  if (typeof measure !== 'string' || !NAME.test(measure)) return refuse(400, 'Name a measure, for example invoiced');
+// Both actions name a measure and the exact pair of versions the admin confirmed.
+function checkPair(measure: unknown, live: unknown, target: unknown): asserts measure is string {
+  if (typeof measure !== 'string' || !NAME.test(measure)) refuse(400, 'Name a measure, for example invoiced');
   if (typeof live !== 'number' || !Number.isSafeInteger(live) || live < 1
     || typeof target !== 'number' || !Number.isSafeInteger(target) || target < 1) {
-    return refuse(400, 'Confirm both the live version and the next rollback target', 'VersionPairRequired');
+    refuse(400, 'Confirm both the live version and the version to move to', 'VersionPairRequired');
   }
+}
+
+export async function rollback(db: any, actor: string, measure: unknown, live: unknown, target: unknown): Promise<void> {
+  const { SELECT } = (cds as any).ql;
+  checkPair(measure, live, target);
   const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure }));
   if (!active) return refuse(404, 'This measure has no published version', 'NotPublished');
   if (!(await targets(db, measure)).length) return refuse(409, 'There is no earlier version to go back to', 'NoPreviousVersion');
   let moved: { from: number; to: number };
   try {
-    moved = await rollbackOn(db, measure, { live, target });
+    moved = await rollbackOn(db, measure, { live: live as number, target: target as number });
   } catch (error) {
     const message = (error as Error).message;
     if (/changed meanwhile/.test(message)) return refuse(409, 'The confirmed snapshot versions changed: refresh and confirm again', 'VersionChanged');
@@ -61,4 +68,22 @@ export async function rollback(db: any, actor: string, measure: unknown, live: u
     throw error;
   }
   await recordAdminChange(db, actor, `snapshot:${measure}`, { before: { live: moved.from }, after: { live: moved.to }, rollback: true });
+}
+
+// Undoes the last rollback (AUD-28). The rollback steps setting does not limit it: it only returns to where it was.
+export async function republish(db: any, actor: string, measure: unknown, live: unknown, target: unknown): Promise<void> {
+  const { SELECT } = (cds as any).ql;
+  checkPair(measure, live, target);
+  const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure }));
+  if (!active) return refuse(404, 'This measure has no published version', 'NotPublished');
+  let moved: { from: number; to: number };
+  try {
+    moved = await republishOn(db, measure, { live: live as number, target: target as number });
+  } catch (error) {
+    const message = (error as Error).message;
+    if (/changed meanwhile/.test(message)) return refuse(409, 'The confirmed snapshot versions changed: refresh and confirm again', 'VersionChanged');
+    if (/No rolled-back version/.test(message)) return refuse(409, 'There is no rolled-back version to publish again', 'NothingToRepublish');
+    throw error;
+  }
+  await recordAdminChange(db, actor, `snapshot:${measure}`, { before: { live: moved.from }, after: { live: moved.to }, republish: true });
 }

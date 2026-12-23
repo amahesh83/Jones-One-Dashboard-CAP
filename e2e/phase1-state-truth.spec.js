@@ -511,7 +511,7 @@ test('People distinguishes 424 unpublished, empty, real zero, 500 outage and HTM
   await expect(coverage.getByRole('row', { name: /S001.*available.*0.*0/ })).toBeVisible();
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groups = panel.getByRole('region', { name: 'People groups table' });
-  await expect(groups.getByRole('row', { name: /S001 PO BUSINESS EUR 0\.00 0/ })).toBeVisible();
+  await expect(groups.getByRole('row', { name: /S001 PO BUSINESS EUR .*: EUR 0\.00;.*exact source 0\.00 0$/ })).toBeVisible();
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'server';
@@ -519,7 +519,7 @@ test('People distinguishes 424 unpublished, empty, real zero, 500 outage and HTM
   await openReport(page, '#/report/people');
   const error = panel.getByRole('alert');
   await expect(error).toContainText('People could not be loaded: Synthetic outage.');
-  await expect(error.getByRole('button', { name: 'Retry report' })).toBeVisible();
+  await expect(error.getByRole('button', { name: 'Refresh report' })).toBeVisible();
   await expect(error).not.toContainText('Not published');
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
@@ -576,10 +576,14 @@ test('Payables Ageing distinguishes 424 unpublished, empty, real zero, 500 outag
   await openReport(page, '#/report/payables-ageing');
   await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' })
-    .getByRole('row', { name: 'S001 DOCUMENT EUR posting_date 2026-06-30 0 0 0 0 0' })).toBeVisible();
+    .getByRole('row', {
+      name: /S001 DOCUMENT EUR posting_date 2026-06-30 Source rows: 0;.*Open rows: 0;.*Cleared rows: 0;.*Eligible rows: 0;.*Zero open rows: 0;/,
+    })).toBeVisible();
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('region', { name: 'Payables Ageing groups table' })
-    .getByRole('row', { name: 'S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 0.00 0' })).toBeVisible();
+    .getByRole('row', {
+      name: /S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 Open amount: EUR 0\.00;.*exact source 0\.00 Lines: 0;.*exact source 0$/,
+    })).toBeVisible();
   await expect(panel.getByText(/Empty rows do not establish/)).toHaveCount(0);
 
   mode = 'server';
@@ -625,8 +629,7 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await openReport(page, '#/report/down-payment-summary');
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
+  // AUD-26: the summary gives the reason in plain words, without the service code.
   await expect(panel.getByText(/shared with the Down Payment Chain List/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
@@ -647,9 +650,13 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await openReport(page, '#/report/down-payment-summary');
   await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })
-    .getByRole('row', { name: /S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 0 0 0/ })).toBeVisible();
+    .getByRole('row', {
+      name: /S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 Chains: 0;.*exact source 0 Documents: 0;.*exact source 0 Segments: 0;.*exact source 0$/,
+    })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' })
-    .getByRole('row', { name: /S001 EUR 0\.000000 0\.000000 0\.000000/ })).toBeVisible();
+    .getByRole('row', {
+      name: /S001 EUR Certified this period: EUR 0\.00;.*exact source 0\.000000 Certified running total: EUR 0\.00;.*exact source 0\.000000 Awaiting release: EUR 0\.00;.*exact source 0\.000000 /,
+    })).toBeVisible();
   await expect(panel.getByText(/No group rows were returned/)).toHaveCount(0);
 
   mode = 'server';
@@ -686,7 +693,6 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
   await expect(panel.getByText(/SourceNotPublished/)).toBeVisible();
-  await expect(panel.getByText(/HTTP 424/)).toBeVisible();
   await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel).not.toContainText('No published data is available');
@@ -707,7 +713,9 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await page.goto('/');
   await openReport(page, '#/report/dpc-chain-list');
   await expect(panel.locator('.dpcl-version')).toHaveText('Data version 11 · first page bounded to 200 rows');
-  await expect(panel.getByRole('row', { name: /S001 EUR C100 4500001 10 V001 0\.000000 0\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', {
+    name: /S001 EUR C100 4500001 10 V001 Certified this period: EUR 0\.00;.*exact source 0\.000000 Certified running total: EUR 0\.00;.*exact source 0\.000000 /,
+  })).toBeVisible();
   await expect(panel.getByText(/No chain rows were returned/)).toHaveCount(0);
 
   mode = 'server';

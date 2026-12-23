@@ -5,7 +5,8 @@
 //   1. Build its CORE table from RAW, one load at a time (srv/core-<measure>.ts).
 //   2. stageMeasure(db, '<measure>', load_id, expected, totals): `expected` is the source system's own
 //      control totals; `totals(load)` works out the same groups from the CORE rows.
-//   3. publishMeasure(db, '<measure>', version) takes a checked version live; rollbackMeasure goes one back.
+//   3. publishMeasure(db, '<measure>', version) takes a checked version live; rollbackMeasure goes one back and
+//      republishOn undoes that.
 //   4. Reads: in the measure's service, scopeReads(this, '<measure>', '<Entity>') (scoped-service.ts) limits
 //      every read to the caller's companies and the live version and writes the audit row. For anything
 //      else, chosenCompanies (scope.ts) and liveVersion (summary.ts) give the companies and the version,
@@ -217,6 +218,37 @@ export async function rollbackOn(
   }
   await move(tx, active, active.previous, 'rolled-back');
   return { from: active.version, to: active.previous };
+}
+
+// The versions rollbacks have left and nothing has replaced, the next one to publish again last. Publishing any other
+// version clears them.
+export async function rolledBack(tx: any, measure: string): Promise<number[]> {
+  const { SELECT } = (cds as any).ql;
+  const moves = await tx.run(SELECT.from(HISTORY).where({ measure }).orderBy('seq'));
+  const stack: number[] = [];
+  let left: number[] = [];
+  for (const m of moves) {
+    if (m.action !== 'published') { left.push(stack.pop()!); continue; }
+    if (left.at(-1) === m.version) left.pop(); else left = [];
+    stack.push(m.version);
+  }
+  return left;
+}
+
+// Undoes one rollback, on the caller's transaction: the pointer goes back to the version the last rollback left. It was
+// live over this very version before, so it passed the publish checks already; no other version can be reached here.
+export async function republishOn(
+  tx: any, measure: string, expected: { live: number; target: number },
+): Promise<{ from: number; to: number }> {
+  const { SELECT } = (cds as any).ql;
+  const [active] = await tx.run(SELECT.from(ACTIVE).where({ measure }));
+  const next = (await rolledBack(tx, measure)).at(-1);
+  if (!active || next === undefined) throw new Error('No rolled-back version to publish again');
+  if (active.version !== expected.live || next !== expected.target) {
+    throw new Error('The live version or rolled-back version changed meanwhile');
+  }
+  await move(tx, active, next, 'published');
+  return { from: active.version, to: next };
 }
 
 export async function rollbackMeasure(db: any, measure: string): Promise<number> {

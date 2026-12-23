@@ -211,16 +211,16 @@ for (const theme of ['light', 'dark']) {
     const cards = finance(page).locator('.jo-moneycard');
     await expect(cards).toHaveCount(3);
     const invoicedCard = cards.filter({ hasText: 'Invoiced' });
-    await expect(invoicedCard).toContainText('JPY -125.25');
+    await expect(invoicedCard).toContainText('JPY (125.25)');
     await expect(invoicedCard.locator('b')).toHaveAttribute('title', /Exact amounts? as returned: -125\.2500 JPY/);
-    await expect(cards.filter({ hasText: 'Committed' })).toContainText('JPY 40.00k');
+    await expect(cards.filter({ hasText: 'Committed' })).toContainText('JPY 40.00K');
     await expect(cards.filter({ hasText: 'Open balance' })).toContainText('JPY 123.45');
 
     // Compact/exact agree, and exact details keep every returned row incl. Paid.
     await finance(page).getByRole('button', { name: 'Exact', exact: true }).click();
-    await expect(finance(page).getByRole('cell', { name: /JPY -125\.2500/ }).first()).toBeVisible();
+    await expect(finance(page).getByRole('cell', { name: /JPY \(125\.25\)/ }).first()).toBeVisible();
     await finance(page).getByRole('button', { name: 'Compact', exact: true }).click();
-    await expect(finance(page).getByRole('cell', { name: /JPY -125\.25/ }).first()).toBeVisible();
+    await expect(finance(page).getByRole('cell', { name: /JPY \(125\.25\)/ }).first()).toBeVisible();
     const details = await openExactDetails(page);
     await expect(details).toContainText('Paid');
     await expect(details.getByRole('region', { name: 'Paid exact totals' })).toContainText('-10.000');
@@ -347,7 +347,7 @@ test('unpublished Paid, Committed and Open Commitment show Not published yet and
   await expect(cards.filter({ hasText: 'Paid' })).toHaveCount(0);
   await expect(cards.filter({ hasText: 'Committed' })).toContainText('Not published yet');
   await expect(cards.filter({ hasText: 'Open balance' })).toContainText('Not published yet');
-  await expect(cards.filter({ hasText: 'Invoiced' })).toContainText('JPY -125.25');
+  await expect(cards.filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
   const details = await openExactDetails(page);
   for (const name of ['Paid exact totals', 'Committed exact totals', 'Open Commitment exact totals']) {
     const region = details.getByRole('region', { name });
@@ -375,14 +375,14 @@ test('wrong-period Invoiced shows no figure for the selected dates', async ({ pa
   await expect(finance(page)).toContainText('Outside published period');
   await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' }).locator('b')).toHaveText('—');
   await expect(page.getByText('1200.00')).toHaveCount(0);
-  await expect(page.getByText(/JPY -125\.25/)).toHaveCount(0);
+  await expect(page.getByText(/JPY (-125\.25|\(125\.25\))/)).toHaveCount(0);
 });
 
 test('a supplier-class version conflict withholds Invoiced-derived panels only', async ({ page }) => {
   await routes(page, { onSupplier: async () => ({ status: 409, json: { error: { code: 'VersionChanged', message: 'Changed' } } }) });
   await openHome(page);
   await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('Version changed');
-  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Committed' })).toContainText('JPY 40.00k');
+  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Committed' })).toContainText('JPY 40.00K');
   await expect(page.getByText('1200.00')).toHaveCount(0);
   const details = await openExactDetails(page);
   await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('previous values are withheld');
@@ -392,8 +392,8 @@ test('a supplier-class version conflict withholds Invoiced-derived panels only',
 test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier classes', async ({ page }) => {
   await routes(page, { onSupplier: async () => ({ status: 422, json: { error: { code: 'TooManyRows', message: 'Supplier scope exceeds limit' } } }) });
   await openHome(page);
-  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY -125.25');
-  await expect(finance(page).getByRole('cell', { name: /JPY -125\.25/ }).first()).toBeVisible();
+  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
+  await expect(finance(page).getByRole('cell', { name: /JPY \(125\.25\)/ }).first()).toBeVisible();
   const details = await openExactDetails(page);
   await expect(details).toContainText(/supplier-class breakdown exceeds the service row limit/i);
   await expect(details).toContainText(/Narrow the supported Invoiced posting-date range and retry/i);
@@ -404,7 +404,7 @@ test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier
 test('supplier breakdown 503 preserves the successful Invoiced summary', async ({ page }) => {
   await routes(page, { onSupplier: async () => ({ status: 503, json: { error: { message: 'Temporarily unavailable' } } }) });
   await openHome(page);
-  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY -125.25');
+  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
   const details = await openExactDetails(page);
   await expect(details.getByRole('alert')).toContainText('Supplier-class breakdown could not be loaded');
   await expect(details.getByRole('alert')).toContainText('The Invoiced summary remains available.');
@@ -422,14 +422,14 @@ test('a published-service error has a retry and does not hide the other figures'
     },
   });
   await openHome(page);
-  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY -125.25');
+  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
   const details = await openExactDetails(page);
   const paidRegion = details.getByRole('region', { name: 'Paid exact totals' });
   const error = paidRegion.getByRole('alert');
   await expect(error).toContainText('Paid could not be loaded');
   await error.getByRole('button', { name: 'Refresh' }).click();
   await expect(paidRegion).toContainText('-10.000');
-  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY -125.25');
+  await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
 });
 
 test('multi-company and All scopes show Group EUR unavailable and never pool currencies', async ({ page }) => {
@@ -513,7 +513,7 @@ test('single-company Document fallback, separate LOCAL origins and exact compact
   });
   await openHome(page);
   const invoicedCard = finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' });
-  await expect(invoicedCard.locator('b')).toHaveText('BHD 1.20k');
+  await expect(invoicedCard.locator('b')).toHaveText('BHD 1.20K');
   await expect(invoicedCard.locator('b')).toHaveAttribute('title', 'Exact amount as returned: 1200.00 BHD');
   await expect(invoicedCard).toContainText('Document · BHD · posting dates');
   const details = await openExactDetails(page);
@@ -549,9 +549,9 @@ test('compact figures round once at exact boundaries without Number coercion', a
   });
   await openHome(page);
   const cards = finance(page).locator('.jo-moneycard');
-  await expect(cards.filter({ hasText: 'Invoiced' }).locator('b')).toHaveText('BHD 9007199254.74m');
-  await expect(cards.filter({ hasText: 'Committed' }).locator('b')).toHaveText('BHD -1.01');
-  await expect(cards.filter({ hasText: 'Open balance' }).locator('b')).toHaveText('BHD -125.25');
+  await expect(cards.filter({ hasText: 'Invoiced' }).locator('b')).toHaveText('BHD 9007199.25B');
+  await expect(cards.filter({ hasText: 'Committed' }).locator('b')).toHaveText('BHD (1.01)');
+  await expect(cards.filter({ hasText: 'Open balance' }).locator('b')).toHaveText('BHD (125.25)');
   await expect(cards.filter({ hasText: 'Invoiced' }).locator('b'))
     .toHaveAttribute('title', 'Exact amount as returned: 9007199254740993.125000 BHD');
   const details = await openExactDetails(page);

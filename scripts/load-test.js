@@ -178,11 +178,13 @@ async function person(browser, options, run, delayMs) {
 export async function step(browser, users, options) {
   const run = { samples: [], failures: [], visits: [], notPublished: 0, stopped: null, open: new Set() };
   const { monitor } = options;
-  // A stop closes every session at once, so that no further request goes out.
+  // A stop closes every session at once, so that no further request goes out. The step keeps each close and waits
+  // for it at the end: a session's own close() returns at once while this one is still at work.
+  const closing = [];
   const stop = (reason) => {
     if (!reason || run.stopped) return;
     run.stopped = reason;
-    for (const context of run.open) context.close().catch(() => {});
+    for (const context of run.open) closing.push(context.close().catch(() => {}));
   };
   const judge = () => stop(stopReason({ samples: run.samples, failures: run.failures, ...monitor.state }, Date.now()));
   run.fail = (message) => {
@@ -211,6 +213,7 @@ export async function step(browser, users, options) {
   clearInterval(timer);
   await checking;
   await check(); // once more, so that the last moments of the step are checked too
+  await Promise.all(closing);
   const times = run.samples.map((sample) => sample.ms);
   // A screen that reads no figures would pass any test, so a run without them does not count.
   if (users && !times.length) stop('no data request was made');

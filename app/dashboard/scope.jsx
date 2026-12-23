@@ -452,8 +452,15 @@ function FilterDialog({
   const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
   const dateError = period === 'Custom' ? dateRangeError(from, to) : '';
   const shownError = dateError || formError;
-  const blockedReason = applyBlockReason({ all, chosen, dateError });
   const list = Array.isArray(companies) ? companies : [];
+  // AUD-43: nothing can be checked against a list that has not arrived, so Apply
+  // waits for it and says so instead of refusing the choice.
+  let waiting = '';
+  if (!Array.isArray(companies)) {
+    waiting = error ? 'The company list could not be loaded, so filters cannot be applied.'
+      : 'The company list is still loading.';
+  }
+  const blockedReason = waiting || applyBlockReason({ all, chosen, dateError });
   const visible = list.filter((company) => companyMatches(company, query));
   const currencyText = currencyCountText(list, chosen, all);
 

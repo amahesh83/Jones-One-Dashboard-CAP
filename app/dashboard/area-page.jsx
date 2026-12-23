@@ -28,6 +28,7 @@ import {
 } from './area-company-first.js';
 import styles from './area-page-styles.js';
 import { resolveTabTarget } from './focus-trap.js';
+import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -1738,6 +1739,18 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
   );
 }
 
+function WithheldTrend({ onNavigate, reportTitle }) {
+  return (
+    <>
+      <p className="area-state" role="status"><strong>{TREND_WITHHELD_TITLE}.</strong> {TREND_WITHHELD_REASON} Select fewer companies to complete it.</p>
+      <button type="button" className="area-link-btn" onClick={() => onNavigate('fiscal-trend')}
+        aria-label={`Open report — the ${reportTitle} report`}>
+        Open report <AreaIcon name="right" />
+      </button>
+    </>
+  );
+}
+
 function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRetry, onOpenRows }) {
   const format = useAreaFormat();
   const [pickCompany, setPickCompany] = useState('');
@@ -1768,6 +1781,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
     slots.push({ period, row: byPeriod.get(period) ?? null });
   }
   const state = panelState({ hasScope, result, count: rows.length });
+  const complete = fiscalCompanyComplete(rows, rows.length >= PAGE_TOP, chosenCompany);
   const headingId = 'area-po-trend-title';
   const labelOf = (row) => `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`;
   const rawAmounts = slots.map((slot) => (slot.row && isExactAmount(slot.row.total) ? String(slot.row.total) : null));
@@ -1840,7 +1854,9 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
         )}
       </div>
       {state === 'ready' ? (
-        !first ? (
+        !complete ? (
+          <WithheldTrend onNavigate={onNavigate} reportTitle={reportTitle} />
+        ) : !first ? (
           <p className="area-state"><strong>— No PO-linked fiscal-period rows returned.</strong> {chosenCompany ? `No rows with origin PO were returned for ${chosenCompany}.` : 'Choose a company scope to see its PO-linked trend.'} Other origins stay in the Fiscal Trend report.</p>
         ) : (
           <>
@@ -2253,6 +2269,7 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
     && row.basis === firstFiscal.basis && row.origin === firstFiscal.origin
     && row.fiscal_year === firstFiscal.fiscal_year && row.currency === firstFiscal.currency;
   const fiscalGroupRows = firstFiscal ? fiscalForCurrency.filter(sameFiscalGroup) : [];
+  const fiscalComplete = fiscalCompanyComplete(fiscalRows, fiscalRows.length >= PAGE_TOP, firstFiscal?.company_code);
   const fiscalRegular = fiscalGroupRows.filter((row) => Number(row.fiscal_period) >= 1 && Number(row.fiscal_period) <= 12)
     .sort((left, right) => Number(left.fiscal_period) - Number(right.fiscal_period));
   const fiscalSpecial = fiscalGroupRows.filter((row) => Number(row.fiscal_period) >= 13)
@@ -2359,7 +2376,9 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
             </button>
           </div>
           {fiscalState === 'ready' ? (
-            !firstFiscal ? (
+            !fiscalComplete ? (
+              <WithheldTrend onNavigate={onNavigate} reportTitle={titleFor('fiscal-trend', 'Fiscal Trend')} />
+            ) : !firstFiscal ? (
               <p className="area-state">— No Fiscal Trend rows were returned for {chosenCurrency || 'this scope'}.</p>
             ) : (
               <>

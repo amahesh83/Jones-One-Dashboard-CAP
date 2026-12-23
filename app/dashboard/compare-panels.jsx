@@ -6,6 +6,7 @@
 // counts may be added as counts, and rates use BigInt over the same published
 // population. Missing data is an explicit unavailable state, never zero.
 import { useEffect, useState } from 'react';
+import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 import {
   CompanyIdentity, Icon, IdentityButton, PanelState, Segmented, ThresholdsButton, goHash,
 } from './compare-common.jsx';
@@ -115,6 +116,8 @@ export function BusinessActivityPanel({
     origin: model.origin,
     view,
   }) : null;
+  // Nothing is charted until every page of fiscal periods is loaded (AUD-04).
+  const incomplete = !fiscalState.loading && !fiscalState.error && Boolean(fiscalState.data?.more);
   const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${selectedCurrency ?? ''}`;
   useEffect(() => {
     setSelectedMonth('');
@@ -161,10 +164,15 @@ export function BusinessActivityPanel({
         </div>
       )}
       <PanelState label="Fiscal periods" state={fiscalState} onRefresh={onRefresh} />
-      {!fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
+      {incomplete && (
+        <p role="status" className="jo-state jo-empty">
+          <strong>{TREND_WITHHELD_TITLE}.</strong> {TREND_WITHHELD_REASON} Load more periods to complete it.
+        </p>
+      )}
+      {!incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
         <p role="status" className="jo-state jo-empty">{model.reason}</p>
       )}
-      {!fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
+      {!incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
         <>
           <p className="jo-meta jo-space">
             Basis {basisLabel(model.basis)} · Currency view {model.currency && model.currency !== 'UNSPECIFIED' ? model.currency : 'all selected'}
@@ -209,7 +217,7 @@ export function BusinessActivityPanel({
         />
       </div>
       <div className="jo-actions jo-space">
-        {model.ready && model.more && (
+        {incomplete && (
           <button type="button" className="jo-btn" disabled={fiscalState.loadingMore} onClick={onLoadMoreFiscal}>
             {fiscalState.loadingMore ? 'Loading periods…' : 'Load more periods'}
           </button>

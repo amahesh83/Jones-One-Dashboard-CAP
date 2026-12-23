@@ -252,7 +252,9 @@ test('buildAmountTrendModel sums same-currency origins per month with gaps and n
   const more = buildAmountTrendModel({
     fiscalState: fiscal(rows, { more: true }), company: company('S001'), view: {},
   });
-  assert.equal(more.state, 'partial');
+  // AUD-04: S001 is the last company on a full page, so its trend is withheld.
+  assert.equal(more.state, 'truncated');
+  assert.deepEqual(more.rows, []);
   const empty = buildAmountTrendModel({
     fiscalState: fiscal([]), company: company('S001'), view: {},
   });

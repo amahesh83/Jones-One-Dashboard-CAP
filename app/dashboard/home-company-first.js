@@ -13,6 +13,7 @@ import {
   activityModel, canonicalCodes, countOf, isUnpublishedError, isVersionError,
 } from './compare-model.js';
 import { fiscalPeriodMonth, monthLabel, monthWithinRange } from './home-drill.js';
+import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 
 export const HOME_MEASURE_LABELS = Object.freeze({
   invoiced: 'Invoiced',
@@ -379,6 +380,12 @@ export function buildAmountTrendModel({ fiscalState, company = {}, view = {} } =
   const failure = fiscalFailure(fiscalState);
   if (failure) return { ...failure, rows: [], company: code, iso, companyCode: code };
   const allRows = Array.isArray(fiscalState.data?.rows) ? fiscalState.data.rows : [];
+  if (!fiscalCompanyComplete(allRows, fiscalState.data?.more, code)) {
+    return {
+      state: 'truncated', stateTitle: TREND_WITHHELD_TITLE, reason: TREND_WITHHELD_REASON,
+      rows: [], company: code, iso, companyCode: code,
+    };
+  }
   const companyRows = allRows.filter((row) => row && row.company_code === code);
   if (companyRows.length === 0) {
     return {
@@ -451,10 +458,9 @@ export function buildAmountTrendModel({ fiscalState, company = {}, view = {} } =
     }
     rows.push({ key: month, label: shortMonthLabel(month), value: total, gap: false });
   }
-  const more = Boolean(fiscalState.data?.more);
   return {
-    state: more ? 'partial' : 'ready',
-    reason: more ? 'Showing the first 200 fiscal-period rows; more periods exist.' : '',
+    state: 'ready',
+    reason: '',
     rows,
     company: code,
     iso: currency,
@@ -463,7 +469,6 @@ export function buildAmountTrendModel({ fiscalState, company = {}, view = {} } =
     companyCode: code,
     version: fiscalState.data?.version ?? null,
     specialExcluded,
-    more,
     firstMonth: months[0],
     lastMonth: months[months.length - 1],
   };
@@ -478,6 +483,13 @@ export function buildCountTrendModel({ fiscalState, view = {}, selectedCodes = n
   }
   const failure = fiscalFailure(fiscalState);
   if (failure) return { ...failure, rows: [], total: null };
+  // A count across companies needs every one of them, so any further page withholds it.
+  if (fiscalState.data?.more) {
+    return {
+      state: 'truncated', stateTitle: TREND_WITHHELD_TITLE, reason: TREND_WITHHELD_REASON,
+      rows: [], total: null,
+    };
+  }
   const model = activityModel({
     fiscalState,
     view,
@@ -504,10 +516,9 @@ export function buildCountTrendModel({ fiscalState, view = {}, selectedCodes = n
     month: row.month,
   }));
   const total = sumCountValues(rows.filter((row) => !row.gap).map((row) => row.value));
-  const more = Boolean(model.more);
   return {
-    state: more ? 'partial' : 'ready',
-    reason: more ? 'Showing the first 200 fiscal-period rows; more periods exist.' : '',
+    state: 'ready',
+    reason: '',
     rows,
     total,
     basis: model.basis,
@@ -515,7 +526,6 @@ export function buildCountTrendModel({ fiscalState, view = {}, selectedCodes = n
     version: model.version,
     specialExcluded: model.specialExcluded ?? 0,
     invalidLines: Boolean(model.invalidLines),
-    more,
     seriesLabel: model.seriesLabel,
   };
 }

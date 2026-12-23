@@ -29,6 +29,7 @@ import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
 
 const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
+const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
 
 let homeUiMemory = {
   scopeKey: null,
@@ -300,7 +301,9 @@ export function CompanyFirstHome({
       const coverage = [basisLabelText, versionText].filter(Boolean).join(' · ');
       const model = {
         state: raw.state,
+        stateTitle: raw.stateTitle,
         reason: raw.reason,
+        hint: raw.state === 'truncated' ? COMPLETE_TREND_HINT : undefined,
         title: 'Invoice trend',
         subtitle: `Monthly invoice line count · ${companies.length} ${companies.length === 1 ? 'company' : 'companies'} selected`,
         kind: 'count',
@@ -402,7 +405,9 @@ export function CompanyFirstHome({
     ].filter(Boolean);
     const model = {
       state: raw.state,
+      stateTitle: raw.stateTitle,
       reason: raw.reason,
+      hint: raw.state === 'truncated' ? COMPLETE_TREND_HINT : undefined,
       title: 'Invoice trend',
       subtitle: subtitleParts.join(' · '),
       kind: 'money',
@@ -737,7 +742,8 @@ export function CompanyFirstHome({
             selectedKey={ui.selectedPoint}
             onSelect={handleTrendSelect}
             onDrill={(row) => goToMonthReport(row.key)}
-            onRetry={() => onRetryCell?.('fiscal')}
+            // Reading the same page again cannot complete a withheld trend.
+            onRetry={trend.model.state === 'truncated' ? undefined : () => onRetryCell?.('fiscal')}
             formatValue={formatters.formatValue}
             formatExact={formatters.formatExact}
           />

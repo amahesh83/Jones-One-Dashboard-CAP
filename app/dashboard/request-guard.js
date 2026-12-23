@@ -331,6 +331,29 @@ function timeoutError(meta = {}) {
   });
 }
 
+const readListeners = new Set();
+
+// Tells a listener about every JSON answer read through the guard, so a line that
+// describes the figures on screen can follow them. The listener gets the address
+// and a promise of the body; the caller still reads its own response.
+export function subscribeODataReads(listener) {
+  readListeners.add(listener);
+  return () => { readListeners.delete(listener); };
+}
+
+function notifyRead(input, response) {
+  if (!readListeners.size || typeof response.clone !== 'function') return;
+  const url = typeof input === 'string' ? input : String(input?.url ?? input);
+  const body = response.clone().json().catch(() => null);
+  for (const listener of [...readListeners]) {
+    try {
+      listener(url, body);
+    } catch {
+      // A listener must never break the report's own request.
+    }
+  }
+}
+
 // Guard one same-origin OData fetch. Non-OData requests are passed to the base
 // fetch untouched (options, signal, streaming response). Caller AbortSignal
 // cancellations are rethrown as AbortError; only an optional numeric `timeout`
@@ -400,7 +423,10 @@ export async function odataFetch(input, init, baseFetch = globalThis.fetch, loca
     const text = await readTextQuietly(response);
     throw errorForHtmlText(text, meta);
   }
-  if (response.ok) wrapResponseJson(response, meta);
+  if (response.ok) {
+    if (contentType.includes('json')) notifyRead(input, response);
+    wrapResponseJson(response, meta);
+  }
   return response;
 }
 

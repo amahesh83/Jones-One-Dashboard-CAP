@@ -1153,3 +1153,8 @@ dialog.modal .df { flex: none; padding: 19px 22px; border-top: 1px solid var(--l
 :root[data-theme='dark'] .jo-badge { background: color-mix(in srgb, var(--chart-1) 14%, var(--paper)); color: var(--ink); }
 :root[data-theme='dark'] .home-chart-line { stroke: var(--chart-1); }
 :root[data-theme='dark'] .home-chart-bar { fill: var(--chart-1); }
+/* AUD-08: the dates of the figures, under the report heading. */
+.data-dates { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-muted-strong); overflow-wrap: anywhere; }
+.data-dates summary { cursor: pointer; }
+.data-dates ul { margin: 4px 0; padding-left: 18px; }
+.data-dates p { margin: 4px 0 0; }

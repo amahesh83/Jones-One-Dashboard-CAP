@@ -12,8 +12,9 @@ export interface Live { version: number; load_id: string; published: string[]; m
 // (AUD-18): the loader recorded the load complete, which it does only for a whole-client load (a company-limited canary
 // is discarded), and the company is in that load's T001. T001 alone is no proof: it lists every company of the client.
 // A synthetic fixture load reads no client, so it never proves a zero.
-// Only Invoiced, whose checked version was compared with the source's totals for all companies at once. It is what the
-// load saw, not a check against SAP: a company the source access cannot read looks the same.
+// Only Invoiced and Fiscal periods, whose checked versions were compared with the source's Invoiced totals for all
+// companies at once. It is what the load saw, not a check against SAP: a company the source access cannot read looks
+// the same.
 async function quietCompanies(db: any, load_id: string, codes: string[]): Promise<string[]> {
   if (!codes.length) return [];
   const { SELECT } = (cds as any).ql;
@@ -35,6 +36,15 @@ async function quietCompanies(db: any, load_id: string, codes: string[]): Promis
   return codes.filter((code) => covered.has(code) && !incomplete.has(code));
 }
 
+// Fiscal periods are the Invoiced lines again. What the Invoiced build listed and left out is saved only when Invoiced
+// is staged, so for a load without that, Fiscal periods claim nothing.
+async function leftOutSaved(db: any, measure: string, load_id: string): Promise<boolean> {
+  if (measure !== 'fiscal-periods') return measure === 'invoiced';
+  const { SELECT } = (cds as any).ql;
+  const [staged] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', load_id }));
+  return Boolean(staged);
+}
+
 // The live version of a measure, and which of the chosen companies it holds. None of them: nothing is published.
 export async function liveVersion(db: any, companies: string[], measure = 'invoiced'): Promise<Live> {
   const { SELECT } = (cds as any).ql;
@@ -52,7 +62,8 @@ export async function liveVersion(db: any, companies: string[], measure = 'invoi
   const missing = companies.filter((code) => !found.has(code));
   // Named beside `missing`, not taken out of it: the screens count any other company as reporting, and this zero is
   // not yet checked against SAP (AUD-18).
-  const noActivity = measure === 'invoiced' ? await quietCompanies(db, batch.load_id, missing) : [];
+  const noActivity = missing.length && await leftOutSaved(db, measure, batch.load_id)
+    ? await quietCompanies(db, batch.load_id, missing) : [];
   return { version, load_id: batch.load_id, published, missing, noActivity };
 }
 

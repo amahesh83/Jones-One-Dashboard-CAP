@@ -133,6 +133,21 @@ test('trend: the complete history, added up within one currency, ties to Invoice
 
   assert.equal((await app.call('viewer', `fiscal-periods/trend(companies='all',expected_version=${staged.version + 1})`)).status, 409);
   assert.equal((await app.call('viewer', "fiscal-periods/trend(companies='S999')")).status, 403);
+
+  // S003 is in the load's company masters with no invoices: the trend says which of the unpublished that is.
+  await grant(app.db, 'viewer', 'S003');
+  const named = async () => {
+    const { not_published, no_activity } = await get("fiscal-periods/trend(companies='all')");
+    return [not_published, no_activity];
+  };
+  // A synthetic load reads no client, so it proves no zero.
+  assert.deepEqual(await named(), [['S003'], []]);
+  await app.db.run(cds.ql.UPDATE('jod.load.LoadHeader').set({ plan: 'loader', state: 'complete' }).where({ load_id }));
+  assert.deepEqual(await named(), [['S003'], ['S003']]);
+  assert.equal((await app.call('viewer', "fiscal-periods/trend(companies='S003')")).status, 424);
+  // What the Invoiced build left out is saved when Invoiced is staged: without that for this load nothing is claimed.
+  await app.db.run(cds.ql.UPDATE('jod.mart.Versions').set({ load_id: 'another' }).where({ measure: 'invoiced' }));
+  assert.deepEqual(await named(), [['S003'], []]);
 });
 
 test('fiscal build refuses missing calendar coverage and does not write partial rows', async (t) => {

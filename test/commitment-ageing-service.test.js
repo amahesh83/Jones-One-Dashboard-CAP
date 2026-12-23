@@ -122,6 +122,32 @@ test('commitment ageing preserves every line per company after multi-company cal
   assert.equal(s001Export.body.error?.code, 'TooManyRows');
 });
 
+test('commitment ageing makes no line export of a list the build cut short (AUD-42)', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001', 'S002');
+  const load_id = await seedLoad(app.db);
+  const result = await buildCommitmentAgeing(app.db, load_id, scenario.rows, options());
+  const staged = await stageCommitmentAgeing(app.db, load_id, result);
+  await publishCommitmentAgeing(app.db, staged.version);
+  // What the build that capped the list stored for a company with more lines than the cap.
+  await app.db.run(cds.ql.UPDATE('jod.core.CommitmentAgeingCoverage')
+    .set({ lines_truncated: true }).where({ load_id, company_code: 'S001' }));
+
+  const exportLines = (user, company) => app.call(user,
+    `commitment-ageing/exportLines(companies='${company}',format='csv',expected_version=1)?$format=json`);
+  const refused = await exportLines('viewer', 'S001');
+  assert.equal(refused.status, 422, JSON.stringify(refused.body));
+  assert.equal(refused.body.error?.code, 'LineListIncomplete');
+  // A company whose list is whole is still exported, and so are the aggregates of the cut one.
+  assert.equal((await exportLines('viewer', 'S002')).status, 200);
+  assert.equal((await app.call('viewer',
+    "commitment-ageing/exportGroups(companies='S001',format='csv',expected_version=1)?$format=json")).status, 200);
+  // Someone without the company is told only that, not whether its list is cut.
+  await app.db.run(cds.ql.DELETE.from('jod.access.UserCompanies').where({ user_id: 'viewer', company_code: 'S001' }));
+  assert.equal((await exportLines('viewer', 'S001')).status, 403);
+});
+
 test('commitment ageing publishes controlled outside-window counts with no bucket or line rows', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);

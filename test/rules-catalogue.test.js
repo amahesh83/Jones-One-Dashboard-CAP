@@ -105,3 +105,11 @@ test('nobody else may read it, and it has nothing that changes anything', async 
   assert.deepEqual(ours.map(([name, def]) => [name, def.kind]).sort(),
     [['RulesService.Descriptor', 'type'], ['RulesService.catalogue', 'function']]);
 });
+
+test('no rule describes the supplier spend row limit the server no longer has (AUD-05)', () => {
+  const rule = (id) => CATALOGUE_DATA.find((each) => each.id === id);
+  for (const field of ['status', 'consumers', 'symbols']) {
+    assert.doesNotMatch(rule('supplier.annual')[field], /100[,_]?000|TooManyRows|MAX_SUPPLIER_ROWS/, field);
+  }
+  assert.doesNotMatch(rule('exports.large').files, /MAX_SUPPLIER_ROWS/);
+});

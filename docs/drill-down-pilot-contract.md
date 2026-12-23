@@ -1,6 +1,6 @@
 # Drill-down pilot contract: Open Commitment
 
-Status: **contract for the approved pilot (decision 36). No pilot code exists yet, and none starts before Codex has reviewed this sheet and its pull request has merged.** See section 2 for the result of checks R1 and R2.
+Status: **contract for the approved pilot (decision 36). No pilot code merges before Codex has approved this sheet and its pull request has merged.** Two functions it reuses are already on `main` and change no result: `poLedgerLines` and `openOfLine`. See section 2 for the result of checks R1 and R2.
 The server, screens and tests builders all work from this sheet. A change to it is a pull request, not a private agreement.
 
 The owner approved the pilot, not this sheet item by item. Items marked **PROPOSED** are not approved by the owner or Finance.
@@ -24,7 +24,7 @@ The pilot covers Open Commitment only. It adds no table, load, rebuild or SAP fi
 
 **Owner decision, 23 December 2026:** the pilot starts with the 15 complete companies. IE01 and IE02 show "Transactions not available yet" until an approved rebuild publishes complete lines. The server repeats the conditions **for the clicked company** on every request. No company code is written into the program. If a condition fails, that company returns state `WAITING` with no rows, its total stays visible, and other companies are not affected. IE01 and IE02 open by themselves once complete lines are published.
 
-**Conditions checked on every request, for the clicked company.** An equal total is not enough: a missing positive line and a missing return of the same size leave the total unchanged. All of these must hold, on zero rows too, before any filter:
+**Conditions for the clicked company.** An equal total is not enough: a missing positive line and a missing return of the same size leave the total unchanged. All of these must hold, on zero rows too, before any filter. P1 to P5 are checked on every request. P6 to P8 are proven once for a published pair (section 2.1), and every request needs that proof:
 
 | No. | Condition |
 |---|---|
@@ -32,15 +32,57 @@ The pilot covers Open Commitment only. It adds no table, load, rebuild or SAP fi
 | P2 | The company has a row in `jod.mart.CommitmentAgeingCoverage` at that Ageing version, with `lines_outside_window` 0 and `lines_truncated` false |
 | P3 | The number of `CommitmentAgeingLines` rows stored for the company equals `included_lines` in that row. The table key makes each order line unique |
 | P4 | For the clicked basis, currency and category, and for **each age band**, the number and the sum of the lines equal `lines` and `open_commitment` in `jod.mart.CommitmentAgeingGroups`. No band exists on one side only |
-| P5 | The bands together equal `jod.mart.OpenCommitmentGroups.open_commitment` for the same group |
-| P6 | Every line of the company has the right age and band: `age_days` is the number of days from `document_date` to the coverage row's `business_date`, never today's date, and `bucket` is the band that `srv/measures/commitmentAgeing.ts` gives for that age |
-| P7 | Every line of the company matches its order in the same load, source and client: `raw.EKKO` has the same company (`BUKRS`), order date (`BEDAT`), currency (`WAERS`) and category (`BSTYP`), `raw.T001` has the same local currency, and the item exists in `raw.EKPO`. The open amounts are not above zero for a return item (`RETPO`) and not below zero for any other |
+| P5 | The bands together equal `jod.mart.OpenCommitmentGroups.open_commitment` for the same group. Amounts only: `line_count` there also counts lines with nothing open (deleted, finally invoiced, no invoice expected, fully invoiced), so it is normally higher and is never compared with Ageing lines |
+| P6 | Every line of the company has the right age and band: `age_days` is the number of days from `document_date` to the coverage row's `business_date`, never today's date, and `bucket` is the band that `srv/measures/commitmentAgeing.ts` gives for that age. The date is a real date and the age is inside the look-back (`outsideWindow`): 0 to `max_lookback_days`. A missing or invalid date, a date after `business_date` or an older age fails |
+| P7 | Every line of the company matches its order in the same load, source and client: `raw.EKKO` has the same company (`BUKRS`), order date (`BEDAT`), currency (`WAERS`) and category (`BSTYP`), `raw.T001` has the same local currency, and the item exists in `raw.EKPO`. The open amounts are not above zero for a return item (`RETPO`) and not below zero for any other. Values are compared after the ledger's own mapping (`BEDAT` is `YYYYMMDD`, `BSTYP` is a code, `RETPO` is `X` or blank). A line whose order, item or company currency is missing in RAW is a failure and is counted, never lost in a join |
+| P8 | **Every order line, one by one.** The stored lines of the company are exactly the lines that the shared calculation gives from the same load, with the same open amount on both bases. Section 2.1 |
 
 Counts and sums cannot see two equal orders that are stored in each other's age band, date, company or currency. P6 and P7 can, because they check each line against its own date and its own order. The database groups the company's lines by these fields, and the code checks each group with the functions that built the lines. One wrong line is enough for `WAITING`.
-Two orders in the same band with each other's amounts also pass P1 to P7, and the group and band totals stay right. `row_check` (section 4.2) finds them on the page where they are shown.
+Two orders in the same band with each other's **different** amounts pass P1 to P7, and every total stays right. An amount filter would then return the wrong order and leave out the right one. Only P8 sees this, so no list, filter result, `NO_ROWS` or "no match" is given without it.
 
-A missing Ageing group is a real zero only if P1 to P3 hold, the company has no line in that currency and category, and the Open Commitment group is present and exactly zero. A missing coverage row, or any other missing group, is `WAITING`, never zero.
-R1 and R2 did not test P3, P4, P6 and P7 on DEV, and R2 counted a missing Ageing group as zero. The rules here are stricter. A company that fails them there shows `WAITING`, never a wrong list.
+A missing Ageing group is a real zero only if P1 to P3 and P6 to P8 hold, the company has no line in that currency and category, and the Open Commitment group is present and exactly zero. A missing coverage row, or any other missing group, is `WAITING`, never zero.
+R1 and R2 did not test P3, P4 and P6 to P8 on DEV, and R2 counted a missing Ageing group as zero. The rules here are stricter. A company that fails them there shows `WAITING`, never a wrong list.
+
+### 2.1 The line proof (P8)
+
+**What is compared.** The server walks the order lines of the clicked company in the pinned load, source and client: every `raw.EKPO` item whose `raw.EKKO` order has that `BUKRS` and an order date in the load's year, which is the population the build used. If the load's year is not known, the proof fails. It starts from RAW and not from the stored lines, so that a line missing from the stored list is found too.
+
+| For each order line | Must hold |
+|---|---|
+| Calculation | `poLedgerLines` (`srv/po-ledger.ts`), then `openOfLine` (`srv/measures/commitmentAgeing.ts`) with the `categories` and `included_states` stored in the company's coverage row. Called, never copied |
+| Open on at least one basis | Exactly one stored line with that order and item. `open_document` and `open_local` both equal the calculated amounts as exact decimals, a zero on one basis included. Same currencies, category and order date |
+| Not open on either basis, left out by the rules, or listed by the ledger as not valued | No stored line. The published total leaves these lines out too |
+| Refused by the ledger code | The proof fails |
+| At the end | The stored lines matched equal `included_lines` (P3). A stored line outside the walk fails here |
+
+Both bases are compared for every line, so one proof covers every basis, currency and category of the company. There is no tolerance, adjustment or replacement value.
+
+**How it runs**
+
+| Point | Rule |
+|---|---|
+| Batches | At most 500 order lines, the limit of `poLedgerLines`, in order and item order, each starting after the last key. If a batch has too much history, it is halved. One line that is still over the limit fails the proof |
+| When | The first request that needs it starts it, after all access and version checks. It runs outside that request, one proof at a time in the process. Requests for the same key share it. It uses only the pinned load and company, and keeps nothing about the person |
+| While it runs | `WAITING`. A request may wait up to 5 seconds for the result (**PROPOSED**) |
+| Time limit | 10 minutes (**PROPOSED**), then it has not finished |
+| Result | Passed, failed, or not finished. Only "passed" allows `READY` or `NO_ROWS`. The parent total stays visible in every case |
+
+P6 and P7 are checked in the same proof, because they read the same fixed rows.
+
+**How long a result is valid**
+
+| Point | Rule |
+|---|---|
+| Key | `load_id`, both versions, company, the load's `loaded_at`, and all values of the company's coverage row. Another value in any of them needs a new proof |
+| Data | The rows of a published load are never changed by the app. P1 to P5 still run on every request |
+| Rules | The result is kept in the memory of the running program only. A new program version, and so a changed rule, starts with none. So does a restart |
+| Age | 24 hours at most (**PROPOSED**). Then it is proven again |
+| Contradiction | If a page or `document` works out another open amount than the stored one, or the ledger refuses its line, the result becomes "failed" at once and the answer is `WAITING` |
+| Failed or not finished | "Failed" is kept as long as "passed" would be. "Not finished" is tried again on a request after 10 minutes (**PROPOSED**) |
+
+It needs no table and no schema change. No order number or amount is kept in the result or logged: only the key, the outcome, the number of the failed condition and counts. The answer never says which line failed.
+
+**What it does not prove.** It proves that the list agrees with the copied SAP rows under today's rules, not that it agrees with SAP. If someone changed stored amounts by hand after the proof, without changing a count or a total, only the row check on a page or the next proof would find it.
 
 ## 3. The figure
 
@@ -88,7 +130,7 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 | `parent_total` | The published group total (`jod.mart.OpenCommitmentGroups.open_commitment`) |
 | `population_total`, `population_rows` | All rows of the group before filters |
 | `filtered_total`, `filtered_rows` | All rows after filters, not only this page |
-| `ties` | True only if conditions P1 to P7 in section 2 all hold |
+| `ties` | True only if conditions P1 to P8 in section 2 all hold |
 | `rows` | One page, see 4.2 |
 | `next_marker` | Empty on the last page |
 
@@ -105,13 +147,13 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 | `supplier_name` | `raw.LFA1` `NAME1`, same load, source and client. Only for roles in `names_roles` |
 | `ordered`, `received`, `invoiced` | The PO ledger code in `srv/po-ledger.ts` (`net_*`, `received_*`, `invoiced_*` of the chosen basis), run for the order lines on this page only |
 | `delivery_completed`, `final_invoice`, `invoice_expected`, `return_item` | Same ledger result |
-| `row_check` | True if the open amount worked out from the ledger line equals the stored one |
+| `row_check` | True if the open amount worked out from the ledger line equals the stored one. Empty if the other amounts are left out because of too much history. Never false in an answer |
 
 - The ledger rules are called, never copied. Making them callable for a list of order lines (order and item) must not change any existing result.
 - The page call reads only the items and history of those lines. The checks that need the whole load (orphan rows, source control totals) ran when the version was built and are not repeated on a page.
 - Received and invoiced need every history row of a line, so that read is never cut. If one page needs more than 10,000 history rows (**PROPOSED** technical limit), its rows show the open amount only and say "Too many receipts and invoices to show the other amounts here". A part of a sum is never shown.
 - A ledger line holds no open amount. `row_check` uses the same calculation Commitment Ageing uses (`srv/measures/commitmentAgeing.ts`), including the return sign and the rules that leave a line out. Only the calculation for one line becomes a shared function. `calculateCommitmentAgeing` itself is not run on a page, because it checks the whole ledger against whole-load totals.
-- If `row_check` is false, or the ledger code refuses the line, the row shows its open amount, hides the other amounts and says "Details do not agree yet".
+- `row_check` is a second check, not a replacement for P8. If a line on the page does not agree, or the ledger code refuses it, no rows are sent: the answer is `WAITING` and the proof becomes "failed" (section 2.1). A wrong amount is never shown with a warning beside it.
 - The supplier name follows decision 14 and is never a filter, sort or search field.
 - Not returned: creator, purchasing group name, item text, quantities.
 
@@ -123,7 +165,7 @@ Both take `companies`, `company_code`, `basis`, `currency`, `category`, `expecte
 
 | Action | Returns |
 |---|---|
-| `document` | The row above on both bases, with `row_check` for each basis, delivery dates (`raw.EKET` `EINDT`), and one entry per account assignment with cost centre, G/L account and WBS (`raw.EKKN` `KOSTL`, `SAKTO`, `PS_PSP_PNR`) |
+| `document` | The row above on both bases, with `row_check` for each basis under the same rule, delivery dates (`raw.EKET` `EINDT`), and one entry per account assignment with cost centre, G/L account and WBS (`raw.EKKN` `KOSTL`, `SAKTO`, `PS_PSP_PNR`) |
 | `history` | One row per `raw.EKBE` record of type 1 or 2 (`VGABE`): type, posting date, fiscal year, document number, and the value **posted in SAP** in document and local currency |
 
 - Delivery dates and account assignments: at most 100 each, in key order, with the full count. If there are more, the screen says "First 100 of 240 shown".
@@ -150,7 +192,7 @@ The shared checks in `srv/scoped-service.ts` run on `READ` only. **An action get
 | 2 | Input allow-list. Both expected versions are present, except as 4.1 allows (`checkVersion` accepts a missing one, so the action checks this itself) | 400 |
 | 3 | Read both live versions, their loads and `published_at` once. The Open Commitment version holds the clicked company | 424 |
 | 4 | Both expected versions are still the live ones | 409 |
-| 5 | Conditions P1 to P7 in section 2. `liveVersion` answers 424 when Ageing is not published for the company; here that becomes `WAITING` | `WAITING` |
+| 5 | Conditions P1 to P5 in section 2, then a valid passed proof of P6 to P8 (section 2.1). For all three actions, and before any filter, sort, marker or count is used. `liveVersion` answers 424 when Ageing is not published for the company; here that becomes `WAITING` | `WAITING` |
 | 6 | `document` and `history`: the line is part of the clicked figure (section 4.3) | 404 |
 | 7 | Marker matches | 400, or 409 if only a version changed |
 | 8 | Names withheld | The name field is left out. No name is accepted as an input (step 2) |
@@ -170,7 +212,7 @@ The shared checks in `srv/scoped-service.ts` run on `READ` only. **An action get
 | `READY`, rows | Rows found | The rows |
 | `READY`, `filtered_rows` 0 | The group has rows, none match the filters | No match, with "Clear filters" |
 | `NO_ROWS` | `explore`: conditions hold and the group has no open line. `history`: the line has no receipt or invoice | Nothing open here, or no receipts or invoices in this load |
-| `WAITING` | A condition in section 2 fails | Transactions not available yet |
+| `WAITING` | A condition in section 2 fails, or the line proof is running, failed or did not finish | Transactions not available yet |
 | 400 | Input or marker not accepted | Could not show this. Start again from the total |
 | 401 | Session expired | Sign in again |
 | 403 | No access, or access changed | You do not have access |
@@ -187,9 +229,9 @@ An answer that failed is never shown as zero or as an empty list.
 |---|---|
 | Rows in one answer | 100. For `document`, 100 of each list, with the full count |
 | History rows read for the counted amounts of one page | 10,000 (**PROPOSED**), then the amounts are left out, never cut |
-| Database reads | A fixed number per request, never one per row, always limited to the clicked company or to the order lines on the page |
+| Database reads | A fixed number per request, never one per row, always limited to the clicked company or to the order lines on the page. The line proof is apart from the requests: a fixed number per batch, at most 500 lines in memory |
 | Totals and counts | Added by the database |
-| Goal, **PROPOSED**, not measured | First page 2 seconds, next page 1 second, 95th percentile, largest company. The CSRF token request counts too |
+| Goal, **PROPOSED**, not measured, once the line proof has passed | First page 2 seconds, next page 1 second, 95th percentile, largest company. The CSRF token request counts too |
 
 ## 7. Screen
 
@@ -216,8 +258,11 @@ Synthetic data only. Each regression test must fail on the wrong behaviour.
 |---|---|
 | Totals | `population_total` equals `parent_total` for each basis. All pages together equal `filtered_total`, at every page size and sort |
 | Completeness | Each gives `WAITING`: a positive line and an equal return both missing, a line stored in the wrong age band, one band too high and another too low by the same amount, a missing coverage row, a missing Ageing group with a non-zero total. A real zero gives `NO_ROWS` |
-| Swapped lines | Two lines of equal value with their **age bands swapped** give `WAITING`, although every count and sum is unchanged. The same for swapped band and age, swapped band, age and date, swapped company, swapped currency, and equal amounts swapped between an order and a return. Two different amounts swapped inside one band: both rows say "Details do not agree yet". Unchanged lines give `READY`. The answer is the same on a later day |
-| Membership | 404 with the same text for a guessed order, an order of another company, a deleted or finally invoiced line, a line of another year, another currency, and a line open only on the other basis. No RAW row is read for the requested keys in these cases. Condition P7 reads only the published lines of the clicked company |
+| Swapped lines | Two lines of equal value with their **age bands swapped** give `WAITING`, although every count and sum is unchanged. The same for swapped band and age, swapped band, age and date, swapped company, swapped currency, and equal amounts swapped between an order and a return. Unchanged lines give `READY`. The answer is the same on a later day |
+| Swapped amounts | P1 to P7 all hold in each case, and the answer is `WAITING`: two **different** amounts swapped inside one band. The same with `open_min` between the two amounts, where the stored rows would return the wrong order and leave out the right one: no row, no count, no "no match". A zero and a non-zero amount swapped on the clicked basis only, and on the other basis only. A line and an equal return missing from the lines, the counts and the groups alike. A stored line that the rules leave out |
+| Line proof | A fault, a refused line, or a line with too much history in the **last** batch gives `WAITING` on the first page already. An unchanged group with several batches gives `READY` with the same rows and totals as before, also when most lines of the company have nothing open and the Open Commitment `line_count` is far above the number of Ageing lines. No `READY`, `NO_ROWS` or "no match" while it runs, after a time-out or after an error. Two pages use one proof. A new version of either measure, another load, a changed coverage row, 24 hours or a restart needs a new one. Two requests at once start one. A person without access starts none. A row that does not agree on a page turns "passed" into "failed". Nothing kept or logged holds an order number or amount |
+| Dates and mapping | Age 0, 30, 31, 60, 61, 90, 91 and `max_lookback_days` pass in their own band. One day older, a date after `business_date`, and a missing or invalid date fail. A missing order, item or company currency in RAW fails. A row of another load, source or client never fills the gap |
+| Membership | 404 with the same text for a guessed order, an order of another company, a deleted or finally invoiced line, a line of another year, another currency, and a line open only on the other basis. No RAW row is read for the requested keys in these cases. Conditions P7 and P8 read only the order lines of the clicked company |
 | Rows | Zero on the chosen basis is left out. No row repeats or goes missing when sort values are equal |
 | Cases | Return, credit, over-invoiced, final invoice, delivery completed, no invoice expected, split account, foreign currency, zero group with no rows |
 | Pairing | Different loads, a line outside the window, truncated lines or a changed total each give `WAITING` for that company only. A company with more than 5,000 lines shows all of them |
@@ -245,7 +290,7 @@ What these tests cannot show, or need first:
 
 | Lane | Files | Starts |
 |---|---|---|
-| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, new `srv/open-commitment-detail-check.ts` (conditions P1 to P7), small changes in `srv/po-ledger.ts`, `srv/measures/commitmentAgeing.ts` and `srv/export.ts` (`checkStillAllowed` made callable) | After Codex has reviewed this sheet and its pull request has merged |
+| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, new `srv/open-commitment-detail-check.ts` (conditions P1 to P8 and the line proof), small changes in `srv/po-ledger.ts`, `srv/measures/commitmentAgeing.ts` and `srv/export.ts` (`checkStillAllowed` made callable) | After Codex has approved this sheet and its pull request has merged |
 | Screens | `app/dashboard/pages/open-commitment/`, `report-rows.jsx`, `report-rows.js`, `registry.js`, `report-notes.js` | After Codex has reviewed this sheet and its pull request has merged |
 | Tests | New `test/open-commitment-detail*.test.js`, new `e2e/open-commitment-detail.spec.js`, `e2e/server.js` and new `e2e/open-commitment-detail-data.js` | With the server work |
 
@@ -260,6 +305,7 @@ One open pull request at a time on each shared file. `srv/po-ledger.ts` is also 
 | "Order lines checked", and showing lines with nothing open | Finance |
 | Quantities, item text, plant, service entry sheets | Need SAP fields that are not copied |
 | Finance decisions F2 to F11 of the drill-down assessment | Finance and owner |
+| How long the line proof takes on HANA for the largest open company. Not measured. Until it passes, the company shows "Transactions not available yet" | Server builder, on DEV, before the pilot opens |
 | Codex's review of the pilot itself | Later, by the owner's decision. Codex reviews this sheet first, before any pilot code |
 
 **Two separate gates.** Rows that agree with the total prove internal agreement only. Agreement with SAP is a separate check, and the page never claims it.

@@ -19,6 +19,8 @@ import { IDENTITY, identityProblems } from './identity.js';
 import { CHAIN_MEASURES, chainAmount, chainCount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
@@ -313,18 +315,23 @@ function CertifiedChart({ rows, slice, onSlice }) {
 }
 
 function Exports({ companies, version, generation, onError, onStart }) {
+  const exporting = useExportRun();
   async function download(format) {
     const started = generation;
     onStart();
     try {
       const response = await request(`${SERVICE}exportChains(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_down-payment-chains_v${version}.${format}`);
-    } catch (failure) { onError(failure, started); }
+    } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
+      onError(failure, started);
+    }
   }
   return <div className="dpcl-exports" role="group" aria-label="Export Down Payment Chain List">
     <span>Chains</span>
-    <button type="button" onClick={() => download('csv')}>CSV</button>
-    <button type="button" onClick={() => download('xlsx')}>Excel</button>
+    <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>CSV</button>
+    <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Excel</button>
+    {exporting.status}
   </div>;
 }
 

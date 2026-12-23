@@ -18,6 +18,8 @@ import {
   PAID_LINES_ORDER,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 // The Paid page inside ReportFrame: the applied scope, the chart and concise
 // figure, the shared rows table (preview on Overview, full paged table on Rows)
@@ -263,18 +265,21 @@ function AppliedScope({ view, period, versionText }) {
 }
 
 function Exports({ companies, period, version, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     try {
       const response = await request(`${SERVICE}exportLines(companies=${text(companies)},date_from='${period.from}',date_to='${period.to}',format='${format}',expected_version=${version})`);
       await save(response, `jod_paid_v${version}.${format}`);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       onError(failure);
     }
   }
   return (
     <div className="paid-exports" aria-label="Export Paid rows">
-      <button type="button" onClick={() => download('csv')}>Export CSV</button>
-      <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Export Excel</button>
+      {exporting.status}
     </div>
   );
 }

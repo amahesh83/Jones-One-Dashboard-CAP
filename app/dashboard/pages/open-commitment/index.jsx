@@ -11,6 +11,8 @@ import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import { buildHash } from '../../router.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -289,6 +291,7 @@ function Headline({ answer }) {
 }
 
 function Exports({ companies, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     const startedGeneration = generationRef.current;
     try {
@@ -303,13 +306,15 @@ function Exports({ companies, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
     <div className="open-commitment-exports" aria-label="Export Open Commitment groups">
-      <button type="button" onClick={() => download('csv')}>Export CSV</button>
-      <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Export Excel</button>
+      {exporting.status}
     </div>
   );
 }
@@ -567,7 +572,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {status}
       {loadingStatus}
       {data?.version !== null && data?.version !== undefined && <>
-        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={data.version} generationRef={generationRef} onError={handleError} />
       </>}
       {data && data.version === null && <p role="status" className="open-commitment-status">Exports are available when a group version is returned for this scope.</p>}

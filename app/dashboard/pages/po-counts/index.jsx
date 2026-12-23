@@ -23,6 +23,8 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const PO_COUNTS_NOTES = notesFor('po-counts');
@@ -210,6 +212,7 @@ function CompanyChart({ rows, version, sliceCompany, onSlice }) {
 }
 
 function Exports({ companies, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(view, format) {
     const startedGeneration = generationRef.current;
     try {
@@ -224,6 +227,7 @@ function Exports({ companies, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
@@ -237,14 +241,15 @@ function Exports({ companies, version, generationRef, onError }) {
             <legend>{legend}</legend>
             {['csv', 'xlsx'].map((format) => (
               <button type="button" key={format} aria-label={`Export ${format === 'csv' ? 'CSV' : 'Excel'} for ${datasetLabel}`}
-                onClick={() => download(dataset, format)}>
+                disabled={exporting.working} onClick={() => exporting.run(() => download(dataset, format))}>
                 Export {format === 'csv' ? 'CSV' : 'Excel'}
               </button>
             ))}
           </fieldset>
         );
       })}
-      <p>Exports include the service publication coverage shown above. The dashboard date range is not applied. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+      {exporting.status}
+      <p>Exports include the service publication coverage shown above. The dashboard date range is not applied. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
     </div>
   );
 }

@@ -17,6 +17,8 @@ import {
 } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
@@ -371,19 +373,24 @@ function CertifiedChart({ groups, coverageRows, slice, onSlice }) {
 }
 
 function Exports({ companies, version, generation, onError }) {
+  const exporting = useExportRun();
   async function download(entity, format) {
     const startedGeneration = generation;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
     try {
       const response = await request(`${SERVICE}${functionName}(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_down-payment-chains-${entity.toLowerCase()}_v${version}.${format}`);
-    } catch (failure) { onError(failure, startedGeneration); }
+    } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
+      onError(failure, startedGeneration);
+    }
   }
   return <div className="dpc-exports">
     {['Coverage', 'Groups'].map((entity) => <div role="group" aria-label={`Export Down Payment Chains ${entity.toLowerCase()}`} key={entity}>
-      <span>{entity}</span><button type="button" onClick={() => download(entity, 'csv')}>CSV</button>
-      <button type="button" onClick={() => download(entity, 'xlsx')}>Excel</button>
+      <span>{entity}</span><button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download(entity, 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download(entity, 'xlsx'))}>Excel</button>
     </div>)}
+    {exporting.status}
   </div>;
 }
 

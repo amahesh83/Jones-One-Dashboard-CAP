@@ -115,4 +115,4 @@ export function paidFailureInfo(error) {
 
 export const PAID_EXPORT_DISCLOSURE = 'Exports cover the company scope and event months shown above, pinned to the shown data version. '
   + 'Amounts are exported as exact source values (not display-rounded) in their own currency and basis; '
-  + 'the server limit is 5,000 rows and a larger scope is refused rather than truncated. A Rows slice does not narrow the export.';
+  + 'the server limit is 500,000 rows for CSV and 5,000 for Excel, and a larger scope is refused rather than truncated. A Rows slice does not narrow the export.';

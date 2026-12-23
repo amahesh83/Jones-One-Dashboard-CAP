@@ -213,7 +213,7 @@ test('Paid states the partial month limit, withholds Net Paid and formats event 
   await expect(rowButton).toBeFocused();
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
-  await expect(panel.getByText(/5,000 rows and a larger scope is refused rather than truncated/)).toBeVisible();
+  await expect(panel.getByText(/500,000 rows for CSV and 5,000 for Excel, and a larger scope is refused rather than truncated/)).toBeVisible();
   await expect(panel.getByText(/Amounts are exported as exact source values/)).toBeVisible();
   const csvDownload = page.waitForEvent('download');
   await panel.getByRole('button', { name: 'Export CSV' }).click();
@@ -297,7 +297,7 @@ test('Invoice Timing formats counts and signed days, keeps unscored values hones
   await expect(drawer).toHaveCount(0);
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
-  await expect(panel.getByText(/5,000 rows and a larger scope is refused rather than truncated/)).toBeVisible();
+  await expect(panel.getByText(/500,000 rows for CSV and 5,000 for Excel, and a larger scope is refused rather than truncated/)).toBeVisible();
   await expect(panel.getByText(/Coverage and Results are exported separately/)).toBeVisible();
   const download = page.waitForEvent('download');
   await panel.getByRole('group', { name: 'Export Invoice Timing coverage' }).getByRole('button', { name: 'CSV' }).click();

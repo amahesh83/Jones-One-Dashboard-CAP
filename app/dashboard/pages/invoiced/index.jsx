@@ -844,7 +844,6 @@ function Export({
           appliedFilters={appliedFilters}
           exclusions={exclusions}
           rowCount={rowCount}
-          rowLimit={5000}
           initialFormat={openFormat}
           onDownload={download}
           onError={onError}

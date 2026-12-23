@@ -9,7 +9,7 @@ import {
 } from '../../service-state.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import {
-  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES, EXPORT_ROW_CAP, EXPORT_ROW_CAP_TEXT,
+  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES,
   GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS, LINE_SORT,
   allocationConservationNote, allocationCoverageInfo, allocationFilterFields, companyScopeText,
   dataQualityNotes, exportDisclosure, exportFileName, presentAllocationCell, readAllocation,
@@ -17,6 +17,8 @@ import {
 } from './logic.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
@@ -155,15 +157,15 @@ function QualityNotes({ notes, conservationNote, totalsConservationNote }) {
   );
 }
 
-function DownloadButtons({ onRequestExport }) {
+function DownloadButtons({ onRequestExport, disabled }) {
   return (
     <div className="allocation-exports">
       {EXPORT_ENTITIES.map(({ entity, label }) => (
         <div className="allocation-export-group" role="group" aria-label={`Export Allocation ${label.toLowerCase()}`} key={entity}>
           <span>{label}</span>
           <div className="allocation-export-actions">
-            <button type="button" onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
-            <button type="button" onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
+            <button type="button" disabled={disabled} onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
+            <button type="button" disabled={disabled} onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
           </div>
         </div>
       ))}
@@ -243,6 +245,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   const [exportError, setExportError] = useState(null);
   const [pendingExport, setPendingExport] = useState(null);
   const exportTriggerRef = useRef(null);
+  const exporting = useExportRun();
   const generationRef = useRef(0);
   const lastRouteRef = useRef(routeTabOf(routeTab));
 
@@ -309,6 +312,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) handleError(failure, startedGeneration);
     }
   }
@@ -325,7 +329,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
     const pending = pendingExport;
     setPendingExport(null);
     if (!pending) return;
-    runExport(pending.entity, pending.format);
+    exporting.run(() => runExport(pending.entity, pending.format));
   }
 
   const companies = companyScopeText(view.companies);
@@ -552,9 +556,10 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         <>
           <p className="allocation-section-note">
             Exports cover the full applied company scope and the displayed live version. Filters, sort and loaded-row search do not change the export.
-            The service caps each export at {EXPORT_ROW_CAP_TEXT} rows; a larger result is refused.
+            {EXPORT_LIMIT_TEXT}
           </p>
-          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} />
+          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} disabled={exporting.working} />
+          {exporting.status}
         </>
       )}
       {data && data.version === null && (

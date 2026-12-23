@@ -32,6 +32,8 @@ import { decodeGroupKey, encodeGroupKey } from '../../po-ageing-key.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
@@ -787,6 +789,7 @@ function CountBars({ rows, version, more, companies, onSlice, sliceCompany }) {
 }
 
 function ExportButtons({ name, keyName, companies, version, generationRef, onFailure }) {
+  const exporting = useExportRun();
   const source = keyName === 'ageing' ? AGEING : LISTS[keyName];
   const choices = keyName === 'ageing'
     ? ['Coverage', 'Groups'].map((entity) => ({ entity, label: entity, datasetLabel: `Commitment Ageing ${entity}` }))
@@ -804,13 +807,17 @@ function ExportButtons({ name, keyName, companies, version, generationRef, onFai
       link.download = `jod_po-overview-${keyName}-${entity.toLowerCase()}_v${version}.${format}`;
       link.click();
       URL.revokeObjectURL(link.href);
-    } catch (error) { onFailure(keyName, error, started, 'export'); }
+    } catch (error) {
+      if (isExportBusy(error)) throw error;
+      onFailure(keyName, error, started, 'export');
+    }
   }
   return <div className="po-overview-exports">
     {choices.map(({ entity, label, datasetLabel }) => <div className="po-overview-export-kind" role="group" aria-label={`Export ${datasetLabel}`} key={entity}>
       <span>{label}</span>{['csv', 'xlsx'].map((format) => <button type="button" key={format}
-        aria-label={`Export ${datasetLabel} ${format === 'csv' ? 'CSV' : 'Excel'}`} onClick={() => download(entity, format)}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
+        aria-label={`Export ${datasetLabel} ${format === 'csv' ? 'CSV' : 'Excel'}`} disabled={exporting.working} onClick={() => exporting.run(() => download(entity, format))}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
     </div>)}
+    {exporting.status}
   </div>;
 }
 
@@ -901,7 +908,7 @@ function OverviewExports({ states, companies, generationRef, onFailure }) {
     <details className="report-frame-export-menu po-overview-export-menu">
       <summary className="btn primary sm">Export</summary>
       <div className="po-overview-export-menu-body panel">
-        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. Rows filters, sort and slice do not change exports. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="po-overview-hint">Each export covers the full applied company scope and is pinned to the version its service shows. Rows filters, sort and slice do not change exports. {EXPORT_LIMIT_TEXT}</p>
         {datasets.map(({ keyName, label }) => {
           const state = states[keyName];
           const version = state.data?.version;
@@ -1438,7 +1445,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const exportsPanel = (
     <section aria-label="Exports">
       <h2>Exports</h2>
-      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. Rows filters, sort and slice do not change any export. Each service caps exports at 5,000 rows; a larger result is refused.</p>
+      <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. Rows filters, sort and slice do not change any export. For each service, {EXPORT_LIMIT_TEXT}</p>
       <div className="po-overview-grid">
         {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
         {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}

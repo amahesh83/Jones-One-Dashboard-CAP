@@ -6,6 +6,7 @@
 import {
   NUMBER_FORMAT_DEFAULTS, formatAmount, formatCount, formatIdentifier,
 } from '../../number-format.js';
+import { EXPORT_ROW_LIMITS, rowLimitText } from '../../export-limits.js';
 
 export const ALLOCATION_SERVICE = 'odata/v4/allocation/';
 export const BOOTSTRAP_PAGE_SIZE = 200;
@@ -505,8 +506,6 @@ export function allocationCoverageInfo(summary, coverage, preferences = NUMBER_F
   };
 }
 
-export const EXPORT_ROW_CAP = 5000;
-export const EXPORT_ROW_CAP_TEXT = '5,000';
 export const EXPORT_ENTITIES = Object.freeze([
   Object.freeze({ entity: 'Coverage', label: 'Coverage', description: 'Coverage counts per company' }),
   Object.freeze({ entity: 'Groups', label: 'Groups', description: 'Groups per company, basis, currency and category' }),
@@ -530,8 +529,8 @@ export function exportDisclosure({ entity, format, companies, version }) {
     formatLabel,
     scope: companyScopeText(companies),
     version: version === undefined || version === null ? '' : String(version),
-    cap: EXPORT_ROW_CAP,
-    capText: EXPORT_ROW_CAP_TEXT,
+    cap: EXPORT_ROW_LIMITS[format] ?? EXPORT_ROW_LIMITS.csv,
+    capText: rowLimitText(format),
     fileName: exportFileName(entity, version, format),
     precision: 'Exact published decimal strings and integer counts; display number preferences, filters, sort and loaded-row search do not change export values.',
     endpoint: `AllocationService.export${spec?.entity ?? String(entity ?? '')}`,

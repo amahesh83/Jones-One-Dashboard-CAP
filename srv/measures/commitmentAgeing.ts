@@ -295,4 +295,4 @@ export function calculateCommitmentAgeingByCompany(
   };
 }
 
-export { bucketFor as commitmentAgeBucket };
+export { labels as ageingBandNames, bucketFor as commitmentAgeBucket };

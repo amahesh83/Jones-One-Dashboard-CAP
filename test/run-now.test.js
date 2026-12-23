@@ -18,6 +18,7 @@ import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
 import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
+import { failedCondition } from '../srv/open-commitment-detail-check.ts';
 import { startServer } from './server.js';
 import { PLANS } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
@@ -1003,6 +1004,26 @@ test('Commitment Ageing sorts the same open commitment into buckets and must add
   assert.equal(refused.measures[0].status, 'build-failed');
   assert.match(refused.measures[0].problem, /differs from the source's open commitment for: S001\/DOCUMENT\/BHD/);
   assert.equal(await activeVersion(bad, 'commitment-ageing'), null);
+});
+
+// The two measures as a real run publishes them must satisfy the drill-down's conditions, or no company would ever open.
+test('the drill-down check passes every Open Commitment group of a real run, and not one whose order then differs', async () => {
+  const { withFactor, figures, set } = await purchasingSetup();
+  const db = await withFactor();
+  const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' },
+    measures: ['open-commitment', 'commitment-ageing'], controls: await set(db, figures) });
+  assert.equal(result.status, 'published');
+  const { load_id } = result;
+  const groups = await db.run(SELECT.from('jod.mart.OpenCommitmentGroups').where({ version: 1 }));
+  const check = (group) => failedCondition(db, { company_code: group.company_code, basis: group.basis,
+    currency: group.currency, category: group.category, open: { version: 1, load_id }, ageing: { version: 1, load_id } });
+  assert.deepEqual([...new Set(groups.map((group) => group.basis))].sort(), ['DOCUMENT', 'LOCAL']);
+  for (const group of groups) assert.equal(await check(group), null, `${group.company_code} ${group.basis} ${group.currency}`);
+
+  const [line] = await db.run(SELECT.from('jod.core.CommitmentAgeingLines').where({ load_id }).limit(1));
+  await db.run(cds.ql.UPDATE('jod.raw.EKKO').set({ BEDAT: '20260101' }).where({ load_id, EBELN: line.document_key }));
+  assert.equal(await check(groups.find((group) => group.company_code === line.company_code && group.basis === 'DOCUMENT'
+    && group.currency === line.currency_document)), 'P7');
 });
 
 test('PO counts are built from the ledger and checked against the source\'s lines and headers per company', async () => {

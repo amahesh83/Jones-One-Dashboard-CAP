@@ -12,7 +12,8 @@ import { ambiguousTcurfRecord, assertIndicator, compositeValue, dateProblem, loa
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import { selectQuoted } from '../load/sql.ts';
 
-const CATEGORIES: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
+/** The category a purchasing document type (EKKO BSTYP) stands for. */
+export const PO_CATEGORY: Record<string, string> = { F: 'PO', K: 'CONTRACT', L: 'SCHEDULING_AGREEMENT', A: 'RFQ' };
 const flag = (value: unknown): 'Y' | 'N' => (value === 'X' ? 'Y' : 'N');
 const ZERO: Decimal = { coefficient: 0n, scale: 0 };
 // Exact rational arithmetic for the raw history sums: they must not floor, round or cap, so the
@@ -373,7 +374,7 @@ async function build(db: any, load_id: string, year: string | undefined,
         document: String(item.EBELN), item: String(item.EBELP),
       });
     }
-    const category = CATEGORIES[order.BSTYP] ?? 'UNKNOWN';
+    const category = PO_CATEGORY[order.BSTYP] ?? 'UNKNOWN';
     assertIndicator(item.LOEKZ, ['', 'L', 'S'], { company_code: String(order.BUKRS), table_name: 'EKPO',
       field_name: 'LOEKZ', document: String(item.EBELN), item: String(item.EBELP) });
     const deletion = item.LOEKZ ?? '';

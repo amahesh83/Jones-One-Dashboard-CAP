@@ -31,8 +31,8 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
 
   // Enabled workspace destinations navigate to their routes and show the
-  // current-page state; the avatar falls back to workspace initials when no
-  // name is returned.
+  // current-page state; with no name returned the avatar is a person icon, never
+  // placeholder letters (AUD-44).
   const primaryNav = page.getByRole('navigation', { name: 'Primary' });
   const compareNav = primaryNav.getByRole('button', { name: 'Compare companies', exact: true });
   const favouritesNav = primaryNav.getByRole('button', { name: 'My favourites', exact: true });
@@ -43,7 +43,8 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
     await expect(destination).not.toHaveAttribute('aria-describedby');
   }
   await expect(page.locator('#unavailable-nav-note')).toHaveCount(0);
-  await expect(page.locator('.avatar > span:first-child')).toHaveText('JO');
+  await expect(page.locator('.avatar svg')).toBeVisible();
+  await expect(page.locator('.avatar > span:first-child')).toHaveText('');
   await compareNav.click();
   await expect(page).toHaveURL(/#\/compare$/);
   await expect(compareNav).toHaveAttribute('aria-current', 'page');

@@ -336,6 +336,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .search-button .ico { width: 18px; height: 18px; }
 kbd { padding: 3px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg2); color: var(--sub); font: 11px Inter, "Segoe UI", system-ui, sans-serif; }
 .avatar { display: grid; width: 36px; height: 36px; flex: none; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #dce7ff; color: #2441a4; cursor: pointer; font-size: .8rem; font-weight: 700; }
+.avatar .ico { display: block; }
 .mobile, .mobile-menu-button { display: none; }
 .veil { display: none; }
 .content { width: 100%; max-width: 1630px; margin: 0 auto; padding: 27px clamp(18px, 2.6vw, 46px) 38px; }

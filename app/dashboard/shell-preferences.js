@@ -6,7 +6,7 @@
 // scoped storage keys; main.jsx owns only the applied React state.
 import {
   NUMBER_PREFERENCES_DEFAULTS, normalizeNumberPreferences, normalizeNumberScope,
-  numberPreferencesFromStorageEvent, readNumberPreferences,
+  inspectAppliedNumberPreferences, numberPreferencesFromStorageEvent,
 } from './preferences.js';
 
 // Approved explicit identity tokens from companies/myAccess():
@@ -34,7 +34,7 @@ export function shellScopeKey(scope) {
 export function readShellNumberPreferences(storage, scope) {
   const normalized = normalizeNumberScope(scope);
   if (!normalized) return normalizeNumberPreferences(NUMBER_PREFERENCES_DEFAULTS);
-  return normalizeNumberPreferences(readNumberPreferences(storage, normalized));
+  return normalizeNumberPreferences(inspectAppliedNumberPreferences(storage, normalized).preferences);
 }
 
 // Same-tab save notifications are applied only when the save's explicit scope

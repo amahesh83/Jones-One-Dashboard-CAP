@@ -93,7 +93,7 @@ import {
 } from './library.jsx';
 import { DECIMAL_PLACE_OPTIONS, numberFormatPreview } from './number-format.js';
 import {
-  NUMBER_PREFERENCES_DEFAULTS, inspectNumberPreferences, normalizeNumberPreferences,
+  NUMBER_PREFERENCES_DEFAULTS, inspectAppliedNumberPreferences, normalizeNumberPreferences,
   numberPreferencesFromStorageEvent, resolveNumberPreferenceScope, saveNumberPreferences,
   shouldCancelNumberDraftOnEscape, subscribeNumberPreferences,
 } from './preferences.js';
@@ -452,7 +452,7 @@ function NumbersCurrencyCard({
       preferences: normalizeNumberPreferences(appliedProp),
       reason: null,
     }
-    : inspectNumberPreferences(browserStorage(), scope)));
+    : inspectAppliedNumberPreferences(browserStorage(), scope)));
   const [internalApplied, setInternalApplied] = useState(() => initial.preferences);
   const applied = controlled ? normalizeNumberPreferences(appliedProp) : internalApplied;
   const [draft, setDraft] = useState(() => normalizeNumberPreferences(applied));
@@ -466,7 +466,7 @@ function NumbersCurrencyCard({
   // discards any draft from the previous scope (never leaks across users).
   useEffect(() => {
     if (controlled) return;
-    const next = inspectNumberPreferences(browserStorage(), scope);
+    const next = inspectAppliedNumberPreferences(browserStorage(), scope);
     setInternalApplied(next.preferences);
     setDraft(next.preferences);
     setDirty(false);

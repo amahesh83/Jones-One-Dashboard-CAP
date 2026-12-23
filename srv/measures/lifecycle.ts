@@ -168,6 +168,32 @@ export function calculatePoLineStatuses(rows: OpenCommitmentRow[], options: Open
     }));
 }
 
+export interface PoLineStatusLine {
+  company_code: string;
+  dimension: LifecycleDimension;
+  document_key: string;
+  line_key: string;
+  category: 'PO' | 'SCHEDULING_AGREEMENT';
+  status: PoLineStatus;
+  currency: string;
+  document_net: string;
+}
+
+/** The order lines behind the status groups, one for each line a group counts, with the amount it adds to the group. */
+export function poLineStatusLines(rows: OpenCommitmentRow[], groups: PoLineStatusGroup[],
+  precision: Record<string, number>): PoLineStatusLine[] {
+  const id = (company: string, document: string, line: string): string => JSON.stringify([company, document, line]);
+  const byId = new Map(rows.map((row) => [id(row.company_code, row.document_key, row.line_key), row]));
+  return groups.flatMap((group) => group.row_keys.map(([document_key, line_key]) => {
+    const row = byId.get(id(group.company_code, document_key, line_key))!;
+    const amount = parseDecimal(row.net_document);
+    const signed = row.return_item === 'Y' ? { ...amount, coefficient: -amount.coefficient } : amount;
+    return { company_code: group.company_code, dimension: group.dimension, document_key, line_key,
+      category: group.category, status: group.status, currency: group.currency,
+      document_net: fixedAmount(signed, group.currency, precision) };
+  }));
+}
+
 function paymentSign(row: PaymentStatusRow): 1n | -1n {
   return row.reversal === 'Y' ? -1n : 1n;
 }

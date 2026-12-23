@@ -379,6 +379,7 @@ export default function CompareCompaniesPage({
                 prefs={prefs}
               />
               <FinancialsPanel
+                view={view}
                 companies={companies}
                 groups={groups}
                 heading="Financials"

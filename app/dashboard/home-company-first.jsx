@@ -30,6 +30,7 @@ import { DataDates } from './data-dates.jsx';
 import { HOME_MEASURES } from './data-dates-pages.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
+import { figurePeriod } from './figure-period.js';
 
 const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
 const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
@@ -453,6 +454,14 @@ export function CompanyFirstHome({
     return { model, raw, kind: 'amount', basis: raw.basis || '', currency: raw.iso || iso, company: company?.code || '' };
   }, [ui.metricMode, states.invoiced, chartFiscal, view, companyCodes, companies, applied.periodLabel, focus, companyRows]);
 
+  // AUD-47: each column says the dates its amounts cover.
+  const columnPeriods = {
+    invoiced: figurePeriod(states.invoiced?.data, { view }),
+    paid: figurePeriod(states.paid?.data, { view }),
+    committed: figurePeriod(states.committed?.data, { view }),
+    openCommitment: figurePeriod(states.open?.data, { noDates: true }),
+  };
+
   const mixRaw = useMemo(
     () => buildInvoiceMixModel({ invoicedState: states.invoiced, companies }),
     [states.invoiced, companies],
@@ -773,6 +782,7 @@ export function CompanyFirstHome({
         />
       </div>
       <CompanyHierarchy
+        columnPeriods={columnPeriods}
         rows={companyRows}
         mode="finance"
         state={tableState}

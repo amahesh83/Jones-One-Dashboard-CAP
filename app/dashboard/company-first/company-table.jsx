@@ -252,6 +252,8 @@ function CompanyDetail({
 }
 
 export function CompanyHierarchy({
+  // AUD-47: the dates each measure column covers, by column key.
+  columnPeriods = {},
   rows = [],
   mode = 'finance',
   columns,
@@ -459,6 +461,7 @@ export function CompanyHierarchy({
                       {column.label} <span aria-hidden="true">{isActive ? (direction === 'desc' ? '↓' : '↑') : '↕'}</span>
                     </button>
                   ) : column.label}
+                  {columnPeriods[column.key] ? <small className="cf-period">{columnPeriods[column.key]}</small> : null}
                 </th>
               );
             })}
@@ -513,7 +516,7 @@ export function CompanyHierarchy({
                     {iso ? <span className="cf-unit">{iso}</span> : <span className="cf-muted">—</span>}
                   </td>
                   {measureColumns.map((column) => (
-                    <td key={column.key} data-label={column.label} className="cf-amount">
+                    <td key={column.key} data-label={columnPeriods[column.key] ? `${column.label} · ${columnPeriods[column.key]}` : column.label} className="cf-amount">
                       <MeasureCell
                         row={row}
                         column={column}

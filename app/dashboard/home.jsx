@@ -700,6 +700,7 @@ export function HomePage({
       return (
         <div data-home-section="financials" key={id} className="jo-stack-tight">
           <FinancialsPanel
+            view={view}
             companies={companies}
             groups={groups}
             currency={selectedCurrency}

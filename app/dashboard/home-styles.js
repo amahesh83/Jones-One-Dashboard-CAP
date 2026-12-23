@@ -160,6 +160,8 @@ export default `
 .jo-moneycard { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; justify-content: center; background: var(--jo-bg); border: 1px solid var(--jo-line); padding: 16px; border-radius: 13px; text-align: left; color: var(--jo-ink); font: inherit; cursor: pointer; min-width: 0; }
 .jo-moneycard > b { font-size: clamp(1.07rem, 1.65vw, 1.56rem); letter-spacing: -.025em; overflow-wrap: anywhere; max-width: 100%; font-weight: 680; }
 .jo-moneycard small { font-size: .8rem; color: var(--jo-sub); line-height: 1.4; overflow-wrap: anywhere; }
+.jo-moneycard small.jo-period { color: var(--jo-ink); font-weight: 600; }
+.jo-company-table small.jo-period { display: block; margin-top: 2px; font-size: .74rem; font-weight: 400; color: var(--jo-sub); }
 .jo-moneycard:hover, .jo-moneycard.picked { border-color: var(--jo-blue); background: var(--jo-shade); }
 .jo-coverage-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; font-size: .8rem; color: var(--jo-sub); }
 .jo-coverage-list strong { color: var(--jo-ink); font-weight: 600; }

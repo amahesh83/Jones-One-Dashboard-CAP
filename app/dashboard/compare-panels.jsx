@@ -20,6 +20,7 @@ import {
   scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { countPeriod, figurePeriod } from './figure-period.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
 } from './home-chart.js';
@@ -484,6 +485,7 @@ function basisNote(basis) {
 
 export function CompanyAmountsTable({
   rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency', currency = null,
+  periods = {},
 }) {
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
   const list = Array.isArray(rows) ? rows : [];
@@ -493,8 +495,9 @@ export function CompanyAmountsTable({
     key,
     dir: current.key === key && current.dir === 'asc' ? 'desc' : 'asc',
   }));
-  const header = (key, label) => {
-    if (!sortable) return <th scope="col" key={key}>{label}</th>;
+  const header = (key, label, period) => {
+    const dates = period ? <small className="jo-period">{period}</small> : null;
+    if (!sortable) return <th scope="col" key={key}>{label}{dates}</th>;
     const active = sort.key === key;
     const mixedForKey = tableSortMixesBases(list, key);
     return (
@@ -503,6 +506,7 @@ export function CompanyAmountsTable({
           title={mixedForKey ? 'Sorts within each basis group; Local and Document amounts are not ranked or interleaved together.' : undefined}>
           {label} {active ? (sort.dir === 'asc' ? '▴' : '▾') : ''}
         </button>
+        {dates}
       </th>
     );
   };
@@ -523,11 +527,11 @@ export function CompanyAmountsTable({
           <tr>
             {header('name', 'Company')}
             {header('po', 'PO count')}
-            {header('invPo', 'Invoiced · PO')}
-            {header('invNonPo', 'Invoiced · No PO')}
-            {header('paid', 'Paid')}
-            {header('committed', 'Committed')}
-            {header('open', 'Open balance')}
+            {header('invPo', 'Invoiced · PO', periods.invoiced)}
+            {header('invNonPo', 'Invoiced · No PO', periods.invoiced)}
+            {header('paid', 'Paid', periods.paid)}
+            {header('committed', 'Committed', periods.committed)}
+            {header('open', 'Open balance', periods.open)}
             <th scope="col">PO &amp; invoice coverage</th>
           </tr>
         </thead>
@@ -542,7 +546,7 @@ export function CompanyAmountsTable({
                   <IdentityButton company={company} onClick={() => onOpenCompany?.(company)}
                     label={`Open company details for ${row.code}`} />
                 </th>
-                <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}</td>
+                <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}{row.poPeriod ? <small className="jo-period">{row.poPeriod}</small> : null}</td>
                 {[['invoicedPo', row.invoicedPo, row.invoicedBasis], ['invoicedNonPo', row.invoicedNonPo, row.invoicedBasis],
                   ['paid', row.paid, row.paidBasis], ['committed', row.committed, row.committedBasis],
                   ['open', row.open, row.openBasis]].map(([key, figures, basis]) => (
@@ -952,7 +956,7 @@ export function FinancialsPanel({
   exact, onExactChange, onOpen, onOpenCompany, onOpenScope, onOpenCoverage,
   onOpenCurrencyHelp, onRefresh, invoicedState, narrow, narrowSuggestion,
   onNarrow, onClearNarrow, variant = 'home', singleCompany = false, heading: headingProp = null,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, display: displayProp = null,
+  numberPreferences = NUMBER_FORMAT_DEFAULTS, display: displayProp = null, view,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
   const prefs = compareNumberPreferences(numberPreferences);
@@ -1030,6 +1034,7 @@ export function FinancialsPanel({
       openValue: open.rows[0]?.total ?? null,
       openBasis: open.basis,
       poCount,
+      poPeriod: countPeriod(poRow),
       totalLines,
       nonPoLines,
       status,
@@ -1072,6 +1077,7 @@ export function FinancialsPanel({
     return {
       ...metric,
       index, coverage, value, small, exactTitle, spoken, singleGroupCompany, version, covered,
+      period: figurePeriod(state?.data, { noDates: metric.noDates, view }),
       report: metric.report,
       title: singleGroupCompany ? undefined : 'No approved same-currency total is published; separate reported companies are shown below.',
     };
@@ -1154,6 +1160,7 @@ export function FinancialsPanel({
                   <span className="jo-dotlabel"><i className="jo-dot" style={{ '--c': CC[[0, 2, 3][card.index] ?? 0] }} aria-hidden="true" />{card.label}</span>
                   <b title={card.exactTitle}>{card.value}</b>
                   <small>{card.small}</small>
+                  {card.period && <small className="jo-period">{card.period}</small>}
                   {card.spoken && card.spoken !== card.value ? <span className="visually-hidden"> {card.spoken}</span> : null}
                 </>
               );
@@ -1236,6 +1243,12 @@ export function FinancialsPanel({
             </p>
           )}
           <CompanyAmountsTable
+            periods={{
+              invoiced: figurePeriod(states.invoiced?.data, { view }),
+              paid: figurePeriod(states.paid?.data, { view }),
+              committed: figurePeriod(states.committed?.data, { view }),
+              open: figurePeriod(states.open?.data, { noDates: true }),
+            }}
             rows={tableRows}
             sortable={variant === 'compare'}
             onOpenCompany={onOpenCompany}

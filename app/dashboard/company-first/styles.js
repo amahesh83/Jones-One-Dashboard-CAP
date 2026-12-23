@@ -251,6 +251,7 @@ export default `
 .jo-cf .cf-flag.cf-flag-pt { background: linear-gradient(90deg, #007b55 40%, #ea3949 40%); }
 .jo-cf .cf-sort { border: 0; padding: 0; background: none; font-size: 12px; font-weight: 600; color: var(--cf-muted); }
 .jo-cf .cf-sort:hover { color: var(--cf-accent); }
+.jo-cf .cf-period { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; }
 .jo-cf .cf-cell-state { font-size: 12px; font-weight: 600; color: var(--cf-muted); white-space: normal; }
 .jo-cf .cf-cell-state.cf-warn { color: var(--cf-warn); }
 .jo-cf .cf-cell-state.cf-error { color: var(--cf-warn); }

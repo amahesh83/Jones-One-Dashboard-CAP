@@ -5,6 +5,12 @@
     "logoutEndpoint": "/do/logout",
     "logoutPage": "/logout.html"
   },
+  "responseHeaders": [
+    { "name": "Strict-Transport-Security", "value": "max-age=31536000" },
+    { "name": "X-Content-Type-Options", "value": "nosniff" },
+    { "name": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+    { "name": "Content-Security-Policy-Report-Only", "value": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'" }
+  ],
   "routes": [
     {
       "source": "^/logout\\.html$",

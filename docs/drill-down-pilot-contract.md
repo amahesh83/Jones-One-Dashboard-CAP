@@ -33,9 +33,14 @@ The pilot covers Open Commitment only. It adds no table, load, rebuild or SAP fi
 | P3 | The number of `CommitmentAgeingLines` rows stored for the company equals `included_lines` in that row. The table key makes each order line unique |
 | P4 | For the clicked basis, currency and category, and for **each age band**, the number and the sum of the lines equal `lines` and `open_commitment` in `jod.mart.CommitmentAgeingGroups`. No band exists on one side only |
 | P5 | The bands together equal `jod.mart.OpenCommitmentGroups.open_commitment` for the same group |
+| P6 | Every line of the company has the right age and band: `age_days` is the number of days from `document_date` to the coverage row's `business_date`, never today's date, and `bucket` is the band that `srv/measures/commitmentAgeing.ts` gives for that age |
+| P7 | Every line of the company matches its order in the same load, source and client: `raw.EKKO` has the same company (`BUKRS`), order date (`BEDAT`), currency (`WAERS`) and category (`BSTYP`), `raw.T001` has the same local currency, and the item exists in `raw.EKPO`. The open amounts are not above zero for a return item (`RETPO`) and not below zero for any other |
 
-A missing Ageing group is a real zero only if P1 to P3 hold, the company has no line in that currency and category, and the Open Commitment group is exactly zero. A missing coverage row, or any other missing group, is `WAITING`, never zero.
-R1 and R2 did not test P3 and P4 on DEV, and R2 counted a missing Ageing group as zero. The rules here are stricter. A company that fails them there shows `WAITING`, never a wrong list.
+Counts and sums cannot see two equal orders that are stored in each other's age band, date, company or currency. P6 and P7 can, because they check each line against its own date and its own order. The database groups the company's lines by these fields, and the code checks each group with the functions that built the lines. One wrong line is enough for `WAITING`.
+Two orders in the same band with each other's amounts also pass P1 to P7, and the group and band totals stay right. `row_check` (section 4.2) finds them on the page where they are shown.
+
+A missing Ageing group is a real zero only if P1 to P3 hold, the company has no line in that currency and category, and the Open Commitment group is present and exactly zero. A missing coverage row, or any other missing group, is `WAITING`, never zero.
+R1 and R2 did not test P3, P4, P6 and P7 on DEV, and R2 counted a missing Ageing group as zero. The rules here are stricter. A company that fails them there shows `WAITING`, never a wrong list.
 
 ## 3. The figure
 
@@ -83,7 +88,7 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 | `parent_total` | The published group total (`jod.mart.OpenCommitmentGroups.open_commitment`) |
 | `population_total`, `population_rows` | All rows of the group before filters |
 | `filtered_total`, `filtered_rows` | All rows after filters, not only this page |
-| `ties` | True only if conditions P1 to P5 in section 2 all hold |
+| `ties` | True only if conditions P1 to P7 in section 2 all hold |
 | `rows` | One page, see 4.2 |
 | `next_marker` | Empty on the last page |
 
@@ -105,7 +110,7 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 - The ledger rules are called, never copied. Making them callable for a list of order lines (order and item) must not change any existing result.
 - The page call reads only the items and history of those lines. The checks that need the whole load (orphan rows, source control totals) ran when the version was built and are not repeated on a page.
 - Received and invoiced need every history row of a line, so that read is never cut. If one page needs more than 10,000 history rows (**PROPOSED** technical limit), its rows show the open amount only and say "Too many receipts and invoices to show the other amounts here". A part of a sum is never shown.
-- A ledger line holds no open amount. `row_check` uses the same calculation Commitment Ageing uses (`srv/measures/commitmentAgeing.ts`), including the return sign. Only the calculation for one line becomes a shared function. `calculateCommitmentAgeing` itself is not run on a page, because it checks the whole ledger against whole-load totals.
+- A ledger line holds no open amount. `row_check` uses the same calculation Commitment Ageing uses (`srv/measures/commitmentAgeing.ts`), including the return sign and the rules that leave a line out. Only the calculation for one line becomes a shared function. `calculateCommitmentAgeing` itself is not run on a page, because it checks the whole ledger against whole-load totals.
 - If `row_check` is false, or the ledger code refuses the line, the row shows its open amount, hides the other amounts and says "Details do not agree yet".
 - The supplier name follows decision 14 and is never a filter, sort or search field.
 - Not returned: creator, purchasing group name, item text, quantities.
@@ -114,7 +119,7 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 
 Both take `companies`, `company_code`, `basis`, `currency`, `category`, `expected_version`, `expected_detail_version`, `document_key` and `line_key`, all required. `history` also takes `type` (optional: `1` receipts, `2` invoices, empty both), `top` and `marker`.
 
-**The line must be part of the clicked figure.** Holding the company is not enough. Before any RAW row is read, the server finds the line in `CommitmentAgeingLines` at the pinned version, with the same company, currency and category, and an open amount on the clicked basis that is not zero. If it is not there, the answer is 404 with one text, whether the line does not exist, belongs to another company, or is not part of this figure. Every RAW read then uses the load, source, client, order and item of that line, and `raw.EKKO` `BUKRS` must be the clicked company.
+**The line must be part of the clicked figure.** Holding the company is not enough. Before the server reads any RAW detail for the requested keys, it finds the line in `CommitmentAgeingLines` at the pinned version, with the same company, currency and category, and an open amount on the clicked basis that is not zero. If it is not there, the answer is 404 with one text, whether the line does not exist, belongs to another company, or is not part of this figure. Every RAW read then uses the load, source, client, order and item of that line, and `raw.EKKO` `BUKRS` must be the clicked company.
 
 | Action | Returns |
 |---|---|
@@ -145,7 +150,7 @@ The shared checks in `srv/scoped-service.ts` run on `READ` only. **An action get
 | 2 | Input allow-list. Both expected versions are present, except as 4.1 allows (`checkVersion` accepts a missing one, so the action checks this itself) | 400 |
 | 3 | Read both live versions, their loads and `published_at` once. The Open Commitment version holds the clicked company | 424 |
 | 4 | Both expected versions are still the live ones | 409 |
-| 5 | Conditions P1 to P5 in section 2. `liveVersion` answers 424 when Ageing is not published for the company; here that becomes `WAITING` | `WAITING` |
+| 5 | Conditions P1 to P7 in section 2. `liveVersion` answers 424 when Ageing is not published for the company; here that becomes `WAITING` | `WAITING` |
 | 6 | `document` and `history`: the line is part of the clicked figure (section 4.3) | 404 |
 | 7 | Marker matches | 400, or 409 if only a version changed |
 | 8 | Names withheld | The name field is left out. No name is accepted as an input (step 2) |
@@ -211,7 +216,8 @@ Synthetic data only. Each regression test must fail on the wrong behaviour.
 |---|---|
 | Totals | `population_total` equals `parent_total` for each basis. All pages together equal `filtered_total`, at every page size and sort |
 | Completeness | Each gives `WAITING`: a positive line and an equal return both missing, a line stored in the wrong age band, one band too high and another too low by the same amount, a missing coverage row, a missing Ageing group with a non-zero total. A real zero gives `NO_ROWS` |
-| Membership | 404 with the same text for a guessed order, an order of another company, a deleted or finally invoiced line, a line of another year, another currency, and a line open only on the other basis. No RAW table is read in these cases |
+| Swapped lines | Two lines of equal value with their **age bands swapped** give `WAITING`, although every count and sum is unchanged. The same for swapped band and age, swapped band, age and date, swapped company, swapped currency, and equal amounts swapped between an order and a return. Two different amounts swapped inside one band: both rows say "Details do not agree yet". Unchanged lines give `READY`. The answer is the same on a later day |
+| Membership | 404 with the same text for a guessed order, an order of another company, a deleted or finally invoiced line, a line of another year, another currency, and a line open only on the other basis. No RAW row is read for the requested keys in these cases. Condition P7 reads only the published lines of the clicked company |
 | Rows | Zero on the chosen basis is left out. No row repeats or goes missing when sort values are equal |
 | Cases | Return, credit, over-invoiced, final invoice, delivery completed, no invoice expected, split account, foreign currency, zero group with no rows |
 | Pairing | Different loads, a line outside the window, truncated lines or a changed total each give `WAITING` for that company only. A company with more than 5,000 lines shows all of them |
@@ -239,7 +245,7 @@ What these tests cannot show, or need first:
 
 | Lane | Files | Starts |
 |---|---|---|
-| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, small changes in `srv/po-ledger.ts`, `srv/measures/commitmentAgeing.ts` and `srv/export.ts` (`checkStillAllowed` made callable) | After Codex has reviewed this sheet and its pull request has merged |
+| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, new `srv/open-commitment-detail-check.ts` (conditions P1 to P7), small changes in `srv/po-ledger.ts`, `srv/measures/commitmentAgeing.ts` and `srv/export.ts` (`checkStillAllowed` made callable) | After Codex has reviewed this sheet and its pull request has merged |
 | Screens | `app/dashboard/pages/open-commitment/`, `report-rows.jsx`, `report-rows.js`, `registry.js`, `report-notes.js` | After Codex has reviewed this sheet and its pull request has merged |
 | Tests | New `test/open-commitment-detail*.test.js`, new `e2e/open-commitment-detail.spec.js`, `e2e/server.js` and new `e2e/open-commitment-detail-data.js` | With the server work |
 

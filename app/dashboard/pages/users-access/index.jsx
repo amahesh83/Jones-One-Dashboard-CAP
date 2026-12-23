@@ -30,6 +30,7 @@ function serviceError(error) {
 // access message.
 function actionError(error) {
   if (error.status === 401) return 'Your sign-in may have expired. Sign in again, then retry. No change was made.';
+  if (error.status === 403) return error.refusalReason || 'The service refused the change. No change was made.';
   return error.message || 'The service refused the change. No change was made.';
 }
 
@@ -308,7 +309,7 @@ function Page() {
     finally { setRefreshBusy(false); }
   };
   const save = async (action, payload, label, report) => {
-    await actionWithCsrf(SERVICE, `${SERVICE}${action}`, payload);
+    await actionWithCsrf(SERVICE, `${SERVICE}${action}`, payload, { keepRefusalReason: true });
     report(`${label} succeeded. Refreshing the access directory…`);
     try {
       const refreshed = await directory.refresh();

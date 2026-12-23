@@ -7,6 +7,7 @@
 // malformed JSON, 401, 403, 5xx or timeout is reported as a typed, concise
 // error rather than a raw SyntaxError or a blank panel. Successful JSON and
 // downloads (CSV/XLSX) are returned unchanged.
+import { isSafeServiceMessage } from './service-state.js';
 import {
   API_ERROR_KINDS,
   API_ERROR_MESSAGES,
@@ -94,6 +95,15 @@ function withOptionalTimeout(init, options) {
   return { ...init, timeout: options.timeout };
 }
 
+async function refusalReason(response) {
+  try {
+    const message = (await response.json())?.error?.message;
+    return isSafeServiceMessage(message) ? message.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 // Fetch a same-origin CSRF token before calling a protected OData action.
 export async function actionWithCsrf(serviceUrl, actionUrl, payload, options = {}) {
   const baseFetch = baseFetchFor(globalThis);
@@ -133,7 +143,13 @@ export async function actionWithCsrf(serviceUrl, actionUrl, payload, options = {
     body: JSON.stringify(payload),
     signal: options.signal,
   }, options), baseFetch, globalThis.location);
-  if (!response.ok) throw await errorFromResponse(response);
+  if (!response.ok) {
+    // Reads never show a refusal body. An action can ask for the rule that
+    // stopped it (AUD-33); it travels beside the fixed access message.
+    const reason = options.keepRefusalReason && response.status === 403
+      ? await refusalReason(response.clone()) : '';
+    throw Object.assign(await errorFromResponse(response), reason ? { refusalReason: reason } : {});
+  }
   return response;
 }
 

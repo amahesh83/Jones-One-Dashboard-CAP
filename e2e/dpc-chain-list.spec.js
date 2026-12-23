@@ -386,3 +386,18 @@ test('Down Payment Chain List target report shell: back link, question, document
   await expect(panel.getByRole('link', { name: 'Down Payment Chains' })).toHaveAttribute('href', '#/report/down-payment-summary');
   await expect(panel.getByRole('link', { name: 'Committed' })).toHaveAttribute('href', '#/report/committed');
 });
+
+test('a mixed-currency chart never measures one currency against another (AUD-34)', async ({ page }) => {
+  await mockChains(page, { firstRows: [
+    chain('S001', 'EUR', 'C100', { certified_period: '100.000000' }),
+    chain('S001', 'EUR', 'C101', { purchase_order: '4500002', certified_period: '50.000000' }),
+    chain('S002', 'DKK', 'C200', { purchase_order: '4500100', certified_period: '800.000000' }),
+  ] });
+  await openList(page);
+  const chart = page.getByRole('region', { name: 'Certified this period by chain' });
+  const widths = (currency) => chart.getByRole('group', { name: `${currency} bars` }).locator('.dpcl-chart-fill')
+    .evaluateAll((fills) => fills.map((fill) => fill.style.width));
+  await expect(chart.getByRole('heading', { name: 'EUR', exact: true })).toBeVisible();
+  expect(await widths('EUR')).toEqual(['50%', '25%']);
+  expect(await widths('DKK')).toEqual(['50%']);
+});

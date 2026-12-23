@@ -11,6 +11,8 @@ export default `
 .dpcl-figure-big { margin: 0 0 8px; color: var(--text); font-size: clamp(1.7rem, 3vw, 2.35rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dpcl-figure p { margin-bottom: 6px; font-size: 12px; line-height: 1.5; }
 .dpcl-chart-bars { display: grid; gap: 2px; }
+.dpcl-chart-group { display: grid; gap: 2px; }
+.dpcl-chart-group h3 { margin: 8px 0 2px; color: var(--text); font-size: 13px; }
 .dpcl-version { margin: 0 0 6px; color: var(--text-muted-strong); font-size: 11px; }
 .dpcl-count { margin: 0 0 14px; color: var(--text-muted-strong); font-size: 11px; }
 .dpcl-table-hint { margin: 0 0 8px; color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }

@@ -236,12 +236,19 @@ function hasSliceIdentity(row) {
 function CertifiedChart({ rows, slice, onSlice }) {
   const scale = Math.max(0, ...rows.map((row) => String(row.certified_period ?? '').split('.')[1]?.length ?? 0));
   const magnitudes = rows.map((row) => exactMagnitude(row.certified_period, scale));
-  const max = magnitudes.reduce((largest, value) => {
-    if (value === null) return largest;
-    const magnitude = value < 0n ? -value : value;
-    return magnitude > largest ? magnitude : largest;
-  }, 0n);
-  const width = (value) => {
+  // Amounts in different currencies share no scale: each currency is its own
+  // group, measured against its own largest figure (AUD-34).
+  const groups = new Map();
+  rows.forEach((row, index) => {
+    const currency = row.currency ?? '—';
+    const group = groups.get(currency) ?? { currency, max: 0n, items: [] };
+    const value = magnitudes[index];
+    const magnitude = value === null ? 0n : value < 0n ? -value : value;
+    if (magnitude > group.max) group.max = magnitude;
+    group.items.push({ row, index });
+    groups.set(currency, group);
+  });
+  const width = (value, max) => {
     if (value === null || max <= 0n) return 0;
     const magnitude = value < 0n ? -value : value;
     return Number((magnitude * 5000n) / max) / 100;
@@ -249,37 +256,42 @@ function CertifiedChart({ rows, slice, onSlice }) {
   return (
     <section className="dpcl-chart panel" aria-label="Certified this period by chain">
       <h2>Certified this period by chain</h2>
-      <p className="dpcl-hint">Each bar is one returned chain figure, labelled with its exact value. Activate a bar to filter the rows to that company and currency on the server.</p>
+      <p className="dpcl-hint">Each bar is one returned chain figure, labelled with its exact value. Bars are compared only within one currency. Activate a bar to filter the rows to that company and currency on the server.</p>
       <div className="dpcl-chart-bars" role="group" aria-label="Certified this period bars by chain">
-        {rows.map((row, index) => {
-          const canSlice = hasSliceIdentity(row);
-          const resolved = chainAmount(row.certified_period, {
-            iso: row.currency, company: row.company_code, label: 'Certified this period',
-          });
-          const visible = resolved.ok ? resolved.display : resolved.stateWord;
-          // Accessible name starts with the visible bar label and value
-          // (label-content-name-mismatch); full company, currency, basis,
-          // status and exact source follow, then the slice action.
-          const barLabel = `${row.company_code ?? '—'} · ${row.currency ?? '—'} · ${row.chain_id ?? '—'} · ${visible}`;
-          const ariaLabel = `${barLabel}, Certified this period. ${resolved.ariaLabel}.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
-          return (
-            <button
-              type="button"
-              className="dpcl-chart-bar"
-              key={`${IDENTITY.map((field) => String(row[field])).join('|')}|${index}`}
-              aria-label={ariaLabel}
-              aria-pressed={sliceMatchesChain(slice, row)}
-              title={ariaLabel}
-              onClick={() => { if (canSlice) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
-            >
-              <span>{row.company_code} · {row.currency} · {row.chain_id}{' '}</span>
-              <span className="dpcl-chart-track" aria-hidden="true">
-                <span className={`dpcl-chart-fill${magnitudes[index] !== null && magnitudes[index] < 0n ? ' negative' : ''}`} style={{ width: `${width(magnitudes[index])}%` }} />
-              </span>
-              <span className="dpcl-chart-value">{visible}</span>
-            </button>
-          );
-        })}
+        {[...groups.values()].map(({ currency, max, items }) => (
+          <div className="dpcl-chart-group" role="group" aria-label={`${currency} bars`} key={currency}>
+            {groups.size > 1 && <h3>{currency}</h3>}
+            {items.map(({ row, index }) => {
+              const canSlice = hasSliceIdentity(row);
+              const resolved = chainAmount(row.certified_period, {
+                iso: row.currency, company: row.company_code, label: 'Certified this period',
+              });
+              const visible = resolved.ok ? resolved.display : resolved.stateWord;
+              // Accessible name starts with the visible bar label and value
+              // (label-content-name-mismatch); full company, currency, basis,
+              // status and exact source follow, then the slice action.
+              const barLabel = `${row.company_code ?? '—'} · ${row.currency ?? '—'} · ${row.chain_id ?? '—'} · ${visible}`;
+              const ariaLabel = `${barLabel}, Certified this period. ${resolved.ariaLabel}.${canSlice ? ' Filter rows by this company and currency.' : ' Company or currency is missing, so this bar does not filter rows.'}`;
+              return (
+                <button
+                  type="button"
+                  className="dpcl-chart-bar"
+                  key={`${IDENTITY.map((field) => String(row[field])).join('|')}|${index}`}
+                  aria-label={ariaLabel}
+                  aria-pressed={sliceMatchesChain(slice, row)}
+                  title={ariaLabel}
+                  onClick={() => { if (canSlice) onSlice({ company_code: row.company_code, currency: row.currency, label: `${row.company_code} · ${row.currency}` }); }}
+                >
+                  <span>{row.company_code} · {row.currency} · {row.chain_id}{' '}</span>
+                  <span className="dpcl-chart-track" aria-hidden="true">
+                    <span className={`dpcl-chart-fill${magnitudes[index] !== null && magnitudes[index] < 0n ? ' negative' : ''}`} style={{ width: `${width(magnitudes[index], max)}%` }} />
+                  </span>
+                  <span className="dpcl-chart-value">{visible}</span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </section>
   );

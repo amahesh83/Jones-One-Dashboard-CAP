@@ -534,6 +534,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       : undefined,
   };
   const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
+  const refusedState = failureKind === 'sign-in' ? 'sign-in' : 'denied';
   let status = null;
   if (unpublished) {
     status = (
@@ -549,7 +550,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     );
   } else if (error) {
     if (denied) {
-      status = <ReportStatePanel state="denied" />;
+      status = <ReportStatePanel state={refusedState} />;
     } else {
       const reason = versionChanged
         ? 'The publication version changed while this summary was loading, paging, or exporting. Previous values and export actions are withheld.'

@@ -171,7 +171,8 @@ export function panelStateForFailure(failure, options = {}) {
     includeEvidence = true,
   } = options;
   const kind = classifyServiceFailure(failure);
-  if (kind === 'access-denied' || kind === 'sign-in') {
+  if (kind === 'sign-in') return { state: 'sign-in', title: 'Sign-in required' };
+  if (kind === 'access-denied') {
     return { state: 'denied', title: 'Access denied' };
   }
   if (isUnpublishedFailure(failure)) {

@@ -1124,6 +1124,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   if (errorInfo?.state === 'unpublished') serviceState = 'unpublished';
   else if (errorInfo?.state === 'stale') serviceState = 'version-changed';
   else if (errorInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (errorInfo?.state === 'sign-in') serviceState = 'sign-in';
   else if (errorInfo) serviceState = 'error';
   else if (!card) serviceState = 'loading';
   else serviceState = valueState === 'partial' ? 'partial' : (stateMap[card.readiness] ?? 'unknown');

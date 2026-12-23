@@ -33,6 +33,7 @@ import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
 import { initialsFrom } from './initials.js';
+import { signInAgain } from './sign-in.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -1579,11 +1580,7 @@ function App({ pages }) {
                 <strong>Session expired</strong>
                 <span>Your session has expired. Sign in again to reload this data.</span>
               </p>
-              <button type="button" className="button button-primary" onClick={() => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('_auth', String(Date.now()));
-                window.location.replace(url.toString());
-              }}>
+              <button type="button" className="button button-primary" onClick={signInAgain}>
                 Reload and sign in
               </button>
             </div>

@@ -2,6 +2,8 @@
 // fetch or money arithmetic: values stay exact canonical decimal strings and
 // are formatted only through the shared report-values/number-format modules.
 
+import { isSignInFailure } from '../../service-state.js';
+
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -180,6 +182,7 @@ export function summaryErrorInfo(error) {
       hint: 'Refresh to load the latest version.',
     };
   }
+  if (isSignInFailure(error)) return { state: 'sign-in', title: 'Sign-in required' };
   if (status === 403 || code === 'Forbidden' || code === 'AccessDenied') {
     return { state: 'denied', title: 'Access denied' };
   }

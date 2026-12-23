@@ -1,0 +1,71 @@
+// AUD-04: with more than one page of fiscal periods, Home draws the server's
+// complete answer. Both fiscal answers are synthetic and mocked.
+import { expect, test } from '@playwright/test';
+
+test.describe.configure({ timeout: 180_000 });
+
+const PAGED = Array.from({ length: 253 }, (_, index) => ({
+  version: 7, company_code: index < 3 ? 'S001' : 'S002', fiscal_year: String(2000 + Math.floor(index / 12)),
+  fiscal_period: (index % 12) + 1, basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '10.00', lines: 1,
+}));
+const WHOLE = [1, 2, 3].map((fiscal_period) => ({
+  fiscal_year: '2026', fiscal_period, basis: 'LOCAL', currency: 'EUR', origin: 'PO',
+  total: `${fiscal_period * 100}.00`, lines: fiscal_period * 111,
+}));
+
+test('Home charts the whole history when the periods run past one page', async ({ page }) => {
+  const asked = [];
+  await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, (route) => {
+    const url = new URL(route.request().url());
+    const skip = Number(url.searchParams.get('$skip') ?? 0);
+    return route.fulfill({ json: { value: PAGED.slice(skip, skip + 200) } });
+  });
+  await page.route(/\/odata\/v4\/fiscal-periods\/trend\(/, (route) => {
+    asked.push(decodeURIComponent(route.request().url()));
+    return route.fulfill({ json: { version: 7, not_published: [], rows: WHOLE } });
+  });
+  await page.goto('/');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'All companies' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+
+  const trend = page.getByRole('region', { name: 'Invoice trend', exact: true });
+  await expect(trend.locator('[data-cf-point]')).toHaveCount(3);
+  await expect(trend).not.toContainText('Trend not shown');
+  // 111 + 222 + 333 lines, the complete population and not the first page.
+  await expect(trend).toContainText('666');
+  expect(asked.at(-1)).toContain('expected_version=7');
+});
+
+async function allCompanies(page) {
+  await page.goto('/');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'All companies' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  return page.getByRole('region', { name: 'Invoice trend', exact: true });
+}
+
+const periods = (rows) => (route) => {
+  const skip = Number(new URL(route.request().url()).searchParams.get('$skip') ?? 0);
+  return route.fulfill({ json: { value: rows.slice(skip, skip + 200) } });
+};
+
+for (const [name, rows] of [
+  ['past one page', PAGED.map((row) => ({ ...row, company_code: 'S001' }))],
+  ['on one page', PAGED.slice(0, 3)],
+]) {
+  test(`Home draws no combined trend while a chosen company is not published, periods ${name}`, async ({ page }) => {
+    await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, periods(rows));
+    await page.route(/\/odata\/v4\/fiscal-periods\/trend\(/, (route) => route.fulfill({
+      json: { version: 7, not_published: ['S002'], rows: WHOLE },
+    }));
+    const trend = await allCompanies(page);
+
+    await expect(trend).toContainText('Monthly figures are not published for S002');
+    await expect(trend.locator('[data-cf-point]')).toHaveCount(0);
+    await expect(trend).not.toContainText('666');
+    await expect(trend).not.toContainText('Load more periods');
+  });
+}

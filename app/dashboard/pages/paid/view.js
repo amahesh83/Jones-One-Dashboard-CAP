@@ -2,6 +2,8 @@
 // exact decimal strings are formatted by the shared report-values module and
 // nothing is parsed, summed or inferred here.
 
+import { isSignInFailure } from '../../service-state.js';
+
 export function basisLabel(basis) {
   if (basis === 'LOCAL') return 'Local';
   if (basis === 'DOCUMENT') return 'Document';
@@ -99,6 +101,7 @@ export function paidFailureInfo(error) {
       hint: 'Refresh to load the latest version.',
     };
   }
+  if (isSignInFailure(error)) return { state: 'sign-in', title: 'Sign-in required' };
   if (status === 403 || code === 'Forbidden' || code === 'AccessDenied') {
     return { state: 'denied', title: 'Access denied' };
   }

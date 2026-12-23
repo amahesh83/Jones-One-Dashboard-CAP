@@ -24,6 +24,7 @@ import { sortRecords } from '../../sort-utils.js';
 import { classLabel, postingDates, supplierAmount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { isSignInFailure } from '../../service-state.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
@@ -474,7 +475,8 @@ function Page({ view, routeTab = null, onRouteState }) {
 
       {!loading && error && isUnpublished(error) && <ReportStatePanel state="unpublished" />}
       {!loading && error && !isUnpublished(error) && denied && <ReportStatePanel state="denied" />}
-      {!loading && error && !isUnpublished(error) && !denied && (
+      {!loading && isSignInFailure(error) && <ReportStatePanel state="sign-in" />}
+      {!loading && error && !isUnpublished(error) && !denied && !isSignInFailure(error) && (
         <ReportStatePanel
           state="error"
           reason={isVersionChanged(error)

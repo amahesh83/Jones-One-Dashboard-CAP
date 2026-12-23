@@ -136,7 +136,9 @@ test('failure mapping produces distinct ReportStatePanel states without denied m
   assert.equal(denied.reason, undefined);
 
   const signIn = panelStateForFailure({ status: 401, code: 'Unauthorized' });
-  assert.equal(signIn.state, 'denied');
+  // AUD-62: an ended session asks for sign-in; only a 403 is a refusal of access.
+  assert.equal(signIn.state, 'sign-in');
+  assert.equal(signIn.title, 'Sign-in required');
 
   const server = panelStateForFailure({ status: 503, message: 'Unavailable' }, {
     subject: 'PO counts',

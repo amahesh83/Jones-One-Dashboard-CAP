@@ -460,6 +460,7 @@ export const SERVICE_STATE_INFO = Object.freeze({
   stale: { label: 'Stale data', role: 'status', tone: 'warn', retryable: false },
   'outside-period': { label: 'Outside published period', role: 'status', tone: 'warn', retryable: false },
   'access-denied': { label: 'Access denied', role: 'alert', tone: 'error', retryable: false },
+  'sign-in': { label: 'Sign-in required', role: 'alert', tone: 'error', retryable: false },
   'version-changed': { label: 'Version changed', role: 'alert', tone: 'error', retryable: true },
   error: { label: 'Error', role: 'alert', tone: 'error', retryable: true },
 });
@@ -513,6 +514,7 @@ export function serviceStateFor(state, meta = {}) {
   } else if (id === 'stale') computed = `Showing a previous version${version ? ` (version ${version})` : ''}; refresh to load the latest published version.`;
   else if (id === 'outside-period') computed = 'Outside the published period; no data is shown for the selected dates.';
   else if (id === 'access-denied') computed = 'Access denied for this selection.';
+  else if (id === 'sign-in') computed = 'Your session has expired. Sign in again.';
   else if (id === 'version-changed') computed = 'The data has changed since this view was loaded. Refresh to load the latest version.';
   else if (id === 'error') computed = 'The report could not be loaded from the service.';
   else {

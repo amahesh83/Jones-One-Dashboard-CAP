@@ -28,6 +28,7 @@
 //   CoverageList      per-company coverage list for the coverage dialog
 import { coverageStateLabel, serviceStateFor } from './report-notes.js';
 import { safeReportHref } from './report-slice.js';
+import { SIGN_IN_TEXT, SIGN_IN_TITLE, signInAgain } from './sign-in.js';
 
 // A service explicitly reports that no publication exists for this selection.
 export function UnpublishedStatus() {
@@ -74,6 +75,7 @@ const PANEL_STATE_INFO = Object.freeze({
   unsupported: { label: 'Not supported', text: 'This view is not supported for this selection.', tone: 'warn' },
   error: { label: 'Could not load', text: 'The report could not be loaded from the service.', tone: 'error', role: 'alert' },
   denied: { label: 'Access denied', text: 'You do not have access to this report or selection. No values are shown.', tone: 'error', role: 'alert' },
+  'sign-in': { label: SIGN_IN_TITLE, text: SIGN_IN_TEXT, tone: 'error', role: 'alert' },
   truncated: { label: 'Incomplete results', text: 'Only part of the result was returned. Do not read this as the full population.', tone: 'warn' },
   null: { label: 'No value', text: 'No value was returned for this figure. This is not zero.', tone: 'neutral' },
   blank: { label: 'Blank value', text: 'The figure is blank. This is not zero.', tone: 'neutral' },
@@ -81,6 +83,7 @@ const PANEL_STATE_INFO = Object.freeze({
 });
 
 const PANEL_STATE_ALIASES = Object.freeze({
+  unauthenticated: 'sign-in',
   'access-denied': 'denied',
   accessDenied: 'denied',
   held: 'stale',
@@ -157,15 +160,20 @@ export function ReportStatePanel({
     );
   }
 
-  // Denied never renders children, values, company/ISO/date metadata, source
-  // facts, caller reasons or actions that could reveal hidden rows.
-  if (id === 'denied') {
+  // Denied and sign-in never render children, values, company/ISO/date metadata,
+  // source facts, caller reasons or actions that could reveal hidden rows.
+  if (id === 'denied' || id === 'sign-in') {
     return (
-      <div className={rootClass} data-state="denied" data-tone="error">
+      <div className={rootClass} data-state={id} data-tone="error">
         <style>{STATUS_STYLES}</style>
         <div className="report-state-panel-box" data-tone="error" role="alert">
           <strong>{label}</strong>
           <span className="report-state-panel-reason">{info.text}</span>
+          {id === 'sign-in' && (
+            <div className="report-state-panel-actions">
+              <button type="button" className="linkish" onClick={signInAgain}>Reload and sign in</button>
+            </div>
+          )}
         </div>
       </div>
     );

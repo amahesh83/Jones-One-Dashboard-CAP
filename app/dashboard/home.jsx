@@ -28,6 +28,7 @@ import {
   CompanyFirstHome, useHomeCompanyUi, useHomeNumberPreferences,
 } from './home-company-first.jsx';
 import { isSignInFailure, sanitizeServiceError } from './service-state.js';
+import { ReportStatePanel } from './report-status.jsx';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, DisplaySettingsDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
@@ -363,8 +364,9 @@ function useHomeOverviewData(view) {
   };
 }
 
+// AUD-62: 401 is an ended session and asks for sign-in; only 403 is a refusal of access.
 function isAccessDeniedError(error) {
-  return error?.status === 401 || error?.status === 403
+  return error?.status === 403
     || error?.code === 'AccessDenied' || error?.code === 'Forbidden';
 }
 
@@ -420,7 +422,7 @@ function SourceErrorNotices({ sources, onRetry }) {
         return (
           <div className="jo-source-error" key={key} role="alert" data-home-error={key}>
             <span>{message}</span>
-            {typeof onRetry === 'function' && (
+            {!signIn && typeof onRetry === 'function' && (
               <button type="button" className="jo-btn"
                 onClick={() => onRetry(retryKey ?? key)}>
                 {version ? `Refresh ${label}` : `Retry ${label}`}
@@ -561,6 +563,7 @@ export function HomePage({
   );
   const selectedCodes = explicitCodes(view);
   const companyListDenied = isAccessDeniedError(data.companies?.error) && !data.companies.loading;
+  const companyListSignIn = isSignInFailure(data.companies?.error) && !data.companies.loading;
   const financialErrorSources = [
     { key: 'invoiced', label: 'Invoiced', state: panel.invoiced },
     { key: 'committed', label: 'Committed', state: panel.committed },
@@ -849,7 +852,9 @@ export function HomePage({
             </div>
           </header>
           {filterBar}
-          {companyListDenied ? (
+          {companyListSignIn ? (
+            <ReportStatePanel state="sign-in" />
+          ) : companyListDenied ? (
             <AccessDeniedPanel onRetry={() => data.refreshKeys(HOME_SOURCE_KEYS)} />
           ) : (
             <section className="jo-panel" aria-label="Choose a scope">
@@ -888,7 +893,9 @@ export function HomePage({
           </div>
         </header>
         {filterBar}
-        {companyListDenied ? (
+        {companyListSignIn ? (
+          <ReportStatePanel state="sign-in" />
+        ) : companyListDenied ? (
           <AccessDeniedPanel onRetry={() => data.refreshKeys(HOME_SOURCE_KEYS)} />
         ) : (
           <>

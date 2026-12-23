@@ -16,6 +16,7 @@ import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, sortRows, sortValue } from '../../custom-sort.js';
 import { companyAmount, companyCount, groupByCompany } from './present.js';
 import styles from './styles.js';
+import { isSignInFailure } from '../../service-state.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PREFIX = 'invoiced-by-company';
@@ -369,6 +370,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const stateBlock = (
     <>
       {error?.code === 'SourceNotPublished' || error?.status === 424 ? <ReportStatePanel state="unpublished" />
+        : isSignInFailure(error) ? <ReportStatePanel state="sign-in" />
         : denied ? <ReportStatePanel state="denied" />
           : error ? (
             <ReportStatePanel

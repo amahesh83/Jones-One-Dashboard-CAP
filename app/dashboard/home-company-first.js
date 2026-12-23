@@ -5,6 +5,7 @@
 // scaling for same-company, same-basis, same-currency sums that the measure
 // rules already define (Invoiced = PO + non-PO; monthly totals across origins).
 // No cross-currency or cross-company monetary total is ever produced.
+import { isSignInFailure } from './service-state.js';
 import {
   NUMBER_FORMAT_DEFAULTS, formatAmount, formatCount, formatNumber, parseExactDecimal,
 } from './number-format.js';
@@ -141,6 +142,7 @@ export function createFormatters(preferences) {
 // --- Source state mapping ---------------------------------------------------
 
 function failureReason(state, label) {
+  if (isSignInFailure(state?.error)) return `Sign in again to load ${label}.`;
   if (isUnpublishedError(state?.error)) return `${label} is not published for this selection.`;
   if (isVersionError(state?.error)) return `${label} version changed; refresh to continue.`;
   return `${label} could not be loaded.`;

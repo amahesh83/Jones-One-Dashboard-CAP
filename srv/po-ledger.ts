@@ -131,6 +131,40 @@ export interface Ledger {
  * blank mandatory date, or history in another currency.
  */
 export async function poLedger(db: any, load_id: string, year?: string, options: { block?: number } = {}): Promise<Ledger> {
+  const { lines, excluded, orphanRecords } = await build(db, load_id, year, options);
+  return { lines, excluded, orphanRecords };
+}
+
+export interface LineKey { document_key: string; line_key: string }
+/** The most history rows read for one request; above it no line is answered. */
+export const LINE_HISTORY_LIMIT = 10_000;
+export interface LineLedger {
+  lines: LedgerLine[];
+  excluded: LedgerExclusion[];
+  /** Asked for and not answered: the load does not hold the line, or the rules above refuse it. */
+  refused: LineKey[];
+  /** More history rows than the limit: nothing is answered, because a part of a sum is never given. */
+  tooMuchHistory: boolean;
+}
+
+/**
+ * The ledger for named order lines only (the drill-down pilot): the same rules, reading only those items and their
+ * history. The checks that need the whole load (orphan rows) are left to the builds, and a line the rules would stop
+ * a build for is refused on its own, so that it does not take the other lines with it.
+ */
+export async function poLedgerLines(db: any, load_id: string, wanted: LineKey[],
+  options: { historyLimit?: number } = {}): Promise<LineLedger> {
+  const only = [...new Map(wanted.map((key) => [`${key.document_key}\0${key.line_key}`, key])).values()];
+  // Each line is one term of the query; a page asks for at most 100.
+  if (only.length > 500) throw new Error('PO ledger: too many lines asked for at once');
+  if (!only.length) return { lines: [], excluded: [], refused: [], tooMuchHistory: false };
+  const { lines, excluded, refused, tooMuchHistory } = await build(db, load_id, undefined, { ...options, only });
+  return { lines, excluded, refused, tooMuchHistory };
+}
+
+async function build(db: any, load_id: string, year: string | undefined,
+  options: { block?: number; only?: LineKey[]; historyLimit?: number }): Promise<Ledger & LineLedger> {
+  const { only } = options;
   const { SELECT } = (cds as any).ql;
   if (year !== undefined && !/^\d{4}$/.test(year)) throw new Error('PO ledger needs a four-digit year');
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
@@ -138,11 +172,12 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   if (!knownSource(load.source)) throw new Error('Load has no recognised source label');
   const block = options.block ?? LEDGER_BLOCK;
   if (!Number.isInteger(block) || block < 1) throw new Error('PO ledger block size must be a positive whole number');
-  const read = (table: string) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }));
+  const read = (table: string, more: object = {}) =>
+    db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client, ...more }));
   // The small tables are read whole. The big ones (items, history) are read in blocks of PO numbers, so memory holds one block of
   // raw rows plus the finished lines, never the whole of EKPO and EKBE (the jod-srv agent has 512 MB).
   const [headers, companies, factors, currencies] = await Promise.all([
-    read('EKKO'), read('T001'), read('TCURF'),
+    read('EKKO', only ? { EBELN: { in: [...new Set(only.map((key) => key.document_key))] } } : {}), read('T001'), read('TCURF'),
     db.run(SELECT.from('jod.raw.TCURX').where({ load_id, source: load.source })),
   ]);
   // Window orphans (F7, DQ-18): an EKPO item, EKKN account line or EKET schedule line whose parent is nowhere in this
@@ -193,10 +228,12 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
       else orphanRecords.push(record);
     }
   };
-  await classifyOrphans('EKPO', await orphanKeys('EKPO', 'EKKO'));
-  await classifyOrphans('EKKN', await orphanKeys('EKKN', 'EKPO', ['ZEKKN']));
-  await classifyOrphans('EKET', await orphanKeys('EKET', 'EKPO', ['ETENR']));
-  if (orphanStops.length) throw stopped('orphan_item', orphanStops);
+  if (!only) {
+    await classifyOrphans('EKPO', await orphanKeys('EKPO', 'EKKO'));
+    await classifyOrphans('EKKN', await orphanKeys('EKKN', 'EKPO', ['ZEKKN']));
+    await classifyOrphans('EKET', await orphanKeys('EKET', 'EKPO', ['ETENR']));
+    if (orphanStops.length) throw stopped('orphan_item', orphanStops);
+  }
   // TCURX on QAS holds rows that are not currencies in use (keys like '11'..'14' with 11..14 places). Only a currency this ledger
   // really values has to have usable places, so the check runs when a currency is looked up, never on the whole table
   // (the first full run on jod-dev refused every PO measure because of those rows). The shared helper
@@ -228,6 +265,7 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   // must refuse, never be silently skipped because its year prefix does not match the requested year
   // (ruling 2). A blank date stays blank (no year, period unknown).
   const poDates = new Map<string, string | null>();
+  const unreadable = new Set<string>();
   for (const order of orders.values()) {
     // Wired through dateProblem (F7 review): a present but malformed BEDAT is the named
     // malformed_value STOP with the header's company and PO number, never the bare helper
@@ -237,7 +275,11 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
       table_name: 'EKKO', field_name: 'BEDAT',
       document: order.EBELN ? String(order.EBELN) : undefined,
     });
-    if (checked.kind === 'invalid') throw checked.problem;
+    if (checked.kind === 'invalid') {
+      if (!only) throw checked.problem;
+      unreadable.add(String(order.EBELN));
+      continue;
+    }
     poDates.set(String(order.EBELN), checked.kind === 'ok' ? checked.iso : null);
   }
 
@@ -245,6 +287,8 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
   const excluded: LedgerExclusion[] = [];
   // Ambiguous TCURF rates (DQ-21): collected per affected line, thrown capped (20 + total) after the cohort.
   const ambiguousRecords: ProblemRecord[] = [];
+  const refused: LineKey[] = [];
+  if (only) return ownLines(only);
   // The cohort: the POs dated in the year (every PO when no year is given). A PO with a blank (or 00000000) date is
   // always in the cohort: it is listed as 'blank mandatory date' once per pass, never assigned to a year, and never
   // duplicated (each PO header enters this map once). PO-number order, cut into blocks.
@@ -259,7 +303,40 @@ export async function poLedger(db: any, load_id: string, year?: string, options:
     ledgerBlock(items, events);
   }
   if (ambiguousRecords.length) throw stopped('ambiguous_rate', ambiguousRecords);
-  return { lines, excluded, orphanRecords };
+  return { lines, excluded, orphanRecords, refused, tooMuchHistory: false };
+
+  async function ownLines(keys: LineKey[]): Promise<Ledger & LineLedger> {
+    const named = keys.flatMap((key, i) => {
+      const term = { xpr: [{ ref: ['EBELN'] }, '=', { val: key.document_key }, 'and', { ref: ['EBELP'] }, '=', { val: key.line_key }] };
+      return i ? ['or', term] : [term];
+    });
+    const of = (table: string) =>
+      SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }).where([{ xpr: named }]);
+    // Counted before it is read: history is never cut.
+    const [counted] = await db.run(of('EKBE').columns('count(*) as total').where({ VGABE: { in: ['1', '2'] } }));
+    if (Number(counted.total) > (options.historyLimit ?? LINE_HISTORY_LIMIT)) {
+      return { lines, excluded, orphanRecords, refused, tooMuchHistory: true };
+    }
+    const [items, events] = await Promise.all([db.run(of('EKPO')), db.run(of('EKBE').where({ VGABE: { in: ['1', '2'] } }))]);
+    for (const { document_key, line_key } of keys) {
+      const same = (row: any) => row.EBELN === document_key && row.EBELP === line_key;
+      const item = items.find(same);
+      if (!item || !orders.has(document_key) || unreadable.has(document_key)) {
+        refused.push({ document_key, line_key });
+        continue;
+      }
+      const before = [lines.length, excluded.length];
+      try {
+        ledgerBlock([item], events.filter(same));
+      } catch {
+        // ledgerBlock reads no table, so whatever it threw is about this line.
+        lines.length = before[0];
+        excluded.length = before[1];
+        refused.push({ document_key, line_key });
+      }
+    }
+    return { lines, excluded, orphanRecords, refused, tooMuchHistory: false };
+  }
 
   function ledgerBlock(items: any[], events: any[]): void {
   const history = new Map<string, any[]>();

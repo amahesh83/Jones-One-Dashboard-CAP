@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
-import { currencyOffenders, poLedger } from '../srv/po-ledger.ts';
+import { currencyOffenders, poLedger, poLedgerLines } from '../srv/po-ledger.ts';
 import { ledgerAdjustments, ledgerMarkers } from '../srv/po-reconciliation.ts';
 import { reconcileRow, COMMITTED_FIELDS } from '../srv/measures/reconcile.ts';
 import { calculateOpenCommitment } from '../srv/measures/openCommitment.ts';
@@ -185,6 +185,84 @@ test('the ledger reads items and history in blocks of PO numbers, never a whole 
   for (const read of bigReads) assert.match(read, /"in"/, 'an EKPO or EKBE read without a PO list would load the whole table');
   assert.ok(seen.every((sql) => !/jod\.raw\.EKBE/.test(sql) || /"VGABE"|VGABE/.test(sql)), 'history reads only the receipt and invoice kinds');
   await assert.rejects(poLedger(db, load_id, '2026', { block: 0 }), /block size/);
+});
+
+const keyOf = ({ document_key, line_key }) => ({ document_key, line_key });
+// Runs `work` and gives the rows each raw table returned to it.
+async function rowsRead(db, work) {
+  const read = {};
+  const run = db.run.bind(db);
+  db.run = async (query, ...rest) => {
+    const rows = await run(query, ...rest);
+    const table = query?.SELECT?.from?.ref?.[0]?.replace('jod.raw.', '');
+    if (table && !JSON.stringify(query.SELECT.columns ?? '').includes('count')) (read[table] ??= []).push(...rows);
+    return rows;
+  };
+  try {
+    return { result: await work(), read };
+  } finally {
+    db.run = run;
+  }
+}
+
+test('named lines are answered as the whole ledger answers them, reading only their items and history', async (t) => {
+  const { db, load_id } = await database(t);
+  const whole = await poLedger(db, load_id, '2026');
+  const all = [...whole.lines, ...whole.excluded].map(keyOf);
+  const answer = await poLedgerLines(db, load_id, all);
+  assert.deepEqual(sorted(answer.lines), sorted(whole.lines));
+  assert.deepEqual(sorted(answer.excluded), sorted(whole.excluded));
+  assert.deepEqual([answer.refused, answer.tooMuchHistory], [[], false]);
+
+  // One line of an order with two, and one of another order; asking twice for a line answers it once.
+  const asked = [keyOf(line(whole, '4500000001')), keyOf(line(whole, '4500000002'))];
+  const { result, read } = await rowsRead(db, () => poLedgerLines(db, load_id, [...asked, asked[0]]));
+  assert.deepEqual(sorted(result.lines), sorted([line(whole, '4500000001'), line(whole, '4500000002')]));
+  const wanted = new Set(asked.map((key) => `${key.document_key}/${key.line_key}`));
+  for (const table of ['EKPO', 'EKBE']) {
+    assert.ok(read[table].length, table);
+    assert.ok(read[table].every((row) => wanted.has(`${row.EBELN}/${row.EBELP}`)), `${table}: only the asked lines`);
+  }
+  assert.deepEqual(read.EKKO.map((row) => row.EBELN).sort(), ['4500000001', '4500000002']);
+  assert.deepEqual(await poLedgerLines(db, load_id, []), { lines: [], excluded: [], refused: [], tooMuchHistory: false });
+  await assert.rejects(poLedgerLines(db, load_id, Array.from({ length: 501 }, (_, i) => ({ document_key: `${i}`, line_key: '1' }))),
+    /too many lines/);
+});
+
+test('above the history limit no line is answered and no history is read', async (t) => {
+  const { db, load_id } = await database(t);
+  const asked = [{ document_key: '4500000001', line_key: '00010' }];
+  const history = (await db.run(cds.ql.SELECT.from('jod.raw.EKBE')
+    .where({ load_id, MANDT: '300', EBELN: '4500000001', EBELP: '00010', VGABE: { in: ['1', '2'] } }))).length;
+  assert.ok(history > 1);
+  const at = await poLedgerLines(db, load_id, asked, { historyLimit: history });
+  assert.deepEqual([at.lines.length, at.tooMuchHistory], [1, false]);
+  const { result, read } = await rowsRead(db, () => poLedgerLines(db, load_id, asked, { historyLimit: history - 1 }));
+  assert.deepEqual(result, { lines: [], excluded: [], refused: [], tooMuchHistory: true });
+  assert.equal(read.EKBE, undefined);
+});
+
+test('a line the rules would stop a build for is refused on its own, as is one the load does not hold', async (t) => {
+  const { db, load_id } = await database(t);
+  const good = { document_key: '4500000002', line_key: '00010' };
+  const bad = { document_key: '4500000001', line_key: '00010' };
+  const unknown = { document_key: '4500000001', line_key: '99990' };
+  const check = async (what) => {
+    const answer = await poLedgerLines(db, load_id, [bad, unknown, good]);
+    assert.deepEqual(answer.lines.map(keyOf), [good], what);
+    assert.deepEqual(answer.excluded, [], what);
+    assert.deepEqual(answer.refused, [bad, unknown], what);
+  };
+  const { UPDATE: update } = cds.ql;
+  const where = { load_id, EBELN: bad.document_key, EBELP: bad.line_key };
+  await db.run(update('jod.raw.EKPO').set({ LOEKZ: 'Q' }).where({ ...where, MANDT: '300' }));
+  await assert.rejects(poLedger(db, load_id, '2026'));
+  await check('an unknown deletion mark');
+  await db.run(update('jod.raw.EKPO').set({ LOEKZ: '' }).where({ ...where, MANDT: '300' }));
+
+  await db.run(update('jod.raw.EKKO').set({ BEDAT: '20261340' }).where({ load_id, EBELN: bad.document_key }));
+  await assert.rejects(poLedger(db, load_id, '2026'));
+  await check('an unreadable order date');
 });
 
 test('an item whose PO header is missing is refused wherever it sits in the load', async (t) => {

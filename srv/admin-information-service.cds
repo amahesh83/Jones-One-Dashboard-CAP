@@ -59,4 +59,23 @@ service InformationService {
 
   // What the app does with currencies today, and what is planned.
   function currencyPolicy() returns CurrencyPolicy;
+
+  // The four facts that date one measure's figures (AUD-08). Unlike the rest of this service it is about the
+  // caller's own companies: the dates are those of their rows only.
+  type MeasureDating {
+    measure        : String(20);
+    version        : Integer;
+    date_basis     : String(60);    // which date the figures go by, e.g. "posting date"
+    effective_date : String(10);    // the as-of day of a snapshot measure, else empty
+    covered_from   : String(10);    // YYYY-MM-DD, or YYYY-MM for payment months and fiscal periods; empty for a snapshot
+    covered_to     : String(10);
+    published_at   : Timestamp;     // when this version went live
+    loaded_at      : Timestamp;     // when its data was loaded
+    source         : String(20);    // where the load's rows came from: "synthetic" is practice data
+  }
+  type Dating {
+    mixed_loads : Boolean;          // the listed measures do not all come from one load
+    measures    : many MeasureDating;
+  }
+  function dating(companies : String) returns Dating;
 }

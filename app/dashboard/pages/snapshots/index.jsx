@@ -285,7 +285,7 @@ function Page() {
     }
   }
 
-  function cancelAction(event) {
+  function cancelRollback(event) {
     event.preventDefault();
     if (!inFlight.current) setConfirmation(null);
   }
@@ -343,7 +343,7 @@ function Page() {
             liveVersion={overview?.find((row) => row.measure === selected)?.live_version} />}
         </section>}
 
-        <dialog ref={dialog} className="snapshots-rollback-dialog" onCancel={cancelAction}
+        <dialog ref={dialog} className="snapshots-rollback-dialog" onCancel={cancelRollback}
           aria-labelledby="snapshots-rollback-title" aria-describedby="snapshots-rollback-description">
           {confirmation && <>
             <h2 id="snapshots-rollback-title">Confirm {confirmation.kind === 'rollback' ? 'rollback' : 'publishing again'} for {display(confirmation.pair.measure)}</h2>
@@ -351,7 +351,7 @@ function Page() {
               <strong>{confirmation.pair.expected_target_version}</strong>. No versions will be deleted.</p>
             {busy && <p className="snapshots-status" role="status">Submitting {confirmation.kind === 'rollback' ? 'rollback' : 'publication'}…</p>}
             <div className="snapshots-dialog-actions">
-              <button className="btn" type="button" autoFocus disabled={busy} onClick={cancelAction}>Cancel</button>
+              <button className="btn" type="button" autoFocus disabled={busy} onClick={cancelRollback}>Cancel</button>
               <button className="btn" type="button" disabled={busy} onClick={confirmAction}>Confirm {confirmation.kind === 'rollback' ? 'rollback' : 'publish'}</button>
             </div>
           </>}

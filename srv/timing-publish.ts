@@ -1,7 +1,9 @@
 import cds from '@sap/cds';
 import { sameAmount, type ControlTotal } from './invoiced.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
+import { addTo } from './group.ts';
 import type { TimingPublication } from './core-timing.ts';
+import { calculateInvoiceTiming } from './measures/timing.ts';
 
 type TimingControl = Omit<ControlTotal, 'basis'> & { basis: string };
 
@@ -82,6 +84,43 @@ export function coverageHints(stored: any[], calculated: any[], limit = 8): stri
   return `${hints.slice(0, limit).join('; ')}${hints.length > limit ? `; and ${hints.length - limit} more` : ''} (stored/calculated)`;
 }
 
+const PAIR_FIELDS = ['document_key', 'line_key', 'account_key', 'fiscal_year', 'document_number', 'document_item',
+  'received_date', 'invoice_date', 'days'] as const;
+
+// Rows are matched by their key, not sorted: a company can hold very many pairs.
+function samePairs(stored: any[], calculated: TimingPublication['pairs']): boolean {
+  if (stored.length !== calculated.length) return false;
+  const byKey = new Map(calculated.map((row) => [row.pair_key, row]));
+  return stored.every((row) => {
+    const other: any = byKey.get(row.pair_key);
+    return Boolean(other) && PAIR_FIELDS.every((field) => (row[field] ?? null) === (other[field] ?? null));
+  });
+}
+
+// The stored pairs against the calculated ones, and against the company figures they stand behind: the same rows, and the
+// same counts, median and exceptions worked out again from what is stored. One company is held at a time.
+async function checkPairs(db: any, load_id: string, expected: TimingPublication): Promise<void> {
+  const { SELECT } = (cds as any).ql;
+  const calculated = new Map<string, TimingPublication['pairs']>();
+  for (const row of expected.pairs) addTo(calculated, row.company_code, row);
+  const [{ total }] = await db.run(SELECT.from('jod.core.TimingPairs').columns('count(*) as total').where({ load_id }));
+  if (Number(total) !== expected.pairs.length) {
+    throw new Error(`Timing CORE pairs differ from the calculated results: ${Number(total)} stored rows, ${expected.pairs.length} calculated rows`);
+  }
+  for (const group of expected.groups) {
+    const { company_code } = group;
+    const rows = await db.run(SELECT.from('jod.core.TimingPairs').where({ load_id, company_code }));
+    if (!samePairs(rows, calculated.get(company_code) ?? [])) {
+      throw new Error(`Timing CORE pairs differ from the calculated results for company ${company_code}`);
+    }
+    const again = calculateInvoiceTiming(rows.map((row: any) => [row.received_date, row.invoice_date] as const), group.ambiguous_invoices);
+    const figures = ['measured', 'unknown', 'ambiguous_invoices', 'median_days', 'exception_count', 'earliest_exception_days',
+      'latest_exception_days'] as const;
+    const differing = figures.filter((field) => String(again[field]) !== String(group[field]));
+    if (differing.length) throw new Error(`Timing CORE pairs do not add up to the figures of company ${company_code}: ${differing.join(', ')}`);
+  }
+}
+
 function controls(coverage: TimingPublication['coverage']): TimingControl[] {
   return coverage.map((row) => ({ company_code: row.company_code, period: 'ALL', basis: 'INVOICE', currency: 'XXX',
     lines: row.source_invoice_count, total: '0' }));
@@ -102,6 +141,7 @@ export function stageTiming(db: any, load_id: string, expected: TimingPublicatio
       throw new Error(`Timing CORE groups differ from the calculated results: ${firstDifference(groups, expected.groups,
         ['measured', 'unknown', 'ambiguous_invoices', 'exception_count', 'earliest_exception_days', 'latest_exception_days'], ['median_days'])}`);
     }
+    await checkPairs(db, load_id, expected);
     return controls(coverage.map(({ load_id: _load, ...row }: any) => row)) as unknown as ControlTotal[];
   });
 }

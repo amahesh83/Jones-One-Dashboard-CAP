@@ -858,6 +858,10 @@ test('Invoice timing pairs each invoice with its single goods receipt and is che
   // S001 lags: 4500000002 22 Jan to 31 Jan = 9, 5600000001 25 Jan to 5 Feb = 11, 4500000008 27 Jan to 10 Feb = 14; median 11.
   assert.deepEqual([byCompany.S001.measured, byCompany.S001.unknown, byCompany.S001.ambiguous_invoices, Number(byCompany.S001.median_days)], [3, 0, 1, 11]);
   assert.deepEqual([byCompany.S002.measured, byCompany.S002.ambiguous_invoices, Number(byCompany.S002.median_days)], [1, 0, 17]);
+  // The pairs behind those figures are stored, one row each.
+  const pairs = await db.run(SELECT.from('jod.core.TimingPairs').where({ load_id: result.load_id }).orderBy('company_code', 'days'));
+  assert.deepEqual(pairs.map((p) => [p.company_code, p.document_key, p.days]),
+    [['S001', '4500000002', 9], ['S001', '5600000001', 11], ['S001', '4500000008', 14], ['S002', '4500000006', 17]]);
 
   // One invoice more, or one ambiguous less, in the source: the run is refused. A company the source lists nothing for must have none.
   for (const wrong of [[['S001', '202601', 5, 1], ['S002', '202601', 1, 0]], [['S001', '202601', 4, 0], ['S002', '202601', 1, 0]], [['S001', '202601', 4, 1]]]) {

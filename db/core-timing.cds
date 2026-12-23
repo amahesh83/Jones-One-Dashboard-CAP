@@ -22,3 +22,21 @@ entity TimingGroups {
   earliest_exception_days : Integer;
   latest_exception_days : Integer;
 }
+
+// One row for each invoice and receipt pair behind the company's figures (the lines a drill-down will list). Invoices whose PO
+// item has several receipts have no pair and are only counted (ambiguous_invoices). The key columns are those of the invoice
+// line in RAW EKBE. A load published before this table existed holds no rows here.
+entity TimingPairs {
+  key load_id : String(36);
+  key company_code : String(4);
+  key pair_key : String(128);
+  document_key : String(10);
+  line_key : String(5);
+  account_key : String(2);
+  fiscal_year : String(4);
+  document_number : String(10);
+  document_item : String(6);
+  received_date : Date;
+  invoice_date : Date;
+  days : Integer;
+}

@@ -2161,7 +2161,7 @@ function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasSc
       <div className="area-panel-head">
         <div>
           <h2>Live Allocation</h2>
-          <p className="area-panel-sub">Planned amounts shared across purchase order account assignments exactly once. {originText(origin, 'Synthetic calculation, not reconciled to SAP', 'Not reconciled to SAP')}; saved account scope documents are not applied by the service. Totals stay separate by company, basis and currency; no cross-currency total is combined.</p>
+          <p className="area-panel-sub">Planned amounts shared across purchase order account assignments exactly once. {originText(origin, 'Synthetic calculation, not reconciled to SAP', 'Not reconciled to SAP', 'Not reconciled to SAP, and some of the data is synthetic')}; saved account scope documents are not applied by the service. Totals stay separate by company, basis and currency; no cross-currency total is combined.</p>
         </div>
         <button type="button" className="area-link-btn" onClick={() => onNavigate('allocation')}
           aria-label={`Open report — the ${reportTitle} report`}>

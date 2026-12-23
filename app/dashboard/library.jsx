@@ -27,7 +27,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { entryFor, pageReadiness, partitionReports } from './registry.js';
 import { UpcomingLinks } from './upcoming.jsx';
 import styles from './library-styles.js';
-import { originText, useDataOrigin } from './data-origin.js';
 
 // One-line definitions keyed by report page id, paraphrased from the Definition/Tooltip text
 // in docs/measures/*.md (and, for composite or renamed reports, the measure sheets behind
@@ -58,13 +57,6 @@ export const REPORT_DEFINITIONS = {
 
 // The decision question shown beside each report in All reports and My favourites. Wording
 // is the approved report question from docs/screens/v3 target (section 7 of the brief).
-// AUD-07: the card says "Synthetic" only when that report's publication is.
-const definitionFor = (id, origin) => {
-  const text = REPORT_DEFINITIONS[id];
-  if (id !== 'payables-ageing') return text;
-  return originText(origin, `Synthetic ${text.charAt(0).toLowerCase()}${text.slice(1)}`, text);
-};
-
 export const REPORT_QUESTIONS = {
   'po-overview': 'Where are orders getting stuck?',
   'po-counts': 'How many orders and lines were placed?',
@@ -503,7 +495,6 @@ export function ReportsLibrary({
   density: densityProp,
 }) {
   const density = useDensityPreference(densityProp);
-  const origin = useDataOrigin('payables-ageing');
   const orderedAreas = [...areas].sort(byOrder);
   const reportPages = (Array.isArray(pages) ? pages : []).filter((page) => page?.kind === 'report');
   const { available, held, upcoming: upcomingRegistered } = partitionReports(reportPages);
@@ -579,7 +570,7 @@ export function ReportsLibrary({
               {reports.length ? (
                 <ul className="library-report-list" aria-labelledby={`library-available-${area.id}`}>
                   {reports.map((page) => {
-                    const definition = definitionFor(page.id, origin);
+                    const definition = REPORT_DEFINITIONS[page.id];
                     const question = REPORT_QUESTIONS[page.id];
                     const titleId = `library-title-${area.id}-${page.id}`;
                     return (

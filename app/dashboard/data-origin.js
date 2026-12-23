@@ -22,10 +22,11 @@ export function originOf(rows, measures) {
 }
 
 // Practice wording is used only when the publication says so. An unknown source
-// is never called practice data, and never called checked either.
-export function originText(origin, practiceText, otherText) {
+// is never called practice data, and never called checked either. Where the label
+// goes inside a sentence, the caller gives the mixed wording too.
+export function originText(origin, practiceText, otherText, mixedText) {
   if (origin === 'synthetic') return practiceText;
-  if (origin === 'mixed') return `Includes synthetic data · ${otherText}`;
+  if (origin === 'mixed') return mixedText ?? `Includes synthetic data · ${otherText}`;
   return otherText;
 }
 

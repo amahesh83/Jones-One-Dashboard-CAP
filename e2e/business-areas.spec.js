@@ -88,7 +88,7 @@ test('lists each area with its available reports and collapsed coming-later list
   await expect(payables.getByRole('button', { name: reportName('Invoiced', allTitles) }))
     .toContainText('Supplier invoices signed and net of tax');
   await expect(payables.getByRole('button', { name: reportName('Payables Ageing', allTitles) }))
-    .toContainText('Synthetic open supplier invoice items aged by posting date into whole-day buckets');
+    .toContainText('Open supplier invoice items aged by posting date into whole-day buckets');
 
   const initialServiceRequests = serviceRequests.length;
 

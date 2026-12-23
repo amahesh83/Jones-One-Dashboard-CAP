@@ -30,3 +30,9 @@ test('only practice data is called synthetic', () => {
   assert.equal(text('unknown'), 'Not reconciled');
   assert.equal(text('mixed'), 'Includes synthetic data · Not reconciled');
 });
+
+test('a label inside a sentence has its own mixed wording', () => {
+  assert.equal(originText('mixed', 'Synthetic totals', 'Totals', 'Totals, some synthetic'), 'Totals, some synthetic');
+  assert.equal(originText('synthetic', 'Synthetic totals', 'Totals', 'Totals, some synthetic'), 'Synthetic totals');
+  assert.equal(originText('real', 'Synthetic totals', 'Totals', 'Totals, some synthetic'), 'Totals');
+});

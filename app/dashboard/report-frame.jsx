@@ -192,7 +192,10 @@ button.report-chart-column:hover, button.report-chart-column.active { background
    wrapper that genuinely overflows (at any width) gets horizontal scrolling. */
 .report-frame { min-width: 0; max-width: 100%; container-type: inline-size; container-name: report-frame; }
 .report-frame table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); }
-.report-frame [class$="-table-wrap"].report-frame-table-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+.report-frame [class*="-table-wrap"].report-frame-table-scroll-x { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
+/* A box that scrolls sideways is its own sticky context, so a top-bar offset
+   would push the header down over the first rows. */
+.report-frame .report-frame-table-boxed thead th { top: auto; }
 ${REPORT_NUMBER_STYLES}
 @media (max-width: 825px) {
   .report-frame-chart-pair { grid-template-columns: 1fr; }
@@ -709,7 +712,8 @@ export function ReportFrame({
   useEffect(() => {
     const root = frameRef.current;
     if (!root) return undefined;
-    const tableWraps = () => [...root.querySelectorAll('[class$="-table-wrap"]')]
+    // Contains, not ends with: the class added below goes after the wrapper's own.
+    const tableWraps = () => [...root.querySelectorAll('[class*="-table-wrap"]')]
       .filter((element) => !element.classList.contains('report-rows-table-wrap'));
     const measure = () => {
       for (const wrap of tableWraps()) {
@@ -717,6 +721,8 @@ export function ReportFrame({
         if (!table) continue;
         const overflowing = table.getBoundingClientRect().width > wrap.clientWidth + 1;
         wrap.classList.toggle('report-frame-table-scroll-x', overflowing);
+        // Page stylesheets also box tables at narrower widths, overflowing or not.
+        wrap.classList.toggle('report-frame-table-boxed', window.getComputedStyle(wrap).overflowX !== 'visible');
       }
     };
     const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;

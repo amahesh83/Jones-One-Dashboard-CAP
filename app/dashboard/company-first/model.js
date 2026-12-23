@@ -218,7 +218,9 @@ function trendTicks(domain, topPadH = 600n, bottomPadH = 600n) {
   let lastY = null;
   const unique = [];
   for (const entry of entries) {
-    const y = toPercent(placeY(entry.value, domain, topPadH, bottomPadH));
+    // The middle value carries one more decimal place, so the domain must too.
+    const factor = 10n ** BigInt(entry.scale - scale);
+    const y = toPercent(placeY(entry.value, { top: top * factor, bottom: bottom * factor }, topPadH, bottomPadH));
     if (lastY !== null && Math.abs(y - lastY) < 0.01) continue;
     lastY = y;
     unique.push({ key: entry.key, y, label: formatScaled(entry.value, entry.scale, { trim: true }) });

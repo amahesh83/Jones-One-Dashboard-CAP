@@ -4,7 +4,8 @@ import { recordQuery } from './audit.ts';
 import { chosenCompanies, refuse } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
 import { compareFiscalPeriodAmounts, fiscalPeriodComparisons, type CompanyFiscalCalendar, type FiscalPeriodKey } from './measures/fiscal-periods.ts';
-import { checkVersion, liveVersion } from './summary.ts';
+import { formatAmount } from './invoiced.ts';
+import { checkVersion, liveVersion, money } from './summary.ts';
 
 export function fiscalPeriodWhere(keys: Array<{ company_code: string; period: FiscalPeriodKey }>): any[] {
   const byPeriod = new Map<string, { period: FiscalPeriodKey; companies: Set<string> }>();
@@ -95,10 +96,34 @@ async function compare(db: any, user: any, data: any) {
   return { version: live.version, not_published: live.missing, groups };
 }
 
+async function trend(db: any, user: any, data: any) {
+  const { SELECT } = (cds as any).ql;
+  const companies = await chosenCompanies(db, user.id, data.companies);
+  const live = await liveVersion(db, companies, 'fiscal-periods');
+  checkVersion(live, data.expected_version);
+  // Added up in the database. The answer grows with periods, currencies and origins, not with lines or companies.
+  const keys = ['fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
+  const sums = await db.run(SELECT.from('jod.mart.FiscalPeriodTotals')
+    .where({ version: live.version, company_code: { in: live.published } })
+    .columns(...keys, { func: 'sum', args: [{ ref: ['total'] }], as: 'total', cast: money },
+      { func: 'sum', args: [{ ref: ['lines'] }], as: 'lines' })
+    .groupBy(...keys)
+    .orderBy(...keys));
+  const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
+  const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
+  const rows = sums.map((row: any) => ({
+    fiscal_year: row.fiscal_year, fiscal_period: row.fiscal_period, basis: row.basis, currency: row.currency,
+    origin: row.origin, total: formatAmount(String(row.total), row.currency, decimals), lines: Number(row.lines),
+  }));
+  await recordQuery(db, user.id, 'FiscalPeriodService.trend', JSON.stringify(data));
+  return { version: live.version, not_published: live.missing, rows };
+}
+
 export default class FiscalPeriodService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     scopeReads(this, 'fiscal-periods', 'Periods');
     (this as any).on('compare', (req: any) => compare((cds as any).db, req.user, req.data));
+    (this as any).on('trend', (req: any) => trend((cds as any).db, req.user, req.data));
     (this as any).on('exportPeriods', (req: any) => exportRows((cds as any).db, req.user, req.data, 'FiscalPeriodService.Periods', this as any));
     return super.init();
   }

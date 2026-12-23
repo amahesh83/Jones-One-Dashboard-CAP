@@ -28,8 +28,9 @@ import {
 } from './area-company-first.js';
 import styles from './area-page-styles.js';
 import { resolveTabTarget } from './focus-trap.js';
-import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
+import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 import { originText, useDataOrigin } from './data-origin.js';
+import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -1752,19 +1753,35 @@ function WithheldTrend({ onNavigate, reportTitle }) {
   );
 }
 
+const NO_ROWS = [];
+
+// Why a company's chart is not drawn yet.
+function TrendNotDrawn({ status, company, onNavigate, reportTitle }) {
+  if (status === 'loading') return <p className="area-state" role="status">Loading the monthly figures…</p>;
+  if (status === 'unpublished') {
+    return <p className="area-state" role="status"><strong>{TREND_WITHHELD_TITLE}.</strong> Monthly figures are not published for {company}.</p>;
+  }
+  return <WithheldTrend onNavigate={onNavigate} reportTitle={reportTitle} />;
+}
+
+// A chart drawn from the whole history must not say it shows the first page only.
+const trendFootnote = (meta, periods, source) => footnoteText(
+  periods.whole ? { ...meta, note: 'Complete history of the charted company' } : meta, 'Loaded', source);
+
 function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRetry, onOpenRows }) {
   const format = useAreaFormat();
   const [pickCompany, setPickCompany] = useState('');
   const [mode, setMode] = useState('bars');
-  const rows = result?.status === 'ready' ? result.payload.rows : [];
-  const poRows = rows.filter((row) => row.origin === 'PO');
-  const companies = [...new Set(rows.map((row) => row.company_code).filter(Boolean))];
+  const rows = result?.status === 'ready' ? result.payload.rows : NO_ROWS;
+  const chosen = useChosenCodes(view.companies, rows.length >= PAGE_TOP);
+  const companies = [...new Set([...rows.map((row) => row.company_code), ...chosen].filter(Boolean))].sort();
   const singleScope = view.companies !== 'all' && String(view.companies).split(',').length === 1
     ? String(view.companies).split(',')[0] : '';
   const chosenCompany = pickCompany && companies.includes(pickCompany)
     ? pickCompany
     : (singleScope && companies.includes(singleScope) ? singleScope : (companies[0] ?? ''));
-  const companyRows = poRows.filter((row) => row.company_code === chosenCompany);
+  const periods = useCompanyPeriods(rows, PAGE_TOP, chosenCompany);
+  const companyRows = periods.rows.filter((row) => row.origin === 'PO' && row.company_code === chosenCompany);
   const first = companyRows[0] ?? null;
   const sameGroup = (row) => first && row.basis === first.basis && row.currency === first.currency
     && row.fiscal_year === first.fiscal_year;
@@ -1782,7 +1799,6 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
     slots.push({ period, row: byPeriod.get(period) ?? null });
   }
   const state = panelState({ hasScope, result, count: rows.length });
-  const complete = fiscalCompanyComplete(rows, rows.length >= PAGE_TOP, chosenCompany);
   const headingId = 'area-po-trend-title';
   const labelOf = (row) => `${row.fiscal_year} / ${String(row.fiscal_period).padStart(2, '0')}`;
   const rawAmounts = slots.map((slot) => (slot.row && isExactAmount(slot.row.total) ? String(slot.row.total) : null));
@@ -1855,8 +1871,8 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
         )}
       </div>
       {state === 'ready' ? (
-        !complete ? (
-          <WithheldTrend onNavigate={onNavigate} reportTitle={reportTitle} />
+        periods.status !== 'complete' ? (
+          <TrendNotDrawn status={periods.status} company={chosenCompany} onNavigate={onNavigate} reportTitle={reportTitle} />
         ) : !first ? (
           <p className="area-state"><strong>— No PO-linked fiscal-period rows returned.</strong> {chosenCompany ? `No rows with origin PO were returned for ${chosenCompany}.` : 'Choose a company scope to see its PO-linked trend.'} Other origins stay in the Fiscal Trend report.</p>
         ) : (
@@ -1948,7 +1964,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
                 Open report <AreaIcon name="right" />
               </button>
             </div>
-            <p className="area-footnote">{footnoteText(result.payload.meta, 'Loaded', 'Service: fiscal-periods/Periods')}</p>
+            <p className="area-footnote">{trendFootnote(result.payload.meta, periods, 'Service: fiscal-periods/Periods')}</p>
             <HowCalculated descriptor={{ definitionId: 'fiscal-trend', how: 'Only PO-linked origins are charted in this trend; all origins are in the Invoiced origin panel. Missing fiscal periods inside the returned range are shown as gaps, never zeros, and special periods 13–16 are never drawn as calendar months.' }} />
           </>
         )
@@ -2266,12 +2282,14 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
   const currencyLocal = { title: 'Invoiced by company · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL', currency: chosenCurrency, definitionId: 'invoiced-by-company', source: 'Service: invoiced/summary' };
 
   const fiscalForCurrency = fiscalRows.filter((row) => row.currency === chosenCurrency);
-  const firstFiscal = fiscalForCurrency[0] ?? null;
+  const fiscalCompany = fiscalForCurrency[0]?.company_code;
+  const periods = useCompanyPeriods(fiscalRows, PAGE_TOP, fiscalCompany);
+  const periodsForCurrency = periods.rows.filter((row) => row.currency === chosenCurrency && row.company_code === fiscalCompany);
+  const firstFiscal = periodsForCurrency[0] ?? null;
   const sameFiscalGroup = (row) => firstFiscal && row.company_code === firstFiscal.company_code
     && row.basis === firstFiscal.basis && row.origin === firstFiscal.origin
     && row.fiscal_year === firstFiscal.fiscal_year && row.currency === firstFiscal.currency;
-  const fiscalGroupRows = firstFiscal ? fiscalForCurrency.filter(sameFiscalGroup) : [];
-  const fiscalComplete = fiscalCompanyComplete(fiscalRows, fiscalRows.length >= PAGE_TOP, firstFiscal?.company_code);
+  const fiscalGroupRows = firstFiscal ? periodsForCurrency.filter(sameFiscalGroup) : [];
   const fiscalRegular = fiscalGroupRows.filter((row) => Number(row.fiscal_period) >= 1 && Number(row.fiscal_period) <= 12)
     .sort((left, right) => Number(left.fiscal_period) - Number(right.fiscal_period));
   const fiscalSpecial = fiscalGroupRows.filter((row) => Number(row.fiscal_period) >= 13)
@@ -2378,8 +2396,8 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
             </button>
           </div>
           {fiscalState === 'ready' ? (
-            !fiscalComplete ? (
-              <WithheldTrend onNavigate={onNavigate} reportTitle={titleFor('fiscal-trend', 'Fiscal Trend')} />
+            periods.status !== 'complete' ? (
+              <TrendNotDrawn status={periods.status} company={fiscalCompany} onNavigate={onNavigate} reportTitle={titleFor('fiscal-trend', 'Fiscal Trend')} />
             ) : !firstFiscal ? (
               <p className="area-state">— No Fiscal Trend rows were returned for {chosenCurrency || 'this scope'}.</p>
             ) : (
@@ -2424,8 +2442,8 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                     </tbody>
                   </table>
                 </div>
-                {fiscalForCurrency.some((row) => !sameFiscalGroup(row)) && <p className="area-chart-note">Only the first company, basis, origin and fiscal-year group for {chosenCurrency} is charted; other groups are in the Fiscal Trend report.</p>}
-                <p className="area-footnote">{footnoteText(fiscal.payload.meta, 'Loaded', 'Service: fiscal-periods/Periods')}</p>
+                {[...fiscalForCurrency, ...periodsForCurrency].some((row) => !sameFiscalGroup(row)) && <p className="area-chart-note">Only the first company, basis, origin and fiscal-year group for {chosenCurrency} is charted; other groups are in the Fiscal Trend report.</p>}
+                <p className="area-footnote">{trendFootnote(fiscal.payload.meta, periods, 'Service: fiscal-periods/Periods')}</p>
                 <HowCalculated descriptor={{ ...fiscalDescriptor, how: 'Fiscal Trend reads its own service version and amount basis; its fiscal-period totals are never added to Invoiced by company figures.' }} />
               </>
             )

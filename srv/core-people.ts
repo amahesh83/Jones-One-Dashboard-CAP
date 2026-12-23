@@ -1,6 +1,8 @@
 import cds from '@sap/cds';
 import { settingValue } from './admin-settings.ts';
-import { sapDate } from './source-values.ts';
+import { sapDate, tcurxCompleteForLoad } from './source-values.ts';
+import { rawCurrencyPlaces } from './problem-values.ts';
+import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import {
   PEOPLE_REASON_LIMIT, PEOPLE_RULESET, missingSourceFields, sumExactAmounts,
   creatorSplit, type CreatorGroup, type CreatorRow, type CreatorList, type IdentityMap,
@@ -157,7 +159,7 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
 async function creatorGroupsFor(
   db: any,
   rows: readonly CreatorRow[],
-  options: Pick<PeopleInput, 'identities' | 'creatorList' | 'companies' | 'start' | 'end'>,
+  options: Pick<PeopleInput, 'identities' | 'creatorList' | 'companies' | 'start' | 'end'> & { listUnclassified?: boolean },
   state: 'available' | 'not_available',
 ): Promise<PeopleCreatorGroup[]> {
   if (state !== 'available' || (await settingValue(db, 'people.show_creator')) !== true) return [];
@@ -169,6 +171,23 @@ async function creatorGroupsFor(
     classification: group.classification, amount_text: group.amount, documents: group.documents,
     basis: group.basis, label: group.label, ruleset: group.ruleset,
   }));
+}
+
+// Coverage.reason is 120 characters and may also carry the requisition note.
+const NO_LIST_NOTE = 'no technical-creator list, all unclassified';
+
+/** SAP stores two decimals; the amount shown is shifted by the currency's own places (TCURX). */
+async function externalAmounts(db: any, load_id: string, rows: CreatorRow[]): Promise<CreatorRow[]> {
+  const { SELECT } = (cds as any).ql;
+  const currencies = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
+  const places = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
+  const complete = await tcurxCompleteForLoad(db, load_id);
+  return rows.map((row) => {
+    const decimals = rawCurrencyPlaces(row.currency_code, places, complete, {
+      company_code: row.company_code, table_name: 'TCURX', field_name: 'CURRDEC', currency_document: row.currency_code,
+    });
+    return { ...row, amount: toFixedDecimal(shiftDecimal(parseDecimal(row.amount), 2 - decimals), decimals) };
+  });
 }
 
 type RawHeader = Record<string, any>;
@@ -281,8 +300,10 @@ function requisitionNote(available: Set<string>): string {
 /**
  * People from a load's own RAW rows. PO headers become creator rows at header grain on the
  * document-date basis (`EKKO.BEDAT`, explicitly not a creation date); creator IDs stay in
- * memory and reach CORE only when the admin enables `people.show_creator`. Without EKKO
- * creator values the publication keeps the unavailable state naming the missing source fields.
+ * memory and reach CORE only when the admin enables `people.show_creator`. With that switch on
+ * and no technical-creator list, every creator is listed as unclassified; with it off and no
+ * list, only the document count is published. Without EKKO creator values the publication
+ * keeps the unavailable state naming the missing source fields.
  */
 export async function buildPeopleFromLoad(
   db: any, load_id: string, options: PeopleSourceOptions,
@@ -363,7 +384,7 @@ export async function buildPeopleFromLoad(
   const itemRows: RawItem[] = await db.run(
     SELECT.from('jod.raw.EKPO').where({ load_id, source: load.source, MANDT: load.client }),
   );
-  const rows = buildPoCreatorRows(headers, groupByHeader(itemRows));
+  let rows = buildPoCreatorRows(headers, groupByHeader(itemRows));
   if (available.has('EBAN') && available.has('EBAN-ERDAT') && available.has('EBAN-ERNAM')) {
     const requisitions: RawItem[] = await db.run(
       SELECT.from('jod.raw.EBAN').where({ load_id, source: load.source, MANDT: load.client }),
@@ -373,7 +394,11 @@ export async function buildPeopleFromLoad(
 
   const identities = options.identities ?? EMPTY_IDENTITIES();
   const creatorList = options.creatorList ?? EMPTY_CREATOR_LIST();
-  const split = creatorSplit(rows, { identities, creatorList, companies, start, end });
+  const noList = !creatorList.technical.size && !identities.technicalUsers.size;
+  const listUnclassified = noList && (await settingValue(db, 'people.show_creator')) === true;
+  // Only a publication that carries amounts needs the currencies' places.
+  if (!noList || listUnclassified) rows = await externalAmounts(db, load_id, rows);
+  const split = creatorSplit(rows, { identities, creatorList, companies, start, end, listUnclassified });
   const groups: PeopleGroup[] = split.state === 'available' ? split.groups.map((group) => ({
     company_code: group.company, document_kind: group.kind, currency_code: group.currency,
     classification: group.classification, amount_text: group.amount, documents: group.documents,
@@ -381,7 +406,7 @@ export async function buildPeopleFromLoad(
   })) : [];
   const inScopeRows = rows.filter((row) => companies.has(row.company_code) &&
     row.created_on >= start && row.created_on <= end);
-  const prNote = requisitionNote(available);
+  const note = [listUnclassified ? NO_LIST_NOTE : '', requisitionNote(available)].filter(Boolean).join('; ');
   const coverage: PeopleCoverage[] = sortedCompanies.map((company_code) => {
     const companyGroups = groups.filter((group) => group.company_code === company_code);
     if (split.state === 'available') {
@@ -392,7 +417,7 @@ export async function buildPeopleFromLoad(
         company_code, date_from: start, date_to: end, state: 'available', documents,
         unclassified_documents: companyGroups.filter((group) => group.classification === 'UNCLASSIFIED')
           .reduce((sum, group) => sum + group.documents, 0),
-        reason: prNote, ruleset: split.ruleset,
+        reason: note, ruleset: split.ruleset,
       };
     }
     return {
@@ -406,7 +431,7 @@ export async function buildPeopleFromLoad(
     ...inScopeRows.map((row) => row.creator_id), ...collectIdentityKeys(identities, creatorList),
   ]);
   const creatorGroups = await creatorGroupsFor(db, rows, {
-    identities, creatorList, companies, start, end,
+    identities, creatorList, companies, start, end, listUnclassified,
   }, split.state);
   await write(publication, creatorGroups);
   return publication;

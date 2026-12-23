@@ -302,9 +302,11 @@ export function creatorSplit(
     end: string;
     /** Also keep each creator's ID in the group key and output (only after admin opt-in). */
     splitByCreator?: boolean;
+    /** With no technical key, still list the activity, every creator unclassified: no technical/business split. */
+    listUnclassified?: boolean;
   },
 ): CreatorSplit {
-  const { identities, creatorList, companies, start, end, splitByCreator = false } = options;
+  const { identities, creatorList, companies, start, end, splitByCreator = false, listUnclassified = false } = options;
   validateIdentities(identities);
   const list = validateCreatorList(creatorList);
   validateListAgreement(list, identities);
@@ -312,7 +314,8 @@ export function creatorSplit(
     [...companies].some((company) => typeof company !== 'string' || !validKey(company)) ||
     !isIsoDate(start) || !isIsoDate(end) || end < start) refuse('Explicit company scope and ordered creation-date bounds required');
   const inScope = validateRows(rows).filter((row) => companies.has(row.company) && row.created >= start && row.created <= end);
-  if (!list.technical.size && !identities.technicalUsers.size) {
+  const noTechnicalKey = !list.technical.size && !identities.technicalUsers.size;
+  if (noTechnicalKey && !listUnclassified) {
     return {
       state: 'not_available',
       documents: inScope.length,
@@ -336,7 +339,8 @@ export function creatorSplit(
   }
   const totals = new Map<string, { amount: ExactAmount; documents: number }>();
   for (const row of inScope) {
-    const classification = classificationFor(row.creator, identities, list);
+    // Without a technical key nobody can be told from a system account, so no one is called business either.
+    const classification = noTechnicalKey ? UNCLASSIFIED : classificationFor(row.creator, identities, list);
     const key = `${row.company}\u0000${row.kind}\u0000${row.currency}\u0000${classification}${splitByCreator ? `\u0000${row.creator}` : ''}`;
     const previous = totals.get(key);
     totals.set(key, {

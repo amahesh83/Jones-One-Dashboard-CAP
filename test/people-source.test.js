@@ -25,6 +25,14 @@ async function sourceLoad(db, source = 'qas-extract') {
   await db.run(INSERT.into('jod.raw.Loads').entries({
     load_id, source, client: '300', loaded_at: new Date().toISOString(),
   }));
+  // The load's currency table, complete: a currency not in it (EUR) has two places.
+  const tcurx = [{ CURRKEY: 'BHD', CURRDEC: 3 }, { CURRKEY: 'JPY', CURRDEC: 0 }];
+  await db.run(INSERT.into('jod.raw.TCURX').entries(tcurx.map((row) => ({ load_id, source, ...row }))));
+  const now = new Date().toISOString();
+  await db.run(INSERT.into('jod.load.LoadLog').entries({
+    load_id, table_name: 'TCURX', started_at: now, finished_at: now, seconds: 0, slices: 1, retries: 0,
+    source_rows: tcurx.length, loaded_rows: tcurx.length, trimmed_rows: 0, status: 'ok', note: 'test', complete: true,
+  }));
   return load_id;
 }
 
@@ -303,4 +311,71 @@ test('creator-ready helpers use PO header grain, skip deleted lines, split curre
     }
     return true;
   });
+});
+
+const rows = (db, entity, load_id) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
+const byCreator = (list) => list.map((row) => [row.creator_id, row.classification, row.currency_code, row.documents, row.amount_text])
+  .sort(([left], [right]) => (left < right ? -1 : 1));
+
+test('with creator display on and no creator list, every creator is listed as unclassified with an order count', async () => {
+  const db = await database();
+  const threeOrders = async () => {
+    const load_id = await sourceLoad(db);
+    await header(db, load_id, { EBELN: '4500000001', ERNAM: 'USER_A', EKGRP: '001' });
+    await header(db, load_id, { EBELN: '4500000002', ERNAM: 'USER_A', EKGRP: '001' });
+    await header(db, load_id, { EBELN: '4500000003', ERNAM: 'BATCH9', EKGRP: '001' }); // no line at all
+    await item(db, load_id, { EBELN: '4500000001' });
+    await item(db, load_id, { EBELN: '4500000002', NETWR: '5.50' });
+    return load_id;
+  };
+
+  const off = await threeOrders();
+  const hidden = await buildPeopleFromLoad(db, off, scope(['C1']));
+  assert.deepEqual(hidden.coverage.map((row) => [row.state, row.documents]), [['not_available', 3]]);
+  assert.deepEqual(hidden.groups, []);
+  assert.equal((await rows(db, 'PeopleCreatorGroups', off)).length, 0);
+
+  await setSetting(db, 'root', 'people.show_creator', 'true');
+  const on = await threeOrders();
+  const listed = await buildPeopleFromLoad(db, on, scope(['C1']));
+  assert.deepEqual(listed.coverage.map((row) => [row.state, row.documents, row.unclassified_documents]), [['available', 3, 3]]);
+  assert.match(listed.coverage[0].reason, /^no technical-creator list/);
+  assert.ok(listed.coverage[0].reason.length <= 120, 'the reason fits its column');
+  assert.deepEqual(listed.groups.map((group) => [group.classification, group.documents, group.amount_text]),
+    [['UNCLASSIFIED', 3, '15.50']]);
+  assert.deepEqual(byCreator(await rows(db, 'PeopleCreatorGroups', on)), [
+    ['BATCH9', 'UNCLASSIFIED', 'EUR', 1, '0.00'],
+    ['USER_A', 'UNCLASSIFIED', 'EUR', 2, '15.50'],
+  ]);
+  const staged = await stagePeopleFromSource(db, on, [{ company_code: 'C1', po_headers: 3, po_lines: 2 }]);
+  assert.equal(staged.status, 'checked');
+
+  // Without a technical-creator list nobody is called business either, whatever else names a person.
+  const aliases = await threeOrders();
+  const still = await buildPeopleFromLoad(db, aliases, {
+    ...scope(['C1']), identities: { technicalUsers: new Set(), requesterAliases: new Map([['REQ1', 'USER_A']]) },
+  });
+  assert.deepEqual(still.groups.map((group) => [group.classification, group.documents]), [['UNCLASSIFIED', 3]]);
+});
+
+test('People amounts are shifted by the currency places, and a currency table that cannot tell stops the build', async () => {
+  const db = await database();
+  await setSetting(db, 'root', 'people.show_creator', 'true');
+  const order = async (load_id, EBELN, WAERS) => {
+    await header(db, load_id, { EBELN, WAERS, ERNAM: `U_${WAERS}`, EKGRP: '001' });
+    await item(db, load_id, { EBELN, NETWR: '10.00' });
+  };
+  const load_id = await sourceLoad(db);
+  await order(load_id, '4500000001', 'BHD');
+  await order(load_id, '4500000002', 'EUR');
+  await order(load_id, '4500000003', 'JPY');
+  await buildPeopleFromLoad(db, load_id, scope(['C1']));
+  assert.deepEqual(byCreator(await rows(db, 'PeopleCreatorGroups', load_id)).map((row) => [row[2], row[4]]),
+    [['BHD', '1.000'], ['EUR', '10.00'], ['JPY', '1000']]);
+
+  const cut = await sourceLoad(db);
+  await order(cut, '4500000001', 'EUR');
+  await db.run(cds.ql.DELETE.from('jod.load.LoadLog').where({ load_id: cut, table_name: 'TCURX' }));
+  await assert.rejects(buildPeopleFromLoad(db, cut, scope(['C1'])));
+  assert.equal((await rows(db, 'PeopleCoverage', cut)).length, 0);
 });

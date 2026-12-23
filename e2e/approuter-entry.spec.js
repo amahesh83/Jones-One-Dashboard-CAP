@@ -85,7 +85,7 @@ test('protected App Router entry loads every tree report from approuter resource
   await mockMyAccess(page);
   await page.goto(origin);
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   expect(page.url()).toBe(`${origin}/`);
 
   await openScope(page);
@@ -144,7 +144,7 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   }));
   await mockMyAccess(page);
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: 'Financial overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });

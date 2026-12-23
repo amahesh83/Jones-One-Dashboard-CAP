@@ -124,13 +124,13 @@ test('single company shows role-safe identity, ISO currency, exact returned amou
   await expect(table.getByRole('row', { name: /S001/ })).toContainText('JPY 0.00');
 
   await finance.getByRole('button', { name: 'Exact', exact: true }).click();
-  await expect(invoiced.locator('b')).toHaveText('JPY 0 (No PO) · JPY 800 (PO)');
+  await expect(invoiced.locator('b')).toHaveText('JPY 0.00 (No PO) · JPY 800.00 (PO)');
   await expect(invoiced.locator('b')).toHaveAttribute('title', 'Exact amounts as returned: 0 JPY · 800 JPY');
 
   const detail = page.getByRole('region', { name: 'Company detail' });
   await expect(detail).toContainText('Name withheld for your role');
   await expect(detail).toContainText('S001 · JPY');
-  await expect(detail).toContainText('JPY 0 (No PO) · JPY 800 (PO)');
+  await expect(detail).toContainText('JPY 0.00 (No PO) · JPY 800.00 (PO)');
 
   const details = finance.locator('details.jo-details');
   await expect(details).not.toHaveAttribute('open', '');
@@ -175,14 +175,14 @@ test('named single company shows a concise summary and exact compact/normal figu
   const finance = financeRegion(page);
   await expect(finance).toContainText('Synthetic Euro Co · S001 · EUR — Invoiced across all origins');
   const invoiced = finance.locator('.jo-moneycard').filter({ hasText: 'Invoiced' });
-  await expect(invoiced.locator('b')).toHaveText('EUR 1.20k (PO) · EUR 25.50 (No PO)');
+  await expect(invoiced.locator('b')).toHaveText('EUR 1.20K (PO) · EUR 25.50 (No PO)');
   await expect(invoiced.locator('b')).toHaveAttribute('title', 'Exact amounts as returned: 1200.00 EUR · 25.50 EUR');
   await expect(invoiced).toContainText('Local · EUR · posting dates');
   await expect(invoiced).toContainText('Open Invoiced report for S001.');
   await expect(finance).not.toContainText('1225');
 
   await finance.getByRole('button', { name: 'Exact', exact: true }).click();
-  await expect(invoiced.locator('b')).toHaveText('EUR 1200.00 (PO) · EUR 25.50 (No PO)');
+  await expect(invoiced.locator('b')).toHaveText('EUR 1,200.00 (PO) · EUR 25.50 (No PO)');
   await expect(invoiced.locator('b')).toHaveAttribute('title', 'Exact amounts as returned: 1200.00 EUR · 25.50 EUR');
   const detail = page.getByRole('region', { name: 'Company detail' });
   await expect(detail).toContainText('Synthetic Euro Co');
@@ -390,7 +390,7 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   await expect(finance).toContainText('Invoiced 3 of 3 reporting · Partial coverage · Version 23 · Coverage 2026-04-01 to 2026-04-30');
   let bars = finance.locator('.jo-rank');
   await expect(bars.first()).toContainText('C007 · Synthetic Eta · PO');
-  await expect(bars.first()).toContainText('EUR 7.00k');
+  await expect(bars.first()).toContainText('EUR 7.00K');
   await expect(bars.first()).toHaveAttribute('title', 'Exact amount as returned: 7000.00 EUR');
 
   await chips.nth(1).click();
@@ -399,9 +399,9 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   bars = finance.locator('.jo-rank');
   await expect(bars).toHaveCount(4);
   await expect(bars.nth(0)).toContainText('C004 · Synthetic Delta · PO');
-  await expect(bars.nth(0)).toContainText('BHD 4.00k');
+  await expect(bars.nth(0)).toContainText('BHD 4.00K');
   await expect(bars.nth(1)).toContainText('C003 · Synthetic Gamma · PO');
-  await expect(bars.nth(1)).toContainText('BHD 3.00k');
+  await expect(bars.nth(1)).toContainText('BHD 3.00K');
   await expect(bars.filter({ hasText: 'EUR' })).toHaveCount(0);
   await expect(bars.filter({ hasText: 'USD' })).toHaveCount(0);
 

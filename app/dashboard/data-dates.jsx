@@ -1,9 +1,11 @@
 // AUD-08: says what dates the figures on a report: which date each measure goes
 // by, what that covers, when it was published and loaded, and where the load came
 // from. Everything is read from information/dating; nothing is worked out here
-// beyond saying when the measures shown are not from one load.
+// beyond saying when the measures shown are not from one load. A date is shown
+// only when it belongs to the version of the figures that were last read.
 import { useEffect, useState } from 'react';
 import { json, text } from './api.js';
+import { subscribeODataReads } from './request-guard.js';
 
 export const PAGE_MEASURES = {
   invoiced: ['invoiced'],
@@ -53,45 +55,83 @@ export function describeDating(row) {
 
 export const fromDifferentLoads = (rows) => new Set(rows.map((row) => row.loaded_at)).size > 1;
 
-function useDating(measures, companies) {
-  const [answer, setAnswer] = useState(null);
-  const wanted = Boolean(measures && companies);
-  const key = wanted ? companies : '';
+// A measure is read from the service of the same name. Its answers carry the
+// version they came from, at the top or on each row.
+export const measureOfUrl = (url) => /odata\/v4\/([a-z-]+)\//.exec(url)?.[1] ?? '';
+
+export function versionOf(body) {
+  const version = Number(body?.version ?? body?.value?.[0]?.version);
+  return Number.isInteger(version) && version > 0 ? version : null;
+}
+
+// For each measure, the version of the figures last read for it.
+function useFigureVersions(measures) {
+  const [versions, setVersions] = useState({});
   useEffect(() => {
-    setAnswer(null);
-    if (!key) return undefined;
+    if (!measures) return undefined;
+    let open = true;
+    const stop = subscribeODataReads((url, body) => {
+      const measure = measureOfUrl(url);
+      if (!measures.includes(measure)) return;
+      body.then((answer) => {
+        const version = versionOf(answer);
+        if (!open || !version) return;
+        setVersions((seen) => (seen[measure] === version ? seen : { ...seen, [measure]: version }));
+      });
+    });
+    return () => { open = false; stop(); };
+  }, [measures]);
+  return versions;
+}
+
+// Reads the dates once there are figures to date, and again whenever a version on
+// screen changes.
+function useDating(companies, versions) {
+  const [answer, setAnswer] = useState(null);
+  const seen = Object.entries(versions).map((entry) => entry.join(':')).sort().join(',');
+  useEffect(() => {
+    if (!companies || !seen) return undefined;
     const controller = new AbortController();
-    json(`odata/v4/information/dating(companies=${text(key)})`, { signal: controller.signal })
-      .then((body) => setAnswer({ key, rows: Array.isArray(body?.measures) ? body.measures : [] }))
+    json(`odata/v4/information/dating(companies=${text(companies)})`, { signal: controller.signal })
+      .then((body) => setAnswer({ companies, rows: Array.isArray(body?.measures) ? body.measures : [] }))
       .catch((error) => {
-        if (error?.name !== 'AbortError') setAnswer({ key, failed: true });
+        if (error?.name !== 'AbortError') setAnswer({ companies, failed: true });
       });
     return () => controller.abort();
-  }, [key]);
-  return answer?.key === key ? answer : null;
+  }, [companies, seen]);
+  return answer?.companies === companies ? answer : null;
 }
 
 export function DataDates({ pageId, companies }) {
   const measures = PAGE_MEASURES[pageId];
-  const answer = useDating(measures, companies);
+  const versions = useFigureVersions(measures);
+  const answer = useDating(measures ? companies : null, versions);
   if (!answer) return null;
-  if (answer.failed) return <p className="data-dates muted">Data dates are not available.</p>;
+  const unavailable = <p className="data-dates muted">Data dates are not available.</p>;
+  if (answer.failed) return unavailable;
   const rows = answer.rows.filter((row) => measures.includes(row.measure));
   if (!rows.length) return null;
-  const lines = rows.map(describeDating);
-  const mixed = fromDifferentLoads(rows);
+  const onScreen = (row) => versions[row.measure] === Number(row.version);
+  const matched = rows.filter(onScreen);
+  if (!matched.length) return unavailable;
+  const mixed = fromDifferentLoads(matched);
   let summary = 'Data dates';
   if (mixed) summary = 'Data dates: these figures come from different loads';
-  else if (lines.length === 1) {
-    const [only] = lines;
+  else if (rows.length === 1) {
+    const only = describeDating(rows[0]);
     summary = `Data dates: ${[only.basis, only.dates].filter(Boolean).join(' ')}, published ${only.published}`;
   }
   return <details className="data-dates">
     <summary>{summary}</summary>
     <ul>
-      {lines.map((line) => <li key={line.measure}>
-        <strong>{line.measure}</strong>: {[line.basis, line.dates].filter(Boolean).join(' ')}; published {line.published}; loaded {line.loaded}; source {line.source}.
-      </li>)}
+      {rows.map((row) => {
+        const line = describeDating(row);
+        return <li key={row.measure}>
+          <strong>{line.measure}</strong>: {onScreen(row)
+            ? `${[line.basis, line.dates].filter(Boolean).join(' ')}; published ${line.published}; loaded ${line.loaded}; source ${line.source}.`
+            : 'dates are not available.'}
+        </li>;
+      })}
     </ul>
     <p>For the chosen companies, before any date filter. A range is the first and last dated record, not a promise that every day between is complete.</p>
   </details>;

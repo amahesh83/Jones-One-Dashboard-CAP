@@ -8,11 +8,26 @@ const row = (measure, loaded_at, extra = {}) => ({
   published_at: '2026-12-20T09:00:00.000Z', loaded_at, source: 'synthetic', ...extra,
 });
 
-async function open(page, report, measures) {
+// The synthetic server publishes Invoiced, and its real answer is used. A measure
+// named in `published` has its figures mocked, only as far as their version. A row
+// is given the version on screen unless the test names another one.
+async function open(page, report, measures, published = []) {
   const asked = [];
+  const onScreen = {};
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, async (route) => {
+    const response = await route.fetch();
+    onScreen.invoiced = (await response.json()).version;
+    await route.fulfill({ response });
+  });
+  for (const measure of published) {
+    onScreen[measure] = 3;
+    await page.route(new RegExp(`/odata/v4/${measure}/`), (route) => route.fulfill({ json: { value: [{ version: 3 }] } }));
+  }
   await page.route(/\/odata\/v4\/information\/dating\(/, (route) => {
     asked.push(decodeURIComponent(route.request().url()));
-    return measures ? route.fulfill({ json: { mixed_loads: false, measures } }) : route.fulfill({ status: 500, body: '' });
+    if (!measures) return route.fulfill({ status: 500, body: '' });
+    const rows = measures.map((entry) => ({ ...entry, version: entry.other ?? onScreen[entry.measure] ?? 3 }));
+    return route.fulfill({ json: { mixed_loads: false, measures: rows } });
   });
   await page.goto('/');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
@@ -24,8 +39,8 @@ async function open(page, report, measures) {
 }
 
 test('a report shows the date basis, coverage, publication, load and source of its own measure', async ({ page }) => {
-  const { asked, dates } = await open(page, 'committed', [
-    row('committed', '2026-12-19T08:00:00.000Z'), row('paid', '2026-12-18T08:00:00.000Z'),
+  const { asked, dates } = await open(page, 'invoiced', [
+    row('invoiced', '2026-12-19T08:00:00.000Z'), row('paid', '2026-12-18T08:00:00.000Z'),
   ]);
 
   await expect(dates.locator('summary')).toHaveText('Data dates: order date 2026-01-05 to 2026-12-01, published 2026-12-20');
@@ -44,7 +59,7 @@ test('a report on several loads says so, and invents no date where none is store
     row('commitment-ageing', '2026-12-19T08:00:00.000Z', {
       date_basis: 'as-of date', effective_date: '2026-12-10', covered_from: null, covered_to: null,
     }),
-  ]);
+  ], ['po-counts', 'open-commitment', 'commitment-ageing']);
 
   await expect(dates.locator('summary')).toHaveText('Data dates: these figures come from different loads');
   await dates.locator('summary').click();
@@ -54,6 +69,47 @@ test('a report on several loads says so, and invents no date where none is store
 });
 
 test('a failed read says the dates are not available', async ({ page }) => {
-  const { dates } = await open(page, 'paid', null);
+  const { dates } = await open(page, 'invoiced', null);
   await expect(dates).toHaveText('Data dates are not available.');
+});
+
+test('figures of another version than the dates get no dates', async ({ page }) => {
+  const { dates } = await open(page, 'invoiced', [row('invoiced', '2026-12-19T08:00:00.000Z', { other: 999 })]);
+  await expect(dates).toHaveText('Data dates are not available.');
+});
+
+test('a refresh to a new version reads the dates again', async ({ page }) => {
+  let version = 3;
+  const periods = { 3: ['2026-06-30', '2026-07-01'], 4: ['2026-11-30', '2026-12-20'] };
+  const chain = (index) => ({ company_code: 'S001', currency: 'EUR', chain_id: `C${index}`, flags: '[]',
+    purchase_order: '1', purchase_order_item: '10', vendor_code: 'V1', contributing_row_keys: '[]' });
+  await page.route(/\/odata\/v4\/down-payment-chains\/Chains\?/, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (Number(query.get('$skip') ?? 0) > 0 && version === 3) {
+      version = 4;
+      return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Synthetic change' } } });
+    }
+    return route.fulfill({ json: { value: Array.from({ length: 200 }, (_, index) => ({ ...chain(index), version })) } });
+  });
+  await page.route(/\/odata\/v4\/information\/dating\(/, (route) => route.fulfill({ json: { mixed_loads: false, measures: [
+    row('down-payment-chains', '2026-12-19T08:00:00.000Z', { version, date_basis: 'certified period',
+      covered_from: '2026-01-01', covered_to: periods[version][0], published_at: `${periods[version][1]}T09:00:00.000Z` }),
+  ] } }));
+  await page.goto('/');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'All companies' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await page.evaluate(() => { globalThis.location.hash = '#/report/dpc-chain-list'; });
+  // 200 rows take a while to draw on a busy machine (AUD-25).
+  await page.locator('.dpcl-version', { hasText: 'Data version 3' }).waitFor({ timeout: 20000 });
+  const summary = page.locator('.data-dates summary');
+  await expect(summary).toHaveText('Data dates: certified period 2026-01-01 to 2026-06-30, published 2026-07-01');
+
+  const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await panel.getByRole('button', { name: 'More chains' }).click();
+  await panel.getByRole('button', { name: 'Refresh list' }).click();
+  await page.locator('.dpcl-version', { hasText: 'Data version 4' }).waitFor({ timeout: 20000 });
+  await expect(summary).toHaveText('Data dates: certified period 2026-01-01 to 2026-11-30, published 2026-12-20');
 });

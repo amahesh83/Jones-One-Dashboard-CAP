@@ -82,6 +82,14 @@ export function checkDates(date_from?: string, date_to?: string): void {
   if (date_from && date_to && date_from > date_to) refuse(400, 'The dates are the wrong way round');
 }
 
+// The covered dates again, company by company (AUD-47): the first and last dated record each one holds in this
+// version, whatever dates are asked for. A company's own ends can lie inside the ends for all of them together.
+export async function companyDates(db: any, entity: string, column: string, scope: object) {
+  return db.run((cds as any).ql.SELECT.from(entity)
+    .columns('company_code', `min(${column}) as covered_from`, `max(${column}) as covered_to`)
+    .where(scope).groupBy('company_code').orderBy('company_code'));
+}
+
 export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { SELECT } = (cds as any).ql;
   checkDates(date_from, date_to);
@@ -91,7 +99,7 @@ export async function summarise(db: any, companies: string[], date_from?: string
     .columns('min(posting_date) as first', 'max(posting_date) as last').where(scope));
   const answer = {
     version: live.version, covered_from: covered.first, covered_to: covered.last, not_published: live.missing,
-    no_activity: live.noActivity,
+    no_activity: live.noActivity, company_dates: await companyDates(db, LINES, 'posting_date', scope),
   };
   if (date_from && date_to && (date_to < covered.first || date_from > covered.last)) {
     return { ...answer, readiness: 'wrong-period', totals: [] };

@@ -4,7 +4,7 @@ import { exportRows } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { chosenCompanies } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
-import { checkDates, liveVersion } from './summary.ts';
+import { checkDates, companyDates, liveVersion } from './summary.ts';
 
 const LINES = 'jod.mart.PaidLines';
 const money = { type: 'cds.Decimal', precision: 28, scale: 6 };
@@ -22,6 +22,7 @@ async function summarisePaid(db: any, companies: string[], date_from?: string, d
     .columns('min(month) as first', 'max(month) as last').where(scope));
   const answer = {
     version: live.version, covered_from: covered.first, covered_to: covered.last, not_published: live.missing,
+    company_dates: await companyDates(db, LINES, 'month', scope),
   };
   const fromMonth = date_from?.slice(0, 7);
   const toMonth = date_to?.slice(0, 7);

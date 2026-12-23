@@ -21,6 +21,7 @@ service OpenCommitmentService {
     version       : Integer;
     covered_from  : Date;   // always null: no date dimension
     covered_to    : Date;   // always null: no date dimension
+    ledger_year   : String(4); // year of the load behind the live version: orders dated in it, receipts and invoices to its end; null when unknown
     not_published : many String; // chosen companies the live version does not hold
     totals        : many Total;
   }

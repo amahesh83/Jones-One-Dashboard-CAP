@@ -3,6 +3,7 @@ import { recordQuery } from './audit.ts';
 import { exportRows } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { chosenCompanies } from './scope.ts';
+import { loadYearFor } from './problem-values.ts';
 import { scopeReads } from './scoped-service.ts';
 import { liveVersion } from './summary.ts';
 
@@ -32,7 +33,10 @@ async function summariseOpenCommitment(db: any, companies: string[]) {
   }));
   return {
     readiness: totals.length ? 'ready' : 'no-data',
-    version: live.version, covered_from: null, covered_to: null, not_published: live.missing, totals,
+    version: live.version, covered_from: null, covered_to: null,
+    // Of the load the live version was built from, so a rebuild, a rollback or a changed setting cannot misstate it.
+    ledger_year: await loadYearFor(db, live.load_id),
+    not_published: live.missing, totals,
   };
 }
 

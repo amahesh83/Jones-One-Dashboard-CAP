@@ -15,7 +15,8 @@
     {
       "source": "^/logout\\.html$",
       "localDir": "resources",
-      "authenticationType": "none"
+      "authenticationType": "none",
+      "cacheControl": "no-cache"
     },
     {
       "source": "^/odata/(.*)$",
@@ -26,7 +27,8 @@
     {
       "source": "^/(.*)$",
       "localDir": "resources",
-      "authenticationType": "xsuaa"
+      "authenticationType": "xsuaa",
+      "cacheControl": "no-cache"
     }
   ]
 }

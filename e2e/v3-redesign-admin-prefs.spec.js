@@ -108,7 +108,7 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   const main = page.locator('#main-content');
   await expect(main).toBeVisible();
   await expect(main.locator('[data-home-section]').first()).toBeVisible();
-  const customize = page.getByRole('button', { name: /Customize Home|Customise Home|Reorder/i }).first();
+  const customize = page.getByRole('button', { name: /Customise Home|Reorder/i }).first();
   await expect(customize).toBeVisible();
   await customize.click();
   const dialog = page.getByRole('dialog').last();
@@ -145,7 +145,7 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   const reloadedOrder = await page.locator('#main-content [data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));
   expect(reloadedOrder).toEqual(savedOrder);
   // Restore defaults is available and changes only after Save.
-  await page.getByRole('button', { name: /Customize Home|Customise Home|Reorder/i }).first().click();
+  await page.getByRole('button', { name: /Customise Home|Reorder/i }).first().click();
   const dialog3 = page.getByRole('dialog').last();
   const restore = dialog3.getByRole('button', { name: /Restore defaults/i }).first();
   await expect(restore).toBeVisible();

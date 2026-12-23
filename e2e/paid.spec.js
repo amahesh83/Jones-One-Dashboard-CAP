@@ -346,8 +346,8 @@ test('leaving Paid aborts a pending later-page request', async ({ page }) => {
   await rows.getByRole('button', { name: 'Next page' }).click();
   await mock.nextPageStarted;
   try {
-    await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Overview' }).click();
-    await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOffsets)).toEqual(['50']);
   } finally {
     mock.releaseNextPage();

@@ -158,7 +158,7 @@ async function openHome(page, { companies = ['IE01'], all = false, from = '2026-
   }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Company overview' })).toBeVisible();
 }
 

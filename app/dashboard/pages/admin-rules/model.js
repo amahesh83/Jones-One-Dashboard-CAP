@@ -507,7 +507,7 @@ export function ruleActionText(rule) {
     case 'fixed':
       return 'This is a fixed rule applied by the reports. It cannot be changed here.';
     case 'personal':
-      return 'This is a personal preference. Change it in your own personal Preferences.';
+      return 'This is a personal preference. Change it in your own personal Settings.';
     case 'proposed':
       return 'This option is proposed and is not available yet. There is no setup control for it here.';
     case 'gated':

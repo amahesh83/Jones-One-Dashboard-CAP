@@ -30,7 +30,7 @@ test('Shell: rail group order, one blue active row, transparent child controls a
   await installAcceptanceRoutes(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await openHome(page);
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
   const rail = railOf(page);
   const text = (await rail.innerText()).toLowerCase();
@@ -343,7 +343,7 @@ test('Release: no prototype engine, iframes, external CDNs or read-page writes',
   });
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-01-31' });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const leftovers = await page.evaluate(() => {
     const html = globalThis.document.documentElement.outerHTML;
     return {

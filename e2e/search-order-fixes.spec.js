@@ -97,7 +97,7 @@ test('command palette searches report questions, definitions, areas and authoris
   await expect(page.getByRole('heading', { level: 1, name: 'Invoiced', exact: true })).toBeVisible();
 
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
 
   // Definitions and area decision questions are searchable metadata too.
   ({ dialog, input } = await openPalette(page));

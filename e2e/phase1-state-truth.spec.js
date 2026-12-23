@@ -131,7 +131,7 @@ test('Home stays Checking while sources are unsettled, then reports settled publ
   const missingCode = COMPANIES[1].code;
   await installHomeRoutes(page, { gate, missing: [missingCode] });
   await applyScope(page, { all: true });
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
   const attention = page.getByRole('region', { name: 'Needs attention' });
   const exceptions = page.getByRole('region', { name: 'Top business exceptions' });
   try {
@@ -744,7 +744,7 @@ test('home and touched report states pass axe while showing partial and unavaila
   await installHomeRoutes(page, { fail: 'paid', missing: [COMPANIES[1].code] });
   await applyScope(page, { all: true });
   await page.addScriptTag({ content: axe.source });
-  const home = page.getByRole('region', { name: 'Business overview' });
+  const home = page.getByRole('region', { name: 'Home' });
   const homeViolations = await home.evaluate(async (element) => (await element.ownerDocument.defaultView.axe.run(element))
     .violations.map(({ id, impact, help }) => ({ id, impact, help })));
   expect(homeViolations).toEqual([]);

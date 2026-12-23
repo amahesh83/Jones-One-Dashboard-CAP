@@ -155,7 +155,7 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   // Open January from the Business activity chart (or its detail drawer link).
   const january = page.getByRole('button', { name: /2026\s*\/\s*01|January 2026|Jan 2026/i }).first();
   await expect(january).toBeVisible();
@@ -216,7 +216,7 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
     await page.goBack();
   }
   await expect.poll(atHomeHash).toBe(true);
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const barText = await page.getByRole('region', { name: /Report filters/i }).or(page.locator('.scopeband')).first().innerText();
   expect(barText).toMatch(/IE01/);
   expect(barText).toMatch(/2026-01-01/);

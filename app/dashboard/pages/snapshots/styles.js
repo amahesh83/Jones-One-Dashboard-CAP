@@ -35,4 +35,5 @@ export default `
 @media (prefers-reduced-motion: reduce) {
   .snapshots-section .btn { transition: none !important; }
 }
+.snapshots-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 `;

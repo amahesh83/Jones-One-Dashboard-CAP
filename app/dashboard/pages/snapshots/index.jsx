@@ -31,6 +31,32 @@ function rollbackTarget(row) {
     && target < row.live_version && target === row.previous_version ? target : null;
 }
 
+// The version the last rollback left, when the service offers to publish it again.
+function republishTarget(row) {
+  const target = row?.republish_version;
+  return Number.isSafeInteger(row?.live_version) && row.live_version > 0
+    && Number.isSafeInteger(target) && target > row.live_version ? target : null;
+}
+
+const ACTIONS = {
+  rollback: {
+    action: 'rollbackMeasure', target: rollbackTarget,
+    changed: 'The snapshot changed. No rollback was sent. Review the refreshed versions and confirm again.',
+    done: (measure, from, to) => `The service rolled back ${measure} from version ${from} to ${to}. Check the refreshed overview for the current live version.`,
+    unchecked: 'Could not recheck the snapshot. No rollback was sent.',
+    refused: 'The rollback was not applied. Review the refreshed versions and confirm again.',
+    unknown: 'Could not confirm the rollback result. Check the refreshed overview before trying again.',
+  },
+  republish: {
+    action: 'republishMeasure', target: republishTarget,
+    changed: 'The snapshot changed. Nothing was published. Review the refreshed versions and confirm again.',
+    done: (measure, from, to) => `The service published ${measure} again, from version ${from} to ${to}. Check the refreshed overview for the current live version.`,
+    unchecked: 'Could not recheck the snapshot. Nothing was published.',
+    refused: 'The version was not published again. Review the refreshed versions and confirm again.',
+    unknown: 'Could not confirm whether the version was published. Check the refreshed overview before trying again.',
+  },
+};
+
 async function readRows(url, signal, label) {
   const response = await fetch(url, { signal, cache: 'no-store' });
   if (!response.ok) {
@@ -50,7 +76,7 @@ function scrollTable(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function OverviewTable({ rows, selected, onSelect, onRollback }) {
+function OverviewTable({ rows, selected, onSelect, onAction }) {
   if (!rows.length) {
     return <p className="snapshots-status" role="status">Not loaded yet. The service returned no published-version rows.</p>;
   }
@@ -80,11 +106,17 @@ function OverviewTable({ rows, selected, onSelect, onRollback }) {
                 onClick={() => onSelect(row.measure)}>
                 {selected === row.measure ? 'Hide' : 'View'} versions for {display(row.measure)}
               </button></td>
-              <td>{rollbackTarget(row) !== null
-                ? <button type="button" className="btn" onClick={() => onRollback({
-                  measure: row.measure, expected_live_version: row.live_version, expected_target_version: rollbackTarget(row),
-                })}>Roll back {display(row.measure)} to version {rollbackTarget(row)}</button>
-                : 'Not available'}</td>
+              <td><div className="snapshots-actions">
+                {rollbackTarget(row) !== null
+                  && <button type="button" className="btn" onClick={() => onAction('rollback', {
+                    measure: row.measure, expected_live_version: row.live_version, expected_target_version: rollbackTarget(row),
+                  })}>Roll back {display(row.measure)} to version {rollbackTarget(row)}</button>}
+                {republishTarget(row) !== null
+                  && <button type="button" className="btn" onClick={() => onAction('republish', {
+                    measure: row.measure, expected_live_version: row.live_version, expected_target_version: republishTarget(row),
+                  })}>Publish {display(row.measure)} version {republishTarget(row)} again</button>}
+                {rollbackTarget(row) === null && republishTarget(row) === null && 'Not available'}
+              </div></td>
             </tr>
           ))}</tbody>
         </table>
@@ -219,29 +251,30 @@ function Page() {
     if (selected) setVersionsReload((value) => value + 1);
   }
 
-  async function confirmRollback() {
+  async function confirmAction() {
     if (!confirmation || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setResult(null);
     let actionStarted = false;
-    const measure = confirmation.measure;
+    const { kind, pair } = confirmation;
+    const { measure } = pair;
+    const words = ACTIONS[kind];
     try {
       const rows = await readRows(`${SERVICE}overview()`, undefined, 'Overview');
       const current = rows.find((row) => row.measure === measure);
-      if (current?.live_version !== confirmation.expected_live_version
-        || rollbackTarget(current) !== confirmation.expected_target_version) {
-        setResult({ error: 'The snapshot changed. No rollback was sent. Review the refreshed versions and confirm again.' });
+      if (current?.live_version !== pair.expected_live_version
+        || words.target(current) !== pair.expected_target_version) {
+        setResult({ error: words.changed });
         return;
       }
       actionStarted = true;
-      const response = await actionWithCsrf(SERVICE, `${SERVICE}rollbackMeasure`, confirmation);
+      const response = await actionWithCsrf(SERVICE, `${SERVICE}${words.action}`, pair);
       if (response.status !== 204) throw new Error('The service returned an unexpected response.');
-      setResult({ message: `The service rolled back ${measure} from version ${confirmation.expected_live_version} to ${confirmation.expected_target_version}. Check the refreshed overview for the current live version.` });
+      setResult({ message: words.done(measure, pair.expected_live_version, pair.expected_target_version) });
     } catch (error) {
-      const message = !actionStarted ? 'Could not recheck the snapshot. No rollback was sent.'
-        : error.status === 409 ? 'The rollback was not applied. Review the refreshed versions and confirm again.'
-          : 'Could not confirm the rollback result. Check the refreshed overview before trying again.';
+      const message = !actionStarted ? words.unchecked
+        : error.status === 409 ? words.refused : words.unknown;
       setResult({ error: message });
     } finally {
       refocus.current = true;
@@ -252,7 +285,7 @@ function Page() {
     }
   }
 
-  function cancelRollback(event) {
+  function cancelAction(event) {
     event.preventDefault();
     if (!inFlight.current) setConfirmation(null);
   }
@@ -271,7 +304,7 @@ function Page() {
         <section className="panel snapshots-intro" aria-label="Snapshot history notes">
           <p>This history is global. Dashboard company and posting-date selections do not filter these results.</p>
           <p>The service shows version status and timestamps only. Problem details contain group names, not amounts. “Checked” and “Failed” are service status labels, not SAP or Finance certification.</p>
-          <p><strong>Rollback:</strong> Move a measure back one version without deleting its history. The service checks the two versions you confirm.</p>
+          <p><strong>Rollback:</strong> Move a measure back one version without deleting its history. The service checks the two versions you confirm. After a rollback, “Publish again” returns to the newer version until another one is published.</p>
         </section>
 
         <section className="panel snapshots-section" aria-labelledby="snapshots-overview-title">
@@ -290,7 +323,7 @@ function Page() {
           {result?.error && <p className="snapshots-error" role="alert">{result.error}</p>}
           {result?.message && <p className="snapshots-status" role="status">{result.message}</p>}
           {overview && <OverviewTable rows={overview} selected={selected} onSelect={selectMeasure}
-            onRollback={(pair) => { setResult(null); setConfirmation(pair); }} />}
+            onAction={(kind, pair) => { setResult(null); setConfirmation({ kind, pair }); }} />}
         </section>
 
         {selected && <section className="panel snapshots-section snapshots-history" aria-labelledby="snapshots-history-title">
@@ -310,16 +343,16 @@ function Page() {
             liveVersion={overview?.find((row) => row.measure === selected)?.live_version} />}
         </section>}
 
-        <dialog ref={dialog} className="snapshots-rollback-dialog" onCancel={cancelRollback}
+        <dialog ref={dialog} className="snapshots-rollback-dialog" onCancel={cancelAction}
           aria-labelledby="snapshots-rollback-title" aria-describedby="snapshots-rollback-description">
           {confirmation && <>
-            <h2 id="snapshots-rollback-title">Confirm rollback for {display(confirmation.measure)}</h2>
-            <p id="snapshots-rollback-description">Move the live version from <strong>{confirmation.expected_live_version}</strong> to{' '}
-              <strong>{confirmation.expected_target_version}</strong>. No versions will be deleted.</p>
-            {busy && <p className="snapshots-status" role="status">Submitting rollback…</p>}
+            <h2 id="snapshots-rollback-title">Confirm {confirmation.kind === 'rollback' ? 'rollback' : 'publishing again'} for {display(confirmation.pair.measure)}</h2>
+            <p id="snapshots-rollback-description">Move the live version from <strong>{confirmation.pair.expected_live_version}</strong> to{' '}
+              <strong>{confirmation.pair.expected_target_version}</strong>. No versions will be deleted.</p>
+            {busy && <p className="snapshots-status" role="status">Submitting {confirmation.kind === 'rollback' ? 'rollback' : 'publication'}…</p>}
             <div className="snapshots-dialog-actions">
-              <button className="btn" type="button" autoFocus disabled={busy} onClick={cancelRollback}>Cancel</button>
-              <button className="btn" type="button" disabled={busy} onClick={confirmRollback}>Confirm rollback</button>
+              <button className="btn" type="button" autoFocus disabled={busy} onClick={cancelAction}>Cancel</button>
+              <button className="btn" type="button" disabled={busy} onClick={confirmAction}>Confirm {confirmation.kind === 'rollback' ? 'rollback' : 'publish'}</button>
             </div>
           </>}
         </dialog>

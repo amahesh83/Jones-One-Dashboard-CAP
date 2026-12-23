@@ -434,7 +434,10 @@ export function scopeSummary({ companies = [], groups = null, view = null, compa
     desc = `${single.code} · ${single.currency || unknownCurrency}`;
   } else if (single && all) {
     desc = `${prefix} · ${single.code} · ${single.currency || unknownCurrency}`;
-  } else if (companyGroups.length === 1 && companyGroups[0].currency !== 'UNSPECIFIED') {
+  } else if (companyGroups.some((group) => group.currency === 'UNSPECIFIED')) {
+    // A currency that is not known is not a currency: while any is missing, say so instead of counting it.
+    desc = `${prefix} · ${unknownCurrency}`;
+  } else if (companyGroups.length === 1) {
     desc = `${prefix} · ${companyGroups[0].currency} · same currency`;
   } else if (companyGroups.length > 1) {
     desc = `${prefix} · ${companyGroups.length} currencies · amounts kept separate`;

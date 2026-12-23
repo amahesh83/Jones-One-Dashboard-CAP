@@ -570,6 +570,18 @@ test('scope summary matches the actual All, specific or truly none selection wit
   });
   assert.equal(explicitLoading.desc, '2 companies selected · checking currency…');
   assert.equal(explicitLoading.selectionText, '2 companies');
+  // One currency already known from published invoices, the list still loading: never "2 currencies".
+  const partlyKnown = buildCompanies({
+    rows: [], view: { companies: 'A001,A002' },
+    summaries: [{ totals: [{ company_code: 'A001', basis: 'LOCAL', currency: 'EUR', total: '100.00' }] }],
+  });
+  assert.equal(scopeSummary({
+    companies: partlyKnown, view: { companies: 'A001,A002' }, companyList: { loading: true, rows: [], error: null },
+  }).desc, '2 companies selected · checking currency…');
+  // The list has settled and one company still has no currency.
+  assert.equal(scopeSummary({
+    companies: partlyKnown, view: { companies: 'A001,A002' }, companyList: { loading: false, rows: [], error: null },
+  }).desc, '2 companies selected · currency unavailable');
   // Truly none.
   const none = scopeSummary({ companies: [], view: null });
   assert.equal(none.desc, 'No company selected');

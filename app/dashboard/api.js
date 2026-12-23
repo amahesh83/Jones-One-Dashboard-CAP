@@ -146,7 +146,7 @@ export async function actionWithCsrf(serviceUrl, actionUrl, payload, options = {
   if (!response.ok) {
     // Reads never show a refusal body. An action can ask for the rule that
     // stopped it (AUD-33); it travels beside the fixed access message.
-    const reason = options.keepRefusalReason && response.status === 403
+    const reason = options.keepRefusalReason && response.status >= 400 && response.status < 500
       ? await refusalReason(response.clone()) : '';
     throw Object.assign(await errorFromResponse(response), reason ? { refusalReason: reason } : {});
   }

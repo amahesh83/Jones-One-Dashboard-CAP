@@ -6,7 +6,7 @@
 // measure name, as db/mart.cds does for Invoiced), or the entity has a `measure` column, which is filtered
 // here and in the export, because version numbers are counted per measure.
 import cds from '@sap/cds';
-import { recordQuery } from './audit.ts';
+import { recordRead } from './audit.ts';
 import { bindMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { isUnsupportedRankingFunction } from './query-options.ts';
@@ -128,6 +128,14 @@ function withholdNames(req: any): void {
   }
 }
 
+// The names of the fields a parsed condition mentions. Names come from the model (CAP refuses unknown ones), never values.
+function referenced(condition: any): string[] {
+  if (Array.isArray(condition)) return condition.flatMap(referenced);
+  if (!condition || typeof condition !== 'object') return [];
+  if (Array.isArray(condition.ref)) return condition.ref.filter((part: unknown) => typeof part === 'string');
+  return Object.values(condition).flatMap(referenced);
+}
+
 export function scopeReads(service: any, measure: string, subject: string): void {
   if (service.name) bindMeasure(service.name, measure);
   // '*' so an entity added later is scoped without anyone remembering to.
@@ -152,12 +160,14 @@ export function scopeReads(service: any, measure: string, subject: string): void
       refuse(400, 'expected_version is required for a later page: the version the first page came from');
     }
     checkVersion(live, expected);
+    // Taken before the company and version limits are added: the fields the caller themself filtered on.
+    const filtered = referenced(req.query.SELECT.where);
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);
     if (needsMeasureFilter(req.target, measure)) limit(req.query, 'measure', [measure]);
     withholdNames(req);
     // Named with its service, as an export is: two services may each have a Lines.
-    await recordQuery(db, req.user.id, service.name ? `${service.name}.${subject}` : subject, decodeURIComponent(req.req.url));
+    await recordRead(db, req.user.id, service.name ? `${service.name}.${subject}` : subject, req.req.url, filtered);
   });
 }

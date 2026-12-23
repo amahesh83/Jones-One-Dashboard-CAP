@@ -43,7 +43,7 @@ async function supplierSpend(db: any, user: any, data: Record<string, unknown>) 
     buckets: buckets.map(({ bucket, amount }) => ({ bucket, amount })),
   }));
   await recordQuery(db, user.id, 'InvoicedService.supplierSpend', JSON.stringify(data));
-  return { version: live.version, not_published: live.missing, groups };
+  return { version: live.version, not_published: live.missing, no_activity: live.noActivity, groups };
 }
 
 export default class InvoicedService extends (cds as any).ApplicationService {

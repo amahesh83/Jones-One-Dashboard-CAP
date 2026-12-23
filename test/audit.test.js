@@ -18,7 +18,8 @@ test('each query writes who asked and what filter, and nothing of the result', a
   assert.equal((await call('alice', "invoiced/summary(companies='S001')")).status, 200);
   const rows = await events();
   assert.deepEqual(rows.map((r) => [r.user_id, r.action, r.subject]), [['alice', 'query', 'InvoicedService.Lines'], ['alice', 'query', 'InvoicedService.summary']]);
-  assert.ok(rows[0].filter.includes("$filter=origin eq 'PO'"), rows[0].filter);
+  // AUD-37: a filtered read names what was filtered on, never the value.
+  assert.equal(rows[0].filter, '/Lines?companies=all&$filter&fields:origin');
   assert.deepEqual(JSON.parse(rows[1].filter), { companies: 'S001' });
   for (const row of rows) {
     assert.ok(row.at);

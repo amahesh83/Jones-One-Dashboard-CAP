@@ -184,7 +184,11 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
     onSaveCompanies(user, [...selected].sort(), report));
 
   const grantSummary = assigned.length === 1 ? '1 visible company grant' : `${assigned.length} visible company grants`;
-  const effectiveAccess = !user.enabled
+  // The server marks a super admin, who sees every company with or without grant rows (decision 29).
+  const everyCompany = user.enabled === true && user.all_companies === true;
+  const effectiveAccess = everyCompany
+    ? `${user.role} role · sign-in enabled · All companies (admin)`
+    : !user.enabled
     ? `${user.role} role · sign-in disabled · no dashboard access until enabled · ${grantSummary}`
     : assigned.length === 0
       ? `${user.role} role · sign-in enabled · ${grantSummary}; no visible company access`
@@ -219,8 +223,9 @@ function UserCard({ user, assigned, codes, companiesComplete, companiesRefreshin
     </section>
     <section className="users-access-editor users-access-companies" aria-label={`Company access for ${user.user_id}`}>
       <h4>Visible company grants</h4>
+      {everyCompany && <p>All companies (admin)</p>}
       {assigned.length ? <ul className="users-access-grants">{assigned.map((code) => <li key={code}>{code}</li>)}</ul>
-        : <p className="users-access-muted">No company grants are visible to this admin.</p>}
+        : !everyCompany && <p className="users-access-muted">No company grants are visible to this admin.</p>}
       {!companiesComplete && <p className="users-access-muted">More visible grants remain to load. Assignment changes stay disabled until all managed grants are loaded.</p>}
       {companiesRefreshing && <p role="status" className="users-access-muted">Company grants are refreshing. Save is disabled until the refreshed set is complete.</p>}
       {companiesComplete && !codes.length && <p className="users-access-muted">No company codes are available from your own company access.</p>}
@@ -271,7 +276,7 @@ function AddUserForm({ users, complete, refreshStamp, onAdd }) {
   };
   return <form className="card users-access-add" onSubmit={submit} aria-label="Add existing sign-in access">
     <div><h2>Add dashboard access</h2>
-      <p>Enter an existing Entra sign-in ID. This creates no identity and does not manage passwords.</p></div>
+      <p>Enter an existing sign-in ID. This creates no identity and does not manage passwords.</p></div>
     {!complete && <p className="users-access-muted">Load all user pages before adding, so an existing entry is not changed by mistake.</p>}
     <label>Existing sign-in ID<input aria-label="Existing sign-in ID" value={userId} disabled={!complete || busy}
       onChange={(event) => setUserId(event.target.value)} required autoComplete="off" /></label>
@@ -335,7 +340,7 @@ function Page() {
       </div>
     </header>
     <section className="panel users-access-intro" aria-label="Users and access notes">
-      <p>Sign-in accounts and passwords remain in Entra. This page changes only dashboard roles, sign-in availability, and company access. Company choices come from your own company access; the service keeps other memberships private.</p>
+      <p>Sign-in accounts and passwords are managed by the sign-in service, not here. This page changes only dashboard roles, sign-in availability, and company access. Company choices come from your own company access; the service keeps other memberships private.</p>
       <p>Role and company changes are saved separately. The service validates every change and returns any refusal here.</p>
     </section>
     <div className="panel users-access-toolbar">

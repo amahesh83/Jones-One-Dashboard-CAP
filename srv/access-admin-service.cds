@@ -6,7 +6,8 @@
 @requires: 'DASH_Admin'
 @impl    : './access-admin-service.ts'
 service AccessAdminService {
-  @readonly entity Users     as projection on access.AppUsers;
+  // all_companies: true for a super admin (decision 29), who sees every company without a grant row. Not stored.
+  @readonly entity Users     as projection on access.AppUsers { *, virtual null as all_companies : Boolean };
   @readonly entity Companies as projection on access.UserCompanies;
 
   // Adds a person or changes their role and whether they may sign in (left out: unchanged). Nobody changes their

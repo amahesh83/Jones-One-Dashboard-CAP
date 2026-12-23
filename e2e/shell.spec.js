@@ -465,7 +465,7 @@ test('admin gate: technical sees Admin with Data Feeds only', async ({ page }) =
   for (const title of ['Snapshots', 'Admin Settings', 'Users & Access']) {
     await expect(sections.getByRole('button', { name: title, exact: true })).toHaveCount(0);
   }
-  await expect(sections.getByRole('heading', { name: 'Coming later' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Coming later' })).toHaveCount(0);
 
   await page.evaluate(() => { globalThis.location.hash = '#/admin/snapshots'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
@@ -502,7 +502,11 @@ test('admin gate: admin sees all four sections and the Coming later list', async
   for (const title of ['Data Feeds', 'Snapshots', 'Admin Settings', 'Users & Access']) {
     await expect(sections.getByRole('button', { name: title, exact: true })).toBeVisible();
   }
-  await expect(sections.getByRole('heading', { name: 'Coming later' })).toBeVisible();
+  // AUD-60: the "Coming later" list stays, below the page it used to sit above.
+  const later = page.getByRole('region', { name: 'Additional tools' });
+  await expect(later.getByRole('heading', { name: 'Coming later' })).toBeVisible();
+  const title = await page.getByRole('heading', { name: 'Snapshots', exact: true, level: 1 }).boundingBox();
+  expect((await later.boundingBox()).y).toBeGreaterThan(title.y);
   await sections.getByRole('button', { name: 'Snapshots', exact: true }).click();
 
   // The legacy admin settings link resolves to the canonical route.

@@ -232,8 +232,8 @@ export const REPORT_NOTES = {
   'users-access': {
     definition: 'Who may use the app, as what role and for which companies; admins edit roles, enable or disable users and set company grants.',
     calculation: {
-      valuation: 'Access directory only: user ids, roles (viewer, analyst, technical, admin), enabled state and company grants; no business figures; accounts and passwords stay in the company sign-in.',
-      exclusions: 'Sign-in accounts and passwords remain in Entra; admins can assign only companies they hold themselves and the admin role only to ids in the jod.admins deployment setting; nobody changes their own role or disables themselves and one enabled admin always remains.',
+      valuation: 'Access directory only: user ids, roles (viewer, analyst, technical, admin), enabled state and company grants; no business figures; accounts and passwords stay with the sign-in service.',
+      exclusions: 'Sign-in accounts and passwords are managed by the sign-in service, not by this app; admins can assign only companies they hold themselves and the admin role only to ids in the jod.admins deployment setting; nobody changes their own role or disables themselves and one enabled admin always remains.',
       dateRule: 'No company scope or date filter on the directory; roles and grants are current values.',
       asOf: NOT_AVAILABLE,
     },

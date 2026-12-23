@@ -17,6 +17,8 @@ import {
   normalizeSort,
   odataLiteral,
   orderByClause,
+  markerPageInfo,
+  markersAfter,
   pageInfo,
   parseCount,
   preferredSortDirection,
@@ -517,4 +519,19 @@ test('drillName uses the row identifier when supplied', () => {
   assert.equal(drillName('View', { id: ' ' }, (row) => row.id), 'View');
   assert.equal(drillName('View', {}, null), 'View');
   assert.equal(drillName(null, {}, () => 'X'), 'Open details: X');
+});
+
+test('by marker, the next page is the one the answer names, and the way back keeps the markers already used', () => {
+  assert.deepEqual(markersAfter([''], 0, 'm1'), ['', 'm1']);
+  assert.deepEqual(markersAfter(['', 'm1'], 1, 'm2'), ['', 'm1', 'm2']);
+  // Forward again from an earlier page: what lay beyond it is taken from the new answer.
+  assert.deepEqual(markersAfter(['', 'm1', 'm2'], 0, 'n1'), ['', 'n1']);
+});
+
+test('by marker, only the marker says whether there is a next page', () => {
+  const full = { page: 1, pageSize: 25, rowCount: 25, total: 60 };
+  assert.deepEqual([markerPageInfo({ ...full, nextMarker: 'm2' }).hasNext, markerPageInfo({ ...full, nextMarker: '' }).hasNext], [true, false]);
+  assert.equal(markerPageInfo({ ...full, total: 50, nextMarker: 'm2' }).hasNext, true);
+  const info = markerPageInfo({ ...full, nextMarker: 'm2' });
+  assert.deepEqual([info.rangeStart, info.rangeEnd, info.total, info.totalPages, info.hasPrev], [26, 50, 60, 3, true]);
 });

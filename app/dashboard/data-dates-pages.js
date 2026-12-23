@@ -20,3 +20,6 @@ export const PAGE_MEASURES = {
   'fiscal-trend': ['fiscal-periods'],
   allocation: ['allocation'],
 };
+
+// Home is not a report; these are the measures its figures come from.
+export const HOME_MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment', 'fiscal-periods', 'po-counts'];

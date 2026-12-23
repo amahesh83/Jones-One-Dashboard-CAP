@@ -26,6 +26,8 @@ import {
   defaultHomeUiState, invoicedDrillHash, reconcileHomeUiState, resolveNumberPreferences,
   sourceFailureState,
 } from './home-company-first.js';
+import { DataDates } from './data-dates.jsx';
+import { HOME_MEASURES } from './data-dates-pages.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
 
@@ -807,6 +809,7 @@ export function CompanyFirstHome({
         notesLabel="Currency & data notes"
         onCurrencyNotes={onOpenCoverage}
       />
+      <DataDates measures={HOME_MEASURES} companies={view?.companies} />
       {monthDialog ? (
         <JoDialog
           title={`${monthDialog.title} · ${monthDialog.kind === 'amount' ? 'Invoiced amount' : 'Invoice lines'}`}

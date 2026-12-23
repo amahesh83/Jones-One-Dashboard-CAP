@@ -18,14 +18,14 @@
 // use [].
 //
 // dateSemantics uses the fixed enum: 'posting-date', 'event-month', 'po-document-date',
-// 'as-of' or 'none'. Where the published date is a fiscal period or a service coverage window
+// 'as-of', 'data-load' (the report shows the data as loaded and has no as-of date of its own) or 'none'. Where the published date is a fiscal period or a service coverage window
 // with no enum member, 'none' is used and the exact basis is stated in asOf/coverage.
 
 /**
  * @typedef {'report' | 'admin' | 'reference'} EntryKind
  * @typedef {'ready' | 'held' | 'upcoming'} Readiness
  * @typedef {'DOCUMENT' | 'LOCAL'} CurrencyMode
- * @typedef {'posting-date' | 'event-month' | 'po-document-date' | 'as-of' | 'none'} DateSemantics
+ * @typedef {'posting-date' | 'event-month' | 'po-document-date' | 'as-of' | 'data-load' | 'none'} DateSemantics
  * @typedef {'csv' | 'xlsx'} ExportFormat
  * @typedef {{
  *   id: string,
@@ -109,7 +109,7 @@ export const entries = [
     reason: null,
     owner: 'owner assignment pending',
     filters: ['company_code'],
-    dateSemantics: 'as-of',
+    dateSemantics: 'data-load',
     asOf: 'load time per company in Coverage',
     currencyModes: [],
     snapshot: true,

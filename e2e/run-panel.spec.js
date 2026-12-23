@@ -314,3 +314,11 @@ test('other report pages still ask for a company scope', async ({ page }) => {
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
   await expect(page.getByText('Choose a scope to continue')).toBeVisible();
 });
+
+test('run times are written in the one date format', async ({ page }) => {
+  await mockRuns(page);
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText(/14 Dec 2026, 09:00/).first()).toBeVisible();
+  await expect(panel.getByText(/14 Dec 2026, 09:41/).first()).toBeVisible();
+});

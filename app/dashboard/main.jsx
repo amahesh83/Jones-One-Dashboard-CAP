@@ -33,6 +33,7 @@ import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
 import { initialsFrom } from './initials.js';
+import { signInAgain } from './sign-in.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -61,19 +62,16 @@ function browserSessionStorage() {
 // Snapshot reports with as-of semantics show their returned as-of date beside
 // the title. The shell does not fetch report data itself, so it reads the
 // date the report already rendered in its own coverage/applied-scope output
-// (invoice-timing loaded_at; commitment-ageing Coverage business_date) and
-// never invents a date when the service has not returned one.
+// (invoice-timing load time; commitment-ageing Coverage business_date) and
+// never invents a date when the service has not returned one. A load time is
+// named as one, not as an as-of date (AUD-52).
 function readAsOfLabel(pageId, root) {
   if (!root) return null;
   const unique = (values) => [...new Set(values.filter(Boolean))];
   if (pageId === 'invoice-timing') {
-    const scope = root.querySelector('[aria-label="Applied scope"]');
-    const matches = scope
-      ? [...(scope.textContent ?? '').matchAll(/loaded at\s+([^\s;]+)/g)].map((match) => match[1])
-      : [];
-    const dates = unique(matches);
+    const dates = unique([...root.querySelectorAll('[data-loaded-at]')].map((node) => node.getAttribute('data-loaded-at')));
     if (dates.length === 0) return null;
-    return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
+    return dates.length === 1 ? `Data loaded ${dates[0]}` : 'Data load time per company';
   }
   if (pageId === 'commitment-ageing') {
     for (const table of root.querySelectorAll('table')) {
@@ -549,7 +547,7 @@ function App({ pages }) {
         filters: [],
       };
   const asOfPageId = selectedPage?.kind === 'report' && filterMeta.context === 'report'
-    && filterMeta.dateSemantics === 'as-of' ? selectedPage.id : null;
+    && ['as-of', 'data-load'].includes(filterMeta.dateSemantics) ? selectedPage.id : null;
   const [reportPageRef, reportAsOf] = useReportAsOf(
     asOfPageId,
     `${selectedPage?.id ?? ''}|${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${scopeRun}`,
@@ -1582,11 +1580,7 @@ function App({ pages }) {
                 <strong>Session expired</strong>
                 <span>Your session has expired. Sign in again to reload this data.</span>
               </p>
-              <button type="button" className="button button-primary" onClick={() => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('_auth', String(Date.now()));
-                window.location.replace(url.toString());
-              }}>
+              <button type="button" className="button button-primary" onClick={signInAgain}>
                 Reload and sign in
               </button>
             </div>
@@ -1688,7 +1682,7 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <div className="report-title-line">
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
-              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? 'As of —'}</span>}
+              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
             </div>
             <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p>
               <DataDates key={selectedPage.id} pageId={selectedPage.id} companies={view?.companies} /></div></div>

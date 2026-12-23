@@ -7,6 +7,7 @@ import { UnpublishedState } from '../../report-unpublished.jsx';
 import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
 } from '../../service-state.js';
+import { ReportStatePanel } from '../../report-status.jsx';
 import {
   BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES, EXPORT_ROW_CAP, EXPORT_ROW_CAP_TEXT,
   GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS, LINE_SORT,
@@ -338,6 +339,8 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
       error={error}
       detail="Allocation has no active publication for this company scope. Missing publication is not an empty result and does not mean zero."
     />
+  ) : failureKind === 'sign-in' ? (
+    <ReportStatePanel state="sign-in" />
   ) : error ? (
     <p role="alert" className="allocation-error">
       {versionChanged

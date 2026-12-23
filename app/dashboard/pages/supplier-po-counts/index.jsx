@@ -9,6 +9,7 @@ import { sortRecords } from '../../sort-utils.js';
 import { poCount, serviceCoverage } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { isSignInFailure } from '../../service-state.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -434,6 +435,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   const denied = error && (error.status === 403 || error.code === 'AccessDenied');
   const status = error && isUnpublished(error) ? (
     <ReportStatePanel state="unpublished" />
+  ) : isSignInFailure(error) ? (
+    <ReportStatePanel state="sign-in" />
   ) : error && denied ? (
     <ReportStatePanel state="denied" />
   ) : error ? (

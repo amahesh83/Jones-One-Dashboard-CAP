@@ -464,6 +464,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   // stay distinct and each carries a way to recover. Version changes and
   // unpublished sources withdraw rows; paging/export failures keep loaded rows.
   const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
+  const refusedState = failureKind === 'sign-in' ? 'sign-in' : 'denied';
   const sourceFacts = {
     id: 'published down payments',
     version: data?.version ?? undefined,
@@ -484,7 +485,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     );
   } else if (failure) {
     if (denied) {
-      status = <ReportStatePanel state="denied" />;
+      status = <ReportStatePanel state={refusedState} />;
     } else {
       const reason = versionChanged
         ? 'The publication version changed while this chain list was loading, paging, or exporting. Previous rows and export actions are withheld.'

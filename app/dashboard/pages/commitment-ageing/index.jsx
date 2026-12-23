@@ -84,6 +84,18 @@ function uniqueValues(values) {
   return [...new Set(values.filter((value) => typeof value === 'string' && value !== ''))].sort();
 }
 
+// The server sends the included categories and states as a list written as text, for example ["PO"] (AUD-53).
+function listed(value) {
+  const text = String(value ?? '');
+  try {
+    const list = JSON.parse(text);
+    if (Array.isArray(list)) return list.map(String);
+  } catch { /* plain text, such as PO,SCHEDULING_AGREEMENT */ }
+  return text.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+const listText = (value) => listed(value).join(', ') || 'Not returned';
+
 function withCurrent(values, current) {
   const list = [...values];
   if (typeof current === 'string' && current !== '' && !list.includes(current)) list.push(current);
@@ -175,8 +187,8 @@ const COVERAGE_ROWS_COLUMNS = [
   { key: 'time_zone', label: 'Time zone' },
   { key: 'metric_revision', label: 'Metric revision' },
   { key: 'max_lookback_days', label: 'Look-back days', amount: true, render: (row) => <ReportNumber value={row.max_lookback_days === null || row.max_lookback_days === undefined ? null : String(row.max_lookback_days)} role="count" company={row.company_code} label="Look-back days" /> },
-  { key: 'categories', label: 'Categories' },
-  { key: 'included_states', label: 'Included states' },
+  { key: 'categories', label: 'Categories', render: (row) => listText(row.categories) },
+  { key: 'included_states', label: 'Included states', render: (row) => listText(row.included_states) },
   { key: 'included_lines', label: 'Included lines', amount: true, render: (row) => <ReportNumber value={row.included_lines === null || row.included_lines === undefined ? null : String(row.included_lines)} role="count" company={row.company_code} label="Included lines" /> },
   { key: 'lines_outside_window', label: 'Outside-window lines', amount: true, render: (row) => <ReportNumber value={row.lines_outside_window === null || row.lines_outside_window === undefined ? null : String(row.lines_outside_window)} role="count" company={row.company_code} label="Outside-window lines" /> },
   { key: 'lines_truncated', label: 'Line list truncated', render: (row) => (row.lines_truncated ? 'Yes' : 'No') },
@@ -715,7 +727,7 @@ function Page({ view }) {
   const currencyOptions = withCurrent(uniqueValues(groupRows.map((row) => row.currency)), effectiveSlice?.currency);
   const categoryOptions = withCurrent(uniqueValues([
     ...groupRows.map((row) => row.category),
-    ...coverageRows.flatMap((row) => String(row.categories ?? '').split(',').map((value) => value.trim())),
+    ...coverageRows.flatMap((row) => listed(row.categories)),
   ]), effectiveSlice?.category);
   const bucketOptions = withCurrent(uniqueValues(groupRows.map((row) => row.bucket)), effectiveSlice?.bucket);
   const coverageItems = [];
@@ -725,7 +737,7 @@ function Page({ view }) {
         code: row.company_code,
         state: 'ready',
         stateLabel: 'Published snapshot',
-        detail: `As of ${row.business_date ?? 'not returned'} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${row.categories ?? 'not returned'}, states ${row.included_states ?? 'not returned'}.`,
+        detail: `As of ${row.business_date ?? 'not returned'} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${listText(row.categories)}, states ${listText(row.included_states)}.`,
       });
     }
     if (selectedCompanies && !snapshot.coverageMore) {

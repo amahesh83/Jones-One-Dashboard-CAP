@@ -3,6 +3,7 @@ import { NUMBER_FORMAT_DEFAULTS } from '../../number-format.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import styles from './styles.js';
+import { dated } from '../../date-format.js';
 
 // Reference worked examples are literal numbers at the source precision, so
 // they use the shared exact formatter with original precision kept on screen.
@@ -86,8 +87,8 @@ function MeasureList({ rows }) {
       {row.tooltip && <p className="information-tooltip"><strong>In brief:</strong> {row.tooltip}</p>}
       <dl className="information-asof">
         <div><dt>Live version</dt><dd>{unavailable(row.live_version)}</dd></div>
-        <div><dt>Live since</dt><dd>{unavailable(row.live_since)}</dd></div>
-        <div><dt>Data loaded at</dt><dd>{unavailable(row.loaded_at)}</dd></div>
+        <div><dt>Live since</dt><dd>{unavailable(dated(row.live_since))}</dd></div>
+        <div><dt>Data loaded at</dt><dd>{unavailable(dated(row.loaded_at))}</dd></div>
       </dl>
     </article>
   ))}</div>;
@@ -151,7 +152,7 @@ function ExampleList({ rows }) {
         <table><caption>Input lines returned by the Information service</caption><thead><tr>
           <th scope="col">Document</th><th scope="col">Date</th><th scope="col">What</th><th scope="col">Origin</th><th scope="col">Amount</th><th scope="col">Currency</th>
         </tr></thead><tbody>{example.lines.map((line, index) => <tr key={`${line.document}-${index}`}>
-          <th scope="row">{line.document}</th><td>{line.date}</td><td>{line.what}</td><td>{line.origin}</td>
+          <th scope="row">{line.document}</th><td>{dated(line.date)}</td><td>{line.what}</td><td>{line.origin}</td>
           <td><ReportNumber value={line.amount} role="amount" iso={line.currency} preferences={EXACT_EXAMPLE_PREFERENCES} label="Input amount" /></td>
           <td>{line.currency}</td>
         </tr>)}</tbody></table>

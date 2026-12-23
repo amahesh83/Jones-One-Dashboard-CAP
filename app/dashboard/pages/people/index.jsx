@@ -615,7 +615,7 @@ function Page({ view }) {
         definition={PEOPLE_DEFINITION}
         question="Who is creating the orders?"
         calculation={PEOPLE_CALCULATION}
-        scopeBar={failurePanel?.state === 'denied' ? null : <AppliedScope view={view} version={version} loaded={loaded} />}
+        scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : <AppliedScope view={view} version={version} loaded={loaded} />}
         headline={headline}
         tab={tab}
         onTabChange={setTab}

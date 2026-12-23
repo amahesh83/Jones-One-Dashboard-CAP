@@ -12,6 +12,7 @@ import {
 } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { isSignInFailure } from '../../service-state.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
 const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
@@ -470,6 +471,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   };
   const denied = error && (error.status === 403 || error.code === 'AccessDenied');
   const status = error?.code === 'SourceNotPublished' || error?.status === 424 ? <ReportStatePanel state="unpublished" />
+    : isSignInFailure(error) ? <ReportStatePanel state="sign-in" />
     : denied ? <ReportStatePanel state="denied" />
       : error ? (
         <ReportStatePanel

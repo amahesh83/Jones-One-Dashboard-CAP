@@ -255,6 +255,14 @@ export function periodSummary(view, meta) {
           : 'This snapshot uses its own as-of date shown beside the title; no dashboard period applies.',
       };
     }
+    if (semantics === 'data-load') {
+      return {
+        value: 'Not applied — data as loaded',
+        note: hasDates
+          ? `The dashboard period (${range}) is not applied; the load time of this report's data is shown beside the title.`
+          : 'The load time of this data is shown beside the title; no dashboard period applies.',
+      };
+    }
     if (semantics === 'none' || !semantics) {
       const fiscal = (meta?.filters ?? []).includes('fiscal_year');
       return {

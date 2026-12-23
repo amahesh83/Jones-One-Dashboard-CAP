@@ -869,6 +869,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   if (failureInfo?.state === 'unpublished') serviceState = 'unpublished';
   else if (failureInfo?.state === 'stale') serviceState = 'version-changed';
   else if (failureInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (failureInfo?.state === 'sign-in') serviceState = 'sign-in';
   else if (failureInfo) serviceState = 'error';
   else if (!data) serviceState = 'loading';
   else if (data.version === null) serviceState = 'unknown';

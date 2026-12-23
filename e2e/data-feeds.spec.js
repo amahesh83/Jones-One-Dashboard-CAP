@@ -71,12 +71,12 @@ test('catalogue shows metadata only, truthful statuses, searchable fields, and k
   await expect(panel.getByRole('row', { name: /SAPPCE_TDPC01 \/SAPPCE\/TDPC01 Synthetic only/ })).toBeVisible();
   const tablePanel = panel.getByRole('region', { name: 'Data feed catalogue table' });
   await expect(tablePanel.getByText('Loaded from a real load')).toBeVisible();
-  await expect(tablePanel.getByRole('row', { name: /EKKO EKKO Loaded from a real load 3 load-100 sap 2026-12-10T11:15:00Z 1250 2026-12-09T09:30:00Z/ })).toBeVisible();
+  await expect(tablePanel.getByRole('row', { name: /EKKO EKKO Loaded from a real load 3 load-100 sap 10 Dec 2026, 11:15 1250 9 Dec 2026, 09:30/ })).toBeVisible();
   await expect(tablePanel.getByText('Synthetic only')).toBeVisible();
   await expect(tablePanel.getByText('Not loaded')).toBeVisible();
   await expect(panel.getByRole('row', { name: /MSEG MSEG Not loaded 0 Not available/ })).toBeVisible();
   await expect(panel.getByText('1250')).toBeVisible();
-  await expect(panel.getByText('2026-12-09T09:30:00Z')).toBeVisible();
+  await expect(panel.getByText('9 Dec 2026, 09:30')).toBeVisible();
   await expect(panel.getByText(/checked version means its control totals matched/)).toBeVisible();
   await expect(panel.getByText(/Status reflects the newest load containing rows/)).toBeVisible();
   await expect(panel.getByText(/dashboard company and date selections do not filter/)).toBeVisible();
@@ -404,7 +404,7 @@ test('source health counts real catalogue states, links to the filtered catalogu
   await expect(detail).toHaveAttribute('id', detailId);
   await expect(detail.getByText('Load count')).toBeVisible();
   await expect(detail.getByText('load-101')).toBeVisible();
-  await expect(detail.getByText('2026-12-11T08:00:00Z')).toBeVisible();
+  await expect(detail.getByText('11 Dec 2026, 08:00')).toBeVisible();
   await expect(detail.getByText('Last successful (checked version)')).toBeVisible();
   await expect(detail.getByText('Not available')).toBeVisible();
   await detail.getByRole('button', { name: 'Review exceptions' }).click();

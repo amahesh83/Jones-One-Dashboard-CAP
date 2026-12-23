@@ -930,7 +930,7 @@ test('scope picker and company list add no nested scroll and keep opaque surface
   await page.keyboard.press('Escape');
 });
 
-test('snapshot report shows its as-of date beside the title and marks unsupported period and currency not applied', async ({ page }) => {
+test('a report of loaded data shows its load time beside the title and marks unsupported period and currency not applied', async ({ page }) => {
   await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/Coverage')) {
@@ -957,13 +957,14 @@ test('snapshot report shows its as-of date beside the title and marks unsupporte
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
-  await expect(page.locator('.report-title-line')).toContainText('As of 2026-12-12T15:45:00.000Z');
-  await expect(bar).toContainText('Not applied — as-of snapshot');
+  await expect(page.locator('.report-title-line')).toContainText('Data loaded 12 Dec 2026, 15:45 UTC');
+  await expect(page.locator('.report-title-line')).not.toContainText('As of');
+  await expect(bar).toContainText('Not applied — data as loaded');
   await expect(bar).toContainText('Not applied — this report has no currency amounts');
   await expect(bar.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
 });
 
-test('snapshot as-of label says per company when returned dates differ', async ({ page }) => {
+test('the load time label says per company when the returned times differ', async ({ page }) => {
   await page.route(/\/odata\/v4\/invoice-timing\//, async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/Coverage')) {
@@ -1006,7 +1007,7 @@ test('snapshot as-of label says per company when returned dates differ', async (
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toBeVisible();
   const titleLine = page.locator('.report-title-line');
-  await expect(titleLine).toContainText('As of date per company');
-  await expect(titleLine).not.toContainText('2026-12-12');
-  await expect(titleLine).not.toContainText('2026-12-13');
+  await expect(titleLine).toContainText('Data load time per company');
+  await expect(titleLine).not.toContainText('12 Dec 2026');
+  await expect(titleLine).not.toContainText('13 Dec 2026');
 });

@@ -44,6 +44,9 @@ test('Information is global, uses only the three service responses, and preserve
   await expect(panel.getByText('Synthetic only · not reconciled to SAP')).toBeVisible();
   await expect(panel.getByText('PO-based invoiced plus non-PO invoiced.')).toBeVisible();
   await expect(panel.locator('.information-measure').first().getByText('Live version').locator('..')).toContainText('12');
+  const first = panel.locator('.information-measure').first();
+  await expect(first.getByText('Live since').locator('..')).toContainText('10 Dec 2026, 10:00 UTC');
+  await expect(first.getByText('Data loaded at').locator('..')).toContainText('10 Dec 2026, 09:00 UTC');
   const people = panel.locator('.information-measure').filter({ hasText: 'people' });
   await expect(people.getByText('Not available')).toHaveCount(3);
   await expect(panel.getByText('null', { exact: true })).toHaveCount(0);

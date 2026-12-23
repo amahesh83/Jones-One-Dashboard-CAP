@@ -274,7 +274,7 @@ test('Invoice Timing formats counts and signed days, keeps unscored values hones
   await expect(panel.getByText(/No average of company averages is calculated/).first()).toBeVisible();
   await expect(panel.getByText(/Ambiguous multi-receipt invoices are unscored/).first()).toBeVisible();
   await expect(panel.locator('.invoice-timing-figure')).toContainText('2 coverage rows loaded');
-  await expect(panel.getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 1,000; company S001; effective 2026-12-12T15:45:00\.000Z; status Published; exact source 1000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 12 Dec 2026, 15:45 UTC Source invoices: 1,000; company S001; status Published; exact source 1000/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available Measured: 3; .* exact source 3 Unknown: 2; .* exact source 2 Ambiguous multi-receipt invoices: 3; .* exact source 3 Median days: 0\.0; .* status Published zero; exact source 0\.0 Negative exceptions: 2; .* exact source 2 Earliest exception \(days\): -5; .* exact source -5 Latest exception \(days\): -1; .* exact source -1/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data Measured: 0; .* status Published zero; exact source 0 Unknown: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1 Median days: No activity is recorded in this selection\. This is not zero\. Negative exceptions: 0; .* status Published zero; exact source 0 Earliest exception \(days\): No activity is recorded in this selection\. This is not zero\. Latest exception \(days\): No activity is recorded in this selection\. This is not zero\./ })).toBeVisible();
 
@@ -287,7 +287,7 @@ test('Invoice Timing formats counts and signed days, keeps unscored values hones
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('#/report/invoice-timing/rows?slice=company=S001');
   await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
 
-  await panel.getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 1,000/ })
+  await panel.getByRole('row', { name: /^S001 12 Dec 2026, 15:45 UTC Source invoices: 1,000/ })
     .getByRole('button', { name: 'S001', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Invoice Timing company details' });
   await expect(drawer).toBeVisible();

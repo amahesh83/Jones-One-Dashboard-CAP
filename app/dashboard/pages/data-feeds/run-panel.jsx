@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
+import { dated } from '../../date-format.js';
 
 const RUNS_URL = 'odata/v4/run/runs()';
 const SERVICE = 'odata/v4/run/';
@@ -181,7 +182,7 @@ export function duration(seconds) {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
 }
 
-const when = (value) => (value ? new Date(value).toLocaleString() : 'not yet');
+const when = (value) => (value ? dated(value) : 'not yet');
 const count = (value) => (typeof value === 'number' ? value.toLocaleString() : 'not available');
 
 function phaseLabel(run) {

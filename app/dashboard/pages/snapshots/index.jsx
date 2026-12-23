@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { actionWithCsrf, text } from '../../api.js';
 import { resolveTabTarget } from '../../focus-trap.js';
 import styles from './styles.js';
+import { dated } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/snapshots/';
 
@@ -109,7 +110,7 @@ function OverviewTable({ rows, selected, onSelect, onAction }) {
               <th scope="row">{display(row.measure)}</th>
               <td>{display(row.live_version)}</td>
               <td>{display(row.previous_version)}</td>
-              <td>{display(row.live_since)}</td>
+              <td>{display(dated(row.live_since))}</td>
               <td>{eligibility(row)}</td>
               <td><button type="button" className="btn" aria-expanded={selected === row.measure}
                 onClick={() => onSelect(row.measure)}>
@@ -171,8 +172,8 @@ function VersionTable({ rows, measure, liveVersion }) {
                 </span>
               </td>
               <td>{display(row.problem)}</td>
-              <td>{display(row.staged_at)}</td>
-              <td>{display(row.loaded_at)}</td>
+              <td>{display(dated(row.staged_at))}</td>
+              <td>{display(dated(row.loaded_at))}</td>
               <td>{currentLive(row)}</td>
               <td>{flag(row.is_previous)}</td>
               <td>{flag(row.is_rollback_target)}</td>

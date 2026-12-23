@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import RunPanel from './run-panel.jsx';
 import DiagnosticsPanel from './diagnostics-panel.jsx';
 import styles from './styles.js';
+import { dated } from '../../date-format.js';
 
 const FEEDS_URL = 'odata/v4/feeds/feeds()';
 const SEARCH_FIELDS = [
@@ -160,9 +161,9 @@ function FeedTable({ feeds, selectedTable, onSelect }) {
               <td className="data-feeds-number">{display(feed.loads)}</td>
               <td>{display(feed.last_load_id)}</td>
               <td>{display(feed.last_source)}</td>
-              <td>{display(feed.last_loaded_at)}</td>
+              <td>{display(dated(feed.last_loaded_at))}</td>
               <td className="data-feeds-number">{display(feed.rows_in_last_load)}</td>
-              <td>{display(feed.last_good_at)}</td>
+              <td>{display(dated(feed.last_good_at))}</td>
               <td>
                 <button type="button" className="data-feeds-detail-button"
                   id={feedDetailButtonId(feed.table)}
@@ -197,9 +198,9 @@ function FeedDetail({ feed, onClose, onReviewExceptions, canReviewExceptions }) 
         <div><dt>Load count</dt><dd>{display(feed.loads)}</dd></div>
         <div><dt>Latest load</dt><dd>{display(feed.last_load_id)}</dd></div>
         <div><dt>Last source</dt><dd>{display(feed.last_source)}</dd></div>
-        <div><dt>Latest attempt</dt><dd>{display(feed.last_loaded_at)}</dd></div>
+        <div><dt>Latest attempt</dt><dd>{display(dated(feed.last_loaded_at))}</dd></div>
         <div><dt>Records in last load</dt><dd>{display(feed.rows_in_last_load)}</dd></div>
-        <div><dt>Last successful (checked version)</dt><dd>{display(feed.last_good_at)}</dd></div>
+        <div><dt>Last successful (checked version)</dt><dd>{display(dated(feed.last_good_at))}</dd></div>
       </dl>
       {feed.status !== 'loaded' && canReviewExceptions && (
         <button type="button" className="btn" onClick={onReviewExceptions}>Review exceptions</button>

@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { open, readdir, unlink, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { finished, Readable } from 'node:stream';
 import cds from '@sap/cds';
 import { accessMode, heldCompanies, roleOf, rolesFor } from './access.ts';
 import { recordExport } from './audit.ts';
@@ -233,20 +233,34 @@ export type ExportRefusal = (live: { version: number; published: string[] }) => 
 
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string },
   refusal?: ExportRefusal) {
-  const res = (cds as any).context?.http?.res;
-  const make = () => makeExport(db, user, data, entityName, service, refusal);
+  const http = (cds as any).context?.http;
+  const res = http?.res;
+  // Inside a $batch there is one answer for all the requests in it: a file has no length or end of its own there.
+  if (/\/\$batch\/?(\?|$)/i.test(http?.req?.originalUrl ?? '')) refuse(400, 'Ask for an export on its own, not inside a $batch');
+  const held: { file?: FileHandle } = {};
+  const make = () => makeExport(db, user, data, entityName, service, held, refusal);
   // CAP commits a request's transaction only after the response has been sent. The export is made in one of its own,
   // so the audit row is committed before the first byte leaves and stays if the download breaks off, and no database
   // connection is held while a large file travels. Outside a request, each statement already commits by itself.
-  const made = res ? await (cds as any).tx(make) : await make();
+  let made: Awaited<ReturnType<typeof make>>;
+  try {
+    made = res ? await (cds as any).tx(make) : await make();
+  } catch (error) {
+    await held.file?.close(); // refused, failed part-way, or not committed: nothing is handed over
+    throw error;
+  }
+  // The file is read only now that the export is recorded. Whatever becomes of the answer (sent, broken off, or gone
+  // before anything was read), the stream is destroyed with it, which closes the file.
+  const value = made.workbook ? Readable.from([made.workbook]) : held.file!.createReadStream({ start: 0 });
+  if (res) finished(res, () => value.destroy());
   noStore();
   // With its length stated, a file that arrives short is an error to the browser, never a smaller export.
   if (res && !res.headersSent && typeof res.setHeader === 'function') res.setHeader('Content-Length', made.size);
-  return made.result;
+  return { value, ...made.labels };
 }
 
 async function makeExport(db: any, user: any, data: any, entityName: string, service: { name: string },
-  refusal?: ExportRefusal) {
+  held: { file?: FileHandle }, refusal?: ExportRefusal) {
   // The rows are read straight from the table, so the only role check is the calling service's own: it may
   // export its own entities and no other's.
   if (entityName.slice(0, entityName.lastIndexOf('.')) !== service?.name) {
@@ -342,39 +356,35 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
   ];
 
   // A CSV file is written to disk page by page. A workbook is zipped as a whole, so its rows are kept until the end.
+  // The caller closes the file.
   const file = format === 'csv' ? await scratchFile() : undefined;
-  try {
-    await file?.writeFile(csvHead({ columns, about }));
-    const kept: Sheet['rows'] = [];
-    let written = 0;
-    for await (const page of pages(db, source, where, [...wanted, 'company_code'], setting('order'))) {
-      const rows = page.map(cellsOf);
-      if (file) await file.writeFile(csvRows(columns, rows));
-      else kept.push(...rows);
-      written += rows.length;
-    }
-    // The file holds exactly the rows counted, or there is no file.
-    if (written !== count) throw new Error(`${entityName}: ${written} rows written of ${count} counted`);
-    const workbook = file ? undefined : toXlsx({ columns, about, rows: kept });
-    const size = file ? (await file.stat()).size : workbook!.length;
-    await checkStillAllowed(db, user, companies);
-    // If this fails, the request fails and no file is sent.
-    // The full name: two services may each have an entity called Rows.
-    await recordExport(db, user.id, entityName,
-      { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
-      written, live.version);
-    return {
-      size,
-      result: {
-        // The stream closes the file when it has been read, or when the download breaks off.
-        value: file ? file.createReadStream({ start: 0 }) : Readable.from([workbook]),
-        $mediaContentType: TYPES[format as keyof typeof TYPES],
-        $mediaContentDispositionFilename: `jod_${setting('file')}_v${live.version}.${format}`,
-        $mediaContentDispositionType: 'attachment',
-      },
-    };
-  } catch (error) {
-    await file?.close();
-    throw error;
+  held.file = file;
+  await file?.writeFile(csvHead({ columns, about }));
+  const kept: Sheet['rows'] = [];
+  let written = 0;
+  for await (const page of pages(db, source, where, [...wanted, 'company_code'], setting('order'))) {
+    const rows = page.map(cellsOf);
+    if (file) await file.writeFile(csvRows(columns, rows));
+    else kept.push(...rows);
+    written += rows.length;
   }
+  // The file holds exactly the rows counted, or there is no file.
+  if (written !== count) throw new Error(`${entityName}: ${written} rows written of ${count} counted`);
+  const workbook = file ? undefined : toXlsx({ columns, about, rows: kept });
+  const size = file ? (await file.stat()).size : workbook!.length;
+  await checkStillAllowed(db, user, companies);
+  // If this fails, the request fails and no file is sent.
+  // The full name: two services may each have an entity called Rows.
+  await recordExport(db, user.id, entityName,
+    { companies: live.published.join(','), date_from: date_from ?? '', date_to: date_to ?? '', format },
+    written, live.version);
+  return {
+    size,
+    workbook,
+    labels: {
+      $mediaContentType: TYPES[format as keyof typeof TYPES],
+      $mediaContentDispositionFilename: `jod_${setting('file')}_v${live.version}.${format}`,
+      $mediaContentDispositionType: 'attachment',
+    },
+  };
 }

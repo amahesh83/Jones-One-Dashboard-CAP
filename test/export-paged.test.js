@@ -1,8 +1,9 @@
 // AUD-06, first step: the export reads its rows a page at a time and writes a CSV file to disk before sending it.
+/* global AbortController, AbortSignal, setTimeout */
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
-import { open, readdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -12,8 +13,14 @@ import cds from '@sap/cds';
 import { exportPaging, sweepExports } from '../srv/export.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
+// A temporary folder of this file's own: other test files make export files at the same time.
+const own = await mkdtemp(join(tmpdir(), 'jod-paged-'));
+Object.assign(process.env, { TMPDIR: own, TEMP: own, TMP: own });
 const { db, call, stop } = await startServer({ alice: { roles: ['DASH_Viewer'] } });
-after(stop);
+after(async () => {
+  await stop();
+  await rm(own, { recursive: true, force: true });
+});
 const { SELECT, INSERT } = cds.ql;
 
 await publishSynthetic(db);
@@ -127,6 +134,99 @@ test('no temporary file is left, after a file is sent or after one is refused', 
   assert.deepEqual(await scratch(), []);
   assert.equal((await exports()).length, before);
   await db.run(cds.ql.UPDATE('jod.core.InvoiceLines').set({ currency_document: 'BHD' }).where({ load_id, line_key: 'P11' }));
+});
+
+// The open files the export writes to, and what happens when it writes: the way to see that each one is closed again.
+async function watchFiles(t, onWrite = () => {}) {
+  const probe = join(tmpdir(), `jod-probe-${process.pid}`);
+  const handle = await open(probe, 'w');
+  const handles = Object.getPrototypeOf(handle);
+  await handle.close();
+  await unlink(probe);
+  const { writeFile: write, createReadStream } = handles;
+  const written = new Set();
+  handles.writeFile = async function writeFile(...args) {
+    written.add(this);
+    await onWrite();
+    return write.apply(this, args);
+  };
+  t.after(() => Object.assign(handles, { writeFile: write, createReadStream }));
+  return { handles, createReadStream, written };
+}
+// A closed handle has no file descriptor. Closing is not instant, so it is waited for.
+async function closed(written, what) {
+  assert.equal(written.size, 1, what);
+  const [handle] = written;
+  for (let i = 0; i < 100 && handle.fd !== -1; i += 1) await new Promise((done) => { setTimeout(done, 20); });
+  assert.equal(handle.fd, -1, `${what}: the file is still open`);
+}
+
+test('the file is closed after it is sent', async (t) => {
+  const { written } = await watchFiles(t);
+  assert.equal((await file('csv')).status, 200);
+  await closed(written, 'sent');
+});
+
+test('the file is closed when the person leaves while it is being made', async (t) => {
+  const gone = new AbortController();
+  let release;
+  const held = new Promise((done) => { release = done; });
+  let started;
+  const writing = new Promise((done) => { started = done; });
+  const { written } = await watchFiles(t, () => { started(); return held; });
+  const request = call('alice', "invoiced/exportLines(companies='all',format='csv',expected_version=1)", { signal: gone.signal });
+  await writing;
+  gone.abort();
+  await assert.rejects(request);
+  // Long enough for the server to see the connection close before the file is finished.
+  await new Promise((done) => { setTimeout(done, 200); });
+  release();
+  await closed(written, 'left during the build');
+});
+
+test('the file is closed when the person leaves after it is made and before it is read', async (t) => {
+  const { handles, createReadStream, written } = await watchFiles(t);
+  handles.createReadStream = function patched(options) {
+    cds.context.http.res.destroy();
+    return createReadStream.call(this, options);
+  };
+  await assert.rejects(file('csv'));
+  await closed(written, 'left before the read');
+});
+
+test('the file is closed when the export cannot be committed, and no file is sent', async (t) => {
+  const commit = db.commit;
+  t.after(() => { db.commit = commit; });
+  const { written } = await watchFiles(t, () => {
+    // As a lost connection would: the commit throws, and cds then rolls back.
+    db.commit = async () => {
+      db.commit = commit;
+      throw new Error('the commit failed');
+    };
+  });
+  const answer = await file('csv');
+  assert.equal(answer.status, 500);
+  assert.equal(answer.headers.get('content-disposition'), null);
+  await closed(written, 'commit failed');
+});
+
+test('inside a $batch an export is refused, and the rest of the batch is answered', async () => {
+  const before = (await exports()).length;
+  for (const format of ['csv', 'xlsx']) {
+    const answer = await call('alice', 'invoiced/$batch', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ requests: [
+        { id: '1', method: 'GET', url: `exportLines(companies='all',format='${format}',expected_version=1)` },
+        { id: '2', method: 'GET', url: 'Lines?companies=all&$top=1' },
+      ] }),
+    });
+    assert.equal(answer.status, 200, format);
+    const [refused, read] = ['1', '2'].map((id) => answer.body.responses.find((response) => response.id === id));
+    assert.equal(refused.status, 400, format);
+    assert.match(refused.body.error.message, /on its own/);
+    assert.equal(read.status, 200, format);
+  }
+  assert.equal((await exports()).length, before, 'nothing was recorded');
 });
 
 test('a file left by a process that stopped is removed, and nothing else', async () => {

@@ -148,7 +148,7 @@ export function sanitizeServiceError(error, fallback = 'The service could not be
     || (kind === 'failed' && (!raw || !isSafeServiceMessage(raw)));
   if (!needsSafeCopy) return error;
   const next = new Error(safeServiceMessage(error, fallback));
-  for (const key of ['status', 'statusCode', 'code', 'kind', 'requiresSignIn']) {
+  for (const key of ['status', 'statusCode', 'code', 'kind', 'requiresSignIn', 'noActivity']) {
     if (error[key] !== undefined) next[key] = error[key];
   }
   if (kind === 'malformed' && next.kind === undefined) next.kind = 'malformed';

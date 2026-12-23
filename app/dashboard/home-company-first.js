@@ -8,6 +8,7 @@
 import {
   NUMBER_FORMAT_DEFAULTS, formatAmount, formatCount, formatNumber, parseExactDecimal,
 } from './number-format.js';
+import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { normalizeNumberPreferences } from './preferences.js';
 import {
   activityModel, canonicalCodes, countOf, isUnpublishedError, isVersionError,
@@ -207,6 +208,10 @@ export function buildMeasureCell({ state, company, measureKey }) {
   const noDates = measureKey === 'openCommitment';
   if (!state || state.loading) return { state: 'loading', reason: `Loading ${label}…` };
   if (state.error) {
+    // AUD-18: a refusal can still name companies proven to have no invoices.
+    if (measureKey === 'invoiced' && quietCodes(state.error, [company.code]).length) {
+      return { state: 'empty', stateText: noInvoicesText(), reason: `${noInvoicesText()} for ${company.code}.` };
+    }
     if (isUnpublishedError(state.error)) return { state: 'unpublished', reason: failureReason(state, label) };
     if (isVersionError(state.error)) return { state: 'error', reason: failureReason(state, label) };
     return { state: 'error', reason: failureReason(state, label) };
@@ -214,6 +219,10 @@ export function buildMeasureCell({ state, company, measureKey }) {
   const data = state.data;
   if (!data) return { state: 'error', reason: `No ${label} data was returned.` };
   const notPublished = canonicalCodes(data.not_published);
+  if (measureKey === 'invoiced' && quietCodes(data, [company.code]).length) {
+    const words = noInvoicesText([data.covered_from, data.covered_to]);
+    return { state: 'empty', stateText: words, reason: `${words} for ${company.code}.`, source: sourceMetadata(measureKey, data, noDates) };
+  }
   if (notPublished.includes(company.code)) {
     return {
       state: 'unpublished',
@@ -314,7 +323,8 @@ function sourceStatusRows(states, company, view) {
       stateLabel = 'Checking';
       detail = 'Loading publication.';
     } else if (state.error) {
-      if (isUnpublishedError(state.error)) { stateLabel = 'Not published'; detail = 'Not published for this selection.'; }
+      if (key === 'invoiced' && quietCodes(state.error, [company.code]).length) { stateLabel = 'No invoices'; detail = `${noInvoicesText()} for ${company.code}.`; }
+      else if (isUnpublishedError(state.error)) { stateLabel = 'Not published'; detail = 'Not published for this selection.'; }
       else if (isVersionError(state.error)) { stateLabel = 'Version changed'; detail = 'Data version changed; refresh required.'; }
       else { stateLabel = 'Unavailable'; detail = 'Could not be loaded.'; }
     } else if (!state.data) {
@@ -328,7 +338,10 @@ function sourceStatusRows(states, company, view) {
       const coverage = covered ? `coverage ${covered}` : '';
       const missingText = missing.length ? ` · not published: ${missing.join(', ')}` : '';
       const facts = [basis, coverage, missingText.replace(/^ · /, ''), version].filter(Boolean).join(' · ');
-      if (missing.includes(company.code)) {
+      if (key === 'invoiced' && quietCodes(data, [company.code]).length) {
+        stateLabel = 'No invoices';
+        detail = `${noInvoicesText([data.covered_from, data.covered_to])} for ${company.code}${version ? ` · ${version}` : ''}.`;
+      } else if (missing.includes(company.code)) {
         stateLabel = 'Not published';
         detail = `Not published for ${company.code}${version ? ` · ${version}` : ''}.`;
       } else if (data.readiness === 'wrong-period') {
@@ -624,12 +637,20 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
     return { state: 'loading', reason: 'Loading Invoiced origin counts…' };
   }
   const failure = sourceFailureState(invoicedState, 'Invoiced');
-  if (failure) return failure;
+  if (failure) {
+    const chosen = (Array.isArray(companies) ? companies : []).map((company) => company?.code).filter(Boolean);
+    return chosen.length && quietCodes(invoicedState.error, chosen).length === chosen.length
+      ? { state: 'empty', reason: `${noInvoicesText()} for this selection.` }
+      : failure;
+  }
   const data = invoicedState.data;
   if (!data) return { state: 'empty', reason: 'No Invoiced summary was returned for this selection.' };
   const companyCodes = (Array.isArray(companies) ? companies : []).map((company) => company?.code).filter(Boolean);
   const wanted = companyCodes.length ? new Set(companyCodes) : null;
-  const notPublished = canonicalCodes(data.not_published).filter((code) => !wanted || wanted.has(code));
+  // A company without invoices adds no lines, so it does not make the mix partial.
+  const listed = canonicalCodes(data.not_published).filter((code) => !wanted || wanted.has(code));
+  const quiet = quietCodes(data, listed);
+  const notPublished = listed.filter((code) => !quiet.includes(code));
   if (data.readiness === 'wrong-period') {
     return {
       state: 'empty',
@@ -830,16 +851,20 @@ export function appliedSummary({ companies = [], view = {}, invoicedState = null
   let missingCount = 0;
   if (invoicedState && !invoicedState.loading) {
     if (invoicedState.error) {
-      if (isUnpublishedError(invoicedState.error)) reportingLabel = `0 of ${list.length} companies reporting · Invoiced · Not published`;
+      if (codes.length && quietCodes(invoicedState.error, codes).length === codes.length) reportingLabel = `0 of ${list.length} companies reporting · Invoiced · No invoices`;
+      else if (isUnpublishedError(invoicedState.error)) reportingLabel = `0 of ${list.length} companies reporting · Invoiced · Not published`;
       else if (isVersionError(invoicedState.error)) reportingLabel = 'Reporting check unavailable · version changed';
       else reportingLabel = 'Reporting unavailable';
     } else if (invoicedState.data) {
       const data = invoicedState.data;
       const missing = canonicalCodes(data.not_published);
-      const missingSelected = missing.filter((code) => codes.includes(code));
+      const withoutRows = missing.filter((code) => codes.includes(code));
+      const quiet = quietCodes(data, withoutRows);
+      const missingSelected = withoutRows.filter((code) => !quiet.includes(code));
       missingCount = missingSelected.length;
-      const reported = Math.max(0, list.length - missingSelected.length);
+      const reported = Math.max(0, list.length - withoutRows.length);
       const parts = [`${reported} of ${list.length} companies reporting`, 'Invoiced'];
+      if (quiet.length) parts.push(`${quiet.length} with no invoices`);
       if (knownCurrencyCount > 0) parts.push(`${knownCurrencyCount} ${knownCurrencyCount === 1 ? 'currency' : 'currencies'}`);
       reportingLabel = parts.join(' · ');
       partial = data.readiness === 'partial' || missingSelected.length > 0;

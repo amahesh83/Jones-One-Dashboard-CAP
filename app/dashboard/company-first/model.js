@@ -461,6 +461,8 @@ export function normalizeCell(cell) {
   const reason = typeof cell.reason === 'string' ? cell.reason : '';
   const source = cell.source && typeof cell.source === 'object' ? cell.source : null;
   const hint = typeof cell.hint === 'string' ? cell.hint : '';
+  // A state may carry its own words in place of the state's usual label.
+  const stateText = typeof cell.stateText === 'string' ? cell.stateText : '';
   if ((state === 'ready' || state === 'partial' || state === 'stale') && !parsed) {
     return { state: 'empty', value: null, iso: cell.iso ?? null, kind: cell.kind ?? null, reason: reason || 'No value returned for this company.', source, hint };
   }
@@ -472,6 +474,7 @@ export function normalizeCell(cell) {
     reason,
     source,
     hint,
+    stateText,
   };
 }
 
@@ -537,11 +540,12 @@ export function cellPresentation(cell, formatValue = defaultFormatValue, { measu
       }),
     };
   }
+  const words = info.stateText || (CELL_LABELS[info.state] ?? CELL_LABELS.unsupported);
   return {
     ...base,
     badge: info.state === 'truncated' ? 'Incomplete' : '',
-    display: CELL_LABELS[info.state] ?? CELL_LABELS.unsupported,
-    spoken: `${CELL_LABELS[info.state] ?? CELL_LABELS.unsupported}${info.reason ? `: ${info.reason}` : ''}`,
+    display: words,
+    spoken: `${words}${info.reason ? `: ${info.reason}` : ''}`,
   };
 }
 

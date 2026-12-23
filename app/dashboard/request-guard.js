@@ -133,6 +133,8 @@ export function createApiError(message, meta = {}) {
   error.kind = meta.kind ?? API_ERROR_KINDS.REQUEST_FAILED;
   if (meta.status !== undefined) error.status = meta.status;
   if (meta.code !== undefined) error.code = meta.code;
+  // AUD-18: the chosen companies a "not published" refusal proves to have no invoices.
+  if (meta.noActivity !== undefined) error.noActivity = meta.noActivity;
   error.retryable = Boolean(meta.retryable);
   error.requiresSignIn = Boolean(meta.requiresSignIn);
   error.correlationId = meta.correlationId ?? null;
@@ -284,6 +286,7 @@ export async function errorFromResponse(response) {
     ? body.error.code.trim() : undefined;
   return createApiError(serverMessage || `Request failed (${status})`, {
     ...meta,
+    noActivity: body?.error?.['@jod.no_activity'],
     kind: API_ERROR_KINDS.REQUEST_FAILED,
     code: serverCode,
     retryable: status === 408 || status === 429,

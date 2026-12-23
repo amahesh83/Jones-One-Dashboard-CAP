@@ -31,6 +31,7 @@ import { resolveTabTarget } from './focus-trap.js';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 import { originText, useDataOrigin } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
+import { noInvoicesText, quietCodes } from './no-invoices.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -117,7 +118,7 @@ async function readJson(url, signal) {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
-      status: response.status, code: body.error?.code,
+      status: response.status, code: body.error?.code, noActivity: body.error?.['@jod.no_activity'],
     });
   }
   return response.json();
@@ -1758,6 +1759,7 @@ const NO_ROWS = [];
 // Why a company's chart is not drawn yet.
 function TrendNotDrawn({ status, company, onNavigate, reportTitle }) {
   if (status === 'loading') return <p className="area-state" role="status">Loading the monthly figures…</p>;
+  if (status === 'no-activity') return <p className="area-state" role="status">{noInvoicesText()} for {company}.</p>;
   if (status === 'unpublished') {
     return <p className="area-state" role="status"><strong>{TREND_WITHHELD_TITLE}.</strong> Monthly figures are not published for {company}.</p>;
   }
@@ -1969,7 +1971,9 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
           </>
         )
       ) : (
-        <StatePanel state={state} label="PO invoice trend" error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
+        state === 'not-published' && view.companies !== 'all' && quietCodes(result?.error, String(view.companies).split(',')).length === String(view.companies).split(',').length
+          ? <p className="area-state">{noInvoicesText()} for {String(view.companies).split(',').join(', ')}.</p>
+          : <StatePanel state={state} label="PO invoice trend" error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
       )}
     </section>
   );

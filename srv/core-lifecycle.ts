@@ -1,5 +1,5 @@
 import cds from '@sap/cds';
-import { calculateLifecycle, calculatePoLineStatuses, type LifecycleResult, type PaymentStatusOptions, type PaymentStatusRow } from './measures/lifecycle.ts';
+import { calculateLifecycle, calculatePoLineStatuses, poLineStatusLines, type LifecycleResult, type PoLineStatusLine, type PaymentStatusOptions, type PaymentStatusRow } from './measures/lifecycle.ts';
 import type { OpenCommitmentOptions, OpenCommitmentRow } from './measures/openCommitment.ts';
 import { sameAmount, type InvoiceOptions, type InvoiceRow } from './invoiced.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
@@ -7,12 +7,22 @@ import { ledgerNotes } from './po-ledger.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
 import { tcurxCompleteForLoad } from './source-values.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
+import { inBlocks } from './raw-blocks.ts';
+
+const LINE_BLOCK = 5000;
+
+async function insertLines(tx: any, load_id: string, lines: PoLineStatusLine[]): Promise<void> {
+  const { INSERT } = (cds as any).ql;
+  for (const block of inBlocks(lines, LINE_BLOCK)) {
+    await tx.run(INSERT.into('jod.core.LifecycleLines').entries(block.map((line) => ({ load_id, ...line }))));
+  }
+}
 
 export async function buildLifecycle(
   db: any, load_id: string, poRows: OpenCommitmentRow[], poOptions: OpenCommitmentOptions,
   invoiceRows: InvoiceRow[], invoiceOptions: InvoiceOptions,
   paymentRows: PaymentStatusRow[], paymentOptions: PaymentStatusOptions,
-): Promise<LifecycleResult> {
+): Promise<LifecyclePublication> {
   const { SELECT, INSERT } = (cds as any).ql;
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
@@ -72,12 +82,14 @@ export async function buildLifecycle(
       category: group.origin, dimension: 'PAYMENT', status: group.status, currency: group.currency,
       line_count: group.invoice_count, document_net: group.document_net })),
   ];
+  const lines = poLineStatusLines(poRows, result.po_line_statuses, poOptions.currency_decimals);
   await db.tx(async (tx: any) => {
     if (statuses.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(statuses));
+    await insertLines(tx, load_id, lines);
     if (result.down_payments.length) await tx.run(INSERT.into('jod.core.LifecycleDownPayments').entries(
       result.down_payments.map((group) => ({ load_id, ...group }))));
   });
-  return result;
+  return { ...result, lines };
 }
 
 export interface LifecycleStatusExpected {
@@ -85,7 +97,7 @@ export interface LifecycleStatusExpected {
 }
 
 /** The published result, plus whether an all-listed population explains an empty status set. */
-export interface LifecyclePublication extends LifecycleResult { empty_explained?: boolean }
+export interface LifecyclePublication extends LifecycleResult { empty_explained?: boolean; lines?: PoLineStatusLine[] }
 
 /**
  * The PO-line half of Lifecycle (delivery and invoice status of every PO line) from a load's own ledger. The source's Open
@@ -159,8 +171,10 @@ export async function buildLifecycleFromLoad(
   const entries = groups.map((group) => ({ load_id, group_kind: 'PO_LINE', company_code: group.company_code,
     category: group.category, dimension: group.dimension, status: group.status, currency: group.currency,
     line_count: group.line_count, document_net: group.document_net }));
+  const lines = poLineStatusLines(rows, groups, base.currency_decimals);
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
+    await insertLines(tx, load_id, lines);
     if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
     const data = ledgerDataNotes(load_id, 'lifecycle', excluded, orphanRecords);
@@ -168,5 +182,5 @@ export async function buildLifecycleFromLoad(
   });
   // Record-level exception report, after the build transaction and keyed by the run (§11.1 #4, §12).
   await persistLedgerProblems(db, run_id, 'lifecycle', excluded, orphanRecords);
-  return { po_line_statuses: groups, payment_statuses: [], down_payments: [], empty_explained: base.empty_explained };
+  return { po_line_statuses: groups, payment_statuses: [], down_payments: [], empty_explained: base.empty_explained, lines };
 }

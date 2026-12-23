@@ -913,6 +913,15 @@ test('Lifecycle PO-line statuses are built from the ledger and checked against t
   assert.ok(rows.length > 0 && rows.every((r) => r.group_kind === 'PO_LINE'), 'no payment statuses are built');
   assert.equal(rows.filter((r) => r.dimension === 'DELIVERY').reduce((n, r) => n + r.line_count, 0), figures.lifecycle_statuses.filter((r) => r[2] === 'DELIVERY').reduce((n, r) => n + r[5], 0));
 
+  // The order lines behind the groups are stored: each group's line count and signed net are those of its lines.
+  const lines = await db.run(SELECT.from('jod.core.LifecycleLines').where({ load_id: result.load_id }));
+  const behind = (r) => lines.filter((l) => ['company_code', 'category', 'dimension', 'status', 'currency'].every((f) => l[f] === r[f]));
+  for (const r of rows) {
+    assert.deepEqual([behind(r).length, behind(r).reduce((n, l) => n + Math.round(Number(l.document_net) * 1000), 0)],
+      [Number(r.line_count), Math.round(Number(r.document_net) * 1000)], `${r.company_code} ${r.dimension} ${r.status} ${r.currency}`);
+  }
+  assert.equal(lines.length, rows.reduce((n, r) => n + Number(r.line_count), 0));
+
   // The deleted line (4500000002, net 50.000, consumed 20.000) is CANCELLED at its net in both dimensions:
   // the source sums ACTIVE+DELETED (CTL_LIFECYCLE) and EXP_LIFECYCLE carries SG*NET_DOC, never CONS_DOC.
   for (const dimension of ['DELIVERY', 'INVOICE']) {

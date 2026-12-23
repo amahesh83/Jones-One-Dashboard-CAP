@@ -14,7 +14,7 @@ export const CORE_TABLES: Record<string, string[]> = {
   'commitment-ageing': ['CommitmentAgeingCoverage', 'CommitmentAgeingGroups', 'CommitmentAgeingLines'],
   'po-counts': ['PoCountCoverage', 'PoCountGroups', 'VendorPoCountGroups'],
   'allocation': ['AllocationCoverage', 'AllocationGroups', 'AllocationLines'],
-  'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments'],
+  'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments', 'LifecycleLines'],
   'invoice-timing': ['TimingCoverage', 'TimingGroups', 'TimingPairs'],
   'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains', 'DpcGroupKeys', 'DpcChainKeys'],
   'paid': ['PaidLines'],

@@ -181,8 +181,9 @@ function hanaShapedDb(db) {
   return {
     run: async (...args) => {
       const rows = await db.run(...args);
-      if (!Array.isArray(rows) || !/LifecycleStatusGroups|LifecycleDownPayments/.test(JSON.stringify(args[0] ?? ''))) return rows;
-      return rows.map((row) => Object.fromEntries(Object.entries(row).reverse().map(([key, value]) => [
+      if (!Array.isArray(rows) || !/LifecycleStatusGroups|LifecycleDownPayments|LifecycleLines/.test(JSON.stringify(args[0] ?? ''))) return rows;
+      // A row count keeps its own alias, as CAP quotes it.
+      return rows.map((row) => 'total' in row ? row : Object.fromEntries(Object.entries(row).reverse().map(([key, value]) => [
         key.toUpperCase(),
         key === 'load_id' ? value
           : key === 'line_count' || key === 'count' ? String(value)
@@ -220,4 +221,57 @@ test('lifecycle staging rejects status groups that differ from the calculated re
   await assert.rejects(stageLifecycle(app.db, load_id, alteredDownPayments), /down-payment counts do not match/);
   const versions = await app.db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'lifecycle' }));
   assert.equal(versions.length, 0);
+});
+
+const storedLines = (db, load_id) => db.run(cds.ql.SELECT.from('jod.core.LifecycleLines').where({ load_id })
+  .orderBy('company_code', 'dimension', 'document_key', 'line_key'));
+
+test('lifecycle stores one row per order line and status, signed, and the rows add up to every status group', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  await grant(app.db, 'viewer', 'S001');
+  const load_id = await seedLoad(app.db);
+  const expected = await build(app.db, load_id);
+  const lines = await storedLines(app.db, load_id);
+  // The scenario carries a return item and several currencies, so both are really under test.
+  assert.ok(new Set(lines.map((line) => line.currency)).size > 1, 'more than one currency');
+  assert.ok(lines.some((line) => Number(line.document_net) < 0), 'a return item counts against');
+  const units = (value) => BigInt(Math.round(Number(value) * 1000));
+  for (const group of expected.po_line_statuses) {
+    const own = lines.filter((line) => ['company_code', 'category', 'dimension', 'status', 'currency']
+      .every((field) => line[field] === group[field]));
+    assert.equal(own.length, group.line_count);
+    assert.equal(own.reduce((sum, line) => sum + units(line.document_net), 0n), units(group.document_net));
+  }
+  assert.equal(lines.length, expected.po_line_statuses.reduce((sum, group) => sum + group.line_count, 0));
+  const delivery = lines.filter((line) => line.dimension === 'DELIVERY').map((line) => [line.document_key, line.line_key]);
+  assert.deepEqual(lines.filter((line) => line.dimension === 'INVOICE').map((line) => [line.document_key, line.line_key]), delivery);
+
+  const staged = await stageLifecycle(app.db, load_id, expected);
+  assert.equal(staged.status, 'checked');
+  await publishLifecycle(app.db, staged.version);
+  // A version published without the rows (every one before this table) reads as it did.
+  const before = (await app.call('viewer', 'lifecycle/Statuses?companies=S001')).body.value;
+  await app.db.run(cds.ql.DELETE.from('jod.core.LifecycleLines').where({ load_id }));
+  assert.deepEqual((await app.call('viewer', 'lifecycle/Statuses?companies=S001')).body.value, before);
+});
+
+test('lifecycle is not staged when a stored order line is missing or changed', async (t) => {
+  const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
+  t.after(app.stop);
+  const spoilt = async (spoil, message) => {
+    const load_id = await seedLoad(app.db);
+    const expected = await build(app.db, load_id);
+    const [line] = await storedLines(app.db, load_id);
+    const where = { load_id, company_code: line.company_code, dimension: line.dimension,
+      document_key: line.document_key, line_key: line.line_key };
+    await spoil(where, line);
+    await assert.rejects(stageLifecycle(app.db, load_id, expected), message);
+  };
+  await spoilt((where) => app.db.run(cds.ql.DELETE.from('jod.core.LifecycleLines').where(where)), /do not match the status groups/);
+  await spoilt((where, line) => app.db.run(cds.ql.UPDATE('jod.core.LifecycleLines')
+    .set({ document_net: Number(line.document_net) + 1 }).where(where)), /do not match the calculated result/);
+  await spoilt((where) => app.db.run(cds.ql.UPDATE('jod.core.LifecycleLines').set({ status: 'UNKNOWN' }).where(where)),
+    /do not match the calculated result/);
+  assert.equal((await app.db.run(cds.ql.SELECT.from('jod.mart.Versions').where({ measure: 'lifecycle' }))).length, 0);
 });

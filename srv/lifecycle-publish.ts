@@ -1,5 +1,7 @@
 import cds from '@sap/cds';
-import type { ControlTotal } from './invoiced.ts';
+import { sameAmount, type ControlTotal } from './invoiced.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { addTo } from './group.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { LifecyclePublication } from './core-lifecycle.ts';
 import type { LifecycleResult } from './measures/lifecycle.ts';
@@ -116,6 +118,40 @@ export function lifecycleRowsMatch(rows: any[], expected: any[]): boolean {
     JSON.stringify(expected.map(canonicalLifecycleRow).sort(sort));
 }
 
+// The stored order lines against the calculated ones, and against the status groups they stand behind: the same lines, and
+// each group's line count and signed net worked out again from what is stored. One company and dimension is held at a time.
+async function checkLines(db: any, load_id: string, expected: LifecyclePublication): Promise<void> {
+  const { SELECT } = (cds as any).ql;
+  const slice = (company: string, dimension: string): string => JSON.stringify([company, dimension]);
+  const lineId = (row: any): string => JSON.stringify([row.document_key, row.line_key]);
+  const calculated = new Map<string, any[]>();
+  const all = expected.lines ?? [];
+  for (const line of all) addTo(calculated, slice(line.company_code, line.dimension), line);
+  const [{ total }] = await db.run(SELECT.from('jod.core.LifecycleLines').columns('count(*) as total').where({ load_id }));
+  const counted = expected.po_line_statuses.reduce((sum, group) => sum + group.line_count, 0);
+  if (Number(total) !== counted || all.length !== counted) {
+    throw new Error(`Lifecycle lines do not match the status groups: ${Number(total)} stored, ${all.length} calculated, ${counted} counted`);
+  }
+  const groups = new Map<string, typeof expected.po_line_statuses>();
+  for (const group of expected.po_line_statuses) addTo(groups, slice(group.company_code, group.dimension), group);
+  for (const [name, own] of groups) {
+    const [company_code, dimension] = JSON.parse(name) as string[];
+    const rows = (await db.run(SELECT.from('jod.core.LifecycleLines').where({ load_id, company_code, dimension })))
+      .map(canonicalLifecycleRow);
+    const wanted = new Map((calculated.get(name) ?? []).map((line) => [lineId(line), JSON.stringify(canonicalLifecycleRow(line))]));
+    if (rows.length !== wanted.size || rows.some((row: any) => wanted.get(lineId(row)) !== JSON.stringify(row))) {
+      throw new Error(`Lifecycle lines do not match the calculated result for company ${company_code}, ${dimension}`);
+    }
+    for (const group of own) {
+      const counts = rows.filter((row: any) => row.category === group.category && row.status === group.status && row.currency === group.currency);
+      const sum = counts.reduce((value: any, row: any) => addDecimal(value, parseDecimal(row.document_net)), parseDecimal('0'));
+      if (counts.length !== group.line_count || !sameAmount(toFixedDecimal(sum, sum.scale), group.document_net)) {
+        throw new Error(`Lifecycle lines do not add up to the status group: ${company_code} ${group.category} ${dimension} ${group.status} ${group.currency}`);
+      }
+    }
+  }
+}
+
 export function stageLifecycle(db: any, load_id: string, expected: LifecyclePublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const expectedRows = [
@@ -141,6 +177,7 @@ export function stageLifecycle(db: any, load_id: string, expected: LifecyclePubl
     if (JSON.stringify(actualDownPayments) !== JSON.stringify(expectedDownPayments)) {
       throw new Error('Lifecycle down-payment counts do not match the calculated result');
     }
+    await checkLines(db, load_id, expected);
     const actualResult: LifecycleResult = {
       po_line_statuses: [], payment_statuses: [],
       down_payments: downPayments.map((row: any) => ({ company_code: row.company_code, count: row.count })),

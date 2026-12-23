@@ -35,7 +35,7 @@ export default `
 .invoiced-by-company-table tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid, var(--panel)); }
 .invoiced-by-company-eur-note { margin-top: 12px; }
 .invoiced-by-company-scope-group { color: var(--muted); }
-.invoiced-by-company-chart { min-width: 0; }
+.invoiced-by-company-chart { min-width: 0; padding: 16px 20px; }
 .invoiced-by-company-chart h2 { margin: 0 0 10px; }
 .invoiced-by-company-figure { min-width: 0; }
 .invoiced-by-company-figure .eyebrow { margin: 0 0 8px; }

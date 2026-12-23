@@ -102,6 +102,8 @@ export default `
   color: var(--ap-blue); font-size: .82rem; font-weight: 650; }
 .area-card-link:hover { text-decoration: underline; }
 .area-card-primary .area-card-link { color: #ffffff; }
+/* The blue card carries its unavailable message in white: the panel greys are unreadable on it. */
+.area-card-primary .area-state, .area-card-primary .area-state strong, .area-card-primary .area-state-error { color: #ffffff; }
 .area-card-link svg { width: 14px; height: 14px; }
 .area-charts, .area-charts-grid { display: grid; grid-template-columns: minmax(0, 1.64fr) minmax(325px, 1fr); gap: 18px; align-items: start; min-width: 0; }
 .area-charts.two, .area-charts-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }

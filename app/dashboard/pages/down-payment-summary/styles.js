@@ -1,5 +1,5 @@
 export default `
-.dpc-intro { max-width: 960px; margin: 0 0 20px; }
+.dpc-intro { max-width: 960px; margin: 0 0 20px; padding: 12px 18px; }
 .dpc-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .dpc-intro .dpc-synthetic { color: var(--status-text); font-weight: 700; }
 .dpc-intro strong { color: var(--text); }

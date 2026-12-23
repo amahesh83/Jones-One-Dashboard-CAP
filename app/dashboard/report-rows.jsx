@@ -78,7 +78,7 @@ const ROWS_STYLES = `
 .report-rows-error { color: var(--bad, var(--text)); }
 .report-rows-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .report-rows-search label { font-size: 11px; font-weight: 700; color: var(--muted); }
-.report-rows-search input { flex: 1 1 180px; min-width: 140px; max-width: 340px; }
+.report-rows-search input { flex: 1 1 180px; min-width: 140px; max-width: 340px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); color: var(--text); font: inherit; font-size: 13px; }
 .report-rows-search-hint { font-size: 10px; color: var(--muted); }
 .report-rows-drill-cell { text-align: right; white-space: nowrap; }
 .report-rows-drill { white-space: nowrap; }

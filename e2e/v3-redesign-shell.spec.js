@@ -92,6 +92,8 @@ test('Shell: rail group order, one blue active row, transparent child controls a
   const procurement = areaRow(rail, 'Procurement');
   await procurement.label.click();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/area/procurement');
+  // The address changes before the screen redraws; until then the row still shows its hover colour.
+  await expect(procurement.label).toHaveAttribute('aria-current', 'page');
   const selected = await procurement.wrapper.evaluate((node) => {
     const style = globalThis.getComputedStyle(node);
     const buttons = [...node.querySelectorAll(':scope > button')].map((button) => {

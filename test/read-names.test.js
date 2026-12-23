@@ -33,13 +33,46 @@ test('a viewer reading everything gets no name column; an administrator does', a
   assert.ok(admin.body.value.every((row) => 'reversal_document' in row));
 });
 
+const KNOWN = 'FI-2026-1700000001';
+const rows = async (user, query) => {
+  const { status, body } = await read(user, query);
+  assert.equal(status, 200, `${user} ${query}: ${JSON.stringify(body)}`);
+  return body;
+};
+
 test('a viewer cannot find a name by searching for it; an administrator can', async () => {
-  for (const query of ['$search=SECRETNAME', '$search=NOPEXYZ', '$apply=search(SECRETNAME)', '$apply=filter(document_key ne null)/search(SECRETNAME)']) {
-    assert.equal((await read('viewer', query)).status, 403, query);
+  for (const term of ['SECRETNAME', 'SECRET', 'NOPEXYZ']) {
+    for (const query of [`$search=${term}`, `$apply=search(${term})`, `$apply=filter(document_key ne null)/search(${term})`,
+      `$apply=search(${term})/groupby((company_code))`]) {
+      assert.deepEqual((await rows('viewer', query)).value, [], query);
+    }
+    // No count of the matches gives the name away either.
+    assert.equal((await rows('viewer', `$search=${term}&$count=true&$top=1`))['@odata.count'], 0, term);
+    assert.equal(Number((await rows('viewer', `$apply=search(${term})/aggregate($count as n)`)).value[0].n), 0, term);
+    const counted = await call('viewer', `invoiced/Lines/$count?companies=all&$search=${term}`);
+    assert.equal(Number(counted.body), 0, term);
   }
-  const found = await read('admin', '$search=SECRETNAME');
-  assert.equal(found.status, 200);
-  assert.deepEqual(found.body.value.map((row) => row.document_key), ['FI-2026-1700000001']);
+  assert.deepEqual((await rows('admin', '$search=SECRETNAME')).value.map((row) => row.document_key), [KNOWN]);
+  assert.equal((await rows('admin', '$search=SECRETNAME&$count=true'))['@odata.count'], 1);
+});
+
+test('a viewer can search the other text columns, and gets no name column back', async () => {
+  for (const query of [`$search=${KNOWN}`, `$apply=search(${KNOWN})`,
+    `$search=${KNOWN}&$filter=document_key eq 'x' or document_key ne null`]) {
+    const { value } = await rows('viewer', query);
+    assert.ok(value.length >= 1 && value.every((row) => row.document_key === KNOWN && !('reversal_document' in row)), query);
+  }
+  assert.equal((await rows('viewer', `$search=${KNOWN}&$count=true`))['@odata.count'],
+    (await rows('admin', `$search=${KNOWN}&$count=true`))['@odata.count']);
+  // Beside other words, a right guess at a name reads the same as a wrong one.
+  const keys = async (user, term) => (await rows(user, `$search=${term}`)).value.map((row) => `${row.document_key}/${row.line_key}`);
+  for (const [secret, wrong] of [['SECRETNAME FI-2026', 'NOPEXYZ FI-2026'], ['SECRETNAME OR S001', 'NOPEXYZ OR S001']]) {
+    assert.deepEqual(await keys('viewer', secret), await keys('viewer', wrong), secret);
+  }
+  // Words that are no name find the same rows for both roles.
+  for (const term of ['FI-2026', 'S001 1700000001', 'S002']) assert.deepEqual(await keys('viewer', term), await keys('admin', term), term);
+  // A search never widens what the filter allows.
+  assert.deepEqual((await rows('viewer', `$search=${KNOWN}&$filter=document_key eq 'x'`)).value, []);
 });
 
 test('a viewer who selects, filters, sorts or groups by a name is refused; an administrator is not', async () => {

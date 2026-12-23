@@ -1,6 +1,6 @@
 # Drill-down pilot contract: Open Commitment
 
-Status: **contract for the approved pilot (decision 36). No pilot code exists yet.** See section 2 for the result of checks R1 and R2.
+Status: **contract for the approved pilot (decision 36). No pilot code exists yet, and none starts before Codex has reviewed this sheet and its pull request has merged.** See section 2 for the result of checks R1 and R2.
 The server, screens and tests builders all work from this sheet. A change to it is a pull request, not a private agreement.
 
 The owner approved the pilot, not this sheet item by item. Items marked **PROPOSED** are not approved by the owner or Finance.
@@ -22,7 +22,7 @@ The pilot covers Open Commitment only. It adds no table, load, rebuild or SAP fi
 
 **Result of the DEV checks on 23 December:** R1 passed. R2 passed for 15 of 17 companies. IE01 and IE02 failed: each has exactly 5,000 stored lines. That was the most the old build kept for one company, so the cap is very likely the cause. Commit `fb0c1b5` removed the cap on 22 December, after the live load was built. An approved rebuild or load should give complete lines.
 
-**PROPOSED:** the pilot starts with the 15 companies. The server repeats the conditions **for the clicked company** on every request. No company code is written into the program. If a condition fails, that company returns state `WAITING` with no rows, its total stays visible, and other companies are not affected. IE01 and IE02 open by themselves once complete lines are published.
+**Owner decision, 23 December 2026:** the pilot starts with the 15 complete companies. IE01 and IE02 show "Transactions not available yet" until an approved rebuild publishes complete lines. The server repeats the conditions **for the clicked company** on every request. No company code is written into the program. If a condition fails, that company returns state `WAITING` with no rows, its total stays visible, and other companies are not affected. IE01 and IE02 open by themselves once complete lines are published.
 
 ## 3. The figure
 
@@ -142,13 +142,13 @@ The shared checks in `srv/scoped-service.ts` run on `READ` only. **An action get
 | Part | Rule |
 |---|---|
 | Reuse | `report-rows.jsx`, `report-frame.jsx`, `report-slice.js`, `router.js`, `focus-trap.js`, `preferences.js`. The shell, the 18 routes and the design tokens do not change |
-| Address | `#/report/open-commitment/rows?slice=` with `company`, `basis`, `currency` and `bucket` only. Never a document number, supplier or search text. Today `report-slice.js` drops a `bucket` such as `0-30` or `91+`, so it must be taught the age bands |
+| Address | `#/report/open-commitment/rows?slice=` with `company`, `basis`, `currency` and `ageGroup` only. Never a document number, supplier or search text. `bucket` is not used: it already means Category. `ageGroup` accepts `0-30` today but drops a plus sign, so the page writes `91+` as `91-plus` and shows it as `91+` |
 | Table | Order and item stay visible when scrolling sideways. The table scrolls inside its own box |
 | Numbers | The shared formatter for every amount. Order, item and supplier codes are never formatted and keep leading zeros |
 | 390 px | Stacked rows, full-screen detail |
 | Drawer tabs | Items, History, Receipts, Invoices, Accounting |
 | Back | Restores filters, search, sort, page, scroll and focus, then asks the server again |
-| All companies | Totals for every company as today. Each complete company has "View items". No mixed list of companies. **PROPOSED** with section 2: the others say "Transactions not available yet" |
+| All companies | Totals for every company as today. Each complete company has "View items". The others say "Transactions not available yet". No mixed list of companies |
 | States | Loading, no match, waiting, not published, restricted, session expired, version changed, service failure. Each has its own words |
 | Export | Not in the pilot. The page says "Export of these rows is not available yet". It never exports a different set of rows |
 
@@ -181,9 +181,9 @@ What these tests cannot show, or need first:
 
 | Lane | Files | Starts |
 |---|---|---|
-| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, small changes in `srv/po-ledger.ts` and `srv/measures/commitmentAgeing.ts` | After AUD-37 and the owner's answer on the 15 companies |
-| Screens | `app/dashboard/pages/open-commitment/`, `report-rows.jsx`, `report-frame.jsx`, `report-slice.js` | After the owner's answer on the 15 companies, against this sheet |
-| Tests | New `test/open-commitment-detail*.test.js`, new `e2e/open-commitment-detail.spec.js` | With the server work |
+| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, small changes in `srv/po-ledger.ts` and `srv/measures/commitmentAgeing.ts` | After Codex has reviewed this sheet and its pull request has merged |
+| Screens | `app/dashboard/pages/open-commitment/`, `report-rows.jsx`, `report-rows.js`, `registry.js`, `report-notes.js` | After Codex has reviewed this sheet and its pull request has merged |
+| Tests | New `test/open-commitment-detail*.test.js`, new `e2e/open-commitment-detail.spec.js`, `e2e/server.js` and new `e2e/open-commitment-detail-data.js` | With the server work |
 
 One open pull request at a time on each shared file. `srv/po-ledger.ts` is also held by AUD-01, 02 and 03.
 
@@ -196,6 +196,6 @@ One open pull request at a time on each shared file. `srv/po-ledger.ts` is also 
 | "Order lines checked", and showing lines with nothing open | Finance |
 | Quantities, item text, plant, service entry sheets | Need SAP fields that are not copied |
 | Finance decisions F2 to F11 of the drill-down assessment | Finance and owner |
-| Review by Codex (Astra) | Later, by the owner's decision |
+| Codex's review of the pilot itself | Later, by the owner's decision. Codex reviews this sheet first, before any pilot code |
 
 **Two separate gates.** Rows that agree with the total prove internal agreement only. Agreement with SAP is a separate check, and the page never claims it.

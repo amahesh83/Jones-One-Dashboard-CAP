@@ -18,13 +18,12 @@ test('each query writes who asked and what filter, and nothing of the result', a
   assert.equal((await call('alice', "invoiced/summary(companies='S001')")).status, 200);
   const rows = await events();
   assert.deepEqual(rows.map((r) => [r.user_id, r.action, r.subject]), [['alice', 'query', 'InvoicedService.Lines'], ['alice', 'query', 'InvoicedService.summary']]);
-  // AUD-37: a filtered read names what was filtered on, never the value; the hash tells requests apart.
+  // AUD-37: a filtered read names what was filtered on, never the value.
   assert.equal(rows[0].filter, '/Lines?companies=all&$filter&fields:origin');
-  assert.match(rows[0].filter_hash, /^[0-9a-f]{64}$/);
   assert.deepEqual(JSON.parse(rows[1].filter), { companies: 'S001' });
   for (const row of rows) {
     assert.ok(row.at);
-    assert.deepEqual([row.row_count, row.version], [null, null]);
+    assert.deepEqual([row.row_count, row.filter_hash, row.version], [null, null, null]);
     assert.ok(!JSON.stringify(row).includes('5100000001'), 'no document from the result');
   }
 });

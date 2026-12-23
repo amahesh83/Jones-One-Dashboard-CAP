@@ -23,8 +23,9 @@ export function recordQuery(db: any, user_id: string, subject: string, filter: s
 }
 
 // A read through OData (AUD-37). What a person filtered on (document numbers, names, key values) must not be kept, so
-// the row holds the entity, the scope (companies and version), the names of the other options and of the filtered
-// fields, and a hash of the whole request to tell two requests apart. The hash is not secret: it is not anonymity.
+// the row holds the entity, the scope (companies and version), and the names of the other options and of the filtered
+// fields. No hash of the request either: a short value such as a document number can be found again from one.
+// `url` is the request as received, still encoded: an `&` inside a value must not make a piece of it look like a name.
 const SCOPE: Record<string, RegExp> = { companies: /^(all|[A-Za-z0-9]{1,4}(,[A-Za-z0-9]{1,4})*)$/, expected_version: /^\d{1,9}$/ };
 const NAME = /^\$?[A-Za-z_]{1,30}$/;
 
@@ -36,14 +37,14 @@ export function recordRead(db: any, user_id: string, subject: string, url: strin
   const rest = path.slice(entity.length);
   const shown = rest === '' || rest === '/$count' ? rest : '/…';
   const options = (at < 0 ? '' : url.slice(at + 1)).split('&').filter(Boolean).map((option) => {
-    const [name, ...value] = option.split('=');
+    const text = decodeURIComponent(option);
+    const [name, ...value] = text.split('=');
     if (!NAME.test(name)) return '?';
-    return SCOPE[name]?.test(value.join('=')) ? option : name;
+    return SCOPE[name]?.test(value.join('=')) ? text : name;
   });
   if (fields.length) options.push(`fields:${[...new Set(fields)].sort().join(',')}`);
   const filter = `${entity}${shown}${options.length ? `?${options.join('&')}` : ''}`.slice(0, 2000);
-  const filter_hash = createHash('sha256').update(url).digest('hex');
-  return add(db, { user_id, action: 'query', subject, filter, filter_hash });
+  return add(db, { user_id, action: 'query', subject, filter });
 }
 
 export function recordExport(

@@ -70,5 +70,5 @@ export async function startServer(users, { port = 0, files = false, access = 'to
     return { status: response.status, headers: response.headers, body, bytes };
   }
 
-  return { db, call, stop: () => server.close() };
+  return { db, call, base, stop: () => server.close() };
 }

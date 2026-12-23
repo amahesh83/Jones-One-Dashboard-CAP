@@ -8,7 +8,7 @@ entity Events {
       action      : String(6) not null; // query, export, access (who may use the app) or config (an admin setting)
       subject     : String(255) not null; // <Service>.<Entity or function> read; for access changes, the user changed
       filter      : String(2000); // queries: what was asked, without filtered values for reads of rows (AUD-37)
-      filter_hash : String(64);   // exports: SHA-256 of the filter; reads of rows: SHA-256 of the request
+      filter_hash : String(64);   // exports: SHA-256 of the filter
       row_count   : Integer;      // exports: rows in the file
       version     : Integer;      // exports: the data version in the file
 }

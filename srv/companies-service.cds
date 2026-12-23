@@ -19,6 +19,8 @@ service CompaniesService {
     givenName    : String;     // first name from the caller's sign-in; null when it gives none
     familyName   : String;     // last name, the same way
     displayName  : String;     // the two joined, first name first; null when both are null. The screen never stores these.
+    signInName   : String;     // the caller's own e-mail address, or sign-in id; never stored by the screen either
+    environment  : String;     // what this deployment calls itself (setting jod.environment); null: show nothing
   }
   function myCompanies() returns many Company;
   function myAccess() returns MyAccess;

@@ -44,6 +44,7 @@ a first-time fill is:
 | `jod-approuter` `host` | **Leave out** if the route was set by the first deploy | The 14 Dec record left host and `database_id` unset so the live route and binding stay as they were. Setting them risks a new route or a new binding. **Unverified** whether the template's placeholders can simply be deleted: keep the 14 Dec file's shape |
 | `jod-db` `database_id` | Same: leave as the 14 Dec file had it | The shared instance is `vob-hana-dev` (decision 21) |
 | Instances | `1` each | As before |
+| `jod-srv` property `cds_jod_environment` | `Development` | The environment name the screens show (AUD-45). Its own property beside `CDS_CONFIG`. Unset, no name is shown. **Production: leave it out.** Never put it in `mta.yaml`, which every environment shares |
 
 Do not paste the filled file into chat, a PR or a ticket.
 

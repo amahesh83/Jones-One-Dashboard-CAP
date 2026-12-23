@@ -80,7 +80,11 @@ test('logout is public while OData and ordinary static routes keep XSUAA protect
     localDir: 'resources',
     authenticationType: 'none',
   });
-  assert.equal(readFileSync(new URL('../approuter/resources/logout.html', import.meta.url), 'utf8').includes('You are signed out'), true);
+  const signedOut = readFileSync(new URL('../approuter/resources/logout.html', import.meta.url), 'utf8');
+  assert.equal(signedOut.includes('You are signed out'), true);
+  // AUD-46: a way back, and no promise that it asks for a password.
+  assert.match(signedOut, /<a href="\/">Sign in again<\/a>/);
+  assert.match(signedOut, /without being asked for a password/);
   assert.deepEqual(odataRoute && {
     destination: odataRoute.destination,
     authenticationType: odataRoute.authenticationType,

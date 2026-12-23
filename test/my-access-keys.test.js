@@ -44,8 +44,11 @@ test('each person gets their own opaque key in one shared workspace', async () =
   assert.match(bob.userKey, /^[0-9a-f]{32}$/);
   assert.notEqual(alice.userKey, bob.userKey);
   assert.deepEqual([alice.workspaceKey, bob.workspaceKey], ['jones-one', 'jones-one']);
-  assert.deepEqual(Object.keys(alice).filter((key) => !key.startsWith('@')).sort(), ['displayName', 'familyName', 'givenName', 'roles', 'userKey', 'workspaceKey']);
-  for (const id of [ALICE, BOB]) assert.equal(JSON.stringify([alice, bob]).includes(id.split('@')[0]), false);
+  assert.deepEqual(Object.keys(alice).filter((key) => !key.startsWith('@')).sort(), ['displayName', 'environment', 'familyName', 'givenName', 'roles', 'signInName', 'userKey', 'workspaceKey']);
+  // The sign-in name is the one field that says who the person is (AUD-46): the caller's own, and nothing else may.
+  assert.deepEqual([alice.signInName, bob.signInName], [ALICE, BOB]);
+  const rest = JSON.stringify([alice, bob].map((body) => ({ ...body, signInName: null })));
+  for (const id of [ALICE, BOB]) assert.equal(rest.includes(id.split('@')[0]), false);
 });
 
 test('the key is the same on every read and whatever the role; a new role widens nothing', async (t) => {

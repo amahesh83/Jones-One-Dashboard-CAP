@@ -87,8 +87,8 @@ button.po-count-chart-slice:focus-visible { outline: 3px solid color-mix(in srgb
 }
 @media (max-width: 1100px) { .po-overview-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 .po-overview-age-tools { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
-.po-overview-age-sort { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
-.po-overview-age-sort select { min-height: 36px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.po-overview-age-sort { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; align-items: center; gap: 6px; color: var(--text); font-size: 12px; font-weight: 600; }
+.po-overview-age-sort select { min-width: 0; max-width: 100%; min-height: 36px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
 .po-overview-age-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text-muted-strong); font-size: 12px; }
 .po-overview-age-pages button, .po-overview-age-expand, .po-overview-age-view, .po-overview-back { min-height: 36px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600; }
 .po-overview-age-pages button:hover:not(:disabled), .po-overview-age-expand:hover, .po-overview-age-view:hover, .po-overview-back:hover { border-color: var(--accent); }

@@ -8,12 +8,16 @@ const LINES = 'jod.mart.InvoiceLines';
 
 export interface Live { version: number; load_id: string; published: string[]; missing: string[]; noActivity: string[] }
 
-// A checked Invoiced version has been compared with the source's totals for every company at once, so a company its
-// load covers, with no rows and no source total, is a verified zero: published, as nothing (AUD-18). Only Invoiced;
-// the other measures have not been shown to be checked that way.
+// A company with no rows is a verified zero (published, as nothing) only when the load can be shown to have read it
+// (AUD-18): the loader recorded the load complete, which it does only for a whole-client load (a company-limited canary
+// is discarded), and the company is in that load's T001. T001 alone is no proof: it lists every company of the client.
+// A synthetic fixture load reads no client, so it never proves a zero.
+// Only Invoiced, whose checked version was compared with the source's totals for all companies at once.
 async function quietCompanies(db: any, load_id: string, codes: string[]): Promise<string[]> {
   if (!codes.length) return [];
   const { SELECT } = (cds as any).ql;
+  const [complete] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id, state: 'complete' }));
+  if (!complete || complete.plan === 'synthetic') return [];
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   const rows = await db.run(SELECT.from('jod.raw.T001').columns('BUKRS')
     .where({ load_id, MANDT: load.client, BUKRS: { in: codes } }));

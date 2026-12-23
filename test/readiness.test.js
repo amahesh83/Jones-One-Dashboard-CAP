@@ -189,35 +189,37 @@ test('wrong period: outside what is published, and the answer says what is cover
 });
 
 test('a chosen company the version does not hold is named, and alone it is 424', async () => {
-  // The synthetic masters list S003, so it is taken out of the live load here: a company the load does not cover.
-  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: 1 }));
-  const [master] = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: '300', BUKRS: 'S003' }));
-  await db.run(cds.ql.DELETE.from('jod.raw.T001').where({ load_id, BUKRS: 'S003' }));
-  try {
-    assert.deepEqual((await summary('bob', "companies='all'")).body.not_published, ['S003']);
-    assert.deepEqual((await summary('bob', "companies='all'")).body.no_activity, []);
-    assert.equal((await summary('bob', "companies='S003'")).status, 424);
-    assert.equal((await get('bob', 'Lines?companies=S003')).status, 424);
-  } finally {
-    await db.run(INSERT.into('jod.raw.T001').entries(master));
-  }
+  assert.deepEqual((await summary('bob', "companies='all'")).body.not_published, ['S003']);
+  assert.equal((await summary('bob', "companies='S003'")).status, 424);
+  assert.equal((await get('bob', 'Lines?companies=S003')).status, 424);
 });
 
-// AUD-18: a company the load covers with nothing in it looked the same as one that was never published.
-test('a company the load covers with no rows is no activity, not unpublished', async () => {
-  const all = (await summary('bob', "companies='all'")).body;
-  assert.deepEqual([all.not_published, all.no_activity], [[], ['S003']]);
-  const alone = await summary('bob', "companies='S003'");
-  assert.equal(alone.status, 200, JSON.stringify(alone.body));
-  assert.deepEqual([alone.body.readiness, alone.body.totals, alone.body.no_activity, alone.body.not_published],
-    ['no-data', [], ['S003'], []]);
-  assert.deepEqual([alone.body.covered_from, alone.body.covered_to], [all.covered_from, all.covered_to]);
-  assert.equal((await summary('bob', "companies='S003',date_from=2027-01-01,date_to=2027-01-31")).body.readiness, 'wrong-period');
-  const headline = (await get('bob', "headline(companies='S003')")).body;
-  assert.deepEqual([headline.totals, headline.no_activity], [[], ['S003']]);
-  const spend = (await get('bob', "supplierSpend(companies='S003',expected_version=1)")).body;
-  assert.deepEqual([spend.groups, spend.no_activity], [[], ['S003']]);
-  assert.deepEqual((await get('bob', 'Lines?companies=S003')).body.value, []);
+// AUD-18: a company the load read with nothing in it looked the same as one that was never published.
+test('a company a completed load read with no rows is no activity, not unpublished', async () => {
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: 1 }));
+  const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id }));
+  const record = (change) => db.run(cds.ql.UPDATE('jod.load.LoadHeader').set(change).where({ load_id }));
+  try {
+    // The masters list S003 in every load, loaded or not: without the loader's completion record it is not a zero.
+    await record({ plan: 'loader', state: 'loading' });
+    assert.equal((await summary('bob', "companies='S003'")).status, 424);
+    await record({ state: 'complete' });
+    const all = (await summary('bob', "companies='all'")).body;
+    assert.deepEqual([all.not_published, all.no_activity], [[], ['S003']]);
+    const alone = await summary('bob', "companies='S003'");
+    assert.equal(alone.status, 200, JSON.stringify(alone.body));
+    assert.deepEqual([alone.body.readiness, alone.body.totals, alone.body.no_activity, alone.body.not_published],
+      ['no-data', [], ['S003'], []]);
+    assert.deepEqual([alone.body.covered_from, alone.body.covered_to], [all.covered_from, all.covered_to]);
+    assert.equal((await summary('bob', "companies='S003',date_from=2027-01-01,date_to=2027-01-31")).body.readiness, 'wrong-period');
+    const headline = (await get('bob', "headline(companies='S003')")).body;
+    assert.deepEqual([headline.totals, headline.no_activity], [[], ['S003']]);
+    const spend = (await get('bob', "supplierSpend(companies='S003',expected_version=1)")).body;
+    assert.deepEqual([spend.groups, spend.no_activity], [[], ['S003']]);
+    assert.deepEqual((await get('bob', 'Lines?companies=S003')).body.value, []);
+  } finally {
+    await record({ plan: header.plan, state: header.state });
+  }
 });
 
 test('half a date range, or a reversed one, is refused', async () => {

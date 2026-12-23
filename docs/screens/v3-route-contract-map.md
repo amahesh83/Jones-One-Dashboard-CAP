@@ -40,7 +40,8 @@ project were not read (bounded method).
   - **S4 Currency:** document (`DOCUMENT`) and local (`LOCAL`) bases only; no reporting/group
     currency, no total across currencies. `$apply` totals that mix currencies are refused.
   - **S5 Exports:** generic `exportRows` supports `csv` and `xlsx`, requires `expected_version`,
-    caps at 5,000 rows (`422 TooManyRows`), filters by the entity's `@jod.export.date` or
+    caps CSV at 500,000 rows and XLSX at 5,000 (`422 TooManyRows`), runs one file over 5,000 rows at a time
+    (`429 ExportBusy`), filters by the entity's `@jod.export.date` or
     `@jod.export.period`, withholds names for non-name roles, is audited before the file leaves,
     and returns 409 on version change.
   - **S6 Query guards:** association traversal, expand/inline and unsupported ranking shapes are
@@ -196,7 +197,7 @@ in the Admin hub's Coming later list for DASH_Admin.
   remaining pages is an open gap, owner assignment pending.
 - **Export coverage gaps:** `supplier-classes`, `invoiced-by-company` and `people` have no export
   controls (and `people` has no export functions). Everyone else with export functions exposes
-  CSV and XLSX (version-pinned, 5,000-row cap), including `fiscal-trend` (`exportPeriods`) and
+  CSV and XLSX (version-pinned; CSV to 500,000 rows, XLSX to 5,000), including `fiscal-trend` (`exportPeriods`) and
   `allocation` (`exportCoverage`/`exportGroups`/`exportLines`).
 - **Group EUR:** never a column, function parameter or UI total; per-currency display only.
 - **Admin:** snapshots rollback UI is absent (blocked PR #131; not touched); notifications page is

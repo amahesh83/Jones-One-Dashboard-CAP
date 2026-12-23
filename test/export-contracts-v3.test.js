@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import test, { after } from 'node:test';
 import { crc32, inflateRawSync } from 'node:zlib';
 import cds from '@sap/cds';
-import { exportRows } from '../srv/export.ts';
+import { exportLimits, exportRows } from '../srv/export.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 const { db, call, stop } = await startServer({
@@ -427,7 +427,11 @@ test('refusals send no file and write no export audit row', async () => {
   assert.equal((await exportEvents()).length, 1, 'the valid retry is recorded');
 });
 
-test('5,000 rows export; one more is 422 with no file, no audit row and a clean retry', async () => {
+test('5,000 rows export; one more is 422 with no file, no audit row and a clean retry', async (t) => {
+  // The limit of a CSV file is 500,000 rows (test/export-paged.test.js). The boundary is checked here at 5,000.
+  const limit = exportLimits.csv;
+  exportLimits.csv = 5000;
+  t.after(() => { exportLimits.csv = limit; });
   await clearExportEvents();
   const make = (count, document_key, prefix) => Array.from({ length: count }, (_, index) => ({
     document_key, line_key: `${prefix}${index}`,

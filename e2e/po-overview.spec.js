@@ -251,6 +251,10 @@ test('PO Overview fits a 320px phone with a wider fallback font', async ({ page 
   await page.addStyleTag({ content: '*{font-family:Verdana,"DejaVu Sans",sans-serif !important}' });
   const panel = page.getByRole('region', { name: 'PO Overview' });
   await expect.poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  // A wrapped link grows with its text instead of keeping a button's height.
+  const links = panel.locator('.report-frame-explore-item');
+  await expect(links).not.toHaveCount(0);
+  expect(await links.evaluateAll((items) => items.filter((item) => item.scrollHeight > item.clientHeight).length)).toBe(0);
 });
 
 test('PO Counts chart keeps zero distinct from a small positive value and matches the exact table', async ({ page }) => {

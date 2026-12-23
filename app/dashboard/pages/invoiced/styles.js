@@ -44,6 +44,7 @@ button.invoiced-bar:hover { text-decoration: underline; }
 @media (max-width: 520px) {
   .report-frame .report-chart-bar { grid-template-columns: minmax(0, 1fr) minmax(36px, .7fr) minmax(0, auto); }
   .report-frame .report-chart-bar b { overflow-wrap: anywhere; }
+}
 .report-frame .report-number { position: relative; }
 .company-bars-table-wrap { position: relative; }
 `;

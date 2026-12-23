@@ -22,6 +22,7 @@ export function completeFiscalState(answer, codes, version) {
       more: false,
       summed: codes.length > 1,
       notPublished: answer.not_published ?? [],
+      noActivity: answer.no_activity ?? [],
     },
   };
 }
@@ -48,7 +49,9 @@ export function withheldFor(missing) {
 
 export function useCompleteTrend(fiscalState, codes) {
   const version = fiscalState?.data?.version ?? null;
-  const wanted = fiscalState?.data?.more && version !== null && codes.length > 0;
+  // For several companies, the complete answer also says which of the absent ones have no invoices (AUD-18).
+  const absent = codes.length > 1 && missingCompanies(fiscalState, codes).length > 0;
+  const wanted = (fiscalState?.data?.more || absent) && version !== null && codes.length > 0;
   const url = wanted ? trendUrl(codes, version) : '';
   const [result, setResult] = useState({ url: '', answer: null });
 
@@ -61,7 +64,7 @@ export function useCompleteTrend(fiscalState, codes) {
         if (controller.signal.aborted) return;
         // One company that is not published is refused outright: say so, not "unreadable".
         const unpublished = error?.status === 424 && codes.length === 1;
-        setResult({ url, answer: unpublished ? { rows: [], not_published: codes } : null });
+        setResult({ url, answer: unpublished ? { rows: [], not_published: codes, no_activity: error.noActivity } : null });
       });
     return () => controller.abort();
   }, [url]);

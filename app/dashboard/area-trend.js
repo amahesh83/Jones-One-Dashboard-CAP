@@ -10,6 +10,7 @@ export function companyPeriods(paged, answer, company) {
   if (!paged.data.more) return { status: 'complete', rows: paged.data.rows };
   if (answer.loading) return { status: 'loading', rows: [] };
   if (answer === paged) return { status: 'withheld', rows: [] };
+  if (answer.data.noActivity?.includes(company)) return { status: 'no-activity', rows: [] };
   if (answer.data.notPublished.includes(company)) return { status: 'unpublished', rows: [] };
   // 'whole' marks rows that are the company's whole history, not the area's page.
   return { status: 'complete', rows: answer.data.rows, whole: true };

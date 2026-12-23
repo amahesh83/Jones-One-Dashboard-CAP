@@ -31,6 +31,7 @@ import { HOME_MEASURES } from './data-dates-pages.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
 import { GROUP_DATES_NOTE, figurePeriod } from './figure-period.js';
+import { noInvoicesText, quietCodes } from './no-invoices.js';
 
 const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
 const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
@@ -304,14 +305,19 @@ export function CompanyFirstHome({
     if (ui.metricMode === 'count') {
       // AUD-04: no combined chart until every chosen company is in it.
       const missing = missingCompanies(chartFiscal, companyCodes);
-      const incomplete = missing.length > 0 && missing.length < companyCodes.length;
-      const raw = incomplete ? withheldFor(missing) : buildCountTrendModel({
+      // AUD-18: a company the server lists as having no invoices leaves nothing out of the chart.
+      const quiet = quietCodes(chartFiscal?.data, missing);
+      const unpublished = missing.filter((code) => !quiet.includes(code));
+      const incomplete = unpublished.length > 0 && missing.length < companyCodes.length;
+      const allQuiet = companyCodes.length > 0 && quietCodes(chartFiscal?.error, companyCodes).length === companyCodes.length;
+      const none = allQuiet ? { state: 'empty', rows: [], total: null, reason: `${noInvoicesText()}: ${companyCodes.join(', ')}.` } : null;
+      const raw = none ?? (incomplete ? withheldFor(unpublished) : buildCountTrendModel({
         fiscalState: chartFiscal,
         view,
         // A complete answer for several companies is already added up.
         selectedCodes: companyCodes.length && !chartFiscal?.data?.summed ? companyCodes : null,
         currency: null,
-      });
+      }));
       const basisLabelText = raw.basis === 'LOCAL' ? 'Local basis' : raw.basis === 'DOCUMENT' ? 'Document basis' : '';
       const versionText = raw.version !== undefined && raw.version !== null ? `Fiscal periods version ${raw.version}` : '';
       const coverage = [basisLabelText, versionText].filter(Boolean).join(' · ');
@@ -332,6 +338,7 @@ export function CompanyFirstHome({
           coverage,
         },
         note: [
+          quiet.length && !incomplete ? `${noInvoicesText((chartFiscal?.data?.rows ?? []).map((row) => row.fiscal_year))}: ${quiet.join(', ')}.` : '',
           raw.specialExcluded > 0 ? `${raw.specialExcluded} special fiscal period row${raw.specialExcluded === 1 ? '' : 's'} (13-16) have no calendar month and are not plotted.` : '',
           raw.invalidLines ? 'Some returned line counts were missing, so the affected month stays a gap.' : '',
         ].filter(Boolean).join(' '),
@@ -364,9 +371,13 @@ export function CompanyFirstHome({
       return { model, raw: { state: 'empty', rows: [], basis: '', currency: '' }, kind: 'amount', basis: '', currency: '', company: null };
     }
     const invoicedFailure = sourceFailureState(states.invoiced, 'Invoiced');
+    if (focus.company?.code && quietCodes(states.invoiced?.error, [focus.company.code]).length) {
+      invoicedFailure.state = 'empty';
+      invoicedFailure.reason = `${noInvoicesText()} for ${focus.company.code}.`;
+    }
     if (invoicedFailure) {
       const model = {
-        state: invoicedFailure.state === 'unpublished' ? 'unpublished' : (invoicedFailure.state === 'loading' ? 'loading' : 'error'),
+        state: ['unpublished', 'loading', 'empty'].includes(invoicedFailure.state) ? invoicedFailure.state : 'error',
         reason: invoicedFailure.reason,
         title: 'Invoice trend',
         subtitle: `Amount mode · ${companies.length} selected ${companies.length === 1 ? 'company' : 'companies'}`,
@@ -405,6 +416,21 @@ export function CompanyFirstHome({
       return { model, raw: { state: 'empty', rows: [], basis: '', currency: '' }, kind: 'amount', basis: '', currency: '', company: null };
     }
     const company = focus.company;
+    if (company?.code && quietCodes(invoicedData, [company.code]).length) {
+      const reason = `${noInvoicesText([invoicedData.covered_from, invoicedData.covered_to])} for ${company.code}.`;
+      const model = {
+        state: 'empty',
+        reason,
+        title: 'Invoice trend',
+        subtitle: `Amount mode · ${company.code}`,
+        kind: 'money',
+        rows: [],
+        meta: {
+          metric: 'Invoiced amount', unit: 'company currency', population: company.code, period: periodLabel, coverage: '',
+        },
+      };
+      return { model, raw: { state: 'empty', rows: [], basis: '', currency: '' }, kind: 'amount', basis: '', currency: '', company: company.code };
+    }
     const raw = buildAmountTrendModel({
       fiscalState: chartFiscal,
       company: company || {},

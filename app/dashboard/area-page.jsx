@@ -32,6 +32,8 @@ import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.j
 import { originText, useDataOrigin } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
+import { DataDates } from './data-dates.jsx';
+import { AREA_MEASURES } from './data-dates-pages.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -2662,6 +2664,8 @@ export function AreaPage({
             <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show the service coverage or publication dates returned.</p>
           )}
           {hasScope && dashboard}
+          {/* Keyed so dates read for one area or scope are never kept for another. */}
+          <DataDates key={`${area.id}|${view?.companies ?? ''}`} measures={AREA_MEASURES[area.id]} companies={view?.companies} />
           <NeedsYouPanel needsYou={needsYou} onNavigate={go} />
           <ReportsPanel area={area} title={title} reports={reports} comingLater={comingLater} onNavigate={go}
             favouriteIds={favouriteIds} onToggleFavourite={onToggleFavourite} />

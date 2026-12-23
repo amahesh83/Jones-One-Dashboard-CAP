@@ -22,6 +22,8 @@ import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
+import { DataDates } from './data-dates.jsx';
+import { COMPARE_MEASURES } from './data-dates-pages.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
 
 function companySelectionText(companies, view, companyList = null) {
@@ -413,6 +415,8 @@ export default function CompareCompaniesPage({
             </>
           )}
         </div>
+        {/* Keyed so dates read for one scope are never kept for another. */}
+        <DataDates key={view.companies} measures={COMPARE_MEASURES} companies={view.companies} />
         {thresholdsOpen && <ThresholdsDialog onClose={() => setThresholdsOpen(false)} />}
         {currencyHelpOpen && (
           <CurrencyHelpDialog

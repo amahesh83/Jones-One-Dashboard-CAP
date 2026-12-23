@@ -13,6 +13,8 @@ async function longerPaid(page) {
   }));
 }
 
+const NOTE = 'Dates run from the first to the last entry of all chosen companies together. One company can start later or end earlier.';
+
 async function allCompanies(page) {
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
@@ -35,4 +37,29 @@ test('Home and Compare put each measure’s own dates beside its figures', async
   await expect(table.getByRole('columnheader', { name: /^Paid/ }).locator('.jo-period')).toHaveText('Jan 2025 to Oct 2026');
   await expect(table.getByRole('columnheader', { name: /Invoiced · PO/ }).locator('.jo-period')).toHaveText('1 Jan 2026 to 5 Jan 2026');
   await expect(table.getByRole('columnheader', { name: /Open balance/ }).locator('.jo-period')).toHaveText('Snapshot, no date range');
+});
+
+test('several chosen companies are told the dates are the group’s', async ({ page }) => {
+  await longerPaid(page);
+  await page.goto('/');
+  await allCompanies(page);
+  await expect(page.getByRole('region', { name: 'Company overview' }).getByText(NOTE)).toBeVisible();
+  await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
+  await expect(page.getByRole('region', { name: 'Financials' }).getByText(NOTE)).toBeVisible();
+});
+
+test('one chosen company is not told about a group', async ({ page }) => {
+  await longerPaid(page);
+  await page.goto('/');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+  await dialog.getByRole('checkbox', { name: /S001/ }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  const overview = page.getByRole('region', { name: 'Company overview' });
+  await expect(overview.getByRole('columnheader', { name: /Paid/ }).locator('.cf-period')).toHaveText('Jan 2025 to Oct 2026');
+  await expect(page.getByText(NOTE)).toHaveCount(0);
+  await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
+  await expect(page.getByRole('region', { name: 'Company financials' }).getByRole('columnheader', { name: /^Paid/ }).locator('.jo-period')).toHaveText('Jan 2025 to Oct 2026');
+  await expect(page.getByText(NOTE)).toHaveCount(0);
 });

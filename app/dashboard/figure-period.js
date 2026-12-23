@@ -26,6 +26,9 @@ export function figurePeriod(data, { noDates = false, view } = {}) {
   return from > to ? 'Outside the published dates' : range(from, to);
 }
 
+// The server gives one period for the chosen companies together, so say that when there are several.
+export const GROUP_DATES_NOTE = 'Dates run from the first to the last entry of all chosen companies together. One company can start later or end earlier.';
+
 // PO counts carry their own dates per company and are never narrowed by the dashboard dates.
 export function countPeriod(row) {
   return row?.date_from && row?.date_to ? range(row.date_from, row.date_to) : '';

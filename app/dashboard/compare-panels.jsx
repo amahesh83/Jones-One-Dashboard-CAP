@@ -20,7 +20,7 @@ import {
   scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
-import { countPeriod, figurePeriod } from './figure-period.js';
+import { GROUP_DATES_NOTE, countPeriod, figurePeriod } from './figure-period.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
 } from './home-chart.js';
@@ -1185,6 +1185,7 @@ export function FinancialsPanel({
               );
             })}
           </div>
+          {companies.length > 1 && <p className="jo-note">{GROUP_DATES_NOTE}</p>}
           <ul className="jo-coverage-list" aria-label="Measure coverage">
             {cards.map((card) => (
               <li key={card.key}>

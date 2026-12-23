@@ -30,7 +30,7 @@ import { DataDates } from './data-dates.jsx';
 import { HOME_MEASURES } from './data-dates-pages.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
-import { figurePeriod } from './figure-period.js';
+import { GROUP_DATES_NOTE, figurePeriod } from './figure-period.js';
 
 const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
 const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
@@ -819,6 +819,7 @@ export function CompanyFirstHome({
         notesLabel="Currency & data notes"
         onCurrencyNotes={onOpenCoverage}
       />
+      {companies.length > 1 && <p className="cf-meta">{GROUP_DATES_NOTE}</p>}
       <DataDates measures={HOME_MEASURES} companies={view?.companies} />
       {monthDialog ? (
         <JoDialog

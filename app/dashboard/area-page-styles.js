@@ -80,7 +80,8 @@ export default `
   box-shadow: var(--ap-shadow); overflow: hidden;
 }
 .area-card-primary {
-  background: radial-gradient(ellipse at 100% 0%, #548aff, transparent 68%), linear-gradient(125deg, #1a4bd2, #3265ee);
+  /* No part of the card is lighter than #3265ee, so its light text keeps 4.5 to 1. */
+  background: radial-gradient(ellipse at 100% 0%, #3265ee, transparent 68%), linear-gradient(125deg, #173fae, #2a5ade);
   border-color: transparent; color: #ffffff; box-shadow: 0 7px 16px #295ae525;
 }
 .area-card-head { display: flex; align-items: center; gap: 9px; font-size: .88rem; font-weight: 570; }
@@ -138,6 +139,12 @@ a.area-bar-row { text-decoration: none; }
 .area-spinner { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border-radius: 50%;
   border: 2px solid var(--ap-line); border-top-color: var(--ap-blue); animation: area-spin .8s linear infinite; vertical-align: -1px; }
 @keyframes area-spin { to { transform: rotate(360deg); } }
+/* The blue card's states: the panel colours are unreadable on it, in either theme. */
+.area-card-primary .area-state, .area-card-primary .area-state strong, .area-card-primary .area-state.area-state-error { color: #ffffff; }
+.area-card-primary .area-state button { border-color: #ffffff; background: #ffffff; color: #173fae; }
+.area-card-primary .area-state button:hover { border-color: #ffffff; background: #e8eeff; color: #173fae; }
+.area-card-primary button:focus-visible { outline-color: #ffffff; }
+.area-card-primary .area-spinner { border-color: #ffffff59; border-top-color: #ffffff; }
 .area-badge { display: inline-block; padding: 4px 9px; border-radius: 6px; background: var(--ap-mist);
   color: var(--ap-sub); font-size: .72rem; font-weight: 650; white-space: nowrap; }
 .area-badge.good { color: color-mix(in srgb, var(--ap-teal) 78%, var(--ap-ink)); background: color-mix(in srgb, var(--ap-teal) 10%, var(--ap-paper)); }

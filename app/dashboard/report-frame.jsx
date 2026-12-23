@@ -123,7 +123,13 @@ const FRAME_STYLES = `
 .report-frame-filter-chip button { color: var(--accent2); }
 .report-frame-search { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .report-frame-search label { font-size: 11px; font-weight: 700; color: var(--muted); }
-.report-frame-search input { min-width: 150px; }
+.report-frame-search input { min-width: 150px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); color: var(--text); font: inherit; font-size: 13px; }
+.report-segmented { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 100%; padding: 4px; border-radius: 10px; background: var(--surface-soft); }
+.report-segmented button { min-height: 30px; padding: 4px 12px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+.report-segmented button:hover { color: var(--text); }
+.report-segmented button.active { border-color: var(--blue); background: var(--panel-solid); color: var(--blue); font-weight: 750; box-shadow: 0 1px 4px color-mix(in srgb, var(--text) 18%, transparent); }
+@media (forced-colors: active) { .report-segmented button.active { outline: 2px solid Highlight; } }
+.report-chart.panel { padding: 16px 20px; }
 .report-frame-analytics { display: flex; flex-direction: column; gap: 14px; margin-bottom: var(--s5, 16px); }
 .report-frame-chart-pair { display: grid; grid-template-columns: minmax(0, 1.64fr) minmax(280px, 1fr); gap: 15px; align-items: start; }
 .report-frame-figure { padding: 18px 20px; min-width: 0; }

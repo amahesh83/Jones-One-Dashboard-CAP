@@ -1,7 +1,7 @@
 export default `
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; overflow-wrap: anywhere; }
 .report-frame-headline .txt { min-width: 0; overflow-wrap: anywhere; }
-.dpcl-intro { max-width: 960px; margin: 0 0 20px; }
+.dpcl-intro { max-width: 960px; margin: 0 0 20px; padding: 12px 18px; }
 .dpcl-intro p { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }
 .dpcl-intro .dpcl-synthetic { color: var(--status-text); font-weight: 700; }
 .dpcl-intro strong { color: var(--text); }

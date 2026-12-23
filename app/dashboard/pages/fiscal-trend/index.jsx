@@ -4,6 +4,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
+import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from '../../fiscal-complete.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, text } from '../../api.js';
 import {
@@ -458,6 +459,8 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const versionChanged = error?.code === 'VersionChanged' || error?.status === 409;
   const series = data ? seriesFor(data.rows) : [];
+  // Only companies whose periods are all loaded are charted (AUD-04).
+  const charted = series.filter((group) => fiscalCompanyComplete(data.rows, data.more, group.company_code));
   const sourceFacts = {
     id: 'FiscalPeriodService',
     version: data?.version ?? undefined,
@@ -677,7 +680,13 @@ function Page({ view, routeTab = null, onRouteState }) {
         onClearFilters={filters.year || filters.basis !== 'ALL' ? clearFilters : undefined}
         chart={data && data.rows.length > 0 ? (
           <section className="fiscal-trend-chart panel" aria-label="Fiscal period series">
-            <div className="fiscal-trend-series-list">{series.map((group) => (
+            {charted.length < series.length && (
+              <p className="fiscal-trend-note" role="status">
+                <strong>{TREND_WITHHELD_TITLE}{charted.length > 0 ? ' for every company' : ''}.</strong>{' '}
+                {TREND_WITHHELD_REASON} Narrow the companies, fiscal year or amount basis to complete it.
+              </p>
+            )}
+            <div className="fiscal-trend-series-list">{charted.map((group) => (
               <SeriesChart key={`${group.company_code}|${group.basis}|${group.currency}|${group.origin}`} group={group} />
             ))}</div>
           </section>

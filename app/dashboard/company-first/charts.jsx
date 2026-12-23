@@ -291,7 +291,7 @@ export function TrendChart({
     return (
       <PanelFrame titleId={titleId}>
         <ChartHeader titleId={titleId} title={title || data.title || 'Trend'} metaInfo={metaInfo} subtitle={data.subtitle} />
-        <StatePanel state={state} reason={data.reason} hint={data.hint} source={data.source} onRetry={onRetry} skeleton="panel" />
+        <StatePanel state={state} title={data.stateTitle} reason={data.reason} hint={data.hint} source={data.source} onRetry={onRetry} skeleton="panel" />
       </PanelFrame>
     );
   }

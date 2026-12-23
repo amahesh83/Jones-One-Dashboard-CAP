@@ -194,29 +194,24 @@ test('a chosen company the version does not hold is named, and alone it is 424',
   assert.equal((await get('bob', 'Lines?companies=S003')).status, 424);
 });
 
-// AUD-18: a company the load read with nothing in it looked the same as one that was never published.
-test('a company a completed load read with no rows is no activity, not unpublished', async () => {
+// AUD-18: a company the load read with nothing in it looked the same as one that was never published. It is now also
+// named in `no_activity`; it stays in `not_published`, and alone it is still 424, until the zero is checked in SAP.
+test('a company a completed load read with no rows is named as no activity, and stays not published', async () => {
   const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: 1 }));
   const [header] = await db.run(SELECT.from('jod.load.LoadHeader').where({ load_id }));
   const record = (change) => db.run(cds.ql.UPDATE('jod.load.LoadHeader').set(change).where({ load_id }));
+  const named = ({ not_published, no_activity }) => [not_published, no_activity];
   try {
-    // The masters list S003 in every load, loaded or not: without the loader's completion record it is not a zero.
+    // The masters list S003 in every load, loaded or not: without the loader's completion record nothing is claimed.
     await record({ plan: 'loader', state: 'loading' });
-    assert.equal((await summary('bob', "companies='S003'")).status, 424);
+    const before = (await summary('bob', "companies='all'")).body;
+    assert.deepEqual(named(before), [['S003'], []]);
     await record({ state: 'complete' });
     const all = (await summary('bob', "companies='all'")).body;
-    assert.deepEqual([all.not_published, all.no_activity], [[], ['S003']]);
-    const alone = await summary('bob', "companies='S003'");
-    assert.equal(alone.status, 200, JSON.stringify(alone.body));
-    assert.deepEqual([alone.body.readiness, alone.body.totals, alone.body.no_activity, alone.body.not_published],
-      ['no-data', [], ['S003'], []]);
-    assert.deepEqual([alone.body.covered_from, alone.body.covered_to], [all.covered_from, all.covered_to]);
-    assert.equal((await summary('bob', "companies='S003',date_from=2027-01-01,date_to=2027-01-31")).body.readiness, 'wrong-period');
-    const headline = (await get('bob', "headline(companies='S003')")).body;
-    assert.deepEqual([headline.totals, headline.no_activity], [[], ['S003']]);
-    const spend = (await get('bob', "supplierSpend(companies='S003',expected_version=1)")).body;
-    assert.deepEqual([spend.groups, spend.no_activity], [[], ['S003']]);
-    assert.deepEqual((await get('bob', 'Lines?companies=S003')).body.value, []);
+    assert.deepEqual(all, { ...before, no_activity: ['S003'] }, 'nothing else changes');
+    assert.equal((await summary('bob', "companies='S003'")).status, 424);
+    assert.deepEqual(named((await get('bob', "headline(companies='all')")).body), [['S003'], ['S003']]);
+    assert.deepEqual(named((await get('bob', "supplierSpend(companies='all',expected_version=1)")).body), [['S003'], ['S003']]);
   } finally {
     await record({ plan: header.plan, state: header.state });
   }
@@ -236,7 +231,6 @@ test('a company with invoices left out of the build is not reported as no activi
     for (const [table, row] of Object.entries(left)) {
       await db.run(INSERT.into(table).entries(row));
       try {
-        assert.equal((await summary('bob', "companies='S003'")).status, 424, table);
         const all = (await summary('bob', "companies='all'")).body;
         assert.deepEqual([all.not_published, all.no_activity], [['S003'], []], table);
       } finally {
@@ -245,7 +239,7 @@ test('a company with invoices left out of the build is not reported as no activi
     }
     // A warning about rows that were counted leaves out nothing.
     await db.run(INSERT.into('jod.core.InvoiceNotes').entries({ load_id, company_code: 'S003', kind: 'flagged', reason: 'a warning', items: 1 }));
-    assert.deepEqual((await summary('bob', "companies='S003'")).body.no_activity, ['S003']);
+    assert.deepEqual((await summary('bob', "companies='all'")).body.no_activity, ['S003']);
   } finally {
     await db.run(cds.ql.DELETE.from('jod.core.InvoiceNotes').where({ load_id, company_code: 'S003' }));
     await record({ plan: header.plan, state: header.state });

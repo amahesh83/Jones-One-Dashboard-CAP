@@ -23,7 +23,7 @@ service InvoicedService {
     covered_from  : Date;
     covered_to    : Date;
     not_published : many String; // chosen companies the live version does not hold
-    no_activity   : many String; // chosen companies the load read and found no invoices for (not checked against SAP)
+    no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many Total;
   }
 
@@ -49,7 +49,7 @@ service InvoicedService {
     covered_from  : Date;
     covered_to    : Date;
     not_published : many String; // chosen companies the live version does not hold
-    no_activity   : many String; // chosen companies the load read and found no invoices for (not checked against SAP)
+    no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many HeadlineTotal;
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
   }

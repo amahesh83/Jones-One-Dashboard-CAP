@@ -8,7 +8,7 @@ const LINES = 'jod.mart.InvoiceLines';
 
 export interface Live { version: number; load_id: string; published: string[]; missing: string[]; noActivity: string[] }
 
-// A company with no rows is "no activity" (published, as nothing) only when the load can be shown to have read it
+// A company with no rows is named as "no activity" only when the load can be shown to have read it
 // (AUD-18): the loader recorded the load complete, which it does only for a whole-client load (a company-limited canary
 // is discarded), and the company is in that load's T001. T001 alone is no proof: it lists every company of the client.
 // A synthetic fixture load reads no client, so it never proves a zero.
@@ -47,13 +47,13 @@ export async function liveVersion(db: any, companies: string[], measure = 'invoi
   const held = await db.run(SELECT.from('jod.mart.ControlTotals').columns('company_code')
     .where({ ...key, company_code: { in: companies } }));
   const found = new Set(held.map((r: any) => r.company_code));
-  const noActivity = measure === 'invoiced'
-    ? await quietCompanies(db, batch.load_id, companies.filter((code) => !found.has(code))) : [];
-  const quiet = new Set(noActivity);
-  const published = companies.filter((code) => found.has(code) || quiet.has(code));
+  const published = companies.filter((code) => found.has(code));
   if (!published.length) return notPublished();
-  return { version, load_id: batch.load_id, published, noActivity,
-    missing: companies.filter((code) => !published.includes(code)) };
+  const missing = companies.filter((code) => !found.has(code));
+  // Named beside `missing`, not taken out of it: the screens count any other company as reporting, and this zero is
+  // not yet checked against SAP (AUD-18).
+  const noActivity = measure === 'invoiced' ? await quietCompanies(db, batch.load_id, missing) : [];
+  return { version, load_id: batch.load_id, published, missing, noActivity };
 }
 
 // A view stays on the version it started with: anything else asks the user to refresh.
@@ -76,11 +76,8 @@ export async function summarise(db: any, companies: string[], date_from?: string
   checkDates(date_from, date_to);
   const live = await liveVersion(db, companies);
   const scope = { version: live.version, company_code: { in: live.published } };
-  const range = (where: Record<string, unknown>) => db.run(SELECT.from(LINES)
-    .columns('min(posting_date) as first', 'max(posting_date) as last').where(where));
-  let [covered] = await range(scope);
-  // Only companies with no activity were chosen: the dates are the version's own, which the zero was checked over.
-  if (!covered.first) [covered] = await range({ version: live.version });
+  const [covered] = await db.run(SELECT.from(LINES)
+    .columns('min(posting_date) as first', 'max(posting_date) as last').where(scope));
   const answer = {
     version: live.version, covered_from: covered.first, covered_to: covered.last, not_published: live.missing,
     no_activity: live.noActivity,

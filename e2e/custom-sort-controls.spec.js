@@ -94,7 +94,8 @@ test('Invoiced by company sorts exact amounts client-side and has an accessible 
   const panel = page.getByRole('region', { name: 'Invoiced by company report' });
   const select = await expectSortControl(page, panel, 'Sort summary rows by', 'total:desc');
   const table = panel.getByRole('table');
-  const rows = () => table.locator('tbody tr').evaluateAll((items) => items.map((row) => `${row.children[0].textContent}|${row.children[4].textContent}`));
+  // Company heading rows have no cells; each amount cell carries its exact source value.
+  const rows = () => table.locator('tbody tr:has(td)').evaluateAll((items) => items.map((row) => `${row.children[0].textContent}|${/exact source (-?\d+(?:\.\d+)?)/.exec(row.children[4].textContent)?.[1]}`));
   await expect.poll(rows).toEqual(['S001|9007199254740993.126', 'S001|100', 'S002|9.99']);
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   await expect.poll(async () => (await bars.locator('.invoiced-by-company-bar-label').allTextContents()).map((text) => text.trim()))
@@ -165,7 +166,7 @@ test('Invoice Timing default highest counts, server $orderby reset and nulls-las
   await groupsSelect.selectOption('median_days:asc');
   await medianResponse;
   await expect.poll(() => companies(resultsTable)).toEqual(['S001', 'S002']);
-  await expect(resultsTable.getByRole('row', { name: /S002 .* Not available/ })).toBeVisible();
+  await expect(resultsTable.getByRole('row', { name: /^S002 .*Median days: No value was returned for this figure\. This is not zero\./ })).toBeVisible();
   await groupsSelect.selectOption('company_code:asc');
   await expect.poll(() => companies(resultsTable)).toEqual(['S001', 'S002']);
   await expectNoAxeViolations(page, panel);

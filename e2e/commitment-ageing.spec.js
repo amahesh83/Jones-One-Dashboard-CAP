@@ -580,3 +580,16 @@ test('Commitment Ageing report shell: back link, star, definition, question, cov
   await expect(exploreLinks.nth(0)).toHaveAttribute('href', '#/report/open-commitment');
   await expect(exploreLinks.nth(1)).toHaveAttribute('href', '#/report/po-overview');
 });
+
+// AUD-53: the server sends the included categories and states as a list written as text.
+test('the category filter offers PO, not the list as the server writes it', async ({ page }) => {
+  const stored = { categories: '["PO"]', included_states: '["ACTIVE"]' };
+  await mockAgeing(page, { coverage: [coverageRow('S001', stored), coverageRow('S002', stored)] });
+  await openAgeing(page);
+  const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
+  const category = panel.getByRole('group', { name: 'Commitment Ageing filters' }).getByLabel('Category');
+  await expect(category.locator('option')).toContainText(['All categories', 'PO']);
+  await expect(category.locator('option').filter({ hasText: '[' })).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('["PO"]');
+  await expect(page.locator('body')).not.toContainText('["ACTIVE"]');
+});

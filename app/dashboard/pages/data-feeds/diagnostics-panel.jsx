@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
+import { dated } from '../../date-format.js';
 
 // Record-level run diagnostics (F8, docs/blank-source-values.md §10 items 3-5, §12 D5/D6): per failed
 // or partial measure of the latest run, the catalogue's plain sentence, fix and count, the first 20
@@ -46,7 +47,7 @@ const MEASURE_STATUS = {
 };
 const FAILED = new Set(['build-failed', 'not-published', 'publish-refused']);
 
-const when = (value) => (value ? new Date(value).toLocaleString() : 'not yet');
+const when = (value) => (value ? dated(value) : 'not yet');
 const shown = (value) => (value === null || value === undefined || value === '' ? 'Not available' : String(value));
 const slug = (value) => String(value).replace(/[^A-Za-z0-9_-]/g, '-');
 

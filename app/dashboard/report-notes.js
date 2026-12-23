@@ -296,6 +296,7 @@ export const DATE_SEMANTICS_LABELS = Object.freeze({
   'po-document-date': 'PO document date',
   'event-month': 'Event month',
   'as-of': 'As-of snapshot',
+  'data-load': 'Data loaded',
   none: 'No dashboard date filter',
 });
 
@@ -304,6 +305,7 @@ const DATE_RULES = Object.freeze({
   'po-document-date': 'The selected dates apply to the PO document date; both bounds are inclusive.',
   'event-month': 'The selected dates map to event months (YYYY-MM); both month bounds are inclusive.',
   'as-of': 'The report uses its own as-of snapshot; dashboard dates are not applied.',
+  'data-load': 'The report shows the data as it was loaded; dashboard dates are not applied.',
   none: 'No dashboard date range applies to this report.',
 });
 
@@ -356,6 +358,11 @@ export function dateSemanticsFor(semantics, options = {}) {
       ? `Dashboard dates ${from} to ${to} are not applied; this report uses its own as-of snapshot.`
       : 'Dashboard dates are not applied; this report uses its own as-of snapshot.';
     return { id, label, applied: false, text: `${label} · ${snapshot}`, note };
+  }
+  if (id === 'data-load') {
+    const loaded = asOf || 'load time not returned';
+    return { id, label, applied: false, text: `${label} · ${loaded}`,
+      note: 'Dashboard dates are not applied; this report shows the data as it was loaded.' };
   }
   if (id === 'none') {
     const text = fiscalYear ? `${label} · fiscal year ${fiscalYear}` : label;

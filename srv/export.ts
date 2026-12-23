@@ -170,7 +170,11 @@ async function checkStillAllowed(db: any, user: any, companies: string[]): Promi
   if (lost) refuse(403, 'Your access changed while the export was being prepared; no file was made');
 }
 
-export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string }) {
+/** A service's own reason to make no file. It is asked only once the caller's companies and version are settled. */
+export type ExportRefusal = (live: { version: number; published: string[] }) => Promise<void>;
+
+export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string },
+  refusal?: ExportRefusal) {
   // The rows are read straight from the table, so the only role check is the calling service's own: it may
   // export its own entities and no other's.
   if (entityName.slice(0, entityName.lastIndexOf('.')) !== service?.name) {
@@ -195,6 +199,7 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   if (live.version !== expected_version) {
     refuse(409, 'The data has changed since this view was loaded; refresh and export again', 'VersionChanged');
   }
+  await refusal?.(live);
 
   const { SELECT } = (cds as any).ql;
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };

@@ -34,7 +34,7 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
 
 ## Parity
 
-`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and an uncapped line list that leaves aggregates complete. Synthetic publication preserves per-company coverage and the complete sorted line list (Coverage keeps `lines_truncated` as always false for the published contract); the line list is read or exported one company at a time. No SAP data or reconciliation is included.
+`parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and an uncapped line list that leaves aggregates complete. Synthetic publication preserves per-company coverage and the complete sorted line list (Coverage keeps `lines_truncated` as always false for the published contract); the line list is read or exported one company at a time. A version built before the line cap was removed can still say `lines_truncated` for a company; no line export is made for it, because the file would hold only the first 5,000 lines. No SAP data or reconciliation is included.
 
 ## Reconciliation test
 

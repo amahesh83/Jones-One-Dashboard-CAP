@@ -79,7 +79,17 @@ test('the default is option B: admin only, with no setting made', async () => {
 });
 
 test('a role that may not see names cannot find, filter or sort by a supplier name', async () => {
-  for (const query of [`$search=${NAME}`, `$filter=vendor_name eq '${NAME}'`, '$orderby=vendor_name', '$select=chain_id,vendor_name',
+  // A search is answered, but it does not look in names: the empty answer and its count say nothing about them.
+  const search = `down-payment-chains/Chains?companies=S003&$search=${NAME}&$count=true`;
+  const unseen = await call('viewer', search);
+  assert.equal(unseen.status, 200);
+  assert.deepEqual(unseen.body.value, []);
+  assert.equal(unseen.body['@odata.count'], 0);
+  // The same search finds the rows for a role that sees names, so the empty answer means something.
+  const seen = await call('admin', search);
+  assert.equal(seen.status, 200);
+  assert.ok(seen.body['@odata.count'] > 0 && seen.body.value.every((row) => row.vendor_name === NAME));
+  for (const query of [`$filter=vendor_name eq '${NAME}'`, '$orderby=vendor_name', '$select=chain_id,vendor_name',
     '$apply=groupby((vendor_name))']) {
     assert.equal((await call('viewer', `down-payment-chains/Chains?companies=S003&${query}`)).status, 403, query);
   }

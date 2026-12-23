@@ -1,0 +1,22 @@
+// Which measures each report page dates (AUD-08), keyed by the page's registered
+// id. A test compares the keys with the registry, so no report is left out.
+export const PAGE_MEASURES = {
+  invoiced: ['invoiced'],
+  'invoiced-by-company': ['invoiced'],
+  'supplier-classes': ['invoiced'],
+  paid: ['paid'],
+  committed: ['committed'],
+  received: ['received'],
+  people: ['people'],
+  'invoice-timing': ['invoice-timing'],
+  'payables-ageing': ['payables-ageing'],
+  'commitment-ageing': ['commitment-ageing'],
+  'open-commitment': ['open-commitment'],
+  'po-counts': ['po-counts'],
+  'supplier-po-counts': ['po-counts'],
+  'po-overview': ['po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle'],
+  'down-payment-summary': ['down-payment-chains'],
+  'dpc-chain-list': ['down-payment-chains'],
+  'fiscal-trend': ['fiscal-periods'],
+  allocation: ['allocation'],
+};

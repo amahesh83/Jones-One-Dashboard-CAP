@@ -5,28 +5,8 @@
 // only when it belongs to the version of the figures that were last read.
 import { useEffect, useState } from 'react';
 import { json, text } from './api.js';
+import { PAGE_MEASURES } from './data-dates-pages.js';
 import { subscribeODataReads } from './request-guard.js';
-
-export const PAGE_MEASURES = {
-  invoiced: ['invoiced'],
-  'invoiced-by-company': ['invoiced'],
-  'supplier-classes': ['invoiced'],
-  paid: ['paid'],
-  committed: ['committed'],
-  received: ['received'],
-  people: ['people'],
-  timing: ['invoice-timing'],
-  'payables-ageing': ['payables-ageing'],
-  'commitment-ageing': ['commitment-ageing'],
-  'open-commitment': ['open-commitment'],
-  'po-counts': ['po-counts'],
-  'supplier-po-counts': ['po-counts'],
-  'po-overview': ['po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle'],
-  'down-payment-summary': ['down-payment-chains'],
-  'dpc-chain-list': ['down-payment-chains'],
-  'fiscal-trend': ['fiscal-periods'],
-  allocation: ['allocation'],
-};
 
 const MEASURE_NAMES = {
   invoiced: 'Invoiced', paid: 'Paid', committed: 'Committed', received: 'Received', people: 'People',

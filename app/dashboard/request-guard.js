@@ -345,7 +345,13 @@ function notifyRead(input, response) {
   if (!readListeners.size || typeof response.clone !== 'function') return;
   const url = typeof input === 'string' ? input : String(input?.url ?? input);
   const body = response.clone().json().catch(() => null);
-  for (const listener of readListeners) listener(url, body);
+  for (const listener of [...readListeners]) {
+    try {
+      listener(url, body);
+    } catch {
+      // A listener must never break the report's own request.
+    }
+  }
 }
 
 // Guard one same-origin OData fetch. Non-OData requests are passed to the base

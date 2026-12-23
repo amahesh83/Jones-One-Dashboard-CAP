@@ -104,6 +104,9 @@ test('a refresh to a new version reads the dates again', async ({ page }) => {
   // 200 rows take a while to draw on a busy machine (AUD-25).
   await page.locator('.dpcl-version', { hasText: 'Data version 3' }).waitFor({ timeout: 20000 });
   const summary = page.locator('.data-dates summary');
+  // Wait by selector first: a missed text check reads all 200 rows for its
+  // failure message and uses up its own time (AUD-25).
+  await summary.filter({ hasText: 'Data dates: certified period 2026-01-01 to 2026-06-30, published 2026-07-01' }).waitFor({ timeout: 20000 });
   await expect(summary).toHaveText('Data dates: certified period 2026-01-01 to 2026-06-30, published 2026-07-01');
 
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
@@ -111,5 +114,6 @@ test('a refresh to a new version reads the dates again', async ({ page }) => {
   await panel.getByRole('button', { name: 'More chains' }).click();
   await panel.getByRole('button', { name: 'Refresh list' }).click();
   await page.locator('.dpcl-version', { hasText: 'Data version 4' }).waitFor({ timeout: 20000 });
+  await summary.filter({ hasText: 'Data dates: certified period 2026-01-01 to 2026-11-30, published 2026-12-20' }).waitFor({ timeout: 20000 });
   await expect(summary).toHaveText('Data dates: certified period 2026-01-01 to 2026-11-30, published 2026-12-20');
 });

@@ -19,7 +19,7 @@ import {
   NUMBER_FORMAT_DEFAULTS,
 } from './number-format.js';
 import { subscribeNumberPreferences } from './preferences.js';
-import { useCompleteTrend } from './home-trend.js';
+import { missingCompanies, useCompleteTrend, withheldFor } from './home-trend.js';
 import {
   appliedSummary, buildAmountTrendModel, buildCompanyRows, buildCountTrendModel,
   buildInvoiceMixModel, buildMonthCompanyCounts, chartFocus, createFormatters,
@@ -28,11 +28,6 @@ import {
 } from './home-company-first.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
-
-function missingText(fiscalState) {
-  const missing = fiscalState?.data?.notPublished ?? [];
-  return missing.length ? `Not published: ${missing.join(', ')}` : '';
-}
 
 const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
 const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
@@ -304,7 +299,10 @@ export function CompanyFirstHome({
   const trend = useMemo(() => {
     const periodLabel = applied.periodLabel;
     if (ui.metricMode === 'count') {
-      const raw = buildCountTrendModel({
+      // AUD-04: no combined chart until every chosen company is in it.
+      const missing = missingCompanies(chartFiscal, companyCodes);
+      const incomplete = missing.length > 0 && missing.length < companyCodes.length;
+      const raw = incomplete ? withheldFor(missing) : buildCountTrendModel({
         fiscalState: chartFiscal,
         view,
         // A complete answer for several companies is already added up.
@@ -313,12 +311,12 @@ export function CompanyFirstHome({
       });
       const basisLabelText = raw.basis === 'LOCAL' ? 'Local basis' : raw.basis === 'DOCUMENT' ? 'Document basis' : '';
       const versionText = raw.version !== undefined && raw.version !== null ? `Fiscal periods version ${raw.version}` : '';
-      const coverage = [basisLabelText, versionText, missingText(chartFiscal)].filter(Boolean).join(' · ');
+      const coverage = [basisLabelText, versionText].filter(Boolean).join(' · ');
       const model = {
         state: raw.state,
         stateTitle: raw.stateTitle,
         reason: raw.reason,
-        hint: raw.state === 'truncated' ? COMPLETE_TREND_HINT : undefined,
+        hint: raw.state === 'truncated' && !incomplete ? COMPLETE_TREND_HINT : undefined,
         title: 'Invoice trend',
         subtitle: `Monthly invoice line count · ${companies.length} ${companies.length === 1 ? 'company' : 'companies'} selected`,
         kind: 'count',

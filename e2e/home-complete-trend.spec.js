@@ -37,3 +37,35 @@ test('Home charts the whole history when the periods run past one page', async (
   await expect(trend).toContainText('666');
   expect(asked.at(-1)).toContain('expected_version=7');
 });
+
+async function allCompanies(page) {
+  await page.goto('/');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'All companies' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  return page.getByRole('region', { name: 'Invoice trend', exact: true });
+}
+
+const periods = (rows) => (route) => {
+  const skip = Number(new URL(route.request().url()).searchParams.get('$skip') ?? 0);
+  return route.fulfill({ json: { value: rows.slice(skip, skip + 200) } });
+};
+
+for (const [name, rows] of [
+  ['past one page', PAGED.map((row) => ({ ...row, company_code: 'S001' }))],
+  ['on one page', PAGED.slice(0, 3)],
+]) {
+  test(`Home draws no combined trend while a chosen company is not published, periods ${name}`, async ({ page }) => {
+    await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, periods(rows));
+    await page.route(/\/odata\/v4\/fiscal-periods\/trend\(/, (route) => route.fulfill({
+      json: { version: 7, not_published: ['S002'], rows: WHOLE },
+    }));
+    const trend = await allCompanies(page);
+
+    await expect(trend).toContainText('Monthly figures are not published for S002');
+    await expect(trend.locator('[data-cf-point]')).toHaveCount(0);
+    await expect(trend).not.toContainText('666');
+    await expect(trend).not.toContainText('Load more periods');
+  });
+}

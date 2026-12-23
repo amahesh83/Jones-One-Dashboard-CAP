@@ -76,12 +76,12 @@ for (const [name, quiet, words] of [
 
   test(`an area trend follows a refusal that ${name}`, async ({ page }) => {
     // S001 fills the first page of 200 by itself, so S002 is read on its own.
-    const full = Array.from({ length: 250 }, (_, index) => row('S001', 2000 + Math.floor(index / 12), (index % 12) + 1));
+    const full = Array.from({ length: 250 }, (_, index) => row('S001', 2025, (index % 12) + 1));
     await open(page, quiet, full);
     await page.evaluate(() => { globalThis.location.hash = '#/area/payables'; });
     const trend = page.getByRole('region', { name: 'PO invoice trend', exact: true });
     await trend.getByRole('combobox', { name: 'Invoice trend company' }).selectOption('S002');
-    await expect(trend).toContainText(quiet.length ? 'No invoices in the published data for S002.' : 'Monthly figures are not published for S002.');
+    await expect(trend).toContainText(quiet.length ? 'No invoices in FY2025 for S002.' : 'Monthly figures are not published for S002.');
     await expect(trend.locator('svg.area-trend-svg')).toHaveCount(0);
   });
 }

@@ -1757,9 +1757,9 @@ function WithheldTrend({ onNavigate, reportTitle }) {
 const NO_ROWS = [];
 
 // Why a company's chart is not drawn yet.
-function TrendNotDrawn({ status, company, onNavigate, reportTitle }) {
+function TrendNotDrawn({ status, company, years, onNavigate, reportTitle }) {
   if (status === 'loading') return <p className="area-state" role="status">Loading the monthly figures…</p>;
-  if (status === 'no-activity') return <p className="area-state" role="status">{noInvoicesText()} for {company}.</p>;
+  if (status === 'no-activity') return <p className="area-state" role="status">{noInvoicesText(years)} for {company}.</p>;
   if (status === 'unpublished') {
     return <p className="area-state" role="status"><strong>{TREND_WITHHELD_TITLE}.</strong> Monthly figures are not published for {company}.</p>;
   }
@@ -1874,7 +1874,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
       </div>
       {state === 'ready' ? (
         periods.status !== 'complete' ? (
-          <TrendNotDrawn status={periods.status} company={chosenCompany} onNavigate={onNavigate} reportTitle={reportTitle} />
+          <TrendNotDrawn status={periods.status} years={rows.map((row) => row.fiscal_year)} company={chosenCompany} onNavigate={onNavigate} reportTitle={reportTitle} />
         ) : !first ? (
           <p className="area-state"><strong>— No PO-linked fiscal-period rows returned.</strong> {chosenCompany ? `No rows with origin PO were returned for ${chosenCompany}.` : 'Choose a company scope to see its PO-linked trend.'} Other origins stay in the Fiscal Trend report.</p>
         ) : (

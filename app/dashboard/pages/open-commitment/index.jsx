@@ -312,8 +312,8 @@ function Exports({ companies, version, generationRef, onError }) {
   }
   return (
     <div className="open-commitment-exports" aria-label="Export Open Commitment groups">
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>Export CSV</button>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Export Excel</button>
+      <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
       {exporting.status}
     </div>
   );

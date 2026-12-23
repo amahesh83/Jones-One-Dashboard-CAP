@@ -815,7 +815,7 @@ function ExportButtons({ name, keyName, companies, version, generationRef, onFai
   return <div className="po-overview-exports">
     {choices.map(({ entity, label, datasetLabel }) => <div className="po-overview-export-kind" role="group" aria-label={`Export ${datasetLabel}`} key={entity}>
       <span>{label}</span>{['csv', 'xlsx'].map((format) => <button type="button" key={format}
-        aria-label={`Export ${datasetLabel} ${format === 'csv' ? 'CSV' : 'Excel'}`} disabled={exporting.working} onClick={() => exporting.run(() => download(entity, format))}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
+        aria-label={`Export ${datasetLabel} ${format === 'csv' ? 'CSV' : 'Excel'}`} disabled={exporting.running([entity, format])} onClick={() => exporting.run([entity, format], () => download(entity, format))}>{format === 'csv' ? 'CSV' : 'Excel'}</button>)}
     </div>)}
     {exporting.status}
   </div>;

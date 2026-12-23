@@ -329,8 +329,8 @@ function Exports({ companies, version, generation, onError, onStart }) {
   }
   return <div className="dpcl-exports" role="group" aria-label="Export Down Payment Chain List">
     <span>Chains</span>
-    <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>CSV</button>
-    <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Excel</button>
+    <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>CSV</button>
+    <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Excel</button>
     {exporting.status}
   </div>;
 }

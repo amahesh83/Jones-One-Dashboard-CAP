@@ -507,11 +507,11 @@ function Exports({ companies, version, generationRef, onError }) {
   }
   return <div className="commitment-ageing-exports">
     <div role="group" aria-label="Export Commitment Ageing coverage"><span>Coverage</span>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('Coverage', 'csv'))}>CSV</button>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('Coverage', 'xlsx'))}>Excel</button></div>
+      <button type="button" disabled={exporting.running(['Coverage', 'csv'])} onClick={() => exporting.run(['Coverage', 'csv'], () => download('Coverage', 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running(['Coverage', 'xlsx'])} onClick={() => exporting.run(['Coverage', 'xlsx'], () => download('Coverage', 'xlsx'))}>Excel</button></div>
     <div role="group" aria-label="Export Commitment Ageing groups"><span>Age-bucket groups</span>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('Groups', 'csv'))}>CSV</button>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('Groups', 'xlsx'))}>Excel</button></div>
+      <button type="button" disabled={exporting.running(['Groups', 'csv'])} onClick={() => exporting.run(['Groups', 'csv'], () => download('Groups', 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running(['Groups', 'xlsx'])} onClick={() => exporting.run(['Groups', 'xlsx'], () => download('Groups', 'xlsx'))}>Excel</button></div>
     {exporting.status}
   </div>;
 }

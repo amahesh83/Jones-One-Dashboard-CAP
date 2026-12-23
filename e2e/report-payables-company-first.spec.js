@@ -147,7 +147,7 @@ test('Invoiced shows exact typed values, unresolved origins, partial limitation,
   await expect(exportDialog).toBeVisible();
   await expect(exportDialog).toContainText(/Invoiced rows/);
   await expect(exportDialog).toContainText('Data version 41');
-  await expect(exportDialog).toContainText(/5,000/);
+  await expect(exportDialog).toContainText(/500,000 rows maximum/);
   const download = page.waitForEvent('download');
   await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
   expect((await download).suggestedFilename()).toBe('jod_invoiced_v41.csv');

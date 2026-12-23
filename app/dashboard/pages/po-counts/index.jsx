@@ -241,7 +241,7 @@ function Exports({ companies, version, generationRef, onError }) {
             <legend>{legend}</legend>
             {['csv', 'xlsx'].map((format) => (
               <button type="button" key={format} aria-label={`Export ${format === 'csv' ? 'CSV' : 'Excel'} for ${datasetLabel}`}
-                disabled={exporting.working} onClick={() => exporting.run(() => download(dataset, format))}>
+                disabled={exporting.running([dataset, format])} onClick={() => exporting.run([dataset, format], () => download(dataset, format))}>
                 Export {format === 'csv' ? 'CSV' : 'Excel'}
               </button>
             ))}

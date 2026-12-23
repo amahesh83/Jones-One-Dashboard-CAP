@@ -416,8 +416,8 @@ function Exports({ companies, version, generation, onError }) {
   return <div className="invoice-timing-exports">
     {['Coverage', 'Groups'].map((entity) => <div role="group" aria-label={`Export Invoice Timing ${entity.toLowerCase()}`} key={entity}>
       <span>{entity === 'Groups' ? 'Results' : 'Coverage'}</span>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download(entity, 'csv'))}>CSV</button>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download(entity, 'xlsx'))}>Excel</button>
+      <button type="button" disabled={exporting.running([entity, 'csv'])} onClick={() => exporting.run([entity, 'csv'], () => download(entity, 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running([entity, 'xlsx'])} onClick={() => exporting.run([entity, 'xlsx'], () => download(entity, 'xlsx'))}>Excel</button>
     </div>)}
     {exporting.status}
   </div>;

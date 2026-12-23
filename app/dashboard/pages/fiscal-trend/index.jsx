@@ -378,8 +378,8 @@ function Export({ view, version, onError }) {
       <p className="fiscal-trend-export-note">Exports cover the current applied company scope and data version {version}.
         The fiscal-year and amount-basis filters on this page do not change the export.</p>
       <p>
-        <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>Export CSV</button>{' '}
-        <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Export Excel</button>
+        <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>{' '}
+        <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
       </p>
       {exporting.status}
       <p className="fiscal-trend-export-note">{EXPORT_LIMIT_TEXT}</p>

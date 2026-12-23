@@ -49,7 +49,7 @@ test('closing the dialog while the file is made keeps preparing it, and it is st
   expect((await download).suggestedFilename()).toMatch(/^jod_invoiced_v\d+\.csv$/);
 });
 
-test('a report page says it is preparing the file, holds the buttons, and keeps its figures when the server is busy', async ({ page }) => {
+test('a report page says it is preparing the file, holds that button only, and keeps its figures when the server is busy', async ({ page }) => {
   await installAcceptanceRoutes(page);
   let release;
   const held = new Promise((resolve) => { release = resolve; });
@@ -58,7 +58,7 @@ test('a report page says it is preparing the file, holds the buttons, and keeps 
     await route.fulfill(busy);
   });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
   await page.goto('/#/report/allocation/exports');
   const group = page.getByRole('group', { name: 'Export Allocation coverage' });
@@ -66,6 +66,7 @@ test('a report page says it is preparing the file, holds the buttons, and keeps 
   await page.getByRole('dialog').getByRole('button', { name: /^Download|^Export/ }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Preparing the file.' })).toBeVisible();
   await expect(group.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
+  await expect(group.getByRole('button', { name: 'Export Excel' })).toBeEnabled();
   release();
   await expect(page.getByRole('status').filter({ hasText: BUSY })).toBeVisible();
   await expect(group.getByRole('button', { name: 'Export CSV' })).toBeEnabled();

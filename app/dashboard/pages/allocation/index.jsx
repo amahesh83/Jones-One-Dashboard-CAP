@@ -157,15 +157,15 @@ function QualityNotes({ notes, conservationNote, totalsConservationNote }) {
   );
 }
 
-function DownloadButtons({ onRequestExport, disabled }) {
+function DownloadButtons({ onRequestExport, running }) {
   return (
     <div className="allocation-exports">
       {EXPORT_ENTITIES.map(({ entity, label }) => (
         <div className="allocation-export-group" role="group" aria-label={`Export Allocation ${label.toLowerCase()}`} key={entity}>
           <span>{label}</span>
           <div className="allocation-export-actions">
-            <button type="button" disabled={disabled} onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
-            <button type="button" disabled={disabled} onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
+            <button type="button" disabled={running([entity, 'csv'])} onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
+            <button type="button" disabled={running([entity, 'xlsx'])} onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
           </div>
         </div>
       ))}
@@ -329,7 +329,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
     const pending = pendingExport;
     setPendingExport(null);
     if (!pending) return;
-    exporting.run(() => runExport(pending.entity, pending.format));
+    exporting.run([pending.entity, pending.format], () => runExport(pending.entity, pending.format));
   }
 
   const companies = companyScopeText(view.companies);
@@ -558,7 +558,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
             Exports cover the full applied company scope and the displayed live version. Filters, sort and loaded-row search do not change the export.
             {EXPORT_LIMIT_TEXT}
           </p>
-          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} disabled={exporting.working} />
+          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} running={exporting.running} />
           {exporting.status}
         </>
       )}

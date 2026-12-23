@@ -307,7 +307,7 @@ function Exports({ companies, version, onError }) {
         {['csv', 'xlsx'].map((format) => (
           <button className="btn sm" type="button" key={format}
             aria-label={`Export ${format === 'csv' ? 'CSV' : 'Excel'} for vendor counts`}
-            disabled={exporting.working} onClick={() => exporting.run(() => download(format))}>
+            disabled={exporting.running(format)} onClick={() => exporting.run(format, () => download(format))}>
             Export {format === 'csv' ? 'CSV' : 'Excel'}
           </button>
         ))}

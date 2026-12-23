@@ -277,8 +277,8 @@ function Exports({ companies, period, version, onError }) {
   }
   return (
     <div className="paid-exports" aria-label="Export Paid rows">
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('csv'))}>Export CSV</button>
-      <button type="button" disabled={exporting.working} onClick={() => exporting.run(() => download('xlsx'))}>Export Excel</button>
+      <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
       {exporting.status}
     </div>
   );

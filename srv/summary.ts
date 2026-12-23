@@ -33,7 +33,7 @@ export function checkVersion(live: Live, expected: unknown): void {
   }
 }
 
-const money = { type: 'cds.Decimal', precision: 28, scale: 6 };
+export const money = { type: 'cds.Decimal', precision: 28, scale: 6 };
 
 export function checkDates(date_from?: string, date_to?: string): void {
   if (!date_from !== !date_to) refuse(400, 'Give both dates or neither');

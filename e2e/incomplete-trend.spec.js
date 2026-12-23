@@ -54,7 +54,7 @@ async function chooseBoth(page) {
 
 test('Area pages chart only a company whose periods are all loaded', async ({ page }) => {
   await fiscalPages(page);
-  await page.goto('/#/area/procurement');
+  await page.goto('/#/area/payables');
   await chooseBoth(page);
   const trend = page.getByRole('region', { name: 'PO invoice trend', exact: true });
   await expect(trend.getByRole('group', { name: 'PO invoice trend periods' })).toBeVisible();
@@ -64,6 +64,7 @@ test('Area pages chart only a company whose periods are all loaded', async ({ pa
 
   // Group finance charts the first company of the currency, which is complete here.
   await page.goto('/#/area/group-finance');
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'EUR' }).click();
   const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
   await expect(fiscal.getByRole('button', { name: /^2026 \/ 01:/ })).toBeVisible();
 });

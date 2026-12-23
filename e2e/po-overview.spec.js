@@ -444,7 +444,7 @@ test('empty states distinguish not published from no matching rows and mark upco
   await expect(panel.getByText('Open commitment is not published for this scope.')).toBeVisible();
   const lifecycle = panel.getByRole('region', { name: 'Lifecycle statuses' });
   await expect(lifecycle.getByText('Not published for this selection', { exact: true })).toBeVisible();
-  await expect(lifecycle.getByText(/SourceNotPublished/)).toBeVisible();
+  await expect(lifecycle.getByText(/SourceNotPublished/)).toHaveCount(0);
   await expect(lifecycle).not.toContainText('Not loaded yet');
   // Independent services keep their own versions and values while two are unpublished.
   await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText(/^Service version 7/)).toBeVisible();

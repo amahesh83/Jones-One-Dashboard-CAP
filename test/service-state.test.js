@@ -63,11 +63,9 @@ test('sanitized errors keep status, code, kind and requiresSignIn while replacin
   assert.equal(plain.status, 503);
 });
 
-test('unpublished evidence names the service response code and status when present', () => {
-  assert.equal(
-    unpublishedEvidence({ status: 424, code: 'SourceNotPublished' }),
-    'Service response: SourceNotPublished · HTTP 424.',
-  );
-  assert.match(unpublishedEvidence({ kind: 'unpublished' }), /SourceNotPublished/);
-  assert.match(unpublishedEvidence(null), /publication not available/i);
+// AUD-26: business screens show plain wording; codes and statuses are for Admin.
+test('the unpublished line gives no code or HTTP status', () => {
+  const line = unpublishedEvidence({ status: 424, code: 'SourceNotPublished' });
+  assert.equal(line, 'Ask your dashboard administrator if you expected to see it.');
+  assert.doesNotMatch(line, /SourceNotPublished|HTTP|424/);
 });

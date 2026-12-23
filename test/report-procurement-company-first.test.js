@@ -149,7 +149,9 @@ test('failure states map to distinct ReportStatePanel states without leaking den
   assert.equal(unpublished.state, 'unpublished');
   assert.equal(unpublished.title, UNPUBLISHED_HEADING);
   assert.match(unpublished.reason, /not an empty result and does not mean zero/);
-  assert.match(unpublished.reason, /SourceNotPublished/);
+  // AUD-26: the plain line, with no service code on a business screen.
+  assert.match(unpublished.reason, /Ask your dashboard administrator/);
+  assert.doesNotMatch(unpublished.reason, /SourceNotPublished/);
 
   const conflict = panelStateForFailure({ status: 409, code: 'VersionChanged' }, { versionMessage: 'Previous values are withheld.' });
   assert.equal(conflict.state, 'error');

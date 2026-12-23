@@ -338,7 +338,7 @@ function cardCoverageState(key, state) {
       return { state: 'error', stateLabel: 'Version changed', detail: 'Refresh the report to load the latest service version.' };
     }
     if (isUnpublishedFailure(failure.error)) {
-      return { state: 'unpublished', stateLabel: 'Not published', detail: 'The service returned SourceNotPublished for this selection; no rows are available.' };
+      return { state: 'unpublished', stateLabel: 'Not published', detail: 'This has not been published for this selection; no rows are available.' };
     }
     return { state: 'error', stateLabel: 'Failed', detail: `${failureMessageFor(failure.error, key)}` };
   }

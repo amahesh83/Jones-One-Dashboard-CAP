@@ -973,8 +973,8 @@ function Page({ view }) {
       rows={rowsPanel}
       exports={exportsPanel}
       footNote={snapshot && snapshot.version !== null
-        ? <>Source: CommitmentAgeingService · Coverage: snapshot coverage by company, as of the returned business date · Version {snapshot.version} · Read only · subject to reconciliation</>
-        : 'Source: CommitmentAgeingService · Coverage: snapshot coverage by company, as of the returned business date · Read only · subject to reconciliation'}
+        ? <>Source: published commitment ageing · Coverage: snapshot coverage by company, as of the returned business date · Version {snapshot.version} · Read only · subject to reconciliation</>
+        : 'Source: published commitment ageing · Coverage: snapshot coverage by company, as of the returned business date · Read only · subject to reconciliation'}
     />
   </div>;
 }

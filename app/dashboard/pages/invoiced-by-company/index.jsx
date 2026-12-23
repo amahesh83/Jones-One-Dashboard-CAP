@@ -360,7 +360,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     ? `${view.from} to ${view.to}`
     : (data?.covered_from && data?.covered_to ? `${data.covered_from} to ${data.covered_to}` : undefined);
   const sourceFacts = {
-    id: 'InvoicedService',
+    id: 'published invoices',
     version: data?.version,
     dateBasis: 'Invoice posting date',
     coverage: covered !== 'unavailable' ? covered : undefined,
@@ -602,7 +602,7 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const footNote = data ? (
     <>
-      <span>Source: Invoiced summary (invoiced/summary)</span>
+      <span>Source: published invoices</span>
       <span>Data version {version}</span>
       <span>Published coverage: {covered}</span>
       <span>Read only · subject to reconciliation</span>

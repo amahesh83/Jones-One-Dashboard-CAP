@@ -366,7 +366,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
 
   const scopeBar = (
     <section className="allocation-intro panel" aria-label="Applied scope">
-      <p className="allocation-synthetic">{originText(origin, 'Synthetic calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP', 'Calculation plus EKKN account-assignment mapping evidence · not reconciled to SAP')}</p>
+      <p className="allocation-synthetic">{originText(origin, 'Synthetic calculation with account-assignment mapping · not reconciled to SAP', 'Calculation with account-assignment mapping · not reconciled to SAP')}</p>
       <p className="allocation-scope-line">
         Applied company scope: <strong>{companies}</strong>
         {' · '}Scope change applies here and to every tab and export below; the global dashboard date range ({dashboardDates}) does not filter this publication.
@@ -483,7 +483,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
               entity="Groups"
               params={groupParams}
               filterFields={filterFields}
-              filterHint="Filter options come from every scoped published group (AllocationService.filterOptions), not from the loaded page rows. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; no date dimension applies and saved scope documents are not applied."
+              filterHint="Filter options come from every published group in your selection, not only the rows loaded here. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; no date dimension applies and saved scope documents are not applied."
               showFilters
               sortSpec={GROUP_SORT}
               paged
@@ -500,7 +500,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
           <section className="allocation-section" aria-label="Allocation share lines rows">
             <h2>Share lines and account-assignment fields</h2>
             <p className="allocation-section-note">
-              One row per published share with the carried EKKN account-assignment keys. Blank keys show —; unassigned rows stay visible and are never dropped or moved. Filters and sorting are sent to the server; loaded-row search covers only this page.
+              One row per published share with its account-assignment keys. Blank keys show —; unassigned rows stay visible and are never dropped or moved. Filters and sorting are sent to the server; loaded-row search covers only this page.
             </p>
             <p className="allocation-scroll-cue">
               Wide rows table: focus the table region and use the Left and Right arrow keys to scroll sideways.
@@ -594,8 +594,8 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         rows={rowsPanel}
         exports={exportsPanel}
         footNote={data && data.version !== null
-          ? <>Source: AllocationService · Coverage: the applied company scope · Version {data.version} · Read only · {originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}</>
-          : `Source: AllocationService · Coverage: the applied company scope · Read only · ${originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}`}
+          ? <>Source: published allocation · Coverage: the applied company scope · Version {data.version} · Read only · {originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}</>
+          : `Source: published allocation · Coverage: the applied company scope · Read only · ${originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}`}
       />
       {pendingDisclosure && (
         <ExportDialog

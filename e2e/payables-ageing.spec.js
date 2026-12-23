@@ -224,7 +224,7 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   expect(groupReads[0].query.get('$select')).toContain('line_count');
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
-  await expect(panel.getByText('Exports are not available for Payables Ageing. The PayablesAgeingService declares no export functions, so no CSV or Excel file can be produced from this screen.')).toBeVisible();
+  await expect(panel.getByText('Exports are not available for Payables Ageing. This report has no export functions, so no CSV or Excel file can be produced from this screen.')).toBeVisible();
   await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
 });
 
@@ -515,7 +515,7 @@ test('chart bar applies company, basis, currency and bucket so a shared bucket i
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByText(/Applied export scope: company scope S001, S002; report filters: Company: S001 · Basis: Document · Currency: EUR · Age bucket: 0-30\./)).toBeVisible();
-  await expect(panel.getByText('Exports are not available for Payables Ageing. The PayablesAgeingService declares no export functions, so no CSV or Excel file can be produced from this screen.')).toBeVisible();
+  await expect(panel.getByText('Exports are not available for Payables Ageing. This report has no export functions, so no CSV or Excel file can be produced from this screen.')).toBeVisible();
   await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
 });
 

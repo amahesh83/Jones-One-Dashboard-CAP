@@ -392,7 +392,7 @@ test('Payables Ageing uses invoice age wording, exact typed totals, chart drill,
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.locator('.report-state-panel[data-state="unsupported"]')).toContainText('Exports are not available for Payables Ageing.');
-  await expect(panel.locator('.report-state-panel[data-state="unsupported"]')).toContainText('declares no export functions');
+  await expect(panel.locator('.report-state-panel[data-state="unsupported"]')).toContainText('has no export functions');
   await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
 
   // Distinct states: unpublished (with evidence hint), denied, and stale on 409.

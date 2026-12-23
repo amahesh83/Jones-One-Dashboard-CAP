@@ -552,9 +552,9 @@ function Page({ view }) {
   ) : null;
   const footNote = dataReady
     ? (probe.version !== null && probe.version !== undefined
-      ? <>Source: ReceivedService · version {probe.version} · Read only · subject to reconciliation</>
-      : 'Source: ReceivedService · version unknown · Read only · subject to reconciliation')
-    : 'Source: ReceivedService · Read only · subject to reconciliation';
+      ? <>Source: published receipts · version {probe.version} · Read only · subject to reconciliation</>
+      : 'Source: published receipts · version unknown · Read only · subject to reconciliation')
+    : 'Source: published receipts · Read only · subject to reconciliation';
 
   return (
     <div className="received-page">

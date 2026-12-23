@@ -575,7 +575,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     .map((row) => row.loaded_at).filter((value) => value !== null && value !== undefined && value !== ''))] : [];
   const asOfDescription = loadedAtValues.length === 1
     ? loadedAtValues[0]
-    : 'loaded_at per company (Coverage)';
+    : 'load time per company (Coverage)';
   const coverageSection = (showMore) => (
     <section className="invoice-timing-section" aria-labelledby="invoice-timing-coverage-heading">
       <div className="invoice-timing-heading"><h2 id="invoice-timing-coverage-heading">Coverage</h2>
@@ -808,8 +808,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       onCloseDrawer={() => setSelectedRow(null)}
       drawerLabel="Invoice Timing company details"
       footNote={data?.version !== null && data?.version !== undefined
-        ? <>Source: TimingService · version {data.version} · Read only · subject to reconciliation</>
-        : 'Source: TimingService · Read only · subject to reconciliation'}
+        ? <>Source: published invoice timing · version {data.version} · Read only · subject to reconciliation</>
+        : 'Source: published invoice timing · Read only · subject to reconciliation'}
     />
   </>;
 }

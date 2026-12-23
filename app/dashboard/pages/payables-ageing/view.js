@@ -3,12 +3,12 @@
 
 export const AGEING_CONTRACT_FACTS = Object.freeze({
   invoiceAge: 'Invoice age — open since posting date. Age is whole calendar days from invoice posting date to the published as-of date and is never presented as a due date or overdue.',
-  specialGl: 'Normal vendor items match FBL1N and form the payable. Standard SAP special G/L items are shown separately and are never counted in the payable or treated as Jones down-payment chains (/SAPPCE DPC tables).',
+  specialGl: 'Normal vendor items match FBL1N and form the payable. Standard SAP special G/L items are shown separately and are never counted in the payable or treated as Jones down-payment chains.',
   dueDate: 'Due-date ageing is unavailable: payment terms, baseline date, net due date and payment block are not loaded. No overdue or payment-blocked amount is claimed.',
-  fbl1n: 'FBL1N-equivalent normal-item tie-out uses the published as_of date, posting basis, currency and amount basis. Finance decision 0.9 sets the invoice-age basis with no default; when none is published the page shows Finance basis decision pending.',
+  fbl1n: 'FBL1N-equivalent normal-item tie-out uses the published as-of date, posting basis, currency and amount basis. Finance decision 0.9 sets the invoice-age basis with no default; when none is published the page shows Finance basis decision pending.',
 });
 
-export const AGEING_EXPORTS_REASON = 'Exports are not available for Payables Ageing. The PayablesAgeingService declares no export functions, so no CSV or Excel file can be produced from this screen. No wider or unfiltered extract is offered.';
+export const AGEING_EXPORTS_REASON = 'Exports are not available for Payables Ageing. This report has no export functions, so no CSV or Excel file can be produced from this screen. No wider or unfiltered extract is offered.';
 
 export function valueText(value) {
   return value === null || value === undefined || value === '' ? 'Not available' : String(value);

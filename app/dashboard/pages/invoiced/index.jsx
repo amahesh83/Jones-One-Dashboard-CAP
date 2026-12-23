@@ -670,7 +670,7 @@ function AppliedScope({ view, activeBasis }) {
 const LINES_SORT = linesSortFor(lineColumnsForBasis(null));
 
 const LINES_FILTER_HINT = 'Basis chooses which currency column the Currency filter matches: '
-  + 'Document basis matches currency_document, Local basis matches currency_local. '
+  + 'Document basis matches the document currency, Local basis matches the company currency. '
   + 'A supplier-class bucket is not a Lines field, so rows are never filtered by class.';
 
 // Quick chip options are built from values in the applied scope and the summary
@@ -1396,8 +1396,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         onCloseDrawer={() => setSelectedRow(null)}
         drawerLabel="Invoice line details"
         footNote={card
-          ? <>Source: InvoicedService · Data version {card.version} · Read only · subject to reconciliation</>
-          : 'Source: InvoicedService · Read only · subject to reconciliation'}
+          ? <>Source: published invoices · Data version {card.version} · Read only · subject to reconciliation</>
+          : 'Source: published invoices · Read only · subject to reconciliation'}
       />
     </>
   );

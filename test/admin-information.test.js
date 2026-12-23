@@ -67,7 +67,7 @@ test('every published measure has a sheet, and every mapped sheet exists', () =>
 });
 
 test('data as of: nothing is live before a publish, the live version and load time after it', async () => {
-  for (const m of await measures()) assert.deepEqual([m.live_version, m.live_since, m.loaded_at], [null, null, null], m.sheet);
+  for (const m of await measures()) assert.deepEqual([m.live_version, m.live_since, m.loaded_at, m.source], [null, null, null, null], m.sheet);
   const version = await publishSynthetic(db);
   const [load] = await db.run(cds.ql.SELECT.from('jod.raw.Loads'));
   const [active] = await db.run(cds.ql.SELECT.from('jod.mart.Active').where({ measure: 'invoiced' }));
@@ -79,6 +79,22 @@ test('data as of: nothing is live before a publish, the live version and load ti
   for (const m of all.filter((x) => x.measure !== 'invoiced')) assert.equal(m.live_version, null, `${m.sheet} is not published`);
 });
 
+// AUD-07: screens said "synthetic" whatever had been loaded. The label now comes from the live version's own load.
+test('the source is the live load\'s own, so a real extract is never reported as synthetic', async () => {
+  const source = async () => (await measures()).find((m) => m.measure === 'invoiced').source;
+  assert.equal(await source(), 'synthetic');
+  const { SELECT, UPDATE } = cds.ql;
+  const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'invoiced' }));
+  const [version] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: active.version }));
+  const relabel = (label) => db.run(UPDATE('jod.raw.Loads').set({ source: label }).where({ load_id: version.load_id }));
+  await relabel('qas-extract');
+  try {
+    assert.equal(await source(), 'qas-extract');
+  } finally {
+    await relabel('synthetic');
+  }
+});
+
 test('a sheet without published data has no measure id and no version', async () => {
   const unpublished = (await measures()).find((m) => m.sheet === 'descriptions');
   assert.deepEqual([unpublished.measure, unpublished.live_version, unpublished.loaded_at], [null, null, null]);
@@ -86,7 +102,7 @@ test('a sheet without published data has no measure id and no version', async ()
 
 test('it carries no company data: a viewer with no company reads it, and the rows have only the listed fields', async () => {
   const all = await measures('viewer');
-  const keys = ['definition', 'live_since', 'live_version', 'loaded_at', 'measure', 'sheet', 'status', 'title', 'tooltip'];
+  const keys = ['definition', 'live_since', 'live_version', 'loaded_at', 'measure', 'sheet', 'source', 'status', 'title', 'tooltip'];
   for (const m of all) assert.deepEqual(Object.keys(m).sort(), keys);
   assert.deepEqual(await measures('root'), all, 'every role sees the same page');
 });

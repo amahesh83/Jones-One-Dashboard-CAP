@@ -382,3 +382,11 @@ test('main shell separates draft touch from applied scope and keeps FilterBar dr
   assert.match(scope, /const nextDraft = scopeDraftFromView\(next\);/);
   assert.match(scope, /if \(controlled\) onDraftChange\?\.\(nextDraft\);/);
 });
+
+test('an All companies view keeps the previous specific selection in the draft (AUD-19)', () => {
+  const all = { companies: 'all', from: '', to: '', currency: 'company' };
+  assert.deepEqual(scope.scopeDraftFromView(all, ['S001']).chosen, ['S001']);
+  assert.equal(scope.scopeDraftFromView(all, ['S001']).all, true);
+  assert.deepEqual(scope.scopeDraftFromView({ ...all, companies: 'S002' }, ['S001']).chosen, ['S002']);
+  assert.deepEqual(scope.scopeDraftFromView(null, ['S001']).chosen, []);
+});

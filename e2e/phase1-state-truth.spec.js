@@ -249,8 +249,16 @@ test('Compare scope text matches All, specific and empty selections without "No 
   await installCompareRoutes(explicit, { hold: explicitGate });
   await applyScope(explicit, { codes: [COMPANIES[0].code, COMPANIES[1].code] });
   explicitGate.active = true;
+  // The published figures arrive while the company list is still held. One company's currency is then
+  // known from its invoices and the other's is not, which must not read as two currencies. Waiting for
+  // the last figures request makes that order certain instead of leaving it to timing.
+  const figures = explicit.waitForResponse('**/odata/v4/invoiced/supplierSpend**');
   await explicit.evaluate(() => { globalThis.location.hash = '#/compare'; });
   try {
+    await (await figures).finished();
+    await explicit.evaluate(() => new Promise((done) => {
+      globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(done));
+    }));
     await expect(explicit.getByRole('heading', { name: 'Compare companies', level: 1 })).toBeVisible();
     await expect(explicit.locator('.jo-title .jo-btn')).toContainText('2 companies');
     await expect(explicit.locator('.scopeband')).toContainText('2 companies selected · checking currency…');

@@ -22,6 +22,13 @@ async function openScope(page) {
   await expect(scopePopover.locator('.scope-form')).toHaveCount(1);
 }
 
+// The service answers with the version it was asked for. The panel treats any other version as stale, and the shared test
+// server's version goes up whenever an earlier spec publishes, so a fixed number passes only on a fresh server (AUD-25).
+function emptyResult(route, notPublished = []) {
+  const version = Number(/expected_version=(\d+)/.exec(decodeURIComponent(route.request().url()))[1]);
+  return JSON.stringify({ version, groups: [], not_published: notPublished });
+}
+
 async function openInvoiced(page) {
   await page.goto('/');
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced'; });
@@ -32,7 +39,6 @@ for (const theme of ['light', 'dark']) {
     test(`supplier class panel passes axe in ${theme} theme (${state})`, async ({ page }) => {
       let releaseSupplierResponse;
       let requestIntercepted = false;
-      const emptyResult = { version: 1, groups: [], not_published: [] };
       if (state === 'error') {
         await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
           status: 503,
@@ -45,13 +51,13 @@ for (const theme of ['light', 'dark']) {
         await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, async (route) => {
           requestIntercepted = true;
           await responseGate;
-          await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(emptyResult) });
+          await route.fulfill({ status: 200, contentType: 'application/json', body: emptyResult(route) });
         });
       }
       if (state === 'empty' || state === 'not-published') {
-        const body = state === 'empty' ? emptyResult : { ...emptyResult, not_published: ['S002'] };
+        const notPublished = state === 'empty' ? [] : ['S002'];
         await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({
-          status: 200, contentType: 'application/json', body: JSON.stringify(body),
+          status: 200, contentType: 'application/json', body: emptyResult(route, notPublished),
         }));
       }
       await openInvoiced(page);

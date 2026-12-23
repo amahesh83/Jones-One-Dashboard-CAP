@@ -91,7 +91,8 @@ async function homeRead(url, signal) {
   try {
     response = await fetch(url, { signal });
   } catch (error) {
-    if (error?.name === 'AbortError') throw error;
+    // The request guard's typed errors (expired session, web page) stay as they are.
+    if (error?.name === 'AbortError' || error?.name === 'ApiError') throw error;
     throw Object.assign(new Error('the service could not be reached'), { kind: 'network' });
   }
   if (!response.ok) {
@@ -102,7 +103,8 @@ async function homeRead(url, signal) {
   }
   try {
     return await response.json();
-  } catch {
+  } catch (error) {
+    if (error?.name === 'ApiError') throw error;
     throw Object.assign(new Error('the service returned an unexpected response instead of JSON'), {
       status: response.status, kind: 'malformed',
     });
@@ -379,6 +381,8 @@ function safeDeniedError(error) {
 function safePanelError(error) {
   if (!error) return error;
   if (isAccessDeniedError(error)) return safeDeniedError(error);
+  // The request guard words its own errors and echoes no response body.
+  if (error.name === 'ApiError') return error;
   return sanitizeServiceError(error, 'the service could not be loaded');
 }
 
@@ -407,9 +411,11 @@ function SourceErrorNotices({ sources, onRetry }) {
           ? `${label}: Access denied. You do not have permission to view this data.`
           : version
             ? `${label}: data version changed. Previous values are withheld.`
-            : signIn
-              ? `${label}: Sign-in required. Sign in again, then retry.`
-              : `${label} could not be loaded: ${failure.message}.`;
+            : failure.name === 'ApiError'
+              ? `${label}: ${failure.message}`
+              : signIn
+                ? `${label}: Sign-in required. Sign in again, then retry.`
+                : `${label} could not be loaded: ${failure.message}.`;
         return (
           <div className="jo-source-error" key={key} role="alert" data-home-error={key}>
             <span>{message}</span>

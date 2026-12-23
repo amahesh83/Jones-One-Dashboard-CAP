@@ -17,12 +17,25 @@ The pilot covers Open Commitment only. It adds no table, load, rebuild or SAP fi
 | Check | Pass |
 |---|---|
 | R1 | The live `open-commitment` and `commitment-ageing` versions have the same `load_id` |
-| R2 | For each company, on every basis, currency and category, the sum of Ageing lines equals the Open Commitment group. A missing Ageing group counts as zero |
+| R2 | For each company, on every basis, currency and category, the sum of Ageing lines equals the Open Commitment group |
 | R2 | `lines_outside_window` is 0 and `lines_truncated` is false, for each company |
 
 **Result of the DEV checks on 23 December:** R1 passed. R2 passed for 15 of 17 companies. IE01 and IE02 failed: each has exactly 5,000 stored lines. That was the most the old build kept for one company, so the cap is very likely the cause. Commit `fb0c1b5` removed the cap on 22 December, after the live load was built. An approved rebuild or load should give complete lines.
 
 **Owner decision, 23 December 2026:** the pilot starts with the 15 complete companies. IE01 and IE02 show "Transactions not available yet" until an approved rebuild publishes complete lines. The server repeats the conditions **for the clicked company** on every request. No company code is written into the program. If a condition fails, that company returns state `WAITING` with no rows, its total stays visible, and other companies are not affected. IE01 and IE02 open by themselves once complete lines are published.
+
+**Conditions checked on every request, for the clicked company.** An equal total is not enough: a missing positive line and a missing return of the same size leave the total unchanged. All of these must hold, on zero rows too, before any filter:
+
+| No. | Condition |
+|---|---|
+| P1 | The live `open-commitment` and `commitment-ageing` versions have the same `load_id` |
+| P2 | The company has a row in `jod.mart.CommitmentAgeingCoverage` at that Ageing version, with `lines_outside_window` 0 and `lines_truncated` false |
+| P3 | The number of `CommitmentAgeingLines` rows stored for the company equals `included_lines` in that row. The table key makes each order line unique |
+| P4 | For the clicked basis, currency and category, and for **each age band**, the number and the sum of the lines equal `lines` and `open_commitment` in `jod.mart.CommitmentAgeingGroups`. No band exists on one side only |
+| P5 | The bands together equal `jod.mart.OpenCommitmentGroups.open_commitment` for the same group |
+
+A missing Ageing group is a real zero only if P1 to P3 hold, the company has no line in that currency and category, and the Open Commitment group is exactly zero. A missing coverage row, or any other missing group, is `WAITING`, never zero.
+R1 and R2 did not test P3 and P4 on DEV, and R2 counted a missing Ageing group as zero. The rules here are stricter. A company that fails them there shows `WAITING`, never a wrong list.
 
 ## 3. The figure
 
@@ -31,6 +44,7 @@ The pilot covers Open Commitment only. It adds no table, load, rebuild or SAP fi
 | Rule | As `docs/measures/open-commitment.md`. The pilot changes no calculation |
 | Rows | `jod.mart.CommitmentAgeingLines` at the paired version |
 | Chosen basis | `DOCUMENT` uses `open_document` and `currency_document`. `LOCAL` uses `open_local` and `currency_local` |
+| Clicked figure | Always one Open Commitment group: company, basis, currency and category. An age band is a filter on that group, with its own `filtered_total`. The pilot opens nothing from an Ageing total |
 | Zero rows | Rows whose open amount is zero on the chosen basis are left out. Ageing also keeps lines open only on the other basis |
 | Currency | One currency per request. Never a total across currencies |
 | Meaning | A value still to be invoiced. It is not a quantity still to be delivered and not an ME2N figure |
@@ -51,7 +65,8 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 | `currency` | String(3) | Required |
 | `category` | String(24) | `PO` in the pilot |
 | `expected_version` | Integer | Required. The Open Commitment version on screen |
-| `bucket` | String(8) | Optional. A published age band: `0-30`, `31-60`, `61-90` or `91+` with today's settings |
+| `expected_detail_version` | Integer | The Commitment Ageing version from the first answer. May be left out only on the first page of `explore`. Required with a marker |
+| `bucket` | String(8) | Optional. A published age band: `0-30`, `31-60`, `61-90` or `91+` with today's settings. Anything else is 400 |
 | `purchasing_group`, `supplier_code` | String | Optional, exact |
 | `date_from`, `date_to` | Date | Optional, order date, both or neither |
 | `open_min`, `open_max` | String | Optional exact decimals, chosen basis |
@@ -62,17 +77,17 @@ Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound
 
 | Output | Content |
 |---|---|
-| `state` | `READY`, `WAITING` or `NO_ROWS` |
+| `state` | `READY`, `WAITING` or `NO_ROWS`, see section 5.2 |
 | `version`, `detail_version` | The live Open Commitment and Commitment Ageing versions |
-| `published_at` | When the Open Commitment version went live (`jod.mart.Active.changed_at`) |
+| `published_at` | When the Open Commitment version went live: `jod.mart.Active.changed_at`, from the same read as the version |
 | `parent_total` | The published group total (`jod.mart.OpenCommitmentGroups.open_commitment`) |
 | `population_total`, `population_rows` | All rows of the group before filters |
 | `filtered_total`, `filtered_rows` | All rows after filters, not only this page |
-| `ties` | True only if `population_total` equals `parent_total` |
+| `ties` | True only if conditions P1 to P5 in section 2 all hold |
 | `rows` | One page, see 4.2 |
 | `next_marker` | Empty on the last page |
 
-Amounts are exact decimal text. Totals are compared as decimals at six places, the stored scale, never as floating-point numbers. If `ties` is false, the state is `WAITING` and no rows are sent. Nothing is adjusted to make a total agree.
+`open` is sorted as a number, never as text. Amounts are exact decimal text. Totals are compared as decimals at six places, the stored scale, never as floating-point numbers. If `ties` is false, the state is `WAITING` and no rows are sent. Nothing is adjusted to make a total agree.
 
 ### 4.2 Row
 
@@ -83,73 +98,109 @@ Amounts are exact decimal text. Totals are compared as decimals at six places, t
 | `open`, `currency` | Same line, chosen basis |
 | `supplier_code`, `purchasing_group` | `raw.EKKO` `LIFNR`, `EKGRP`, same load, source and client |
 | `supplier_name` | `raw.LFA1` `NAME1`, same load, source and client. Only for roles in `names_roles` |
-| `ordered`, `received`, `invoiced` | The PO ledger code in `srv/po-ledger.ts` (`net_*`, `received_*`, `invoiced_*` of the chosen basis), run for the orders on this page only |
+| `ordered`, `received`, `invoiced` | The PO ledger code in `srv/po-ledger.ts` (`net_*`, `received_*`, `invoiced_*` of the chosen basis), run for the order lines on this page only |
 | `delivery_completed`, `final_invoice`, `invoice_expected`, `return_item` | Same ledger result |
 | `row_check` | True if the open amount worked out from the ledger line equals the stored one |
 
-- The ledger rules are called, never copied. Making them callable for a list of orders must not change any existing result.
-- A ledger line holds no open amount. `row_check` uses the same calculation Commitment Ageing uses (`srv/measures/commitmentAgeing.ts`), including the return sign, made callable without changing it.
-- If `row_check` is false, the row shows its open amount, hides the other amounts and says "Details do not agree yet".
+- The ledger rules are called, never copied. Making them callable for a list of order lines (order and item) must not change any existing result.
+- The page call reads only the items and history of those lines. The checks that need the whole load (orphan rows, source control totals) ran when the version was built and are not repeated on a page.
+- Received and invoiced need every history row of a line, so that read is never cut. If one page needs more than 10,000 history rows (**PROPOSED** technical limit), its rows show the open amount only and say "Too many receipts and invoices to show the other amounts here". A part of a sum is never shown.
+- A ledger line holds no open amount. `row_check` uses the same calculation Commitment Ageing uses (`srv/measures/commitmentAgeing.ts`), including the return sign. Only the calculation for one line becomes a shared function. `calculateCommitmentAgeing` itself is not run on a page, because it checks the whole ledger against whole-load totals.
+- If `row_check` is false, or the ledger code refuses the line, the row shows its open amount, hides the other amounts and says "Details do not agree yet".
 - The supplier name follows decision 14 and is never a filter, sort or search field.
 - Not returned: creator, purchasing group name, item text, quantities.
 
 ### 4.3 `document` and `history`
 
-Both take `companies`, `expected_version`, `document_key` and `line_key`. `history` also takes `type` (optional: `1` receipts, `2` invoices, empty both), `top` and `marker`.
+Both take `companies`, `company_code`, `basis`, `currency`, `category`, `expected_version`, `expected_detail_version`, `document_key` and `line_key`, all required. `history` also takes `type` (optional: `1` receipts, `2` invoices, empty both), `top` and `marker`.
+
+**The line must be part of the clicked figure.** Holding the company is not enough. Before any RAW row is read, the server finds the line in `CommitmentAgeingLines` at the pinned version, with the same company, currency and category, and an open amount on the clicked basis that is not zero. If it is not there, the answer is 404 with one text, whether the line does not exist, belongs to another company, or is not part of this figure. Every RAW read then uses the load, source, client, order and item of that line, and `raw.EKKO` `BUKRS` must be the clicked company.
 
 | Action | Returns |
 |---|---|
-| `document` | The row above on both bases, delivery dates (`raw.EKET` `EINDT`), and one entry per account assignment with cost centre, G/L account and WBS (`raw.EKKN` `KOSTL`, `SAKTO`, `PS_PSP_PNR`) |
-| `history` | One row per `raw.EKBE` record of type 1 or 2 (`VGABE`): type, posting date, document number, sign (`SHKZG`), and value and currency on both bases |
+| `document` | The row above on both bases, with `row_check` for each basis, delivery dates (`raw.EKET` `EINDT`), and one entry per account assignment with cost centre, G/L account and WBS (`raw.EKKN` `KOSTL`, `SAKTO`, `PS_PSP_PNR`) |
+| `history` | One row per `raw.EKBE` record of type 1 or 2 (`VGABE`): type, posting date, fiscal year, document number, and the value **posted in SAP** in document and local currency |
 
-- History sorts by `BUDAT`, `VGABE`, `GJAHR`, `BELNR`, `BUZEI`, `ZEKKN`, so that pages neither repeat nor skip a row.
+- Delivery dates and account assignments: at most 100 each, in key order, with the full count. If there are more, the screen says "First 100 of 240 shown".
+- History sorts by `BUDAT`, `VGABE`, `GJAHR`, `BELNR`, `BUZEI`, `ZEKKN`, so that pages neither repeat nor skip a row. With order and item, that contains the whole key of `raw.EKBE`.
+- **Posted and counted values are different things.** `history` shows posted values: `WRBTR` in `WAERS` and `DMBTR` in `HSWAE`, with the currency's decimal places from `TCURX`, and the sign from `SHKZG` applied once. `document` shows the counted `received` and `invoiced` amounts, which the open amount uses.
+- Counted receipts are quantity times order price at the order's own rate, not the posted receipt value (`srv/po-ledger.ts`). Counted totals also turn the sign for a return item and are never below zero. So the history rows can add up to a different amount.
+- The history tabs therefore show no total, and say: "Values as posted in SAP. The open amount counts receipts at the order price, so these rows can add up to a different amount."
+- A posted value that is missing is shown as "Not available", never as zero.
 - Order, network, asset, project and profit centre (`AUFNR`, `NPLNR`, `ANLN1` and `ANLN2`, `PROJN`, `PRCTR`): when the stored value is null, the load did not copy the field (loads made before commit `edb17a5`), and the screen says "Not copied in this load". An empty value means SAP holds none.
 - History is never added to the order line. One line can have many rows.
 - Reversals and returns are shown as signed rows. The pair is not linked, because that link is not proven.
-- History covers the load's fiscal year only (2025 in the live load), and the screen says so.
+- History holds the rows of the pinned load, of the same two types that the ledger counts. Today's loader copies `EKBE` for fiscal year 2025 only. The screen names the fiscal years the load holds and never claims there is nothing outside them. If a later load holds reversals from a later year (decision 30), they appear with their own posting date.
 - The Accounting tab says "Link not available from the data we hold" for accounting documents and payments.
 
 ## 5. Checks each action must make itself
 
-The shared checks in `srv/scoped-service.ts` run on `READ` only. **An action gets none of them automatically.** Order of work:
+The shared checks in `srv/scoped-service.ts` run on `READ` only. **An action gets none of them automatically.**
+
+### 5.1 Order of checks
 
 | Step | Check | Answer if it fails |
 |---|---|---|
-| 1 | `chosenCompanies`, on every request | 403 or 400, as other services |
-| 2 | Input allow-list, and `expected_version` is present (`checkVersion` accepts a missing one) | 400 |
-| 3 | `liveVersion` and `checkVersion`. For `explore`, only the clicked company is passed to `liveVersion` | 424 or 409 |
-| 4 | Company of the group or document is among the chosen ones | 404, same text as "not found" |
-| 5 | Pairing conditions in section 2, for that company | `WAITING` |
-| 6 | Marker matches | 400, or 409 if only the version changed |
-| 7 | Names withheld | The name field is left out. No name is accepted as an input (step 2) |
-| 8 | Audit row written before the answer | No audit row, no data |
+| 1 | `chosenCompanies`, on every request, and `company_code` is among them | 403 or 400, as other services |
+| 2 | Input allow-list. Both expected versions are present, except as 4.1 allows (`checkVersion` accepts a missing one, so the action checks this itself) | 400 |
+| 3 | Read both live versions, their loads and `published_at` once. The Open Commitment version holds the clicked company | 424 |
+| 4 | Both expected versions are still the live ones | 409 |
+| 5 | Conditions P1 to P5 in section 2. `liveVersion` answers 424 when Ageing is not published for the company; here that becomes `WAITING` | `WAITING` |
+| 6 | `document` and `history`: the line is part of the clicked figure (section 4.3) | 404 |
+| 7 | Marker matches | 400, or 409 if only a version changed |
+| 8 | Names withheld | The name field is left out. No name is accepted as an input (step 2) |
+| 9 | After the last read: the person still holds the companies and the role, and both versions are still live. Access is checked by the same rule as the export (`checkStillAllowed` in `srv/export.ts`) | 403 or 409 |
+| 10 | Audit row written before the answer | No audit row, no data |
 
-**Marker:** holds the last sort values and row key, plus a fingerprint of version, companies, group, filters, search, sort and page size. Every `explore` sort ends with `document_key, line_key`. The marker grants no access: steps 1 to 5 run first every time.
+**Two versions, pinned together.** Every read uses the versions and the load found in step 3, never "the live one" again. The screen sends both versions with every later page, `document`, `history` and Back. The server never moves a view to a newer version by itself.
 
-**Audit row:** action name, companies, version, and the names of the filters used. No document number, supplier, search text, amount or marker, and no hash of them, because a short number can be found again from a hash (AUD-37, pull request 457). Error messages and logs follow the same rule.
+**Marker:** holds the last sort values and row key, plus a fingerprint of both versions, companies, clicked company, basis, currency, category, filters, search, sort and page size. Every `explore` sort ends with `document_key, line_key`. A `history` marker is separate: it holds all six sort values, and its fingerprint also covers the order, item and `type`. A marker that cannot be read, or belongs to another action, is 400. The marker is not signed, because it grants nothing: all checks run first every time, and its values are only used as query parameters inside the rows the person may already see.
+
+**Audit row:** action name, companies, both versions, and the names of the filters used. No document number, supplier, search text, amount or marker, and no hash of them, because a short number can be found again from a hash (AUD-37, pull request 457). `recordQuery` stores the text it is given, so the action builds that text itself from names only and never passes the request. Error messages and logs follow the same rule.
+
+### 5.2 What each answer means
+
+| Answer | When | Screen says |
+|---|---|---|
+| `READY`, rows | Rows found | The rows |
+| `READY`, `filtered_rows` 0 | The group has rows, none match the filters | No match, with "Clear filters" |
+| `NO_ROWS` | `explore`: conditions hold and the group has no open line. `history`: the line has no receipt or invoice | Nothing open here, or no receipts or invoices in this load |
+| `WAITING` | A condition in section 2 fails | Transactions not available yet |
+| 400 | Input or marker not accepted | Could not show this. Start again from the total |
+| 401 | Session expired | Sign in again |
+| 403 | No access, or access changed | You do not have access |
+| 404 | Line not part of this figure | This item is not available |
+| 409 | One of the two versions changed | The data has changed. Refresh |
+| 424 | Open Commitment not published for the company | Not published |
+| 5xx, timeout | Failure | Could not load. Try again |
+
+An answer that failed is never shown as zero or as an empty list.
 
 ## 6. Limits
 
 | Limit | Value |
 |---|---|
-| Rows in one answer | 100 |
-| Database reads | A fixed number per request, never one per row |
+| Rows in one answer | 100. For `document`, 100 of each list, with the full count |
+| History rows read for the counted amounts of one page | 10,000 (**PROPOSED**), then the amounts are left out, never cut |
+| Database reads | A fixed number per request, never one per row, always limited to the clicked company or to the order lines on the page |
 | Totals and counts | Added by the database |
-| Goal, **PROPOSED**, not measured | First page 2 seconds, next page 1 second, 95th percentile, largest company |
+| Goal, **PROPOSED**, not measured | First page 2 seconds, next page 1 second, 95th percentile, largest company. The CSRF token request counts too |
 
 ## 7. Screen
 
 | Part | Rule |
 |---|---|
 | Reuse | `report-rows.jsx`, `report-frame.jsx`, `report-slice.js`, `router.js`, `focus-trap.js`, `preferences.js`. The shell, the 18 routes and the design tokens do not change |
-| Address | `#/report/open-commitment/rows?slice=` with `company`, `basis`, `currency` and `ageGroup` only. Never a document number, supplier or search text. `bucket` is not used: it already means Category. `ageGroup` accepts `0-30` today but drops a plus sign, so the page writes `91+` as `91-plus` and shows it as `91+` |
+| Address | `#/report/open-commitment/rows?slice=` with `company`, `basis`, `currency` and `ageGroup` only. Never a document number, supplier or search text. `bucket` is not used: it already means Category. `ageGroup` accepts `0-30` today but drops a plus sign, so the page writes `91+` as `91-plus` and shows it as `91+`. The page accepts only `0-30`, `31-60`, `61-90` and `91-plus`. Any other value is removed from the address and is not shown or sent. The shared pattern in `report-slice.js` stays, because PO Overview uses the same key for its own group keys |
+| Requests | Through `actionWithCsrf` in `app/dashboard/api.js` |
+| Private data | Document numbers, supplier, search text, filters, rows, scroll position and markers stay in the memory of the page. Never in the address, `history.state`, local or session storage, saved preferences or layouts, console or error text. They are cleared on sign-out, expired session, lost access, a version change and a change of companies |
 | Table | Order and item stay visible when scrolling sideways. The table scrolls inside its own box |
 | Numbers | The shared formatter for every amount. Order, item and supplier codes are never formatted and keep leading zeros |
 | 390 px | Stacked rows, full-screen detail |
 | Drawer tabs | Items, History, Receipts, Invoices, Accounting |
-| Back | Restores filters, search, sort, page, scroll and focus, then asks the server again |
+| Back | From the detail to the list: restores filters, search, sort, page, scroll and focus from memory, then asks the server again with both versions. After a browser reload only the address remains, so the list opens on its first page without search |
 | All companies | Totals for every company as today. Each complete company has "View items". The others say "Transactions not available yet". No mixed list of companies |
-| States | Loading, no match, waiting, not published, restricted, session expired, version changed, service failure. Each has its own words |
+| States | Loading, and each answer in section 5.2. Each has its own words |
 | Export | Not in the pilot. The page says "Export of these rows is not available yet". It never exports a different set of rows |
 
 ## 8. Tests
@@ -159,20 +210,27 @@ Synthetic data only. Each regression test must fail on the wrong behaviour.
 | Area | Must prove |
 |---|---|
 | Totals | `population_total` equals `parent_total` for each basis. All pages together equal `filtered_total`, at every page size and sort |
+| Completeness | Each gives `WAITING`: a positive line and an equal return both missing, a line stored in the wrong age band, one band too high and another too low by the same amount, a missing coverage row, a missing Ageing group with a non-zero total. A real zero gives `NO_ROWS` |
+| Membership | 404 with the same text for a guessed order, an order of another company, a deleted or finally invoiced line, a line of another year, another currency, and a line open only on the other basis. No RAW table is read in these cases |
 | Rows | Zero on the chosen basis is left out. No row repeats or goes missing when sort values are equal |
 | Cases | Return, credit, over-invoiced, final invoice, delivery completed, no invoice expected, split account, foreign currency, zero group with no rows |
 | Pairing | Different loads, a line outside the window, truncated lines or a changed total each give `WAITING` for that company only. A company with more than 5,000 lines shows all of them |
-| Access, for each action | Company not held, document of another company, access removed between pages |
-| Version, for each action | Old version gives 409. Missing version gives 400 |
+| Access, for each action | Company not held, document of another company, several companies chosen and a line of one that was not clicked, access removed between pages and during a request |
+| Version, for each action | An old version of either measure gives 409. A missing one gives 400. Only Ageing changes between two pages, during a request, or before `history`: 409, never mixed rows. The same after a rollback and a new publication |
+| Posted and counted | Receipt price different from the order price, a currency with 0 and with 3 decimal places, return item, reversal, total below zero, missing posted value. Local and document amounts are checked separately |
+| Large lines | One order with many items reads only the items on the page. More than 100 delivery dates or assignments shows the full count. More history rows than the limit hides the amounts. History pages neither repeat nor skip a row |
 | Names, for each action | A viewer never receives, sorts, filters or searches a name |
 | Audit, for each action | One row before the answer, no values in it. If it cannot be written, no data is sent |
-| Marker | Changed company, filter, sort, search or page size gives 400. Changed version gives 409 |
-| CSRF | `approuter/xs-app.json` keeps `csrfProtection` on the `/odata` route |
+| Marker | Changed company, basis, filter, sort, search, page size, order, item or type gives 400. So do an unreadable marker and one from another action. A changed version gives 409 |
+| Answers | Each row of section 5.2, for each action |
+| CSRF | `approuter/xs-app.json` keeps `csrfProtection` on the `/odata` route. The screen sends the token through the shared helper |
+| Private data | With marked test values for order, supplier and search: none appears in the address, `history.state`, local or session storage, console, error text, logs or audit rows. A changed `ageGroup` in the address is removed |
+| Existing exports | The Commitment Ageing line export still refuses a cut list (`LineListIncomplete`), and the Open Commitment export gives the same file as before |
 | Browser | Total to history and back to the same row, by mouse and by keyboard, at 390 and 1440 px |
 
 What these tests cannot show, or need first:
 
-- That the approuter refuses a POST without a token can only be checked on DEV. The browser suite uses a stand-in approuter.
+- That the approuter refuses a POST without a token can only be checked on DEV, as a separate approved step. The browser suite uses a stand-in approuter.
 - The current build never truncates, so the truncated case is made by changing the stored coverage row in the test database.
 - The browser test needs a synthetic Open Commitment and Commitment Ageing pair from one load, with PO rows behind it. The browser test server publishes Invoiced only today.
 - The speed goal in section 6 needs DEV volume.
@@ -181,7 +239,7 @@ What these tests cannot show, or need first:
 
 | Lane | Files | Starts |
 |---|---|---|
-| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, small changes in `srv/po-ledger.ts` and `srv/measures/commitmentAgeing.ts` | After Codex has reviewed this sheet and its pull request has merged |
+| Server | New `srv/open-commitment-detail-service.cds` and `.ts`, small changes in `srv/po-ledger.ts`, `srv/measures/commitmentAgeing.ts` and `srv/export.ts` (`checkStillAllowed` made callable) | After Codex has reviewed this sheet and its pull request has merged |
 | Screens | `app/dashboard/pages/open-commitment/`, `report-rows.jsx`, `report-rows.js`, `registry.js`, `report-notes.js` | After Codex has reviewed this sheet and its pull request has merged |
 | Tests | New `test/open-commitment-detail*.test.js`, new `e2e/open-commitment-detail.spec.js`, `e2e/server.js` and new `e2e/open-commitment-detail-data.js` | With the server work |
 

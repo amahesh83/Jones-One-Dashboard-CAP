@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 // The read-only rules catalogue (issue #430): the approved IDs, what may be edited, who may read it, and that
 // nothing through it changes anything or names a person.
 import assert from 'node:assert/strict';
@@ -117,4 +118,30 @@ test('no rule describes the supplier spend row limit the server no longer has (A
 test('the export safety rule no longer reports the closed access gap (AUD-23)', () => {
   const rule = CATALOGUE_DATA.find((each) => each.id === 'export.boundary');
   for (const field of ['status', 'consumers']) assert.doesNotMatch(rule[field], /OPEN|gap|not revalidated/, field);
+});
+
+// Wording checked against the code on 23 December 2026: each phrase below described something that had changed.
+test('rules no longer describe behaviour that has since changed', () => {
+  const stale = {
+    'access.scope': ['consumers', /mid-request export edge/],
+    'snapshots.rollback_steps': ['consumers', /rollback UI still absent/],
+    'ap.keydate': ['consumers', /rejects non-synthetic load/],
+    'alerts.routing': ['status', /incomplete-origin groups only/],
+    'home.action': ['consumers', /Only fixed incomplete-origin action items/],
+    'display.numbers': ['status', /blocked by issue #417/],
+    'display.density': ['status', /awaits #417/],
+  };
+  for (const [id, [field, phrase]] of Object.entries(stale)) {
+    assert.doesNotMatch(CATALOGUE_DATA.find((each) => each.id === id)[field], phrase, id);
+  }
+});
+
+test('rules point at files that exist', () => {
+  const ids = ['timing.bands', 'chain.identity', 'chain.filter', 'open.materiality', 'diagnostics.record_detail_roles',
+    'diagnostics.retention_days'];
+  for (const id of ids) {
+    const { files } = CATALOGUE_DATA.find((each) => each.id === id);
+    assert.doesNotMatch(files, /load\/bootstrap|\.cds\/\.ts/, id);
+    for (const [path] of files.matchAll(/\b(?:app|srv|docs)\/[\w./-]*[\w-]/g)) assert.ok(existsSync(path), `${id}: ${path}`);
+  }
 });

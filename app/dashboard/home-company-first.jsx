@@ -19,6 +19,7 @@ import {
   NUMBER_FORMAT_DEFAULTS,
 } from './number-format.js';
 import { subscribeNumberPreferences } from './preferences.js';
+import { useCompleteTrend } from './home-trend.js';
 import {
   appliedSummary, buildAmountTrendModel, buildCompanyRows, buildCountTrendModel,
   buildInvoiceMixModel, buildMonthCompanyCounts, chartFocus, createFormatters,
@@ -27,6 +28,11 @@ import {
 } from './home-company-first.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
 import { monthWithinRange } from './home-drill.js';
+
+function missingText(fiscalState) {
+  const missing = fiscalState?.data?.notPublished ?? [];
+  return missing.length ? `Not published: ${missing.join(', ')}` : '';
+}
 
 const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
 const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
@@ -287,18 +293,27 @@ export function CompanyFirstHome({
     [ui, companies],
   );
 
+  // AUD-04: one page of fiscal periods is not the whole history, so the chart
+  // then reads the server's complete answer for the companies it draws.
+  const trendCodes = useMemo(() => {
+    if (ui.metricMode === 'count') return companyCodes;
+    return !focus.needsCompany && focus.company?.code ? [focus.company.code] : [];
+  }, [ui.metricMode, focus, companyCodes]);
+  const chartFiscal = useCompleteTrend(states.fiscal, trendCodes);
+
   const trend = useMemo(() => {
     const periodLabel = applied.periodLabel;
     if (ui.metricMode === 'count') {
       const raw = buildCountTrendModel({
-        fiscalState: states.fiscal,
+        fiscalState: chartFiscal,
         view,
-        selectedCodes: companyCodes.length ? companyCodes : null,
+        // A complete answer for several companies is already added up.
+        selectedCodes: companyCodes.length && !chartFiscal?.data?.summed ? companyCodes : null,
         currency: null,
       });
       const basisLabelText = raw.basis === 'LOCAL' ? 'Local basis' : raw.basis === 'DOCUMENT' ? 'Document basis' : '';
       const versionText = raw.version !== undefined && raw.version !== null ? `Fiscal periods version ${raw.version}` : '';
-      const coverage = [basisLabelText, versionText].filter(Boolean).join(' · ');
+      const coverage = [basisLabelText, versionText, missingText(chartFiscal)].filter(Boolean).join(' · ');
       const model = {
         state: raw.state,
         stateTitle: raw.stateTitle,
@@ -390,7 +405,7 @@ export function CompanyFirstHome({
     }
     const company = focus.company;
     const raw = buildAmountTrendModel({
-      fiscalState: states.fiscal,
+      fiscalState: chartFiscal,
       company: company || {},
       view,
     });
@@ -436,7 +451,7 @@ export function CompanyFirstHome({
       };
     }
     return { model, raw, kind: 'amount', basis: raw.basis || '', currency: raw.iso || iso, company: company?.code || '' };
-  }, [ui.metricMode, states.invoiced, states.fiscal, view, companyCodes, companies, applied.periodLabel, focus, companyRows]);
+  }, [ui.metricMode, states.invoiced, chartFiscal, view, companyCodes, companies, applied.periodLabel, focus, companyRows]);
 
   const mixRaw = useMemo(
     () => buildInvoiceMixModel({ invoicedState: states.invoiced, companies }),
@@ -512,9 +527,11 @@ export function CompanyFirstHome({
         kind: 'money',
         iso,
       }];
+    } else if (chartFiscal?.data?.summed) {
+      entries = [{ key: 'total', label: `All ${companyCodes.length} selected companies`, value: row.value, kind: 'count', iso: '' }];
     } else {
       const counts = buildMonthCompanyCounts({
-        fiscalState: states.fiscal,
+        fiscalState: chartFiscal,
         selectedCodes: singleCode ? [singleCode] : (explicitCodes(view) ?? companyCodes),
         basis: trend.basis,
         month: key,

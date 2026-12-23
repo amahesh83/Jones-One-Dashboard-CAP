@@ -245,7 +245,11 @@ test('409 on a later Groups page withholds both summary tables', async ({ page }
   await panel.getByRole('button', { name: 'More groups' }).click();
   await expect(panel.getByRole('alert')).toContainText('Previous values and export actions are withheld');
   await expect(panel.getByRole('table')).toHaveCount(0); await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh summary' }).click(); await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Refresh summary' }).click();
+  // Wait by selector first. When a text check misses, Playwright also reads the whole page for its failure
+  // message; with 200 rows that read takes seconds and uses up the assertion's own time (AUD-25).
+  await page.locator('.dpc-version', { hasText: 'Data version 12' }).waitFor({ timeout: 5000 });
+  await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
 });
 
 test('a late export failure cannot replace a DPC version-conflict refresh state', async ({ page }) => {

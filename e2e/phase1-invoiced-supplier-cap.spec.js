@@ -413,7 +413,8 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
 
   const panel = page.getByRole('region', { name: 'Spend by supplier class' });
   const scope = page.getByRole('region', { name: 'Applied scope' });
-  const alert = panel.getByRole('alert');
+  // The shared state panel reports an incomplete result as a status, not an alert.
+  const alert = panel.getByRole('status').filter({ hasText: 'Incomplete results' });
   await expect(alert).toContainText('The supplier-class request exceeds the service row limit (100,000 Invoiced rows).');
   await expect(alert).toContainText('Invoiced summary totals are unchanged.');
   await expect(alert).toContainText('Narrow the supported posting-date range and retry');
@@ -432,7 +433,7 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
   await decemberResponse;
 
   await expect(panel.getByText(/Supplier classes show 2025-12-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^IE01 DOCUMENT EUR Creditor Creditor: EUR 40\.00;.*exact source 40\.00 Invoiced group total: EUR 40\.00;/ })).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-12-01', date_to: '2025-12-31', expected_version: String(VERSION),
   });
@@ -452,8 +453,8 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
     && decodeURIComponent(response.url()).includes('date_from=2025-01-01'));
   await panel.getByRole('button', { name: 'Restore full range' }).click();
   await restoreResponse;
-  await expect(panel.getByRole('alert')).toContainText('The supplier-class request exceeds the service row limit');
-  await expect(panel.getByRole('row', { name: 'Creditor 40.00' })).toHaveCount(0);
+  await expect(alert).toContainText('The supplier-class request exceeds the service row limit');
+  await expect(panel.getByRole('row', { name: /^IE01 DOCUMENT EUR Creditor Creditor: EUR 40\.00;.*exact source 40\.00 Invoiced group total: EUR 40\.00;/ })).toHaveCount(0);
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-01-01', date_to: '2025-12-31', expected_version: String(VERSION),
   });

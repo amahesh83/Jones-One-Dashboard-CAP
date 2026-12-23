@@ -25,7 +25,14 @@ for (const [name, endpoint] of [['Invoiced', /\/odata\/v4\/invoiced\/summary/], 
       body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
     }));
     await openReport(page, name);
-    await expect(page.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toBeVisible();
+    if (name === 'PO counts') {
+      // The shared state panel gives the title and the reason as separate lines.
+      const panel = page.locator('[aria-live="polite"]').filter({ hasText: 'Missing publication is not an empty result and does not mean zero.' });
+      await expect(panel.first()).toContainText('Not published for this selection');
+      await expect(panel.first()).toContainText('Missing publication is not an empty result and does not mean zero.');
+    } else {
+      await expect(page.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toBeVisible();
+    }
   });
 }
 
@@ -35,7 +42,8 @@ test('empty count rows do not establish publication state', async ({ page }) => 
   }));
   await openReport(page, 'PO counts');
   await expect(page.getByText('No count rows were returned. Publication state is unknown.')).toBeVisible();
-  await expect(page.getByText('Not published for this selection. Missing publication is not an empty result and does not mean zero.')).toHaveCount(0);
+  await expect(page.getByText('Missing publication is not an empty result and does not mean zero.')).toHaveCount(0);
+  await expect(page.getByText('Not published for this selection')).toHaveCount(0);
 });
 
 test('the no-receipt destination is searchable as Upcoming', async ({ page }) => {
@@ -56,7 +64,7 @@ test('upcoming opened from a report or area route goes back to the Reports libra
   await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
   await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
   await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await page.getByRole('button', { name: 'Back to All reports' }).first().click();
   await expect(page).toHaveURL(/#\/reports$/);
   await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Page not found' })).toHaveCount(0);
@@ -67,7 +75,7 @@ test('upcoming opened from a report or area route goes back to the Reports libra
   await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
   await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
   await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Reports' }).click();
+  await page.getByRole('button', { name: 'Back to All reports' }).first().click();
   await expect(page).toHaveURL(/#\/reports$/);
   await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Page not found' })).toHaveCount(0);
@@ -105,8 +113,9 @@ test('PO Overview shows unpublished count coverage as Not published for this sel
   }));
   await openReport(page, 'PO Overview');
   const card = page.getByRole('region', { name: 'PO count coverage' });
-  await expect(card.getByRole('status')).toContainText('Not published for this selection');
-  await expect(card.getByRole('status')).toContainText('SourceNotPublished');
+  const notice = card.locator('[aria-live="polite"]').filter({ hasText: 'Not published for this selection' });
+  await expect(notice.first()).toContainText('Not published for this selection');
+  await expect(notice.first()).toContainText('SourceNotPublished');
   await expect(card).not.toContainText('Not loaded yet');
   await expect(card.getByRole('alert')).toHaveCount(0);
 });
@@ -124,9 +133,12 @@ test('PO Overview withdraws unavailable exports and offers refresh', async ({ pa
   await openReport(page, 'PO Overview');
   const overviewCard = page.getByRole('region', { name: 'PO count coverage', exact: true });
   // The count card renders its rows directly; 3 documents and 8 lines are the
-  // mocked values that must be withheld once the publication is reported gone.
-  await expect(overviewCard.getByText('3 documents', { exact: true })).toBeVisible();
-  await expect(overviewCard.getByText('8 lines', { exact: true })).toBeVisible();
+  // mocked values that must be withheld once the publication is reported gone,
+  // both from the rows table and from the company comparison bars.
+  const countRow = overviewCard.getByRole('row', { name: /^S001 .*exact source 3 .*exact source 8$/ });
+  const countBars = page.getByRole('button', { name: /^S001 [38] (documents|lines),/ });
+  await expect(countRow).toBeVisible();
+  await expect(countBars).toHaveCount(2);
   // Exports live on the Exports tab (UI-9), in the export section labelled
   // 'PO count coverage exports'. A withdrawn export returns the whole dataset
   // to unpublished, so neither tab may keep showing its values.
@@ -140,12 +152,12 @@ test('PO Overview withdraws unavailable exports and offers refresh', async ({ pa
   await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(overviewCard.getByRole('alert')).toContainText('The publication is no longer available');
   await expect(overviewCard.getByRole('alert')).toContainText('Previous values and exports are withheld');
-  await expect(overviewCard.getByText('3 documents', { exact: true })).toHaveCount(0);
-  await expect(overviewCard.getByText('8 lines', { exact: true })).toHaveCount(0);
+  await expect(countRow).toHaveCount(0);
+  await expect(countBars).toHaveCount(0);
   await expect(overviewCard.getByRole('table')).toHaveCount(0);
   await expect(overviewCard.getByRole('figure')).toHaveCount(0);
   await overviewCard.getByRole('button', { name: 'Refresh report' }).click();
   await expect(overviewCard.locator('.po-overview-version')).toHaveText(/Service version 7/);
-  await expect(overviewCard.getByText('3 documents', { exact: true })).toBeVisible();
-  await expect(overviewCard.getByText('8 lines', { exact: true })).toBeVisible();
+  await expect(countRow).toBeVisible();
+  await expect(countBars).toHaveCount(2);
 });

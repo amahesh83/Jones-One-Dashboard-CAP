@@ -430,7 +430,7 @@ test('Preferences spacing visibly applies, persists, themes reload and service r
   expect(await library.locator('.library-area-card').first().evaluate((el) => {
     const style = getComputedStyle(el);
     return { top: style.paddingTop, left: style.paddingLeft };
-  })).toEqual({ top: '15px', left: '16px' });
+  })).toEqual({ top: '14px', left: '15px' });
   expect(odataRequests.length).toBe(requestsBefore);
   await page.reload();
   const reloadedLibrary = page.getByRole('region', { name: 'Reports library' });

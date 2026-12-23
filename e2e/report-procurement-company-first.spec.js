@@ -306,8 +306,9 @@ test('Commitment Ageing keeps ordered buckets with an unknown bucket, reference 
   await expect(chart).toContainText('tie to Open Commitment on the same scope');
   const series = chart.getByRole('figure', { name: 'S001 · DOCUMENT · EUR · PO' });
   await expect(series.locator('.commitment-ageing-chart-bucket')).toHaveText(['0-30', '31-60', '91+', 'UNKNOWN']);
-  await expect(series.getByText(/EUR 90\.13/)).toBeVisible();
-  await expect(series.getByText(/EUR \(12\.34\)/)).toBeVisible();
+  // Each bar also carries a hidden accessible sentence; check the caption on screen.
+  await expect(series.getByText('EUR 90.13 · 9 lines', { exact: true })).toBeVisible();
+  await expect(series.getByText('EUR (12.34) · 1 line', { exact: true })).toBeVisible();
   const firstBar = series.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, EUR, category PO, age bucket 0-30.*exact source 90\.125000.*9 lines/ });
   await expect(firstBar).toBeVisible();
   await firstBar.focus();
@@ -334,7 +335,7 @@ test('Commitment Ageing keeps ordered buckets with an unknown bucket, reference 
   await expect(open.getByText(/The global dashboard date range does not filter these groups/)).toBeVisible();
   await expect(open.getByText(/Line-level open commitment detail is not published/).first()).toBeVisible();
   await expect(open.getByRole('row', { name: /S001.*PO.*DOCUMENT.*EUR.*exact source 90\.125000.*9$/ })).toBeVisible();
-  await expect(open.getByRole('region', { name: 'Open commitment chart' }).getByText(/EUR 90\.13/)).toBeVisible();
+  await expect(open.getByRole('region', { name: 'Open commitment chart' }).getByText('EUR 90.13', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Exports' }).click();
   const openDownload = page.waitForEvent('download');
   await open.getByRole('button', { name: 'Export CSV' }).click();

@@ -39,7 +39,7 @@ test('rail report order follows the approved area.reportIds order for every area
     },
     {
       id: 'projects', label: 'Projects & Margins',
-      titles: ['Down Payment Chains', 'Down Payment Chain List'],
+      titles: ['Down Payment Chains — FY2025 activity', 'Down Payment Chain List'],
     },
     {
       id: 'suppliers', label: 'Suppliers',
@@ -47,7 +47,7 @@ test('rail report order follows the approved area.reportIds order for every area
     },
     {
       id: 'group-finance', label: 'Group finance',
-      titles: ['Invoiced by company', 'Fiscal Trend'],
+      titles: ['Invoiced by company', 'Fiscal Trend', 'Allocation'],
     },
   ];
 

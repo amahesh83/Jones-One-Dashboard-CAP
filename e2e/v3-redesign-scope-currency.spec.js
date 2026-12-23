@@ -335,8 +335,9 @@ test('Currency precision: tiny signed, reversal, large exact amount and true zer
   expect(text).not.toContain('9007199254740992');
   expect(text).toContain('9007199254740993.125');
   expect(text).toMatch(/-250\.000/);
-  // Compact presentation never turns the small signed value into an apparent zero.
-  expect(await tinyRow.innerText()).not.toMatch(/(^|\s)0\.00(\s|$)/);
+  // Two decimals is the approved default, so the figure reads BHD 0.00; the exact
+  // signed value must be shown with it so it is never taken for a true zero.
+  await expect(tinyRow).toContainText('exact -0.001000');
 
   // Zero denominator: no reported orders means no rate (dash / explanation), never 0% or 0.0%.
   const emptyPage = await page.context().newPage();

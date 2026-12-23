@@ -34,6 +34,21 @@ export function ownName(user: any): { givenName: string | null; familyName: stri
   return { givenName, familyName, displayName: [givenName, familyName].filter(Boolean).join(' ') || null };
 }
 
+// The signed-in person's own sign-in name, for the profile panel (AUD-46): their address when the sign-in carries
+// one, else their sign-in id. Handled like the name fields above: only to that person, never logged or stored.
+export function signInName(user: any): string | null {
+  if (!user?.id || user._is_anonymous || user._is_privileged) return null;
+  const email = user.attr?.email;
+  return typeof email === 'string' && email.includes('@') ? email.trim() : user.id;
+}
+
+// What this deployment calls itself, for example "Development" (AUD-45): the setting jod.environment, which each
+// environment gives itself. Unset gives null, so the screen claims no environment rather than a wrong one.
+export function environmentName(): string | null {
+  const name = (cds as any).env.jod?.environment;
+  return (typeof name === 'string' && name.trim()) || null;
+}
+
 export default class CompaniesService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     (this as any).on('myCompanies', async (req: any) => {
@@ -68,7 +83,10 @@ export default class CompaniesService extends (cds as any).ApplicationService {
       const roles = accessMode() === 'table' && !req.user._is_privileged
         ? rolesFor(await roleOf((cds as any).db, req.user.id))
         : DASH_ROLES.filter((role) => req.user.is(role));
-      return { roles, userKey: userKey(req.user), workspaceKey: WORKSPACE_KEY, ...ownName(req.user) };
+      return {
+        roles, userKey: userKey(req.user), workspaceKey: WORKSPACE_KEY,
+        ...ownName(req.user), signInName: signInName(req.user), environment: environmentName(),
+      };
     });
     return super.init();
   }

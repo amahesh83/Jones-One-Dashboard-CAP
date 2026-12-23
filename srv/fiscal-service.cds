@@ -25,6 +25,24 @@ service FiscalPeriodService {
     groups : many Comparison;
   }
   function compare(companies : String, fiscal_year : String(4), fiscal_period : Integer, basis : String(8), expected_version : Integer) returns Result;
+
+  type TrendRow {
+    fiscal_year   : String(4);
+    fiscal_period : Integer;   // 13 to 16 are special periods, not months
+    basis         : String(8); // DOCUMENT or LOCAL currency
+    currency      : String(3);
+    origin        : String(6); // PO or NON_PO
+    total         : String;    // exact decimal text in the currency's own places
+    lines         : Integer;
+  }
+  type Trend {
+    version       : Integer;
+    not_published : many String;
+    rows          : many TrendRow;
+  }
+  // The whole period history of the chosen companies in one answer, never a page of it: companies are added up
+  // within one currency, and currencies are never added together (AUD-04).
+  function trend(companies : String, expected_version : Integer) returns Trend;
   function exportPeriods(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }

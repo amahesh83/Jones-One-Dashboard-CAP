@@ -176,3 +176,20 @@ test('the summary query is recorded in the audit trail', async () => {
   assert.equal(added.length, 1);
   assert.deepEqual(JSON.parse(added[0].filter), { companies: 'S003' });
 });
+
+// AUD-47: one period for all the chosen companies hides a company that ends earlier than the others.
+test('covered dates are also given company by company, for the caller\'s companies only', async () => {
+  const { body } = await summary('viewer', "companies='all'");
+  const rows = (await call('viewer', 'committed/Lines?companies=all&$top=1000')).body.value;
+  const expected = [...new Set(rows.map((row) => row.company_code))].sort().map((company_code) => {
+    const dates = rows.filter((row) => row.company_code === company_code).map((row) => row.document_date).sort();
+    return { company_code, covered_from: dates[0], covered_to: dates.at(-1) };
+  });
+  assert.ok(expected.length > 1);
+  assert.deepEqual(body.company_dates, expected);
+  // The field for all companies together is as before: the outer ends of these.
+  assert.equal(body.covered_from, expected.map((c) => c.covered_from).sort()[0]);
+  assert.equal(body.covered_to, expected.map((c) => c.covered_to).sort().at(-1));
+  const fewer = (await summary('limited', "companies='all'")).body.company_dates.map((c) => c.company_code);
+  assert.deepEqual(fewer, ['S003']);
+});

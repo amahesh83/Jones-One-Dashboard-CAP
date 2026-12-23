@@ -14,11 +14,19 @@ service PaidService {
     lines        : Integer;   // VENDOR_PAYMENT rows contributing to the Paid total
   }
 
+  // The first and last dated record a company holds in the live version (AUD-47).
+  type CompanyDates {
+    company_code : String(4);
+    covered_from : String(7);
+    covered_to   : String(7);
+  }
+
   type Summary {
     readiness     : String; // ready, partial, no-data or wrong-period
     version       : Integer;
     covered_from  : String(7); // first published event month, YYYY-MM
     covered_to    : String(7); // last published event month, YYYY-MM
+    company_dates : many CompanyDates; // the same two, per company shown
     not_published : many String; // chosen companies the live version does not hold
     totals        : many Total;
   }

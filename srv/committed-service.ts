@@ -4,7 +4,7 @@ import { exportRows } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { chosenCompanies } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
-import { checkDates, liveVersion } from './summary.ts';
+import { checkDates, companyDates, liveVersion } from './summary.ts';
 
 const LINES = 'jod.mart.CommittedLines';
 const money = { type: 'cds.Decimal', precision: 28, scale: 6 };
@@ -21,6 +21,7 @@ async function summariseCommitted(db: any, companies: string[], date_from?: stri
     .columns('min(document_date) as first', 'max(document_date) as last').where(scope));
   const answer = {
     version: live.version, covered_from: covered.first, covered_to: covered.last, not_published: live.missing,
+    company_dates: await companyDates(db, LINES, 'document_date', scope),
   };
   if (date_from && date_to && (date_to < covered.first || date_from > covered.last)) {
     return { ...answer, readiness: 'wrong-period', totals: [] };

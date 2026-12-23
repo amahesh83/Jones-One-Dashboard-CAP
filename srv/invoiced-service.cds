@@ -17,11 +17,19 @@ service InvoicedService {
     lines        : Integer;
   }
 
+  // The first and last dated record a company holds in the live version (AUD-47).
+  type CompanyDates {
+    company_code : String(4);
+    covered_from : Date;
+    covered_to   : Date;
+  }
+
   type Summary {
     readiness     : String; // ready, partial, no-data or wrong-period
     version       : Integer;
     covered_from  : Date;
     covered_to    : Date;
+    company_dates : many CompanyDates; // the same two, per company shown
     not_published : many String; // chosen companies the live version does not hold
     // When none of the chosen companies is held, the 424 names them instead: error['@jod.no_activity'].
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
@@ -49,6 +57,7 @@ service InvoicedService {
     version       : Integer;
     covered_from  : Date;
     covered_to    : Date;
+    company_dates : many CompanyDates; // the same two, per company shown
     not_published : many String; // chosen companies the live version does not hold
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many HeadlineTotal;

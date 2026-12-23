@@ -15,11 +15,24 @@ test('an uncaught error in the running server leaves a short reason in the run a
   try {
     const child = spawn(process.execPath, ['test/crash-child.js'], { env: { ...process.env, CRASH_DB: file }, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
-    child.stderr.on('data', (d) => { err += d; });
-    child.stdout.on('data', () => {});
+    let out = '';
+    let hung = '';
     let timer;
-    const code = await new Promise((resolve) => { child.on('exit', resolve); timer = setTimeout(() => { child.kill(); resolve('timeout'); }, 20000); });
+    const limit = (ms, what) => { clearTimeout(timer); timer = setTimeout(() => { hung = what; child.kill(); }, ms); };
+    // Starting the server is not what is tested, and a loaded machine takes many times longer to do it. So the 20 seconds
+    // for the crash itself start at READY.
+    limit(60000, 'the server did not start');
+    child.stderr.on('data', (d) => { err += d; });
+    child.stdout.on('data', (d) => {
+      const started = out.includes('READY\n');
+      out += d;
+      if (!started && out.includes('READY\n')) limit(20000, 'the process did not end after the error');
+    });
+    // Wait for `exit`, also after a kill: Windows cannot delete the database while the child still holds it, and that
+    // second error would hide the real one.
+    const code = await new Promise((resolve) => { child.on('exit', resolve); });
     clearTimeout(timer);
+    assert.equal(hung, '', err);
     assert.equal(code, 1, err);
     assert.match(err, /boom from the test/, 'the full error reaches stderr');
     // The one-line JSON for the log service: written first, with the run and what it was doing, memory, and no stack.

@@ -17,6 +17,23 @@ export function userKey(user: any): string | null {
   return createHash('sha256').update(`jod-user-key:v1\n${WORKSPACE_KEY}\n${normalizeId(user.id)}`).digest('hex').slice(0, 32);
 }
 
+// The signed-in person's own name, for the profile circle (AUD-44). It comes from their verified sign-in and from
+// nowhere else, goes only to that person, and is not logged, audited or stored. When the identity provider sends
+// no name, the sign-in service fills the two fields with the halves of the e-mail address (cloudfoundry/uaa,
+// UaaUser). That is not a name, and neither is an address: both count as none.
+export function ownName(user: any): { givenName: string | null; familyName: string | null; displayName: string | null } {
+  const sent = (user?.id && !user._is_anonymous && !user._is_privileged && user.attr) || {};
+  const part = (value: unknown) => (typeof value === 'string' && !value.includes('@') && value.trim()) || null;
+  let givenName = part(sent.givenName);
+  let familyName = part(sent.familyName);
+  const [local, domain] = typeof sent.email === 'string' ? sent.email.split('@') : [];
+  const filled = Boolean(domain) && familyName?.toLowerCase() === domain.toLowerCase();
+  if (filled) familyName = null;
+  // A first name alone can be real and match the address (Ann for Ann@...); one with a dot, a digit or an underscore is not.
+  if (givenName && givenName === local && (filled || /[._\d]/.test(local))) givenName = null;
+  return { givenName, familyName, displayName: [givenName, familyName].filter(Boolean).join(' ') || null };
+}
+
 export default class CompaniesService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     (this as any).on('myCompanies', async (req: any) => {
@@ -51,7 +68,7 @@ export default class CompaniesService extends (cds as any).ApplicationService {
       const roles = accessMode() === 'table' && !req.user._is_privileged
         ? rolesFor(await roleOf((cds as any).db, req.user.id))
         : DASH_ROLES.filter((role) => req.user.is(role));
-      return { roles, userKey: userKey(req.user), workspaceKey: WORKSPACE_KEY };
+      return { roles, userKey: userKey(req.user), workspaceKey: WORKSPACE_KEY, ...ownName(req.user) };
     });
     return super.init();
   }

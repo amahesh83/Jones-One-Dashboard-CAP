@@ -44,7 +44,7 @@ test('each person gets their own opaque key in one shared workspace', async () =
   assert.match(bob.userKey, /^[0-9a-f]{32}$/);
   assert.notEqual(alice.userKey, bob.userKey);
   assert.deepEqual([alice.workspaceKey, bob.workspaceKey], ['jones-one', 'jones-one']);
-  assert.deepEqual(Object.keys(alice).filter((key) => !key.startsWith('@')).sort(), ['roles', 'userKey', 'workspaceKey']);
+  assert.deepEqual(Object.keys(alice).filter((key) => !key.startsWith('@')).sort(), ['displayName', 'familyName', 'givenName', 'roles', 'userKey', 'workspaceKey']);
   for (const id of [ALICE, BOB]) assert.equal(JSON.stringify([alice, bob]).includes(id.split('@')[0]), false);
 });
 

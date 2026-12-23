@@ -20,7 +20,7 @@ import {
   scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
-import { GROUP_DATES_NOTE, countPeriod, figurePeriod } from './figure-period.js';
+import { GROUP_DATES_NOTE, companyPeriod, countPeriod, figurePeriod } from './figure-period.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
 } from './home-chart.js';
@@ -485,7 +485,7 @@ function basisNote(basis) {
 
 export function CompanyAmountsTable({
   rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency', currency = null,
-  periods = {},
+  periods = {}, datesFor = () => '',
 }) {
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
   const list = Array.isArray(rows) ? rows : [];
@@ -547,16 +547,20 @@ export function CompanyAmountsTable({
                     label={`Open company details for ${row.code}`} />
                 </th>
                 <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}{row.poPeriod ? <small className="jo-period">{row.poPeriod}</small> : null}</td>
-                {[['invoicedPo', row.invoicedPo, row.invoicedBasis], ['invoicedNonPo', row.invoicedNonPo, row.invoicedBasis],
-                  ['paid', row.paid, row.paidBasis], ['committed', row.committed, row.committedBasis],
-                  ['open', row.open, row.openBasis]].map(([key, figures, basis]) => (
-                    <td key={key} className="jo-right" title={figureTitle(figures)}>
-                      {figureText(figures)}{basisNote(basis)}
-                      {Array.isArray(figures) && figures.length > 0 && (
-                        <span className="visually-hidden"> Exact: {figureSpoken(figures)}.</span>
-                      )}
-                    </td>
-                  ))}
+                {[['invoicedPo', row.invoicedPo, row.invoicedBasis, 'invoiced'], ['invoicedNonPo', row.invoicedNonPo, row.invoicedBasis, 'invoiced'],
+                  ['paid', row.paid, row.paidBasis, 'paid'], ['committed', row.committed, row.committedBasis, 'committed'],
+                  ['open', row.open, row.openBasis, 'open']].map(([key, figures, basis, measure]) => {
+                    const own = datesFor(row.code, measure);
+                    return (
+                      <td key={key} className="jo-right" title={figureTitle(figures)}>
+                        {figureText(figures)}{basisNote(basis)}
+                        {Array.isArray(figures) && figures.length > 0 && (
+                          <span className="visually-hidden"> Exact: {figureSpoken(figures)}.</span>
+                        )}
+                        {own && <small className="jo-period">{own}</small>}
+                      </td>
+                    );
+                  })}
                 <td>
                   <button type="button" className={`jo-tag ${statusTone(row.status)}`}
                     title={row.statusDetail}
@@ -1083,6 +1087,10 @@ export function FinancialsPanel({
     };
   });
 
+  // Each company's own dates replace the note about shared dates once every answer gives them.
+  const datedAnswers = ['invoiced', 'paid', 'committed'].map((key) => states[key]?.data).filter(Boolean);
+  const ownDatesShown = datedAnswers.length > 0 && datedAnswers.every((data) => Array.isArray(data.company_dates));
+
   const barItems = [];
   if (groupCompanies.length > 1 && activeMetric.state?.data && !activeMetric.state.error) {
     for (const company of groupCompanies) {
@@ -1185,7 +1193,7 @@ export function FinancialsPanel({
               );
             })}
           </div>
-          {companies.length > 1 && <p className="jo-note">{GROUP_DATES_NOTE}</p>}
+          {companies.length > 1 && !ownDatesShown && <p className="jo-note">{GROUP_DATES_NOTE}</p>}
           <ul className="jo-coverage-list" aria-label="Measure coverage">
             {cards.map((card) => (
               <li key={card.key}>
@@ -1250,6 +1258,7 @@ export function FinancialsPanel({
               committed: figurePeriod(states.committed?.data, { view }),
               open: figurePeriod(states.open?.data, { noDates: true }),
             }}
+            datesFor={(code, measure) => (companies.length > 1 ? companyPeriod(states[measure]?.data, code, view) : '')}
             rows={tableRows}
             sortable={variant === 'compare'}
             onOpenCompany={onOpenCompany}

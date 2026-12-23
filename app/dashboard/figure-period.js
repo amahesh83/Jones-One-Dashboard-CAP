@@ -29,6 +29,19 @@ export function figurePeriod(data, { noDates = false, view } = {}) {
 // The server gives one period for the chosen companies together, so say that when there are several.
 export const GROUP_DATES_NOTE = 'Dates run from the first to the last entry of all chosen companies together. One company can start later or end earlier.';
 
+// One company's own first and last entry, cut to the chosen dates; '' when the
+// answer does not give it. The server's two dates cover all of the version, so
+// a company with no amount in the chosen dates is said to have no records there.
+export function companyPeriod(data, code, view) {
+  const own = data?.company_dates?.find((entry) => entry.company_code === code);
+  if (!own?.covered_from || !own?.covered_to) return '';
+  const none = 'No records in the chosen dates';
+  if ((view?.from || view?.to) && !data.totals?.some((row) => row.company_code === code)) return none;
+  const period = figurePeriod(own, { view });
+  if (period === 'Outside the published dates') return none;
+  return period.includes(' to ') ? `Records from ${period}` : `Records: ${period}`;
+}
+
 // PO counts carry their own dates per company and are never narrowed by the dashboard dates.
 export function countPeriod(row) {
   return row?.date_from && row?.date_to ? range(row.date_from, row.date_to) : '';

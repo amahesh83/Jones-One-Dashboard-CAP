@@ -60,7 +60,9 @@ export function periodPresetOf(from, to) {
 
 // Empty strings mean "no range". ISO dates are compared as strings so the
 // applied dates stay exactly as entered (no Date/timezone conversion).
-export function scopeDraftFromView(view) {
+// `previous` is the last specific selection: an applied All companies view keeps
+// it in the draft, so switching back to Selected companies restores it.
+export function scopeDraftFromView(view, previous = []) {
   const codes = view?.companies && view.companies !== 'all'
     ? String(view.companies).split(',').map((code) => code.trim()).filter(Boolean)
     : [];
@@ -68,7 +70,7 @@ export function scopeDraftFromView(view) {
   const to = view?.to ?? '';
   return {
     all: view?.companies === 'all',
-    chosen: codes,
+    chosen: view?.companies === 'all' ? [...previous] : codes,
     from,
     to,
     period: periodPresetOf(from, to),
@@ -661,7 +663,7 @@ function FilterDialog({
 // render the approved Company First summary without adding another fetch.
 export function FilterBar({
   companies, error, view, draft: draftProp, onDraftChange, onApply, onRetry, meta, openSignal = 0,
-  reporting = null, coverage = null, onReviewCoverage,
+  reporting = null, coverage = null, onReviewCoverage, previousCompanies,
 }) {
   const controlled = draftProp !== undefined && draftProp !== null;
   const [dialogDraft, setDialogDraft] = useState(() => scopeDraftFromView(view));
@@ -691,7 +693,7 @@ export function FilterBar({
     openerRef.current = editRef.current;
     setDialogFocus('company');
     if (!dialogOpen) {
-      const next = scopeDraftFromView(view);
+      const next = scopeDraftFromView(view, previousCompanies);
       setDialogDraft(next);
       setDialogTouched(false);
       if (controlled) onDraftChange?.(next);
@@ -703,7 +705,7 @@ export function FilterBar({
     openerRef.current = event?.currentTarget ?? openerRef.current;
     if (!dialogOpen) {
       // Opening always starts from the applied state, never a stale draft.
-      const next = scopeDraftFromView(view);
+      const next = scopeDraftFromView(view, previousCompanies);
       setDialogDraft(next);
       setDialogTouched(false);
       if (controlled) onDraftChange?.(next);
@@ -721,7 +723,7 @@ export function FilterBar({
   function closeDialog() {
     setDialogOpen(false);
     setDialogTouched(false);
-    const reset = scopeDraftFromView(view);
+    const reset = scopeDraftFromView(view, previousCompanies);
     if (controlled) onDraftChange?.(reset);
     else setDialogDraft(reset);
     requestAnimationFrame(() => openerRef.current?.focus());

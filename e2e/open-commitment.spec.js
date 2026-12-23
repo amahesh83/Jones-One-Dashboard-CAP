@@ -332,6 +332,43 @@ test('a chart bar slice re-queries Groups on the server and clearing it restores
   expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear + 1);
 });
 
+// Pilot U2: the address keeps the tab and the selection, and nothing else.
+const address = (page) => page.evaluate(() => decodeURIComponent(globalThis.location.hash));
+const filterOf = (response) => new URL(response.url()).searchParams.get('$filter');
+
+test('the address keeps the tab and selection, and a reload restores them', async ({ page }) => {
+  await mockOpenCommitment(page, { groups: createGroups(3) });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO/ }).click();
+  await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows?slice=company=S001;basis=DOCUMENT;currency=BHD');
+
+  const reread = page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && filterOf(response) !== null);
+  await page.reload();
+  expect(filterOf(await reread)).toBe("company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD'");
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows');
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect.poll(() => address(page)).toBe('#/report/open-commitment');
+});
+
+test('only the four published age bands and known keys stay in the address', async ({ page }) => {
+  await mockOpenCommitment(page, { groups: createGroups(3) });
+  await openReport(page);
+  for (const [given, kept] of [
+    ['company=S001;ageGroup=91-plus', 'company=S001;ageGroup=91-plus'],
+    ['company=S001;ageGroup=7-12;supplier=V1', 'company=S001'],
+    ['company=S999;currency=JPY;ageGroup=0-30', 'currency=JPY;ageGroup=0-30'],
+  ]) {
+    await page.evaluate((value) => {
+      globalThis.location.hash = '#/report/open-commitment/rows?slice=' + encodeURIComponent(value);
+    }, given);
+    await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows?slice=' + kept);
+  }
+});
+
 test('switching directly to a second Open Commitment chart slice clears the first slice rows while loading', async ({ page }) => {
   const requests = await mockOpenCommitment(page, { groups: createGroups(3), holdSliceContaining: "'JPY'" });
   await openReport(page);

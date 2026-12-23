@@ -39,3 +39,48 @@ test('publishes the version the last rollback left, for the confirmed pair only'
   expect(sent).toEqual([{ measure: 'invoiced', expected_live_version: 6, expected_target_version: 7 }]);
   await expect(panel.getByRole('button', { name: /Publish invoiced/ })).toHaveCount(0);
 });
+
+const REFUSALS = [
+  [403, 'Only an admin can change the live version', 'The service said: Only an admin can change the live version.'],
+  [409, 'The confirmed snapshot versions changed: refresh and confirm again',
+    'The service said: The confirmed snapshot versions changed: refresh and confirm again.'],
+];
+const ACTIONS = [
+  ['rollbackMeasure', 'Roll back invoiced to version 5', 'Confirm rollback', 'The rollback was not applied.'],
+  ['republishMeasure', 'Publish invoiced version 7 again', 'Confirm publish', 'The version was not published again.'],
+];
+
+async function openSnapshots(page, action, answer) {
+  await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({ json: { roles: ['DASH_Viewer', 'DASH_Admin'] } }));
+  await page.route(/\/odata\/v4\/snapshots\/overview\(\)/, (route) => route.fulfill({ json: { value: [
+    { measure: 'invoiced', live_version: 6, previous_version: 5, rollback_targets: [5], can_roll_back: true, republish_version: 7 },
+  ] } }));
+  await page.route(/\/odata\/v4\/snapshots\/$/, (route) => route.fulfill({ json: {}, headers: { 'x-csrf-token': 'synthetic-token' } }));
+  await page.route(new RegExp(`/odata/v4/snapshots/${action}$`), answer);
+  await page.goto('/');
+  await expect(page.getByText('Unaudited management information')).toBeVisible();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();
+  await page.getByRole('link', { name: /History & recovery/ }).click();
+  return page.getByRole('region', { name: 'Snapshots history' });
+}
+
+for (const [action, open, confirm, refused] of ACTIONS) {
+  for (const [status, message, shown] of REFUSALS) {
+    test(`${action} refused with ${status} says so and why`, async ({ page }) => {
+      const panel = await openSnapshots(page, action, (route) => route.fulfill({ status, json: { error: { message } } }));
+      await panel.getByRole('button', { name: open }).click();
+      await page.getByRole('button', { name: confirm }).click();
+      const alert = panel.getByRole('alert');
+      await expect(alert).toContainText(refused);
+      await expect(alert).toContainText(shown);
+      await expect(alert).not.toContainText('Could not confirm');
+    });
+  }
+
+  test(`${action} with a lost answer stays unconfirmed`, async ({ page }) => {
+    const panel = await openSnapshots(page, action, (route) => route.abort());
+    await panel.getByRole('button', { name: open }).click();
+    await page.getByRole('button', { name: confirm }).click();
+    await expect(panel.getByRole('alert')).toContainText('Could not confirm');
+  });
+}

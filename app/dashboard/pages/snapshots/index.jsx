@@ -44,7 +44,7 @@ const ACTIONS = {
     changed: 'The snapshot changed. No rollback was sent. Review the refreshed versions and confirm again.',
     done: (measure, from, to) => `The service rolled back ${measure} from version ${from} to ${to}. Check the refreshed overview for the current live version.`,
     unchecked: 'Could not recheck the snapshot. No rollback was sent.',
-    refused: 'The rollback was not applied. Review the refreshed versions and confirm again.',
+    refused: 'The rollback was not applied.',
     unknown: 'Could not confirm the rollback result. Check the refreshed overview before trying again.',
   },
   republish: {
@@ -52,10 +52,19 @@ const ACTIONS = {
     changed: 'The snapshot changed. Nothing was published. Review the refreshed versions and confirm again.',
     done: (measure, from, to) => `The service published ${measure} again, from version ${from} to ${to}. Check the refreshed overview for the current live version.`,
     unchecked: 'Could not recheck the snapshot. Nothing was published.',
-    refused: 'The version was not published again. Review the refreshed versions and confirm again.',
+    refused: 'The version was not published again.',
     unknown: 'Could not confirm whether the version was published. Check the refreshed overview before trying again.',
   },
 };
+
+// A 4xx answer is the service refusing: nothing changed, and its reason is shown.
+// Anything else after sending is a lost answer, where nobody knows the result.
+function failureText(words, error) {
+  if (!(error.status >= 400 && error.status < 500) || error.status === 408) return words.unknown;
+  const reason = error.refusalReason || (error.status === 401 || error.status === 403 ? error.message : '');
+  return [words.refused, reason && `The service said: ${reason.replace(/\.$/, '')}.`, 'Review the refreshed versions before trying again.']
+    .filter(Boolean).join(' ');
+}
 
 async function readRows(url, signal, label) {
   const response = await fetch(url, { signal, cache: 'no-store' });
@@ -269,13 +278,11 @@ function Page() {
         return;
       }
       actionStarted = true;
-      const response = await actionWithCsrf(SERVICE, `${SERVICE}${words.action}`, pair);
+      const response = await actionWithCsrf(SERVICE, `${SERVICE}${words.action}`, pair, { keepRefusalReason: true });
       if (response.status !== 204) throw new Error('The service returned an unexpected response.');
       setResult({ message: words.done(measure, pair.expected_live_version, pair.expected_target_version) });
     } catch (error) {
-      const message = !actionStarted ? words.unchecked
-        : error.status === 409 ? words.refused : words.unknown;
-      setResult({ error: message });
+      setResult({ error: actionStarted ? failureText(words, error) : words.unchecked });
     } finally {
       refocus.current = true;
       setConfirmation(null);

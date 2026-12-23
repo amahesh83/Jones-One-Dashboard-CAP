@@ -13,8 +13,14 @@ test('the source of each published measure decides the origin', () => {
   assert.equal(originOf(rows, ['paid']), 'synthetic');
   assert.equal(originOf(rows, ['committed']), 'real');
   assert.equal(originOf(rows, ['paid', 'committed']), 'mixed');
-  assert.equal(originOf(rows, ['received']), 'unknown');
   assert.equal(originOf([], ['paid']), 'unknown');
+});
+
+test('a measure with no publication of its own goes by the ones that are published', () => {
+  assert.equal(originOf([rows[0], rows[2]], ['received']), 'synthetic');
+  assert.equal(originOf([rows[1], rows[2]], ['received']), 'real');
+  assert.equal(originOf(rows, ['received']), 'mixed');
+  assert.equal(originOf([rows[2]], ['received']), 'unknown');
 });
 
 test('only practice data is called synthetic', () => {

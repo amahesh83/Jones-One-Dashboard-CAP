@@ -39,10 +39,6 @@ test('lists each area with its available reports and collapsed coming-later list
   page.on('request', (request) => {
     if (request.url().includes('/odata/')) serviceRequests.push(request.url());
   });
-  // AUD-07: a card says Synthetic only when its publication is, so say that it is.
-  await page.route(/\/odata\/v4\/information\/measures\(\)/, (route) => route.fulfill({
-    json: { value: [{ measure: 'payables-ageing', sheet: 'payables-ageing', source: 'synthetic', live_version: 1 }] },
-  }));
 
   const library = await openReportsLibrary(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);

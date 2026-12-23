@@ -887,6 +887,8 @@ export async function installAcceptanceRoutes(page, options = {}) {
     if (decoded.includes('/invoice-timing/') || decoded.includes('/payables-ageing/') || decoded.includes('/people/') || decoded.includes('/received/')) {
       return odataError(route, 424, 'SourceNotPublished', 'This measure has not been published for the selection');
     }
+    // AUD-07: a screen says Synthetic only when a publication does, so this fixture says it is.
+    if (decoded.includes('/information/measures')) return json(route, { value: [{ measure: 'invoiced', source: 'synthetic' }] });
     if (decoded.includes('/information/')) return json(route, { value: [] });
     if (decoded.includes('/feeds/') || decoded.includes('/run/') || decoded.includes('/snapshots/') || decoded.includes('/settings/') || decoded.includes('/access-admin/')) {
       return json(route, { value: [], '@odata.count': 0 });

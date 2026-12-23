@@ -465,8 +465,10 @@ export function HomePage({
   view, onNavigate, areas, needsYouCount, filterBar, onOpenScope, onSelectCompany, pinnedReports,
   amountMode, onAmountModeChange, chartMode: chartModeProp, onChartModeChange, numberPreferences,
 }) {
-  const origin = useDataOrigin('invoiced', 'paid', 'committed', 'open-commitment', 'fiscal-periods', 'po-counts');
   const data = useHomeOverviewData(view);
+  // Nothing to label until a scope puts figures on the screen.
+  const origin = useDataOrigin(...(data.hasScope
+    ? ['invoiced', 'paid', 'committed', 'open-commitment', 'fiscal-periods', 'po-counts'] : []));
   const platformPreferences = useHomeNumberPreferences(numberPreferences);
   const panel = useMemo(() => scopedStateMap(data), [
     data.invoiced, data.paid, data.committed, data.open, data.fiscal, data.poCompanies, data.poVendors,

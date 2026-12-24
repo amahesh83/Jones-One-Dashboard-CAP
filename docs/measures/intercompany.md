@@ -210,6 +210,8 @@ sign, so a net credit of 50,000 is as large as a net invoice of 50,000. First ma
   their own block, "Booked as invoices, but not purchases", with the direction of a dividend or loan from
   the account list: "No comparison in version 1", or "Cannot compare" when the other book is not loaded. A
   pair that holds nothing else has no comparison row.
+  The report still lists such a pair, marked "not compared", with its payments, and its lines open like any
+  other. The same holds for a pair with only payments or held back lines. None of these has a stored pair row.
 
 ## G/L account and net amount
 
@@ -292,3 +294,5 @@ are recorded.
 - Residual items posted by payment or clearing documents with keys 21 to 32 count in Bought. Check
   them on real data.
 - May a person who holds one company see the partner's side (owner; default no).
+- "Largest flows" is not shown yet: pairs are in document currency and cannot be ranked across currencies. EUR
+  for each pair would be added up from the EUR amounts stored on each line, so it needs no new stored column.

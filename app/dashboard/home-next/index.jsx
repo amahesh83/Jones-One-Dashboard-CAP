@@ -7,6 +7,9 @@ import { DataDates } from '../data-dates.jsx';
 import { datedText } from '../date-format.js';
 import homeStyles from '../home-styles.js';
 import { notesFor } from '../report-notes.js';
+import { Attention } from './attention.jsx';
+import { mixView } from './attention-model.js';
+import { Cards } from './cards.jsx';
 import { Companies } from './companies.jsx';
 import { useCompanyHistory } from './company-history.js';
 import { Months } from './months.jsx';
@@ -98,9 +101,8 @@ function FigureBody({ figure, result, retry, ...amountProps }) {
     : <CurrencyRows amounts={result.amounts} {...amountProps} />;
 }
 
-function Figures({ figures, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope }) {
+function Figures({ figures, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope, coverage, onCoverage }) {
   const [about, setAbout] = useState(null);
-  const [coverage, setCoverage] = useState(false);
   const aboutFigure = figures.find((entry) => entry.figure.key === about);
   return (
     <section className="hn-panel" aria-label="Main figures" style={{ padding: 0 }}>
@@ -119,7 +121,7 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
             <p className="hn-when">{when}</p>
             {chosen.length > 1 && Number.isInteger(result.reporting) && (
               <button type="button" className={`hn-link${result.reporting < result.total ? ' warn' : ''}`}
-                onClick={() => setCoverage(true)}>{result.reporting} of {result.total} companies</button>
+                onClick={() => onCoverage(true)}>{result.reporting} of {result.total} companies</button>
             )}
           </li>
         ))}
@@ -139,7 +141,7 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
       {coverage && (
         <CoverageDialog companies={companies.filter((company) => chosen.includes(company.code))}
           states={Object.fromEntries(figures.map(({ figure, state }) => [figure.key, state]))}
-          onClose={() => setCoverage(false)} onOpenScope={onOpenScope} />
+          onClose={() => onCoverage(false)} onOpenScope={onOpenScope} />
       )}
     </section>
   );
@@ -147,8 +149,11 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
 
 // The parts that show figures. They share one read per measure, so a figure and its column can never differ.
 const MONTHLY = Object.freeze({ url: 'odata/v4/invoiced/monthly', periodic: true });
+// Line counts by origin, for the share without a PO. No money is read from it.
+const ORIGINS = Object.freeze({ url: 'odata/v4/invoiced/summary', periodic: true });
 
-function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies }) {
+function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies, needs, pins }) {
+  const [coverage, setCoverage] = useState(false);
   const history = useCompanyHistory(view, onChooseCompanies);
   const invoiced = useMeasure(HOME_FIGURES[0], view);
   const paid = useMeasure(HOME_FIGURES[1], view);
@@ -156,20 +161,28 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   const open = useMeasure(HOME_FIGURES[3], view);
   const reads = { invoiced, paid, committed, open };
   const [monthly, retryMonthly] = useMeasure(MONTHLY, view);
+  const [origins, retryOrigins] = useMeasure(ORIGINS, view);
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   const figures = HOME_FIGURES.map((figure) => {
     const [state, retry] = reads[figure.key];
     return { figure, state, retry, result: figureView(state, chosen), when: figure.periodic ? period : figure.dates };
   });
+  const picked = companies.filter((company) => chosen.includes(company.code));
+  const mix = mixView(origins, picked);
   return (
     <>
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
-        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
+        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
+        coverage={coverage} onCoverage={setCoverage} />
+      <div className="hn-row">
       <Trend state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
         figure={figures[0].result}
         missing={figures[0].result.missing} bars={chartMode === 'bars'}
         companies={companies.filter((company) => chosen.includes(company.code))}
         exactFirst={amountMode === 'exact'} preferences={numberPreferences} />
+      <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
+        onNavigate={onNavigate} onMissing={() => setCoverage(true)} />
+      </div>
       {chosen.length === 1 && (
         <Months state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
           figure={figures[0].result} company={companies.find((company) => company.code === chosen[0])}
@@ -179,13 +192,14 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
           exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} />
       )}
+      <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={onNavigate} />
     </>
   );
 }
 
 export function HomeNextPage({
   view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onChooseCompanies,
-  amountMode, chartMode, numberPreferences,
+  amountMode, chartMode, numberPreferences, needs, pins = [],
 }) {
   const origin = useDataOrigin(...MEASURES);
   const chosen = chosenCodes(view, companies);
@@ -221,7 +235,7 @@ export function HomeNextPage({
     body = (
       <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
-        onChooseCompanies={onChooseCompanies} />
+        onChooseCompanies={onChooseCompanies} needs={needs} pins={pins} />
     );
   }
   return (

@@ -1,0 +1,82 @@
+/* global document, window */
+// Needs attention and the cards of the new Home, step N5. Made-up figures only.
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const companies = ['One', 'Two', 'Three'].map((name, index) => ({
+  code: `T00${index + 1}`, name: `Test Company ${name}`, currency: 'DKK',
+}));
+const base = { readiness: 'ready', version: 1, covered_from: '2025-01-01', covered_to: '2025-12-31', not_published: [] };
+const origins = (code, po, nonPo) => [
+  { company_code: code, basis: 'LOCAL', currency: 'DKK', origin: 'PO', total: '1.00', lines: po },
+  { company_code: code, basis: 'LOCAL', currency: 'DKK', origin: 'NON_PO', total: '1.00', lines: nonPo },
+];
+
+async function serve(page, { missing = [], check = 'ok' } = {}) {
+  await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: companies } }));
+  for (const path of ['invoiced/headline', 'paid/summary', 'committed/summary', 'open-commitment/summary']) {
+    await page.route(`**/odata/v4/${path}**`, (route) => route.fulfill({
+      json: { ...base, not_published: path === 'paid/summary' ? missing : [], totals: [] },
+    }));
+  }
+  await page.route('**/odata/v4/invoiced/summary**', (route) => route.fulfill({
+    json: { ...base, totals: [...origins('T001', 9, 1), ...origins('T002', 1, 1), ...origins('T003', 3, 1)] },
+  }));
+  await page.route('**/odata/v4/invoiced/monthly**', (route) => route.fulfill({ json: { ...base, months: [] } }));
+  await page.route('**/odata/v4/incomplete-origin/**', (route) => (check === 'ok'
+    ? route.fulfill({ json: { value: [] } }) : route.fulfill({ status: 500, json: {} })));
+}
+
+const card = (page) => page.getByRole('region', { name: 'Invoices without a PO' });
+const attention = (page) => page.getByRole('region', { name: 'Needs attention' });
+const pins = (page) => page.getByRole('region', { name: 'My pinned reports' });
+
+async function open(page) {
+  await page.goto('/#/home-next');
+  await page.getByRole('button', { name: 'Show all companies' }).click();
+  await expect(card(page)).toContainText('With a PO');
+}
+
+test('the card gives the share of lines and the three highest companies', async ({ page }) => {
+  await serve(page);
+  await open(page);
+  await expect(card(page)).toContainText('81.3% 13 lines');
+  await expect(card(page)).toContainText('18.8% 3 lines');
+  await expect(card(page).getByRole('listitem')).toHaveText([/Two50\.0%/, /Three25\.0%/, /One10\.0%/]);
+  await expect(card(page).getByRole('link', { name: 'Test Company Two' }))
+    .toHaveAttribute('href', /slice=company%3DT002%3Borigin%3DNON_PO/);
+  await expect(attention(page)).toContainText('Test Company Two: 50.0% of invoice lines have no PO');
+  await page.addScriptTag({ content: axe.source });
+  const violations = await page.evaluate(async () => (await window.axe.run(document.querySelector('.home-next'))).violations
+    .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html.slice(0, 120)).join(' | ')}`));
+  expect(violations).toEqual([]);
+});
+
+test('missing companies need attention and open the coverage list; a failed check is said', async ({ page }) => {
+  await serve(page, { missing: ['T003'], check: 'failed' });
+  await open(page);
+  await expect(attention(page)).toContainText('Some checks are not available');
+  await expect(attention(page)).not.toContainText('Nothing needs attention');
+  await attention(page).getByRole('button', { name: /1 company has figures missing Test Company Three/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('T003');
+});
+
+test('a starred report is listed, and without one the page says how to add it', async ({ page }) => {
+  await serve(page);
+  await open(page);
+  await expect(pins(page)).toContainText('Star a report to find it here.');
+  await page.evaluate(() => { window.location.hash = '#/report/paid'; });
+  await page.getByRole('button', { name: /^Pin Paid/ }).click();
+  await expect(page.getByRole('button', { name: /^Unpin Paid/ })).toBeVisible();
+  await page.evaluate(() => { window.location.hash = '#/home-next'; });
+  await pins(page).getByRole('button', { name: 'Paid', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Paid' })).toBeVisible();
+});
+
+test('on a phone the cards stack and nothing scrolls sideways', async ({ page }) => {
+  await serve(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  expect((await card(page).boundingBox()).width).toBeGreaterThan(330);
+});

@@ -99,6 +99,22 @@ ${eurPartStyles}
 .hn-month-table thead th, .hn-month-table tfoot :is(th, td) { font-weight: 600; }
 .hn-month-table a { color: var(--jo-blue); }
 @media (pointer: coarse) { .hn-month-table a { display: inline-block; min-height: 44px; line-height: 44px; } }
+.hn-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.hn-row > .hn-panel { min-width: 0; }
+.hn-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; }
+.hn-attention ul, .hn-top, .hn-pins { margin: 8px 0; padding: 0; list-style: none; }
+.hn-attention li > :is(a, button), .hn-pins button { display: block; width: 100%; min-height: 44px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--jo-line); background: none; color: var(--jo-ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.hn-attention li > :is(a, button):hover b, .hn-pins button:hover { text-decoration: underline; }
+.hn-attention li span { display: block; color: var(--jo-sub); font-size: .86rem; overflow-wrap: anywhere; }
+.hn-share { display: flex; height: 10px; margin: 12px 0; overflow: hidden; border-radius: 6px; background: var(--jo-line); }
+.hn-share i:first-child { background: var(--jo-blue); }
+.hn-share i:last-child { background: color-mix(in srgb, var(--jo-blue) 45%, var(--jo-paper)); }
+.hn-rows { margin: 0; font-variant-numeric: tabular-nums; }
+.hn-rows > div, .hn-top li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
+.hn-rows dd { margin: 0; color: var(--jo-sub); }
+.hn-rows dd b { color: var(--jo-ink); }
+.hn-top a { color: var(--jo-blue); overflow-wrap: anywhere; }
+@container (max-width: 900px) { .hn-row { grid-template-columns: minmax(0, 1fr); } }
 @container (max-width: 900px) {
   .hn-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hn-figure:nth-child(odd) { border-left: 0; }

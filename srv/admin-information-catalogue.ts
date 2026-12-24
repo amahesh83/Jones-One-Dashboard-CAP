@@ -53,6 +53,13 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "tooltip": null
   },
   {
+    "sheet": "intercompany",
+    "title": "Intercompany",
+    "status": "synthetic implementation; SAP source mapping partly sampled, not certified; not reconciled to SAP. The reference app has no intercompany report, so the parity case is this app's own.",
+    "definition": "What group companies bought from, sold to and paid each other in the loaded year, whether both books agree, and the documents behind every figure. It is trading volume, not cost to the group: the total counts again at each step when one company buys and sells on. It never says whether a price is at arm's length.",
+    "tooltip": "Intercompany: invoices and credit notes between group companies by posting date, in the buyer's and the seller's books. Currencies are never added. Confirmed and to-be-confirmed companies are never added. Paid is as in the Paid report: SAP payment documents, and netting looks the same."
+  },
+  {
     "sheet": "invoiced",
     "title": "Invoiced",
     "status": "synthetic implementation in the reference app; source fields verified on TST (metadata); not reconciled to SAP.",

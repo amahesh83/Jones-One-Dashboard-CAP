@@ -10,7 +10,7 @@ import { poCount, serviceCoverage } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
-import { datedText } from '../../date-format.js';
+import { datedText, searchable } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -189,7 +189,7 @@ function rowMatchesSearch(row, needle) {
   return [
     row.company_code, row.vendor_code, row.vendor_name, row.currency,
     row.date_from, row.date_to, row.po_count,
-  ].some((value) => String(value ?? '').toLowerCase().includes(needle));
+  ].some((value) => searchable(value).includes(needle));
 }
 
 function CountChart({ rows, currency }) {

@@ -393,6 +393,11 @@ test('Down Payment Chains target report shell: back link, question, document cur
   await page.getByRole('button', { name: 'Close report coverage' }).click();
 
   const search = panel.getByLabel('Search loaded rows');
+  // AUD-52: a date is found as the screen writes it and as it is stored.
+  for (const date of ['31 Mar 2026', '2026-03-31']) {
+    await search.fill(date);
+    await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })).toBeVisible();
+  }
   await search.fill('USD');
   const amounts = panel.getByRole('region', { name: 'Down Payment Chains amounts table' });
   await expect(amounts.getByRole('row', { name: /S001 USD/ })).toBeVisible();

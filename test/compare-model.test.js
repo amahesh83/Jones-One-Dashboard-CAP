@@ -323,6 +323,15 @@ test('performance rows never fabricate overdue or margin, use count context and 
   assert.match(THRESHOLDS.note, /Direct invoices may be legitimate/i);
 });
 
+test('Order volume lists its date ranges in date order, not as written text', () => {
+  const companies = [{ code: 'IE01', currency: 'EUR' }, { code: 'AE01', currency: 'AED' }];
+  const poState = { loading: false, error: null, data: { version: 8, rows: [
+    { company_code: 'IE01', po_headers: 1, po_lines: 1, date_from: '2026-04-01', date_to: '2026-04-30' },
+    { company_code: 'AE01', po_headers: 1, po_lines: 1, date_from: '2026-02-01', date_to: '2026-02-28' },
+  ] } };
+  assert.equal(orderVolumeModel({ companies, poState }).coverageText, '1 Feb 2026 to 28 Feb 2026 · 1 Apr 2026 to 30 Apr 2026');
+});
+
 test('Order volume ranks PO counts with zero-based BigInt bars, stable ties and excluded states', () => {
   const companies = [
     { code: 'IE01', currency: 'EUR' },

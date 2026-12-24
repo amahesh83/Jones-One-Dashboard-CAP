@@ -413,6 +413,11 @@ test('Payables Ageing filters run on the server, the chart drills to an age buck
   await expect(coverageTable.getByRole('row', { name: /S002/ })).toBeVisible();
   await search.fill('no-such-row');
   await expect(panel.getByText('No loaded coverage rows match this loaded-row search.')).toBeVisible();
+  // AUD-52: the date is found as the screen writes it and as it is stored.
+  for (const date of ['30 Jun 2026', '2026-06-30']) {
+    await search.fill(date);
+    await expect(coverageTable.locator('tbody tr')).toHaveCount(3);
+  }
   await search.fill('');
   await expect(coverageTable.locator('tbody tr')).toHaveCount(3);
 

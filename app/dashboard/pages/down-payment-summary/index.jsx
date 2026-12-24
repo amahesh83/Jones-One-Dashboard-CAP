@@ -17,7 +17,7 @@ import {
 } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
-import { datedText } from '../../date-format.js';
+import { datedText, searchable } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
@@ -390,7 +390,7 @@ function Exports({ companies, version, generation, onError }) {
 
 function rowMatchesSearch(row, needle) {
   if (!needle) return true;
-  return Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(needle));
+  return Object.values(row).some((value) => searchable(value).includes(needle));
 }
 
 function groupSliceFromRoute(routeSlice) {

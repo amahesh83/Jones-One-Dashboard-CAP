@@ -2,6 +2,8 @@
 // server-side filter/sort query building and page maths. No React, DOM or
 // browser globals, so unit tests can import this file directly in Node.
 
+import { searchable } from './date-format.js';
+
 export const PAGE_SIZES = Object.freeze([25, 50, 100]);
 export const DEFAULT_PAGE_SIZE = 50;
 
@@ -309,16 +311,15 @@ function cellText(row, column) {
 
 function rowSearchText(row, columns) {
   if (Array.isArray(columns) && columns.length > 0) {
-    return columns.map((column) => cellText(row, column)).join(' ').toLowerCase();
+    return columns.map((column) => searchable(cellText(row, column))).join(' ');
   }
   if (row && typeof row === 'object') {
     return Object.values(row)
       .filter((value) => typeof value === 'string' || typeof value === 'number')
-      .map((value) => String(value))
-      .join(' ')
-      .toLowerCase();
+      .map(searchable)
+      .join(' ');
   }
-  return String(row ?? '').toLowerCase();
+  return searchable(row);
 }
 
 /**
@@ -334,7 +335,7 @@ export function filterLoadedRows(rows, query, { columns, getText } = {}) {
   const useGetter = typeof getText === 'function';
   return rows.filter((row) => {
     const haystack = useGetter
-      ? String(getText(row) ?? '').toLowerCase()
+      ? searchable(getText(row))
       : rowSearchText(row, columns);
     return haystack.includes(needle);
   });

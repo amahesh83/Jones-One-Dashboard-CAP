@@ -23,6 +23,13 @@ export function dated(value) {
 const IN_TEXT = /(?<![\w-])\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?(?![\w-])/g;
 export const datedText = (text) => (typeof text === 'string' ? text.replace(IN_TEXT, (found) => dated(found)) : text);
 
+// What a search over loaded rows looks through: a value as it is stored and as the screen writes it.
+export function searchable(value) {
+  const stored = String(value ?? '');
+  const shown = datedText(stored);
+  return (shown === stored ? stored : `${stored} ${shown}`).toLowerCase();
+}
+
 // The server sends some lists written as text, for example ["PO"] (AUD-53). They are written as a list.
 export function listed(value) {
   const text = String(value ?? '');

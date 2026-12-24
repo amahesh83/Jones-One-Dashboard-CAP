@@ -1302,7 +1302,7 @@ export function orderVolumeModel({ companies, poState }) {
   const ranges = new Set();
   const rows = list.map((company) => {
     const row = byCode.get(company.code);
-    if (row?.date_from && row?.date_to) ranges.add(`${datedText(row.date_from)} to ${datedText(row.date_to)}`);
+    if (row?.date_from && row?.date_to) ranges.add(`${row.date_from} to ${row.date_to}`);
     return {
       code: company.code,
       name: company.name,
@@ -1321,7 +1321,8 @@ export function orderVolumeModel({ companies, poState }) {
     status: 'ready',
     rows,
     version: poState.data.version,
-    coverageText: ranges.size ? [...ranges].sort().join(' · ') : null,
+    // Sorted as stored, then written: as written text, April would come before February.
+    coverageText: ranges.size ? datedText([...ranges].sort().join(' · ')) : null,
   };
 }
 

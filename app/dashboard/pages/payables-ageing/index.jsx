@@ -23,7 +23,7 @@ import {
   valueText,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
-import { datedText } from '../../date-format.js';
+import { datedText, searchable } from '../../date-format.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
 // age-bucket groups on Rows, and an honest unsupported state on Exports (the service has no
@@ -698,7 +698,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       row.company_code, row.basis, row.currency, row.bucket, row.age_basis, row.as_of,
       row.source_rows, row.open_rows, row.cleared_rows, row.eligible_rows, row.zero_open_rows,
       row.total_text, row.line_count,
-    ].some((value) => String(value ?? '').toLowerCase().includes(searchNeedle));
+    ].some((value) => searchable(value).includes(searchNeedle));
   };
   const sortedCoverage = hasData
     ? sortRows(data.coverage, coverageSort, COVERAGE_FIELD_TYPES, COVERAGE_TIE_BREAKERS) : [];

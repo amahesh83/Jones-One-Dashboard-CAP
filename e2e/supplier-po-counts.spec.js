@@ -442,6 +442,10 @@ test('Suppliers by PO count target report shell: back link, question, date seman
     .getByRole('row', { name: /^S001 V200 EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: 7; status Published; exact source 7/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
     .getByRole('row', { name: /V100/ })).toHaveCount(0);
+  // AUD-52: a date is found as the screen writes it.
+  await search.fill('31 Jan 2025');
+  await expect(panel.getByRole('region', { name: 'Supplier PO counts table' })
+    .getByRole('row', { name: /V100/ })).toBeVisible();
   await panel.getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(panel.getByRole('row', { name: /^S001 V100 EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: 4; status Published; exact source 4/ })).toBeVisible();
   await expect(panel.getByText(/Page 1 of 1/)).toBeVisible();

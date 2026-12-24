@@ -35,6 +35,8 @@ import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildPaid } from '../srv/core-paid.ts';
 import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
+import { buildIntercompany } from '../srv/intercompany-build.ts';
+import { intercompanyTotals, publishIntercompany, stageIntercompany } from '../srv/intercompany-publish.ts';
 import { refuse } from '../srv/scope.ts';
 import { recordBoundaryProblem, persistRunProblems, RunProblem } from '../srv/run-problems.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
@@ -69,7 +71,7 @@ interface Job {
   measure: string;
   publish: (db: any, version: number) => Promise<void>;
   run: (db: any, load_id: string, controls: ControlSource, c: ControlContext,
-    settings?: { payables?: RunConfig['payables']; source?: { relations?: Record<string, string>; schema?: string } }) => Promise<{ version: number; status: string; problem: string }>;
+    settings?: { payables?: RunConfig['payables']; source?: { relations?: Record<string, string>; schema?: string }; accountGroups?: LoadOptions['accountGroups'] }) => Promise<{ version: number; status: string; problem: string }>;
 }
 // The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
 // A test keeps the two the same; change both together.
@@ -261,6 +263,15 @@ export const JOBS: Job[] = [
     async run(db, load_id, controls, c) {
       const { exceptions } = await buildPaid(db, load_id);
       return stagePaid(db, load_id, await controls.read('paid', c) as any, await controls.read('paid_classes', c) as any, { run_id: c.run_id, exceptions });
+    },
+  },
+  {
+    // After Paid: its Paid lines are the ones built there. Trade between the group's own companies, from the load's rows.
+    measure: 'intercompany',
+    publish: publishIntercompany,
+    async run(db, load_id, _controls, _c, settings) {
+      const { lines } = await buildIntercompany(db, load_id, { accountGroups: settings?.accountGroups });
+      return stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, company_code: line.company }))));
     },
   },
   {
@@ -462,7 +473,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         try {
           // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
           if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
-          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables, source: { relations: config.load.relations, schema: config.load.schema } });
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables, source: { relations: config.load.relations, schema: config.load.schema }, accountGroups: config.load.accountGroups });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';

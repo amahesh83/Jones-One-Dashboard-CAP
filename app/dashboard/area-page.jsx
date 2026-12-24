@@ -649,7 +649,7 @@ function exactMagnitude(amount, scale) {
 
 const rawBarValue = (bar) => (bar?.rawValue !== undefined ? bar.rawValue : bar?.value);
 
-function barWidths(bars) {
+function barWidths(bars, longest = 5000) {
   let scale = 0;
   for (const bar of bars) {
     const raw = rawBarValue(bar);
@@ -668,9 +668,12 @@ function barWidths(bars) {
   }
   return magnitudes.map((value) => {
     const magnitude = value < 0n ? -value : value;
-    return largest > 0n ? Number((magnitude * 5000n) / largest) / 100 : 0;
+    return largest > 0n ? Number((magnitude * BigInt(longest)) / largest) / 100 : 0;
   });
 }
+
+// AUD-82: in a row chart the longest bar fills its track; with a negative amount among them it keeps half.
+const trackWidths = (bars) => barWidths(bars, bars.some((bar) => isNegativeAmount(rawBarValue(bar))) ? 5000 : 10000);
 
 function shareWidths(values) {
   let scale = 0;
@@ -828,7 +831,7 @@ function ChartPanel({
     ? barsForChart(descriptor, result.payload, { preferred, ...chartOptions }, format)
     : { bars: [], unit: '', extraNote: '' };
   const state = panelState({ hasScope, result, count: bars.length });
-  const widths = state === 'ready' ? barWidths(bars) : [];
+  const widths = state === 'ready' ? trackWidths(bars) : [];
   const Heading = headingLevel ?? 'h2';
   const barValue = (bar) => `${bar.value}${bar.valueUnit ? ` ${bar.valueUnit}` : ''}${bar.currency ? ` ${bar.currency}` : ''}`;
   return (
@@ -1279,7 +1282,7 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
           reportTitle={titleFor('po-counts', 'PO counts')} onNavigate={onNavigate} onRetry={onRetry}
           extraNote="Counts only, no amounts · published coverage dates shown; dashboard dates do not filter this read." />
         <MetricCard label="Still open" icon="clock"
-          customUnavailable="Open-order counts are not published. Outstanding value is published as Open commitment in the report and in the totals above."
+          customUnavailable="Open-order counts are not published. Their value is in the Open Commitment report."
           reportId="open-commitment" reportTitle={titleFor('open-commitment', 'Open Commitment')}
           onNavigate={onNavigate} />
         <MetricCard label="Overdue orders" icon="alert"
@@ -1960,7 +1963,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
               <table className="area-table">
                 <caption className="area-sr">Exact PO-linked fiscal-period totals for the selected company, basis, currency and fiscal year</caption>
                 <thead>
-                  <tr><th scope="col">Period</th><th scope="col">Total</th><th scope="col">Currency</th><th scope="col">Lines</th></tr>
+                  <tr><th scope="col">Period</th><th scope="col" className="amount">Total</th><th scope="col">Currency</th><th scope="col" className="amount">Lines</th></tr>
                 </thead>
                 <tbody>
                   {[...regularRows, ...specialRows].map((row) => (
@@ -2324,7 +2327,7 @@ function InvoicedByMonth({ result, hasScope, currency, onRetry }) {
   const data = result?.status === 'ready' ? result.payload?.data : null;
   const rows = (data?.months ?? []).filter((row) => row.currency === currency);
   const state = panelState({ hasScope, result, count: rows.length });
-  const scaled = barWidths(rows.map((row) => ({ value: row.total })));
+  const scaled = trackWidths(rows.map((row) => ({ value: row.total })));
   const widths = new Map(rows.map((row, index) => [row, [scaled[index]]]));
   // Company-currency groups come first, so the group that opens is one of them (AUD-69).
   const groups = [...new Set(rows.map((row) => `${row.basis}|${row.company_code}`))]
@@ -2534,7 +2537,7 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                   <table className="area-table">
                     <caption className="area-sr">Exact fiscal-period totals for the selected currency group as returned</caption>
                     <thead>
-                      <tr><th scope="col">Period</th><th scope="col">Total</th><th scope="col">Currency</th><th scope="col">Lines</th></tr>
+                      <tr><th scope="col">Period</th><th scope="col" className="amount">Total</th><th scope="col">Currency</th><th scope="col" className="amount">Lines</th></tr>
                     </thead>
                     <tbody>
                       {[...fiscalRegular, ...fiscalSpecial].map((row) => (

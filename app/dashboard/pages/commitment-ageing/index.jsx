@@ -12,6 +12,7 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText, listed, listText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { noStop } from '../../sentence.js';
 
 // Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
 // chart and the first preview of groups on Overview; the full coverage and
@@ -800,7 +801,7 @@ function Page({ view }) {
     ? panelStateForFailure(error, {
       subject: 'Commitment Ageing',
       versionMessage: 'The snapshot version changed while this report was loading, paging, or exporting. Previous values and export actions are withheld.',
-      fallback: `Commitment Ageing could not be loaded or exported: ${error.message}.`,
+      fallback: `Commitment Ageing could not be loaded or exported: ${noStop(error.message)}.`,
       retryLabel: 'Refresh report',
     })
     : null;

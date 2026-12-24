@@ -12,6 +12,8 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { noStop } from '../../sentence.js';
+import { usePinned } from '../../use-pinned.js';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
 // version, the company/currency filter options and the document-date scope;
@@ -152,6 +154,7 @@ function Exports({ view, period, version, generationRef, onError }) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const [pinned, togglePinned] = usePinned('committed');
   const origin = useDataOrigin('committed');
   const [probe, setProbe] = useState(null);
   const [error, setError] = useState(null);
@@ -271,7 +274,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     ? panelStateForFailure(error, {
       subject: 'Committed rows',
       versionMessage: 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld.',
-      fallback: `Committed rows could not be loaded or exported: ${error.message}.`,
+      fallback: `Committed rows could not be loaded or exported: ${noStop(error.message)}.`,
       retryLabel: 'Refresh report',
     })
     : null;
@@ -373,6 +376,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     <style>{styles}</style>
     <ReportFrame
       ariaLabel="Committed report"
+      reportTitle="Committed"
+      pinned={pinned}
+      onTogglePin={togglePinned}
+      backLabel="Procurement"
+      backHref="#/area/procurement"
       eyebrow="Procurement / report"
       definition={COMMITTED_NOTES.definition}
       question="What did we commit to buying?"

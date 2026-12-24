@@ -30,6 +30,8 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { noStop } from '../../sentence.js';
+import { usePinned } from '../../use-pinned.js';
 
 const SERVICE = 'odata/v4/received/';
 const RECEIVED_NOTES = notesFor('received');
@@ -341,6 +343,7 @@ function Headline({ ready, error }) {
 }
 
 function Page({ view }) {
+  const [pinned, togglePinned] = usePinned('received');
   const [probe, setProbe] = useState({ status: 'loading', version: null, error: null });
   const [actionError, setActionError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -451,7 +454,7 @@ function Page({ view }) {
     ? panelStateForFailure(error, {
       subject: 'Received events',
       versionMessage: 'The data version changed while this report was loading or exporting. Previous values are withheld.',
-      fallback: `Received events could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page.`,
+      fallback: `Received events could not be loaded: ${noStop(error.message)}. Change the scope and choose Show again, or refresh the page.`,
       retryLabel: 'Refresh report',
     })
     : null;
@@ -567,6 +570,11 @@ function Page({ view }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Received report"
+        reportTitle="Received"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Procurement"
+        backHref="#/area/procurement"
         eyebrow="Procurement / report"
         definition={RECEIVED_NOTES.definition}
         question="What was received and when?"

@@ -27,6 +27,7 @@ import {
 } from './home-chart.js';
 import { MonthDetailDialog } from './compare-dialogs.jsx';
 import { datedText } from './date-format.js';
+import { noStop } from './sentence.js';
 
 const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
 
@@ -826,7 +827,7 @@ function SupplierClassDetails({
           </>
         ) : (
           <p role="alert" className="jo-state jo-error">
-            Supplier-class breakdown could not be loaded: {invoicedState.spendError.message}. The Invoiced summary remains available.
+            Supplier-class breakdown could not be loaded: {noStop(invoicedState.spendError.message)}. The Invoiced summary remains available.
           </p>
         )
       )}
@@ -1224,7 +1225,8 @@ export function FinancialsPanel({
                 <button type="button" key={card.key} className="jo-moneycard"
                   onClick={() => onOpen?.(card.report)}>
                   {content}
-                  <span className="visually-hidden">Open {card.label} report for {company.code}.</span>
+                  {/* "Open Open balance report" read as a stutter; only that card needs the other verb. */}
+                  <span className="visually-hidden">{card.label.startsWith('Open') ? 'View' : 'Open'} {card.label} report for {company.code}.</span>
                 </button>
               );
             })}
@@ -1474,7 +1476,7 @@ export function PerformancePanel({
       <div className="jo-between jo-subbar">
         <small>
           {compareAllExpanded ? 'Comparison view · ' : ''}
-          Stable order by company code (overdue count not published; no overdue ranking) · showing {shown.length} of {rows.length} companies
+          Stable order by company code (overdue count not published; no overdue ranking) · showing {shown.length} of {rows.length} {rows.length === 1 ? 'company' : 'companies'}
           {examineAll || compareAllExpanded ? ' · Rates use each company’s own denominator; no percentage is averaged. Coverage column checks PO counts and Invoiced only.' : ''}
         </small>
         <span className="jo-meta">

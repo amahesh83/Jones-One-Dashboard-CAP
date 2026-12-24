@@ -29,6 +29,7 @@
 import { coverageStateLabel, serviceStateFor } from './report-notes.js';
 import { safeReportHref } from './report-slice.js';
 import { SIGN_IN_TEXT, SIGN_IN_TITLE, signInAgain } from './sign-in.js';
+import { noStop } from './sentence.js';
 
 // A service explicitly reports that no publication exists for this selection.
 export function UnpublishedStatus() {
@@ -50,7 +51,7 @@ const STATUS_STYLES = `
 .report-state-panel-box[data-tone="error"] { border-color: color-mix(in srgb, var(--bad, #b42318) 45%, var(--border, var(--line))); background: color-mix(in srgb, var(--bad, #b42318) 6%, var(--panel-solid, var(--panel))); }
 .report-state-panel strong { font-weight: 700; }
 .report-state-panel p, .report-state-panel span { margin: 0; }
-.report-state-panel-reason { margin-left: 6px; }
+.report-state-panel-reason { margin-left: 2px; }
 .report-state-panel-hint, .report-state-panel-source { display: block; margin-top: 4px; color: var(--text-muted-strong, var(--muted)); font-size: 11px; }
 .report-state-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .report-state-panel-note { margin: 6px 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warning, #b35210) 40%, var(--border, var(--line))); border-radius: 8px; background: var(--warning-bg, var(--mist)); color: var(--text, inherit); }
@@ -167,7 +168,7 @@ export function ReportStatePanel({
       <div className={rootClass} data-state={id} data-tone="error">
         <style>{STATUS_STYLES}</style>
         <div className="report-state-panel-box" data-tone="error" role="alert">
-          <strong>{label}</strong>
+          <strong>{label}</strong>{' '}
           <span className="report-state-panel-reason">{info.text}</span>
           {id === 'sign-in' && (
             <div className="report-state-panel-actions">
@@ -211,7 +212,7 @@ export function ReportStatePanel({
       <style>{STATUS_STYLES}</style>
       {showBox && (
         <div className="report-state-panel-box" data-tone={info.tone} role={info.role} aria-live={info.role ? undefined : live}>
-          <strong>{label}</strong>
+          <strong>{label}</strong>{' '}
           <span className="report-state-panel-reason">{reasonText || info.text}</span>
           {hintText && <span className="report-state-panel-hint">{hintText}</span>}
           {altText && id === 'unsupported' && <span className="report-state-panel-hint">Alternative: {altText}</span>}
@@ -223,7 +224,7 @@ export function ReportStatePanel({
         <div className="report-state-panel-note">
           <div role="status" aria-live={live} aria-atomic="true">
             <strong>{label}.</strong> {reasonText || hintText || info.text}
-            {id === 'truncated' && nextText ? ` Next step: ${nextText}.` : ''}
+            {id === 'truncated' && nextText ? ` Next step: ${noStop(nextText)}.` : ''}
             {facts && <span className="report-state-panel-source">{facts}</span>}
           </div>
           {actions}

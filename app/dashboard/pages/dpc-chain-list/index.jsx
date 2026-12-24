@@ -523,7 +523,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     <ReportStatePanel
       state="truncated"
       reason={`${data.rows.length} chain${data.rows.length === 1 ? '' : 's'} loaded from version ${data.version ?? 'unknown'}; not a total. More chains are available.`}
-      nextStep={tab === 'rows' ? 'Use More chains to load the next page at the same version.' : 'Open Rows to load the next page. More chains are available.'}
+      nextStep={tab === 'rows' ? 'Use More chains to load the next page at the same version.' : 'Open Rows to load the next page.'}
       source={sourceFacts}
     />
   ) : null;

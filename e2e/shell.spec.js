@@ -670,7 +670,7 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
     await menuButton.click();
     await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
     const primaryNav = page.getByRole('navigation', { name: 'Primary' });
-    for (const name of ['Overview', 'Action centre']) {
+    for (const name of ['Home', 'Action centre']) {
       await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
     }
     await expect(primaryNav.getByRole('link', { name: 'All reports' })).toBeVisible();

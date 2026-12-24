@@ -1,4 +1,4 @@
-// The Home section order model and safe persistence for the V3 "Customize Home" dialog.
+// The Home section order model and safe persistence for the V3 "Customise Home" dialog.
 // Pure and dependency-free (no React, no browser globals) so Node tests can import it; the
 // storage object is passed in like localStorage. It only orders the four Home sections and
 // never touches scope, theme, credentials or financial data.

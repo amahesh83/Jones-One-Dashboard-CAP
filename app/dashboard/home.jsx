@@ -888,7 +888,7 @@ export function HomePage({
               <Icon name="tune" /> Display settings
             </button>
             <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-              Customize Home
+              Customise Home
             </button>
           </div>
         </header>

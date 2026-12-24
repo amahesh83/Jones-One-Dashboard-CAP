@@ -34,7 +34,7 @@ test('Shell: rail group order, one blue active row, transparent child controls a
 
   const rail = railOf(page);
   const text = (await rail.innerText()).toLowerCase();
-  const ordered = ['workspace', 'overview', 'compare companies', 'action centre', 'my favourites',
+  const ordered = ['workspace', 'home', 'compare companies', 'action centre', 'my favourites',
     'business areas', 'procurement', 'finance & payables', 'projects & margins', 'suppliers', 'group finance',
     'tools', 'all reports'];
   let position = -1;

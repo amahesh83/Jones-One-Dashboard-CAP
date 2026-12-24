@@ -264,18 +264,22 @@ export const JOBS: Job[] = [
   },
   {
     // People publishes the supported PO activity from RAW on the document-date basis and marks
-    // creator classification not available. The existing PO-count control is a cross-check:
-    // its population is eligible TR_LINE_EXP lines, not EKKO header rows, so a difference can
-    // occur and stages as failed safely, preserving Active.
+    // creator classification not available. It counts every order created, so it is checked against the source's
+    // own order headers, not against PO counts, which count only orders with an eligible line.
     measure: 'people',
     publish: publishPeople,
     async run(db, load_id, controls, c) {
-      const poCounts = await controls.read('po_counts', c) as any[];
-      if (!poCounts.length) throw new Error('No PO counts from the source for People');
-      const companies = new Set(poCounts.map((row) => String(row.company_code)));
+      const headers = await controls.read('people_orders', c) as any[];
+      if (!headers.length) throw new Error('No order headers from the source for People');
+      // Every company of the load is built too, so a company the control leaves out fails instead of going missing.
+      const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
+      const loaded = await db.run((cds as any).ql.SELECT.from('jod.raw.EKKO').columns('BUKRS')
+        .where({ load_id, source: load.source, MANDT: load.client, BSTYP: 'F',
+          BEDAT: { between: `${c.year}0101`, and: `${c.year}1231` } }).groupBy('BUKRS'));
+      const companies = new Set([...headers.map((row) => String(row.company_code)), ...loaded.map((row: any) => String(row.BUKRS))]);
       await buildPeopleFromLoad(db, load_id, { companies, start: `${c.year}-01-01`, end: `${c.year}-12-31` });
-      return stagePeopleFromSource(db, load_id, poCounts.map((row) => ({
-        company_code: String(row.company_code), po_headers: Number(row.po_headers), po_lines: Number(row.po_lines),
+      return stagePeopleFromSource(db, load_id, headers.map((row) => ({
+        company_code: String(row.company_code), po_headers: Number(row.po_headers),
       })));
     },
   },

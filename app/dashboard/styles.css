@@ -1164,3 +1164,6 @@ dialog.modal .df { flex: none; padding: 19px 22px; border-top: 1px solid var(--l
 .jo-row-parts button:hover:not(:disabled) { border-color: var(--accent); }
 .jo-row-parts button:disabled { cursor: not-allowed; opacity: 0.6; }
 .export-run-status { flex-basis: 100%; margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-muted-strong); }
+.profile-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0 0 10px; overflow-wrap: anywhere; font-size: 13px; }
+.profile-who span { color: var(--text-muted-strong); font-size: 11px; }
+a.profile-item { text-decoration: none; color: inherit; }

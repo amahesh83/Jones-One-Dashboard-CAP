@@ -17,7 +17,7 @@ export interface ControlContext {
 
 /** The sets of controls the run can ask for. Each is a relation of one shape (REQUIRED below). */
 export type ControlName = 'invoiced' | 'committed' | 'committed_build' | 'paid' | 'paid_classes' | 'received' | 'dpc_counts' | 'dpc_fi'
-  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'allocation_accounts' | 'timing_invoices' | 'lifecycle_statuses' | 'payables_ageing';
+  | 'open' | 'open_build' | 'open_progress' | 'po_counts' | 'people_orders' | 'allocation_accounts' | 'timing_invoices' | 'lifecycle_statuses' | 'payables_ageing';
 
 export interface ControlSource {
   read(name: ControlName, c: ControlContext): Promise<Record<string, any>[]>;
@@ -40,6 +40,9 @@ const REQUIRED: Record<ControlName, string[]> = {
   open_progress: ['company_code', 'basis', 'currency', 'received', 'invoiced'],
   // PO counts: the source's PO headers and PO lines per company for the selected population.
   po_counts: ['company_code', 'po_headers', 'po_lines'],
+  // People: per company, every order header of the year, with or without a line any other measure counts. A `period`
+  // column limits it to the load's year.
+  people_orders: ['company_code', 'po_headers'],
   // Allocation: per company, the EKKN account rows of the selected PO lines and how many of those lines have any (the rest are unassigned).
   allocation_accounts: ['company_code', 'account_rows', 'assigned_lines'],
   // Timing: per company, the invoice receipts (debit) posted in the year and how many of those belong to an item with several goods receipts.

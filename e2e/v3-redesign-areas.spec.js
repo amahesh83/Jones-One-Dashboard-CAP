@@ -231,3 +231,24 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
       && filter.includes('posting_date le 2026-01-31') && url.includes('AE01');
   })).toBe(true);
 });
+
+// What holds until calendar-month totals are published (AUD-70; the month the test above expects): the page says they
+// are unavailable, and never passes a fiscal period off as a month.
+test('Group finance: while monthly totals are unavailable, no fiscal period is offered as a calendar month', async ({ page }) => {
+  const state = await installAcceptanceRoutes(page);
+  await openHome(page);
+  await chooseScope(page, { companies: ['IE01', 'AE01'] });
+  await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
+  await expect(page.getByRole('heading', { name: 'Group finance', exact: true, level: 1 })).toBeVisible();
+  await areaLoaded(page, /Loading (invoiced by currency|invoiced by company|fiscal trend)/i);
+  const periods = page.getByRole('group', { name: 'Fiscal period totals' });
+  await expect(periods.getByRole('button')).toHaveCount(1);
+  expect(await mainText(page)).toContain('Unavailable: calendar-month invoiced totals and a contract-approved monthly average are not published.');
+  const calendarMonth = /(January|February|March|April|Jun|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May) 20\d\d|\b20\d\d-\d\d\b/;
+  await expect(page.getByRole('button', { name: calendarMonth }).or(page.getByRole('link', { name: calendarMonth }))).toHaveCount(0);
+
+  await periods.getByRole('button', { name: /^2026 \/ 01: / }).click();
+  await expect(page.getByRole('heading', { name: 'Fiscal Trend', exact: true, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.location.hash)).toContain('#/report/fiscal-trend');
+  expect(state.requests.filter((request) => request.url.includes('/invoiced/Lines'))).toEqual([]);
+});

@@ -1,6 +1,7 @@
 // The account list of the intercompany report (docs/measures/intercompany.md, "Account list"): which G/L account of a
 // chart means goods and services, a dividend, a loan, something else, or is only a clearing account. Admins replace
-// it; the next build of the report reads it. The account numbers live here and never in the program or in Git.
+// it; the report reads it when it is built, so for a published report a change acts at the next load. The account
+// numbers live here and never in the program or in Git.
 namespace jod.settings;
 
 entity IntercompanyAccountList {

@@ -127,7 +127,9 @@ route "Migration", before any other rule.
 The **account list** is an app table, changed without code: chart of accounts, account, nature (or
 "clearing"), direction for dividends and loans, state (proposed or confirmed), who and when. Finance
 confirms each account. No account number is written in the program or in Git. A change takes effect at
-the next build, and the report names the list version it used.
+the next build, and the report names the list version it used. A report already published on a load is
+not rebuilt (the rebuild rule), so it then acts at the next load, and the screen says "the account list has
+changed since this report was built". The list is uploaded before the first build.
 
 An administrator replaces the whole list with a CSV file whose first line is
 `chart,account,nature,direction,state`: nature `GOODS_SERVICES`, `DIVIDEND`, `LOAN`, `OTHER` or `CLEARING`;

@@ -1,5 +1,5 @@
-// The account list of the intercompany report. Admins only. A change takes effect when the report is next built
-// from the data already loaded; no new load is needed. Every change is audited.
+// The account list of the intercompany report. Admins only. A report reads the list when it is built. One already
+// published on a load is not rebuilt (the rebuild rule), so a change then acts at the next load. Every change is audited.
 @path    : 'intercompany-accounts'
 @requires: 'DASH_Admin'
 @cds.server.body_parser.limit: '1mb' // a whole list is sent at once

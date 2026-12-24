@@ -79,6 +79,20 @@ test('a file with one wrong line changes nothing and names the line, not what it
   assert.equal(parseList(`\uFEFF${file(good)}\r\n\r\n`).length, 1, 'a byte order mark and empty last lines are read over');
 });
 
+test('the same account in two charts of accounts is two entries, each with its own nature', async () => {
+  const { body } = await upload('root', file('CHRT,400000,GOODS_SERVICES,,PROPOSED', 'CHR2,400000,DIVIDEND,PAYABLE,PROPOSED'));
+  const rows = await list();
+  assert.deepEqual(rows.map((row) => [row.chart, row.account, row.nature, row.direction]), [
+    ['CHR2', '0000400000', 'DIVIDEND', 'PAYABLE'],
+    ['CHRT', '0000400000', 'GOODS_SERVICES', ''],
+  ]);
+  assert.equal(body.version, listVersion(rows));
+  // Changing one chart leaves the entry of the other as it was.
+  const next = (await upload('root', file('CHRT,400000,OTHER,,PROPOSED', 'CHR2,400000,DIVIDEND,PAYABLE,PROPOSED'))).body;
+  assert.deepEqual([next.added, next.changed, next.removed], [0, 1, 0]);
+  assert.deepEqual((await list()).map((row) => `${row.chart} ${row.nature}`), ['CHR2 DIVIDEND', 'CHRT OTHER']);
+});
+
 test('a list of the most accounts is small enough for the service to take', async () => {
   const rows = Array.from({ length: 5000 }, (_, at) => `CHRT,${1000000000 + at},GOODS_SERVICES,,PROPOSED`);
   const { status, body } = await upload('root', file(...rows));

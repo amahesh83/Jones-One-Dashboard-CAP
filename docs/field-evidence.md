@@ -386,3 +386,10 @@ owner confirmed the SAP-side grant for both. Every loaded column below was verif
 
 These are oracle outputs for validation, not SAP source tables. Their column meanings still need
 to be checked against the oracle SQL before a `jod.load.controls` mapping is written.
+
+## User display names, catalog checked 2026-12-24 (metadata only)
+
+SAP's remote catalog for `ECC_QAS` lists the view `ABAPTABLES.V_USR_NAME` with the columns `MANDT`, `BNAME`,
+`NAME_FIRST`, `NAME_LAST` and `NAME_TEXT` (`GET_REMOTE_SOURCE_COLUMNS`; no row was read). The app reads `BNAME` and
+`NAME_TEXT` only, client 300, for listed creator IDs. Whether the connection's SAP user may read its rows is **not yet
+checked**.

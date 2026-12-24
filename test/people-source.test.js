@@ -470,3 +470,45 @@ test('People amounts are shifted by the currency places, and a currency table th
   await assert.rejects(buildPeopleFromLoad(db, cut, scope(['C1'])));
   assert.equal((await rows(db, 'PeopleCoverage', cut)).length, 0);
 });
+
+test('the People run reads a display name only for each creator it lists, and only while creator display is on', async () => {
+  const db = await database();
+  const job = JOBS.find((each) => each.measure === 'people');
+  const run = async () => {
+    const load_id = await sourceLoad(db);
+    await header(db, load_id, { EBELN: '4500000001', ERNAM: 'USER_A' });
+    await header(db, load_id, { EBELN: '4500000002', ERNAM: 'USER_B' });
+    const control = { read: async () => [{ company_code: 'C1', po_headers: 2, currency: 'EUR', total: '0' }] };
+    const staged = await job.run(db, load_id, control, { db, load_id, year: '2025', client: '300' });
+    assert.equal(staged.status, 'checked', staged.problem);
+    return (await rows(db, 'PeopleCreatorNames', load_id)).map((row) => [row.creator_id, row.creator_name]).sort();
+  };
+  const messages = [];
+  const log = cds.log('people-names');
+  const { info, warn } = log;
+  log.info = (message) => messages.push(message);
+  log.warn = (message) => messages.push(message);
+  try {
+    // Switched off: nothing is asked of the source, so a source that is not there is never noticed.
+    assert.deepEqual(await run(), []);
+    assert.deepEqual(messages, []);
+
+    // Switched on, and the names cannot be read: People still stands, and the reason is logged without any ID.
+    await setSetting(db, 'root', 'people.show_creator', 'true');
+    assert.deepEqual(await run(), []);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], /^creator names not read \(asked 2\): /);
+    assert.ok(!/USER_A|USER_B/.test(messages[0]));
+
+    await db.run('CREATE TABLE SRC_V_USR_NAME (MANDT, BNAME, NAME_TEXT)');
+    for (const row of [
+      "'300','USER_A','Test Person A'", "'300','USER_A','Test Person A, second entry'", "'300','USER_B','  '",
+      "'300','NOT_LISTED','Test Person C'", "'100','USER_B','Test Person Other Client'",
+    ]) await db.run(`INSERT INTO SRC_V_USR_NAME VALUES (${row})`);
+    messages.length = 0;
+    assert.deepEqual(await run(), [['USER_A', 'Test Person A']]);
+    assert.deepEqual(messages, ['creator names: asked 2, found 1'], 'the log carries counts only');
+  } finally {
+    Object.assign(log, { info, warn });
+  }
+});

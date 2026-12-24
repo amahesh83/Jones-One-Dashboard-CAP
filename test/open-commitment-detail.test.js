@@ -84,7 +84,8 @@ test('each request checks the person, the company, the input and both versions i
   assert.equal(await status({ companies: undefined }), 400);
   assert.equal(await status({ company_code: 'S003' }), 424, 'the live version does not hold the company');
   for (const over of [{ expected_version: undefined }, { basis: 'BOTH' }, { currency: 'usd' }, { category: 'CONTRACT' },
-    { expected_detail_version: 'x' }, { search: 'A' }, { sort: 'open asc' }, { marker: '1' }, { bucket: '0-30' }]) {
+    { expected_detail_version: 'x' }, { search: 'A%' }, { sort: 'supplier_name asc' }, { marker: '1' }, { bucket: '0-31' },
+    { supplier_name: 'A' }]) {
     assert.equal(await status(over), 400, JSON.stringify(over));
   }
   assert.equal(await status({ expected_version: version + 1 }), 409);

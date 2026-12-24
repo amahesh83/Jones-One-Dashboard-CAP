@@ -3,7 +3,9 @@
 // The Paid measure must have been built for the load: Paid lines are taken from it, never worked out again.
 import cds from '@sap/cds';
 import { storeIntercompany } from './core-intercompany.ts';
+import { accountList, listVersion } from './intercompany-account-list.ts';
 import { rateBook } from './group-currency.ts';
+import { addTo } from './group.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
 import { sapDate, tcurxCompleteForLoad } from './source-values.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
@@ -59,7 +61,7 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
   for (const row of await readFor('AUSP', 'ATINN', cabn.map((entry: any) => entry.ATINN))) {
     if (text(row.LKENZ)) continue;
     const number = sapNumber(row.OBJEK);
-    flags.set(number, [...(flags.get(number) ?? []), text(row.ATWRT)]);
+    addTo(flags, number, text(row.ATWRT));
   }
   const lineTraded = new Map<string, string>(traded.map((row: any) => [`${documentKey(row)}/${row.BUZEI}`, text(row.VBUND)]));
   const master = {
@@ -131,6 +133,10 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
   const known = new Set(heads.map(documentKey));
   for (const row of await readFor('BKPF', 'BELNR', reversed)) if (!known.has(documentKey(row))) heads.push(row);
   const headerOf = new Map(heads.map((row) => [documentKey(row), row]));
+  // Which supplier or customer each partner line of a document is, so that one party's lines are one party.
+  const partyOf = new Map<string, string>(sides.flatMap(([, rows, column]) => rows
+    .map((row): [string, string] => [`${documentKey(row)}/${row.BUZEI}`, sapNumber(row[column])])));
+  const list = await accountList(db);
   const lines = (await readFor('BSEG', 'BELNR', [...items.map(({ row }) => String(row.BELNR)), ...reversed]))
     .filter((row) => itemDocuments.has(documentKey(row)) || headerOf.has(documentKey(row)));
 
@@ -173,24 +179,27 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
       return {
         company: row.BUKRS, year: row.GJAHR, document: row.BELNR, account_type: text(row.KOART), debit_credit: text(row.SHKZG),
         amount: amount(row.WRBTR, currency, row.BUKRS), local_amount: amount(row.DMBTR, local.get(row.BUKRS) as string, row.BUKRS),
-        account: copied(row.HKONT), tax_key: copied(row.KTOSL),
+        account: copied(row.HKONT), tax_key: copied(row.KTOSL), party: partyOf.get(`${documentKey(row)}/${row.BUZEI}`) ?? '',
       };
     }),
     order_accounts: (await readFor('EKKN', 'EBELN', orders)).filter((row) => text(row.SAKTO))
       .map((row) => ({ order: row.EBELN, account: text(row.SAKTO) })),
     paid: [...events.values()] as PaidEvent[],
     accounts_copied: lines.some((row) => text(row.HKONT) !== ''),
-    account_list: [], // the account list is admin data that the app does not hold yet
+    account_list: list,
     migration_types: settings.migrationTypes ?? MIGRATION_TYPES,
   };
 
   const [rates, factors, types] = await Promise.all([read('TCURR'), read('TCURF'), read('TCURV')]);
-  return { input, partnerPoints: recognised.points as PartnerPoint[], book: rateBook({ rates, factors, types }) };
+  return {
+    input, partnerPoints: recognised.points as PartnerPoint[], book: rateBook({ rates, factors, types }),
+    listVersion: listVersion(list),
+  };
 }
 
 export async function buildIntercompany(db: any, load_id: string, settings: IntercompanySettings = {}) {
-  const { input, partnerPoints, book } = await intercompanyInput(db, load_id, settings);
+  const { input, partnerPoints, book, listVersion: account_list_version } = await intercompanyInput(db, load_id, settings);
   const result = calculateIntercompany(input);
-  await storeIntercompany(db, load_id, result, book, { partners: input.partners, points: partnerPoints });
+  await storeIntercompany(db, load_id, result, book, { partners: input.partners, points: partnerPoints, account_list_version });
   return result;
 }

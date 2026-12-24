@@ -111,3 +111,10 @@ entity IntercompanyExcluded {
   key item            : String(3);
       reason          : String(20) not null;
 }
+
+// One row for each built load: the version of the account list it read (empty: no list).
+entity IntercompanyBuilds {
+  key load_id              : String(36);
+      account_list_version : String(16);
+      built_at             : Timestamp not null;
+}

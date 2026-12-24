@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { buildIntercompany } from '../srv/intercompany-build.ts';
+import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 
 const model = await cds.load('db');
 const { SELECT, INSERT } = cds.ql;
@@ -79,6 +80,30 @@ test('the report is built from the copied rows, with shifted amounts, accounts, 
   // The app holds no account list yet: the accounts are not on it, so bought and sold are not known.
   assert.deepEqual([pounds.seller, pounds.buyer, Number(pounds.bought), Number(pounds.not_known_bought), Number(pounds.not_known_sold),
     Number(pounds.paid), pounds.outcome], ['SS01', 'BB01', 0, 100, 100, 100, 'SMALL']);
+});
+
+test('the account list in the app names the natures, its version is kept, and one party may hold several lines', async () => {
+  const db = await database();
+  // The yen invoice gets a second, retention line of the same supplier.
+  await db.run(cds.ql.UPDATE('jod.raw.BSEG').set({ WRBTR: '60.00', DMBTR: '36.00' }).where({ BELNR: '1900000002', BUZEI: '002' }));
+  await db.run(INSERT.into('jod.raw.BSEG').entries({
+    load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000002', GJAHR: '2025', BUZEI: '003', KOART: 'K', SHKZG: 'H', WRBTR: '10.00', DMBTR: '6.00',
+  }));
+  await db.run(INSERT.into('jod.raw.BSIK').entries({
+    load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000002', GJAHR: '2025', BUZEI: '003', BSCHL: '31', SHKZG: 'H', WRBTR: '10.00', DMBTR: '6.00', WAERS: 'JPY', LIFNR: 'ICSS01',
+  }));
+  await db.run(cds.ql.UPDATE('jod.raw.BSEG').set({ KOART: 'K' }).where({ BUZEI: '001', KOART: '' }));
+  await replaceList(db, 'admin', 'chart,account,nature,direction,state\nCHRT,400000,GOODS_SERVICES,,CONFIRMED\nCHRT,600000,GOODS_SERVICES,,CONFIRMED');
+  await buildIntercompany(db, load_id);
+  const of = (entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
+  const yen = (await of('IntercompanyLines')).filter((row) => row.currency_code === 'JPY');
+  assert.deepEqual(yen.map((row) => [Number(row.amount), row.nature, row.nature_reason ?? '']).sort(),
+    [[1000, 'GOODS_SERVICES', ''], [5000, 'GOODS_SERVICES', '']]);
+  const [pounds] = (await of('IntercompanyPairs')).filter((row) => row.currency_code === 'GBP');
+  assert.deepEqual([Number(pounds.bought), Number(pounds.sold), pounds.outcome], [100, 100, 'SMALL']);
+  const [built] = await of('IntercompanyBuilds');
+  assert.equal(built.account_list_version, listVersion(['400000', '600000'].map((account) =>
+    ({ chart: 'CHRT', account: account.padStart(10, '0'), nature: 'GOODS_SERVICES', direction: '', state: 'CONFIRMED' }))));
 });
 
 test('without the Paid measure nothing is built', async () => {

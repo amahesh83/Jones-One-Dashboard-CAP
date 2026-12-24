@@ -1,0 +1,228 @@
+// What every report does to show EUR (decisions 37 and 38, docs/measures/group-currency.md): which amount of a line
+// is converted, the three EUR amounts of a line with the rates used and the gaps, the status per rate type, and the
+// checks E1 to E5. The rate itself is `group-currency.ts`. A report calls these; none has a rule of its own.
+//
+// Nothing here logs or returns an order, document or line amount with a failure.
+import { RATE_TYPES, EUR, toEur, type RateBook, type RateType, type TcurfRow, type TcurrRow, type TcurvRow } from './group-currency.ts';
+import { addDecimal, compareDecimal, parseDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
+
+/** `sap`: books amount for companies with books in EUR, document currency for the others. `company`: books for all. */
+export type SourceRule = 'sap' | 'company';
+export const SOURCE_RULE: SourceRule = 'sap';
+
+/** Both amounts of a line, as the report stores them: real decimals, signed. */
+export interface LineAmounts { local: string; currency_local: string; document: string; currency_document: string }
+export interface Money { amount: string; currency: string }
+
+/** The one answer to "which amount is converted". To be confirmed by Finance. */
+export function eurSource(line: LineAmounts, rule: SourceRule = SOURCE_RULE): Money {
+  return rule === 'company' || line.currency_local === EUR
+    ? { amount: line.local, currency: line.currency_local }
+    : { amount: line.document, currency: line.currency_document };
+}
+
+export type EurColumns = { eur_eurx: string | null; eur_m: string | null; eur_p: string | null };
+const COLUMN: Record<RateType, keyof EurColumns> = { EURX: 'eur_eurx', M: 'eur_m', P: 'eur_p' };
+
+export interface EurLine { company_code: string; source: Money; rateDate: string }
+export interface EurRateUsed {
+  load_id: string; measure: string; rate_type: RateType; currency: string; rate_date: string; used_type: string;
+  direction: string; valid_from: string; rate: string; factor_from: string; factor_to: string; old: boolean;
+  factors_differ: boolean;
+}
+export interface EurGap {
+  load_id: string; measure: string; rate_type: RateType; company_code: string; month: string; currency: string;
+  reason: string; first_rate: string | null; lines: number; amount: string;
+}
+
+const add = (total: string, amount: string) => plain(addDecimal(parseDecimal(total), parseDecimal(amount)));
+const plain = (value: Decimal) => toFixedDecimal(value, value.scale);
+
+/**
+ * Collects the EUR side of one measure on one load: call `line` for each stored line and write what it answers into the
+ * line's columns, then store `ratesUsed` and `gaps`. The month of a gap is that of the rate date.
+ */
+export function eurBuild(book: RateBook, load_id: string, measure: string) {
+  const used = new Map<string, EurRateUsed>();
+  const gaps = new Map<string, EurGap>();
+  return {
+    line({ company_code, source, rateDate }: EurLine): EurColumns {
+      const columns: EurColumns = { eur_eurx: null, eur_m: null, eur_p: null };
+      for (const rate_type of RATE_TYPES) {
+        const answer = book.find(rate_type, source.currency, rateDate);
+        columns[COLUMN[rate_type]] = toEur(parseDecimal(source.amount), answer);
+        if (answer.state === 'found') {
+          used.set(`${rate_type}\0${source.currency}\0${rateDate}`, {
+            load_id, measure, rate_type, currency: source.currency, rate_date: rateDate, used_type: answer.usedType,
+            direction: answer.direction, valid_from: answer.validFrom, rate: plain(answer.rate),
+            factor_from: plain(answer.factorFrom), factor_to: plain(answer.factorTo), old: answer.old,
+            factors_differ: answer.factorsDiffer,
+          });
+        } else if (answer.state === 'missing') {
+          const month = rateDate.slice(0, 7);
+          const key = `${rate_type}\0${company_code}\0${month}\0${source.currency}\0${answer.reason}`;
+          const gap = gaps.get(key) ?? { load_id, measure, rate_type, company_code, month, currency: source.currency,
+            reason: answer.reason, first_rate: answer.firstRate ?? null, lines: 0, amount: '0' };
+          gap.lines += 1;
+          gap.amount = add(gap.amount, source.amount);
+          gaps.set(key, gap);
+        }
+      }
+      return columns;
+    },
+    ratesUsed: (): EurRateUsed[] => [...used.values()],
+    gaps: (): EurGap[] => [...gaps.values()],
+  };
+}
+
+// ----- Checks -----
+
+export type EurCheck = 'E1' | 'E2' | 'E3' | 'E4' | 'E5';
+/** Which check does not hold, for which rate type, and the company where the check is per company. No amounts. */
+export interface EurFailure { check: EurCheck; rate_type: RateType; company_code: string }
+
+export interface CheckedLine extends EurColumns { company_code: string; local: string; currency_local: string }
+
+const same = (a: string, b: string) => compareDecimal(parseDecimal(a), parseDecimal(b)) === 0;
+const failures = (check: EurCheck, rate_type: RateType, companies: Iterable<string>): EurFailure[] =>
+  [...new Set(companies)].map((company_code) => ({ check, rate_type, company_code }));
+
+const books = (line: CheckedLine): Money => ({ amount: line.local, currency: line.currency_local });
+
+/**
+ * E1: an amount already in EUR is shown unchanged, line by line. `own` is that amount: the books amount of companies
+ * with books in EUR, and the document amount for intercompany and down-payment chains.
+ */
+export function checkEuroLines<Line extends EurColumns & { company_code: string }>(
+  lines: readonly Line[], own: (line: Line) => Money,
+): EurFailure[] {
+  return RATE_TYPES.flatMap((type) => failures('E1', type, lines
+    .filter((line) => own(line).currency === EUR)
+    .filter((line) => line[COLUMN[type]] === null || !same(line[COLUMN[type]]!, own(line).amount))
+    .map((line) => line.company_code)));
+}
+export const checkEuroCompanies = (lines: readonly CheckedLine[]): EurFailure[] => checkEuroLines(lines, books);
+
+/** E2: every line has a EUR amount or is counted in the gaps, company by company. */
+export function checkGaps(lines: ReadonlyArray<EurColumns & { company_code: string }>, gaps: readonly EurGap[]): EurFailure[] {
+  return RATE_TYPES.flatMap((type) => {
+    const open = new Map<string, number>();
+    for (const line of lines) if (line[COLUMN[type]] === null) open.set(line.company_code, (open.get(line.company_code) ?? 0) + 1);
+    for (const gap of gaps) if (gap.rate_type === type) open.set(gap.company_code, (open.get(gap.company_code) ?? 0) - gap.lines);
+    return failures('E2', type, [...open].filter(([, left]) => left !== 0).map(([company]) => company));
+  });
+}
+
+export interface EurGroup { key: string; company_code: string; rate_type: RateType; amount: string; missing: number }
+
+/** E3: every stored group is exactly the sum of its lines, with the same count of lines without a rate. */
+export function checkGroups<Line extends EurColumns & { company_code: string }>(
+  lines: readonly Line[], keyOf: (line: Line) => string, groups: readonly EurGroup[],
+): EurFailure[] {
+  return RATE_TYPES.flatMap((type) => {
+    const sums = new Map<string, { company_code: string; amount: string; missing: number }>();
+    for (const line of lines) {
+      const key = keyOf(line);
+      const sum = sums.get(key) ?? { company_code: line.company_code, amount: '0', missing: 0 };
+      const value = line[COLUMN[type]];
+      if (value === null) sum.missing += 1; else sum.amount = add(sum.amount, value);
+      sums.set(key, sum);
+    }
+    const wrong: string[] = [];
+    for (const group of groups.filter((entry) => entry.rate_type === type)) {
+      const sum = sums.get(group.key);
+      if (!sum || sum.missing !== group.missing || !same(sum.amount, group.amount)) wrong.push(group.company_code);
+      sums.delete(group.key);
+    }
+    // A sum of lines with no stored group is as wrong as a group with no lines.
+    for (const sum of sums.values()) wrong.push(sum.company_code);
+    return failures('E3', type, wrong);
+  });
+}
+
+/**
+ * The source amounts of one company, currency and rate date, summed by a query of their own, beside the stored EUR sum
+ * of those lines and the number of lines that have a EUR amount.
+ */
+export interface SourceSum {
+  company_code: string; currency: string; rateDate: string; source: string; lines: number;
+  eur: Record<RateType, { amount: string; lines: number }>;
+}
+
+/**
+ * E4: the independent recalculation. It finds the rate in the raw rows itself and converts each summed source amount;
+ * it must not call `group-currency.ts`, so that a wrong direction or swapped factors there are seen here. The stored
+ * sum may differ by at most 0.005 EUR for each line, the rounding of the lines.
+ */
+export function checkRecalculation(sums: readonly SourceSum[], tables: {
+  rates: readonly TcurrRow[]; factors: readonly TcurfRow[]; types: readonly TcurvRow[];
+}): EurFailure[] {
+  const wrong: EurFailure[] = [];
+  for (const sum of sums) {
+    for (const type of RATE_TYPES) {
+      const stored = sum.eur[type];
+      const again = sum.currency === EUR ? Number(sum.source) : recalculated(tables, type, sum);
+      // One currency and date has one rate: all of its lines have an amount, or none. Floating point is enough here,
+      // because the allowance is half a cent a line.
+      const holds = again === null ? stored.lines === 0
+        : stored.lines === sum.lines && Math.abs(again - Number(stored.amount)) <= 0.005 * stored.lines + 1e-6;
+      if (!holds) {
+        wrong.push({ check: 'E4', rate_type: type, company_code: sum.company_code });
+      }
+    }
+  }
+  return wrong;
+}
+
+// Rules 4 to 8 of the sheet, written a second time on purpose, on the stored (inverted) dates themselves: a smaller
+// stored date is a later day, so "on or before" is "at least the date's own inverted number".
+function recalculated(tables: Parameters<typeof checkRecalculation>[1], type: RateType, sum: SourceSum): number | null {
+  const inverted = (iso: string) => 99_999_999 - Number(iso.replaceAll('-', ''));
+  const asked = inverted(sum.rateDate);
+  const newest = <Row extends { KURST: string; FCURR: string; TCURR: string; GDATU: string }>(rows: readonly Row[], kind: string, from: string, to: string) =>
+    rows.filter((row) => row.KURST === kind && row.FCURR === from && row.TCURR === to && Number(row.GDATU) >= asked)
+      .sort((a, b) => Number(a.GDATU) - Number(b.GDATU))[0];
+  const setting = newest(tables.factors, type, sum.currency, EUR);
+  let used: string = type;
+  const other = String(setting?.ABWCT ?? '').trim();
+  if (setting && other && other !== type) {
+    const text = String(setting.ABWGA ?? '').trim();
+    if (text && !/^\d{8}$/.test(text)) return null;
+    if (asked <= (Number(text) || Number(setting.GDATU))) used = other;
+  }
+  const limit = new Date(Date.parse(`${sum.rateDate}T00:00:00Z`) - 366 * 86_400_000).toISOString().slice(0, 10);
+  const young = (row: TcurrRow | undefined) => (row && Number(row.GDATU) <= inverted(limit) ? row : undefined);
+  let forward = true;
+  let rate = young(newest(tables.rates, used, sum.currency, EUR));
+  if (!rate && tables.types.some((row) => row.KURST === used && row.XINVR === 'X')) {
+    rate = young(newest(tables.rates, used, EUR, sum.currency));
+    forward = false;
+  }
+  if (!rate || !Number(rate.UKURS)) return null;
+  const factors = newest(tables.factors, used, forward ? sum.currency : EUR, forward ? EUR : sum.currency);
+  const held = factors && Number(factors.FFACT) > 0 && Number(factors.TFACT) > 0 ? factors : rate;
+  const [from, to] = [Number(held.FFACT), Number(held.TFACT)];
+  if (!(from > 0) || !(to > 0)) return null;
+  const value = Number(rate.UKURS);
+  // What one unit of the row's first currency is worth in its second.
+  const worth = value > 0 ? value * to / from : to / (-value * from);
+  return Number(sum.source) * (forward ? worth : 1 / worth);
+}
+
+/** E5: the total over the companies is the sum of the company totals, and none of them is left out. */
+export function checkTotal(rate_type: RateType, total: string, companies: ReadonlyMap<string, string>): EurFailure[] {
+  const sum = [...companies.values()].reduce(add, '0');
+  return same(sum, total) ? [] : [{ check: 'E5', rate_type, company_code: '' }];
+}
+
+export interface EurState { rate_type: RateType; state: 'ready' | 'incomplete' | 'failed'; reason: string }
+
+/** One status per rate type: a failed check holds EUR back; otherwise a gap makes it incomplete. */
+export function eurStatus(gaps: readonly EurGap[], failed: readonly EurFailure[]): EurState[] {
+  return RATE_TYPES.map((rate_type) => {
+    const checks = [...new Set(failed.filter((entry) => entry.rate_type === rate_type).map((entry) => entry.check))].sort();
+    if (checks.length) return { rate_type, state: 'failed', reason: `check ${checks.join(', ')}` };
+    const lines = gaps.filter((gap) => gap.rate_type === rate_type).reduce((count, gap) => count + gap.lines, 0);
+    return lines ? { rate_type, state: 'incomplete', reason: `${lines} lines without a rate` } : { rate_type, state: 'ready', reason: '' };
+  });
+}

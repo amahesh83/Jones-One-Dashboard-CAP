@@ -99,6 +99,15 @@ test('pages by marker: forward with the answer\'s marker, back with the one alre
     expect((await asked(page)).at(-1)).toBe('');
   }
   expect(await page.evaluate(() => window.asked.at(-1))).toMatchObject({ key: 'second', sort: 'order desc' });
+  // A marker is dropped with its criteria: coming back to them starts at the first page, not where it was left.
+  await button(page, 'Next page').click();
+  await expect(page.getByText('Showing 26–50 of 60 rows')).toBeVisible();
+  await page.evaluate(() => window.show('third'));
+  await expect(page.getByText('Showing 1–25 of 60 rows')).toBeVisible();
+  await page.evaluate(() => window.show('second'));
+  await expect.poll(() => page.evaluate(() => window.asked.at(-1).key)).toBe('second');
+  await expect(page.getByText('Showing 1–25 of 60 rows')).toBeVisible();
+  expect((await asked(page)).at(-1)).toBe('');
   // The table's own notes are about the OData services, which this request is not.
   await expect(page.locator('.report-rows-note')).toHaveCount(0);
 });

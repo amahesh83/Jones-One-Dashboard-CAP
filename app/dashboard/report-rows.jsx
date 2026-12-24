@@ -245,6 +245,13 @@ export function ReportRows({
     setSearch('');
   }, [criteriaKey]);
 
+  // A marker carries the last row's values: it is dropped with its criteria, and when the page is blocked.
+  useEffect(() => {
+    if (!source) return;
+    setPageState((now) => (now.key === null || (now.key === criteriaKey && !blocked)
+      ? now : { ...now, key: null, page: 0, markers: [''] }));
+  }, [criteriaKey, blocked]);
+
   const markers = pageState.key === criteriaKey ? pageState.markers : [''];
   const marker = markers[currentPage] ?? '';
   // The page's request function is new on every render; what it depends on is in the keys below.

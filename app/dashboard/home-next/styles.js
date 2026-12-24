@@ -68,6 +68,30 @@ ${eurPartStyles}
   .hn-table tbody td::before { content: attr(data-label); color: var(--jo-sub); }
   .hn-table tbody th { padding: 2px 0 6px; border: 0; }
 }
+.hn-currencies { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.hn-currencies button { min-height: 32px; padding: 2px 10px; border: 1px solid var(--jo-line); border-radius: 9px; background: var(--jo-paper); color: var(--jo-ink); font: inherit; cursor: pointer; }
+.hn-currencies button[aria-pressed="true"] { border-color: var(--jo-blue); color: var(--jo-blue); font-weight: 600; }
+.hn-trend-message { padding: 48px 0; text-align: center; }
+.hn-wait.hn-plot-wait { display: block; width: 100%; height: 218px; margin-top: 14px; }
+.hn-plot { position: relative; height: 218px; margin: 14px 0 36px 76px; }
+.hn-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--jo-line); }
+.hn-grid > span { position: absolute; right: 100%; top: -10px; margin-right: 8px; color: var(--jo-sub); font-size: .76rem; white-space: nowrap; }
+.hn-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.hn-plot polyline { fill: none; stroke: var(--jo-blue); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.hn-dot { position: absolute; width: 8px; height: 8px; margin: 0 0 -4px -4px; border-radius: 50%; background: var(--jo-blue); }
+.hn-month { position: absolute; top: 0; bottom: -30px; padding: 0; border: 0; background: none; color: var(--jo-sub); font: inherit; font-size: .76rem; cursor: pointer; }
+.hn-month > span { position: absolute; left: 0; right: 0; bottom: 4px; overflow: hidden; }
+.hn-month:hover, .hn-month:focus-visible { background: color-mix(in srgb, var(--jo-blue) 8%, transparent); }
+.hn-tip { position: absolute; top: -8px; z-index: 5; max-width: 80%; padding: 8px 12px; border: 1px solid var(--jo-line); border-radius: 10px; background: var(--jo-paper); font-size: .82rem; pointer-events: none; }
+.hn-months { margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.hn-months li { display: grid; grid-template-columns: 1fr auto 6em; gap: 12px; align-items: center; min-height: 36px; border-bottom: 1px solid var(--jo-line); }
+.hn-months small { color: var(--jo-sub); text-align: right; }
+@media (pointer: coarse) { .hn-currencies button, .hn-months li { min-height: 44px; } }
+/* Twelve month names do not fit a phone: every second one is written; each month can still be chosen. */
+@container (max-width: 520px) {
+  .hn-plot { margin-left: 64px; }
+  .hn-month:nth-of-type(even) > span { visibility: hidden; }
+}
 @container (max-width: 900px) {
   .hn-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hn-figure:nth-child(odd) { border-left: 0; }

@@ -260,3 +260,35 @@ test('EUR totals are held back after a failed check, and not shown from a load w
   await publish({ rates: false });
   assert.deepEqual(await answers(), ['summary', 'headline', 'monthly'].map((name) => [name, 424, 'EurNotAvailable']));
 });
+
+test('migration entries stay in Invoiced, and each company that has them is told how many and how much', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  // One document of each company is a migration upload.
+  await publish({
+    prepare: (load_id) => db.run(UPDATE('jod.raw.BKPF').set({ BLART: 'ZZ' })
+      .where({ load_id, MANDT: '300', BELNR: { in: ['1900000001', '1900000002'] } })),
+  });
+  const rows = (await call('bob', 'invoiced/Lines?companies=all')).body.value;
+  assert.equal(rows.length, 5, 'they are not left out');
+  const moved = rows.filter((row) => /-190000000[12]$/.test(row.document_key));
+  assert.equal(moved.length, 2);
+  const note = (answer) => answer.migration_entries.map((row) => [row.company_code, row.basis, row.currency, row.lines, Number(row.total)]);
+  const wanted = moved.flatMap((row) => [
+    [row.company_code, 'DOCUMENT', row.currency_document, 1, Number(row.net_document)],
+    [row.company_code, 'LOCAL', row.currency_local, 1, Number(row.net_local)],
+  ]).sort();
+  for (const name of ['summary', 'headline', 'monthly']) {
+    assert.deepEqual(note((await total('bob', name)).body).sort(), wanted, name);
+  }
+  const euro = (await inEur('bob', 'headline')).body;
+  const amounts = (await lines('bob')).body.value.filter((row) => /-190000000[12]$/.test(row.document_key));
+  assert.deepEqual(note(euro), amounts.map((row) => [row.company_code, 'EUR', 'EUR', 1, Number(row.amount_eur)]));
+  assert.deepEqual(euro.migration_entries.map((row) => row.lines_without_rate), [0, 0]);
+  assert.deepEqual([...new Set((await total('alice', 'headline')).body.migration_entries.map((row) => row.company_code))], ['S001']);
+  // Outside their dates there are none, and M has no rate for the second company's.
+  assert.deepEqual((await total('bob', 'headline', ',date_from=2027-01-01,date_to=2027-01-31')).body.migration_entries, []);
+  assert.equal((await set('M')).status, 204);
+  const open = (await inEur('bob', 'summary')).body.migration_entries.at(-1);
+  assert.deepEqual([open.company_code, open.total ?? null, open.lines_without_rate], ['S002', null, 1]);
+  assert.equal((await set('EURX')).status, 204);
+});

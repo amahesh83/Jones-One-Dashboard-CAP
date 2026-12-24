@@ -66,6 +66,14 @@ versus zero, failed load keeping the last good version.
 - How the owner's 2025 workbook treats credit memos and reversals (reconciliation, not definition).
 - Invoicing party (`RBKP-LIFNR`) versus PO vendor (`EKKO-LIFNR`) for supplier views.
 
+## Migration entries
+
+Old items taken over from the former system are booked as document type `ZZ`. They are part of Invoiced (owner's
+decision, 24 December 2026), so that Invoiced agrees with SAP's plain total. `summary`, `headline` and `monthly` give
+`migration_entries`: for each company that has such lines in the chosen dates, their number and amount by currency
+(basis `DOCUMENT` or `LOCAL`; `EUR` in EUR, with the lines that have no rate). Each line keeps its `document_type`
+(`BKPF-BLART`), filled when Invoiced is built; a line of an invoice without an accounting document has none.
+
 ## Group currency EUR
 
 The rules are in [group-currency.md](group-currency.md). How Invoiced applies them:

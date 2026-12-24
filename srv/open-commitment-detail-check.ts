@@ -130,10 +130,11 @@ export async function proofFor(db: any, pair: PublishedPair & { ageing: { versio
   options: ProofOptions & { timeLimit?: number } = {}): Promise<Proof> {
   const { SELECT } = (cds as any).ql;
   const { company_code, open, ageing } = pair;
-  const [[load], [coverage]] = await Promise.all([
-    db.run(SELECT.from('jod.raw.Loads').where({ load_id: ageing.load_id })),
-    db.run(SELECT.from('jod.mart.CommitmentAgeingCoverage').where({ version: ageing.version, company_code })),
-  ]);
+  // In a transaction of their own: a request that asked must hold no connection while it waits for the proof.
+  const [[load], [coverage]] = await db.tx((tx: any) => Promise.all([
+    tx.run(SELECT.from('jod.raw.Loads').where({ load_id: ageing.load_id })),
+    tx.run(SELECT.from('jod.mart.CommitmentAgeingCoverage').where({ version: ageing.version, company_code })),
+  ]));
   const key = JSON.stringify([ageing.load_id, open.version, ageing.version, company_code, load?.loaded_at,
     Object.entries(coverage ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))]);
   // Nothing is awaited from here to the new entry, so two requests at once start one proof.

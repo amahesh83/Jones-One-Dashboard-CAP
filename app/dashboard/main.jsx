@@ -1656,7 +1656,7 @@ function App({ pages }) {
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
-            numberPreferences={numberPreferences}
+            numberPreferences={numberPreferences} companies={companies ?? undefined}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}

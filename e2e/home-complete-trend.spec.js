@@ -106,3 +106,23 @@ test('AUD-71: Business activity names a company the complete answer lacks and dr
   await expect(activity).toContainText('Monthly figures are not published for S002, so no combined trend is drawn.');
   await expect(activity.locator('svg')).toHaveCount(0);
 });
+
+test('AUD-73: the charts keep their height while they load, so what is below does not jump', async ({ page }) => {
+  const rows = ['S001', 'S002'].flatMap((company_code) => MONTHS.map((month) => ({ version: 7, company_code, ...month })));
+  let held;
+  let release;
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, OWN_EUR);
+  await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, async (route) => { await held; await periods(rows)(route); });
+  for (const width of [1400, 1100, 390]) {
+    held = new Promise((resolve) => { release = resolve; });
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('about:blank');
+    const trend = await allCompanies(page);
+    const panels = page.locator('.cf-panels');
+    await expect(trend.locator('[aria-busy="true"]')).toBeVisible();
+    const waiting = (await panels.boundingBox()).height;
+    release();
+    await expect(trend.locator('[data-cf-point]').first()).toBeVisible();
+    expect(Math.abs((await panels.boundingBox()).height - waiting), `height change at ${width}px`).toBeLessThanOrEqual(24);
+  }
+});

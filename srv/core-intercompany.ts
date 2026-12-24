@@ -14,6 +14,17 @@ const sum = (values: string[]): Decimal => values.reduce((total, value) => addDe
 const equals = (value: string | null, expected: Decimal, held: boolean): boolean =>
   (held ? value !== null && compareDecimal(parseDecimal(value), expected) === 0 : value === null);
 
+// An order can have more accounts than the column holds: keep whole ones and say how many more.
+const MOST_TEXT = 255;
+function fitting(accounts: string | null): string | null {
+  if (accounts === null || accounts.length <= MOST_TEXT) return accounts;
+  const all = accounts.split(' ');
+  const shown = (kept: number) => `${all.slice(0, kept).join(' ')} +${all.length - kept} more`;
+  let kept = all.length - 1;
+  while (kept > 0 && shown(kept).length > MOST_TEXT) kept -= 1;
+  return shown(kept);
+}
+
 /** Every total is worked out again from the lines. Each problem names documents or companies, never an amount. */
 export function tieProblems(result: IntercompanyResult): string[] {
   const problems: string[] = [];
@@ -89,7 +100,7 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
     IntercompanyAccounts: result.accounts.map((part) => {
       const part_no = partNumbers.get(part.line) ?? 0;
       partNumbers.set(part.line, part_no + 1);
-      return { line_no: part.line, part_no, kind: part.kind, account: part.account, amount: part.amount, local_amount: part.local_amount };
+      return { line_no: part.line, part_no, kind: part.kind, account: fitting(part.account), amount: part.amount, local_amount: part.local_amount };
     }),
     IntercompanyLinks: result.links.map((link, link_no) => ({ link_no, link_rule: link.rule, difference: link.difference })),
     IntercompanyPairs: result.pairs.map(({ currency, result: outcome, reason, ...pair }) =>

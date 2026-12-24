@@ -228,7 +228,10 @@ const sortKey = (line: any): string =>
   [line.posting_date, line.company_code, line.document_number, line.fiscal_year, line.item, String(line.line_no).padStart(9, '0')].join('|');
 const inOrder = (lines: any[]): any[] => [...lines].sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1));
 
-interface Clicked { seller: string; buyer: string; currency: string; state: string; figure: string; nature: string }
+interface Clicked {
+  seller: string; buyer: string; currency: string; state: string; figure: string; nature: string;
+  reason: string | null; direction: string | null; // null: not narrowed
+}
 
 // The lines of one figure of a pair, tied to the pair's stored row. The figure's book must be one the person holds.
 async function figureOf(db: any, held: string[], at: Clicked, expected: unknown) {
@@ -239,7 +242,9 @@ async function figureOf(db: any, held: string[], at: Clicked, expected: unknown)
   const [stored] = withUnstored(await db.run(SELECT.from(core('Pairs'))
     .where({ load_id: live.load_id, seller: at.seller, buyer: at.buyer, currency_code: at.currency, state: at.state })),
     new Map(rows.length ? [[lineKey(at.seller, at.buyer, at.currency, at.state), rows]] : []));
-  const figure = rows.filter((line) => line.figure === at.figure && (!at.nature || line.nature === at.nature));
+  const narrowed = (value: string | null, held: unknown) => value === null || value === (held ?? '');
+  const figure = rows.filter((line) => line.figure === at.figure && (!at.nature || line.nature === at.nature) &&
+    narrowed(at.reason, line.nature_reason) && narrowed(at.direction, line.nature_direction));
   if (!stored || !figure.length) refuse(404, NOT_THERE);
   return { live, companies, lines, text, figure, ties: pairRow(stored, rows, companies, text).ties,
     head: { version: live.version, published_at } };
@@ -319,10 +324,10 @@ export default class IntercompanyService extends (cds as any).ApplicationService
     // The clicked figure of `lines` and `document`: who asks, then what.
     const figure = (action: string, read: typeof linesOf) => (this as any).on(action, async (req: any) => {
       const db = (cds as any).db;
-      const { seller, buyer, currency, state, figure: name, nature = null, top = null, marker = null } = req.data;
+      const { seller, buyer, currency, state, figure: name, nature = null, reason = null, direction = null, top = null, marker = null } = req.data;
       if (!COMPANY.test(seller ?? '') || !COMPANY.test(buyer ?? '')) return req.reject(400, 'Give the seller and the buyer');
       if (!/^[A-Z]{3}$/.test(currency ?? '') || !['CONFIRMED', 'TO_BE_CONFIRMED'].includes(state) || !FIGURES.includes(name) ||
-        !/^[A-Z_]{0,16}$/.test(nature ?? '') || !(top === null || SIZES.includes(top)) || !/^\d{0,9}$/.test(marker ?? '')) {
+        ![nature, reason, direction].every((value) => /^[A-Z_]{0,20}$/.test(value ?? '')) || !(top === null || SIZES.includes(top)) || !/^\d{0,9}$/.test(marker ?? '')) {
         return req.reject(400, 'The request is not one this report can answer');
       }
       const all = await chosenCompanies(db, req.user.id, 'all');
@@ -330,8 +335,8 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       // A sale is in the seller's book, a purchase or a payment in the buyer's; the held back figures are in either.
       const book = name === 'SOLD' ? [seller] : name === 'BOUGHT' || name === 'PAID' ? [buyer] : [seller, buyer];
       if (!book.some((code: string) => held.includes(code))) return req.reject(403, 'You do not have access to this company');
-      const at = { seller, buyer, currency, state, figure: name, nature: nature ?? '' };
-      const named = Object.entries({ currency, state, figure: name, nature }).filter(([, value]) => value).map(([key]) => key);
+      const at = { seller, buyer, currency, state, figure: name, nature: nature ?? '', reason, direction };
+      const named = Object.entries({ currency, state, figure: name, nature, reason, direction }).filter(([, value]) => value).map(([key]) => key);
       return answer(req, action, held, () => read(db, req.user, held, at, req.data), named);
     });
     figure('lines', linesOf);

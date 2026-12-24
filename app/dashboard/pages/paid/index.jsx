@@ -1,7 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
-import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
+import { chosenBasisFirst, currencyFirst, normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { resolveReportValue } from '../../report-values.js';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
@@ -286,7 +286,7 @@ function Exports({ companies, period, version, onError }) {
   );
 }
 
-function PaidChart({ summaryState, summary, slice, onSlice, summaryDates }) {
+function PaidChart({ summaryState, summary, currency, slice, onSlice, summaryDates }) {
   const preferences = useReportNumberPreferences();
   if (!summary) {
     const message = summaryState.status === 'error'
@@ -307,7 +307,7 @@ function PaidChart({ summaryState, summary, slice, onSlice, summaryDates }) {
     );
   }
   const totals = summary.totals ?? [];
-  const visible = slice?.basis ? totals.filter((item) => item.basis === slice.basis) : totals;
+  const visible = chosenBasisFirst(slice?.basis ? totals.filter((item) => item.basis === slice.basis) : totals, currency);
   if (!visible.length) {
     return (
       <section className="report-chart panel" aria-label="Paid chart">
@@ -777,7 +777,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       onClearFilters={clearRowFilters}
       filterHint={PAID_FILTER_HINT}
       showFilters
-      sortSpec={LINES_SORT}
+      sortSpec={{ ...LINES_SORT, lead: currencyFirst(view.currency) }}
       sort={rowsSort}
       onSortChange={setRowsSort}
       paged={paged}
@@ -929,7 +929,7 @@ function Page({ view, routeTab = null, onRouteState }) {
             <button type="button" className="linkish" onClick={() => onSliceChange(null)}>Clear slice filter</button>
           </>
         ) : null}
-        chart={<PaidChart summaryState={summaryState} summary={summaryForDisplay}
+        chart={<PaidChart summaryState={summaryState} summary={summaryForDisplay} currency={view.currency}
           slice={slice} onSlice={applyChartSlice}
           summaryDates={matchedSummary ? `${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}` : undefined} />}
         figure={figure}

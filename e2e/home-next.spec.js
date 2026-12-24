@@ -100,7 +100,8 @@ test('several currencies are never added: a figure needs the server sum', async 
     ] },
   });
   await open(page);
-  await expect(figure(page, 'invoiced')).toContainText('2 currencies. Choose Group EUR for one figure');
+  await expect(figure(page, 'invoiced')).toContainText('2 currencies. Different currencies are not added');
+  await expect(figure(page, 'invoiced')).not.toContainText('Group EUR');
   await expect(figure(page, 'invoiced')).toContainText('2 of 2 companies');
   await expect(figure(page, 'paid').getByRole('definition')).toHaveCount(2);
   await expect(figure(page, 'paid')).toContainText('DKK');

@@ -87,7 +87,12 @@ function FigureBody({ figure, result, retry, ...amountProps }) {
   }
   if (kind === 'several') {
     const { currencies } = result;
-    return <p className="hn-text">{currencies} {currencies === 1 ? 'currency' : 'currencies'}. Choose Group EUR for one figure</p>;
+    // Group EUR is off, so the text does not send anyone there.
+    return (
+      <p className="hn-text">
+        {currencies === 1 ? '1 currency. No total for several companies yet' : `${currencies} currencies. Different currencies are not added`}
+      </p>
+    );
   }
   return result.amounts.length === 1
     ? <Amount row={result.amounts[0]} {...amountProps} />

@@ -179,7 +179,7 @@ test('Invoiced and Paid view helpers keep origins, partial months and distinct s
     { from: '2026-01-01', to: '2026-02-28' },
     { from: '2026-01', to: '2026-02' },
   ), null);
-  assert.match(PAID_EXPORT_DISCLOSURE, /5,000 rows/);
+  assert.match(PAID_EXPORT_DISCLOSURE, /500,000 rows for CSV and 5,000 for Excel/);
   assert.match(PAID_EXPORT_DISCLOSURE, /exact source values/);
   assert.equal(paidFailureInfo({ code: 'SourceNotPublished', status: 424 }).state, 'unpublished');
   assert.equal(paidFailureInfo({ code: 'VersionChanged', status: 409 }).state, 'stale');
@@ -192,7 +192,7 @@ test('Timing and Payables Ageing helpers state denominators, exclusions, ageing 
   assert.equal(timingFailureInfo({ code: 'VersionChanged', status: 409 }).state, 'stale');
   assert.equal(timingFailureInfo({ code: 'Forbidden', status: 403 }).state, 'denied');
   assert.equal(timingFailureInfo({ message: 'failed' }).state, 'error');
-  assert.match(TIMING_EXPORT_DISCLOSURE, /5,000 rows/);
+  assert.match(TIMING_EXPORT_DISCLOSURE, /500,000 rows for CSV and 5,000 for Excel/);
   assert.match(TIMING_EXPORT_DISCLOSURE, /date range is not applied/);
 
   assert.equal(ageingFailureInfo({ code: 'SourceNotPublished', status: 424 }).state, 'unpublished');

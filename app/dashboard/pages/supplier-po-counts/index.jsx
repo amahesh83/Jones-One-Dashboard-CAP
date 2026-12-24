@@ -11,6 +11,9 @@ import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
 import { datedText, searchable } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
+import { EXPORT_LIMIT_TEXT } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -288,11 +291,13 @@ function Pager({ windowInfo, onPage }) {
 }
 
 function Exports({ companies, version, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     try {
       const response = await request(`${SERVICE}exportVendors(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_po-counts-vendors_v${version}.${format}`);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       onError(failure);
     }
   }
@@ -303,11 +308,13 @@ function Exports({ companies, version, onError }) {
         {['csv', 'xlsx'].map((format) => (
           <button className="btn sm" type="button" key={format}
             aria-label={`Export ${format === 'csv' ? 'CSV' : 'Excel'} for vendor counts`}
-            onClick={() => download(format)}>
+            disabled={exporting.running(format)} onClick={() => exporting.run(format, () => download(format))}>
             Export {format === 'csv' ? 'CSV' : 'Excel'}
           </button>
         ))}
       </fieldset>
+      {exporting.status}
+      <p>{EXPORT_LIMIT_TEXT}</p>
       <p>Exports include the service publication coverage shown above. The dashboard date range is not applied.</p>
     </div>
   );

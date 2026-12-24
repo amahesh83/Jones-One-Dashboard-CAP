@@ -206,7 +206,7 @@ test('Allocation exports dialog names scope and version before a real version-pi
   await openAllocation(page, { hash: '#/report/allocation/exports' });
   await expect(page.getByRole('tab', { name: 'Exports' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#main-content')).toContainText('Exports cover the full applied company scope and the displayed live version.');
-  await expect(page.locator('#main-content')).toContainText('5,000 rows');
+  await expect(page.locator('#main-content')).toContainText('CSV takes up to 500,000 rows and Excel up to 5,000');
 
   const coverageGroup = page.getByRole('group', { name: 'Export Allocation coverage' });
   const exportCsv = coverageGroup.getByRole('button', { name: 'Export CSV' });
@@ -217,7 +217,7 @@ test('Allocation exports dialog names scope and version before a real version-pi
   await expect(dialog).toContainText('IE01');
   await expect(dialog).toContainText('Publication version');
   await expect(dialog).toContainText('Version 8');
-  await expect(dialog).toContainText('Up to 5,000 rows');
+  await expect(dialog).toContainText('Up to 500,000 rows');
   await expect(dialog).toContainText('jod_allocation-coverage_v8.csv');
   await expect(dialog).toContainText('Exact published decimal strings and integer counts');
   await expect(dialog).toContainText('Filters, sort and loaded-row search do not change the export');

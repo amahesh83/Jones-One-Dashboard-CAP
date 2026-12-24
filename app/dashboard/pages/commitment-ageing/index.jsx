@@ -10,6 +10,8 @@ import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText, listed, listText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 // Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
 // chart and the first preview of groups on Overview; the full coverage and
@@ -472,6 +474,7 @@ function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], bas
 }
 
 function Exports({ companies, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(entity, format) {
     const startedGeneration = generationRef.current;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
@@ -487,16 +490,18 @@ function Exports({ companies, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return <div className="commitment-ageing-exports">
     <div role="group" aria-label="Export Commitment Ageing coverage"><span>Coverage</span>
-      <button type="button" onClick={() => download('Coverage', 'csv')}>CSV</button>
-      <button type="button" onClick={() => download('Coverage', 'xlsx')}>Excel</button></div>
+      <button type="button" disabled={exporting.running(['Coverage', 'csv'])} onClick={() => exporting.run(['Coverage', 'csv'], () => download('Coverage', 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running(['Coverage', 'xlsx'])} onClick={() => exporting.run(['Coverage', 'xlsx'], () => download('Coverage', 'xlsx'))}>Excel</button></div>
     <div role="group" aria-label="Export Commitment Ageing groups"><span>Age-bucket groups</span>
-      <button type="button" onClick={() => download('Groups', 'csv')}>CSV</button>
-      <button type="button" onClick={() => download('Groups', 'xlsx')}>Excel</button></div>
+      <button type="button" disabled={exporting.running(['Groups', 'csv'])} onClick={() => exporting.run(['Groups', 'csv'], () => download('Groups', 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running(['Groups', 'xlsx'])} onClick={() => exporting.run(['Groups', 'xlsx'], () => download('Groups', 'xlsx'))}>Excel</button></div>
+    {exporting.status}
   </div>;
 }
 
@@ -861,7 +866,7 @@ function Page({ view }) {
       {status}
       {loadingPanel}
       {snapshot?.version !== null && snapshot?.version !== undefined && <>
-        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={snapshot.version} generationRef={generationRef} onError={handleFailure} />
       </>}
       {snapshot && snapshot.version === null && <p role="status" className="commitment-ageing-status">Exports are unavailable without a snapshot version for this scope.</p>}
@@ -898,7 +903,7 @@ function Page({ view }) {
     <details className="report-frame-export-menu commitment-ageing-export-menu">
       <summary className="btn primary sm">Export</summary>
       <div className="commitment-ageing-export-menu-body panel">
-        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={snapshot.version} generationRef={generationRef} onError={handleFailure} />
       </div>
     </details>

@@ -28,6 +28,8 @@ import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/received/';
 const RECEIVED_NOTES = notesFor('received');
@@ -277,6 +279,7 @@ function RowDrawer({ row, onClose, onSlice }) {
 }
 
 function Exports({ view, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     const dates = view.from && view.to ? `,date_from=${view.from},date_to=${view.to}` : '';
     const startedGeneration = generationRef.current;
@@ -292,13 +295,15 @@ function Exports({ view, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
     <div className="received-exports" aria-label="Export received events">
-      <button type="button" onClick={() => download('csv')}>Export CSV</button>
-      <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
+      {exporting.status}
     </div>
   );
 }
@@ -535,7 +540,7 @@ function Page({ view }) {
       {dataReady && !rowsConflict && probe.version !== null ? (
         <section aria-label="Exports">
           <h2>Exports</h2>
-          <p className="received-exports-note">Exports cover the company scope and posting dates in the scope bar above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+          <p className="received-exports-note">Exports cover the company scope and posting dates in the scope bar above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
           <Exports view={view} version={probe.version} generationRef={generationRef} onError={handleError} />
         </section>
       ) : dataReady && !rowsConflict ? (

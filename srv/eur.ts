@@ -27,7 +27,7 @@ export const COLUMN: Record<RateType, keyof EurColumns> = { EURX: 'eur_eurx', M:
 /** Why a line has no amount of a rate type. */
 export type EurReasons = { eur_eurx_reason: string | null; eur_m_reason: string | null; eur_p_reason: string | null };
 
-export interface RateDate { date: string; source: 'translation' | 'posting' }
+export interface RateDate { date: string; source: 'translation' | 'posting' | 'order' }
 
 /** SAP's translation date (BKPF-WWERT) of an accounting document; the posting date when it is not there. */
 export function translationDate(wwert: unknown, posting_date: string): RateDate {

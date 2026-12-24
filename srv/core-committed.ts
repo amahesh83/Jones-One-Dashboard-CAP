@@ -5,6 +5,7 @@ import { calculateCommitted, type CommittedControl, type CommittedRow, type Cont
 import { parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { tcurxCompleteForLoad } from './source-values.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
+import { eurBuild, eurLine, loadRates } from './eur.ts';
 
 const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
 
@@ -105,8 +106,21 @@ export async function buildCommitted(db: any, load_id: string, controls: Committ
     }
   }
   const coverageRows = [...coverage.values()];
+  // Group currency EUR (decision 37): each line at the rate of its order date.
+  const rates = await loadRates(db, load_id);
+  const eur = rates && eurBuild(rates, load_id, 'committed');
+  const stored = !eur ? entries : entries.map((entry) => ({
+    ...entry, ...eurLine(eur, entry.company_code, {
+      local: entry.amount_local, currency_local: entry.currency_local, document: entry.amount_document,
+      currency_document: entry.currency_document,
+    }, { date: entry.document_date, source: 'order' }),
+  }));
   await db.tx(async (tx: any) => {
-    if (entries.length) await tx.run(INSERT.into('jod.core.CommittedLines').entries(entries));
+    if (stored.length) await tx.run(INSERT.into('jod.core.CommittedLines').entries(stored));
+    const used = eur?.ratesUsed() ?? [];
+    const gaps = eur?.gaps() ?? [];
+    if (used.length) await tx.run(INSERT.into('jod.core.EurRatesUsed').entries(used));
+    if (gaps.length) await tx.run(INSERT.into('jod.core.EurGaps').entries(gaps));
     if (coverageRows.length) await tx.run(INSERT.into('jod.core.CommittedCoverage').entries(coverageRows));
     // Lines the ledger could not value: kept as counts per company and reason, never dropped silently.
     const notes = ledgerNotes(load_id, 'committed', ledger.excluded);

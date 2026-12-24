@@ -35,7 +35,17 @@ Committed is the signed value of selected purchase order and scheduling agreemen
 
 ## Sign and currency basis
 
-Amounts are unsigned in the source ledger. `return_item=Y` negates each basis after selecting the line value. DOCUMENT and LOCAL groups remain separate and carry their own currency. No FX conversion or total across currencies is performed. Values are exact decimal text and are not rounded again by this measure; upstream calculated PO values use half-up at their declared currency precision.
+Amounts are unsigned in the source ledger. `return_item=Y` negates each basis after selecting the line value. DOCUMENT and LOCAL groups remain separate and carry their own currency. These two views convert nothing and add no total across currencies; group currency EUR is below. Values are exact decimal text and are not rounded again by this measure; upstream calculated PO values use half-up at their declared currency precision.
+
+## Group currency EUR
+
+- Each line is converted at the rate of its order date (`EKKO-BEDAT`), for each rate type, when the line is built. A
+  company with books in EUR keeps its books amount; for the others the document currency amount is converted.
+- The month and date filters keep the order date, so EUR moves no line.
+- `summary` with `currency_view` `EUR` gives one figure for each company and one over the chosen companies, with what
+  was not converted. `LinesEur` and its export hold the lines at the administrator's rate type.
+- A line without a rate has no EUR amount and is counted. A failed EUR check holds back EUR for that rate type only.
+- A load without rates gives no EUR figure.
 
 ## Parity cases
 

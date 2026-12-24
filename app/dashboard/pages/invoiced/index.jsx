@@ -27,6 +27,7 @@ import { ReportNumber, useReportNumberPreferences } from '../../report-values.js
 // honest no-match state instead of widening the scope.
 import { useEffect, useRef, useState } from 'react';
 import { dated, json, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import { clearSliceKey, parseSlice, serializeSlice, sliceMonthRange } from '../../report-slice.js';
 import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
 import {
@@ -113,7 +114,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

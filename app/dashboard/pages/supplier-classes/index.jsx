@@ -15,6 +15,7 @@ import { ReportNumber } from '../../report-values.jsx';
 // selects the first returned group for that basis; it never filters amounts.
 import { useEffect, useRef, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
 import {
   classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
@@ -150,7 +151,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

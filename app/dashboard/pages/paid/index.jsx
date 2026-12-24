@@ -7,6 +7,7 @@ import { resolveReportValue } from '../../report-values.js';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import { useLayoutEffect, useRef, useState, useEffect } from 'react';
 import { dated, json, request, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import paidStyles from './styles.js';
 import {
   basisLabel,
@@ -118,7 +119,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

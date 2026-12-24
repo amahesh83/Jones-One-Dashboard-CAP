@@ -3,6 +3,8 @@
 // version pins and unavailable states as the Overview. No cross-currency
 // amounts, no averaged percentages and no spurious ranking for one company.
 import { useEffect, useMemo, useState } from 'react';
+import { DataDates } from './data-dates.jsx';
+import { COMPARE_MEASURES } from './data-dates-pages.js';
 import { serializeSlice } from './report-slice.js';
 import {
   CompanyIdentity, Icon, PanelState, goHash, openScopeDialog,
@@ -22,8 +24,6 @@ import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
-import { DataDates } from './data-dates.jsx';
-import { COMPARE_MEASURES } from './data-dates-pages.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
 
 function companySelectionText(companies, view, companyList = null) {

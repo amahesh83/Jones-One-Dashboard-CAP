@@ -253,7 +253,11 @@ const REQUEST_NOTICE_STYLES = `
 .scope-restore-notice { border-color: color-mix(in srgb, var(--warning, #b35210) 45%, var(--line, var(--border))); }
 .scope-restore-notice span { flex: 1 1 220px; }
 /* AUD-73: Home holds the room its lists and charts will need. */
-.jo-cf .cf-short .cf-state-loading { min-height: 640px; align-content: start; }
+.jo-cf .cf-short .cf-state-loading { min-height: calc(var(--cf-wait-rows, 8) * 84px + 100px); align-content: start; }
+/* AUD-73: a company name wraps between words and a row has its full height before its figures arrive. */
+.jo-cf .cf-short .cf-toggle .cf-name { overflow-wrap: break-word; min-width: 9em; }
+.jo-cf .cf-short .cf-company-table :is(th, td) { padding-inline: 12px; }
+.jo-cf .cf-short .cf-co td { height: 84px; }
 .jo-activity-wait { min-height: 224px; }
 .jo-finance-home .jo-company-table tbody td { height: 84px; }
 .jo-finance-home .jo-moneycard { min-height: 148px; align-content: start; }

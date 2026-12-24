@@ -27,6 +27,8 @@ import {
 import { DataDates } from './data-dates.jsx';
 import { HOME_MEASURES } from './data-dates-pages.js';
 import { explicitCodes, isUnpublishedError } from './compare-model.js';
+import { knownCompanyCount } from './my-companies.js';
+import { SHORT_LIST } from './short-list.jsx';
 import { monthWithinRange } from './home-drill.js';
 import { GROUP_DATES_NOTE, figurePeriod } from './figure-period.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
@@ -712,6 +714,10 @@ export function CompanyFirstHome({
   const tableState = companyList?.loading && companyRows.length === 0
     ? 'loading'
     : (companyList?.error && companyRows.length === 0 ? 'error' : 'ready');
+  // AUD-73: the room held for the rows is for as many companies as are expected.
+  // A single company opens with its details, which are about as tall as seven rows.
+  const expected = explicitCodes(view)?.length ?? knownCompanyCount() ?? SHORT_LIST;
+  const waitRows = expected === 1 ? 7 : Math.min(expected, SHORT_LIST);
   const tableReason = tableState === 'error'
     ? (isUnpublishedError(companyList?.error) ? 'Companies are not available.' : 'Companies could not be loaded.')
     : '';
@@ -814,6 +820,7 @@ export function CompanyFirstHome({
         reason={tableReason}
         idPrefix="home-cf"
         shortened
+        waitRows={waitRows}
         showAll={ui.showAll}
         onShowAllChange={(showAll) => updateUi({ showAll })}
         expanded={ui.expanded}

@@ -291,6 +291,7 @@ export function CompanyHierarchy({
   shortened = false,
   showAll,
   onShowAllChange,
+  waitRows,
 }) {
   const generatedId = useId();
   const titleId = `cf-table-title-${generatedId.replace(/[^A-Za-z0-9_-]/g, '')}`;
@@ -585,7 +586,8 @@ export function CompanyHierarchy({
   );
 
   return (
-    <section className={`cf-panel${shortened ? ' cf-short' : ''}${className ? ` ${className}` : ''}`} aria-labelledby={titleId}>
+    <section className={`cf-panel${shortened ? ' cf-short' : ''}${className ? ` ${className}` : ''}`} aria-labelledby={titleId}
+      style={waitRows ? { '--cf-wait-rows': waitRows } : undefined}>
       {header}
       <StatePanel state={tableState} reason={reason} hint={hint} source={source} onRetry={onRetry}>
         {tableBody}

@@ -31,9 +31,10 @@ export function Trend({ state, onRetry, onReload, figure, companies, missing, ex
   const drawing = months ? plot(months.months) : null;
   const best = months ? highest(months.months) : null;
   const shown = drawing?.points.find((point) => point.month === active) ?? null;
-  const say = (point) => (point.total === null
-    ? `${monthLabel(point.month)}: no amount`
-    : `${monthLabel(point.month)}: ${money(point.total, months.currency, 'exact')} invoiced`);
+  const short = (month) => monthLabel(month).slice(0, 3);
+  const say = (point, name = monthLabel(point.month)) => (point.total === null
+    ? `${name}: no amount`
+    : `${name}: ${money(point.total, months.currency, 'exact')} invoiced`);
   // Unbroken stretches of months with an amount; a gap is never drawn over.
   const lines = (drawing?.points ?? []).reduce((all, point) => {
     if (point.y === null) return [...all, []];
@@ -81,11 +82,13 @@ export function Trend({ state, onRetry, onReload, figure, companies, missing, ex
             <i key={point.month} className="hn-dot" aria-hidden="true" style={{ left: `${point.x}%`, bottom: `${point.y}%` }} />
           ))}
           {drawing.points.map((point) => (
-            <button type="button" key={point.month} className="hn-month" aria-label={say(point)}
+            <button type="button" key={point.month} className="hn-month"
+              // The name starts with the month as it is written under the chart.
+              aria-label={say(point, `${short(point.month)} ${point.month.slice(0, 4)}`)}
               style={{ left: `${point.x - 50 / drawing.points.length}%`, width: `${100 / drawing.points.length}%` }}
               onMouseEnter={() => setActive(point.month)} onFocus={() => setActive(point.month)}
               onBlur={() => setActive(null)} onClick={() => setActive(point.month)}>
-              <span>{monthLabel(point.month).slice(0, 3)}</span>
+              <span>{short(point.month)}</span>
             </button>
           ))}
           {shown && (

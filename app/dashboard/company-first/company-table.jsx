@@ -11,7 +11,7 @@ import { StatePanel } from './primitives.jsx';
 import {
   amountAriaLabel, applyVisibleExpansion, authorisedFlagClass, canSortMeasure,
   cellPresentation, cellStateClass, companyIso, companyKey, companyToggleLabel,
-  defaultFormatValue, expansionIds, filterCompanies, formatterIso, normalizeCell,
+  defaultFormatValue, expansionIds, figuresFirst, filterCompanies, formatterIso, normalizeCell,
   normalizeState, permittedCompanyName, safeDomKey, sortCompanyRows, toExpandedSet,
   visibleExpansionState,
 } from './model.js';
@@ -312,7 +312,7 @@ export function CompanyHierarchy({
   const filtered = filterCompanies(list, activeQuery);
   const ordered = effectiveSort
     ? sortCompanyRows(filtered, effectiveSort, { measureIsMonetary: activeColumn.monetary })
-    : filtered;
+    : figuresFirst(filtered);
   const expansion = visibleExpansionState(ordered, expandedSet);
 
   const setQuery = (value) => {

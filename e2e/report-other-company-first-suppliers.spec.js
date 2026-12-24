@@ -81,6 +81,8 @@ test('supplier class date narrowing is local, keeps the full scope visible and R
   await expect(page.getByText('Choose a scope to continue')).toBeVisible();
   await applyScope(page);
   const panel = page.getByRole('region', { name: 'Spend by supplier class' });
+  // AUD-69: the report opens on company currency; these figures are the document ones.
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Document', exact: true }).click();
   await expect(panel.locator('.supplier-classes-figure')).toContainText('BHD 1,200.00');
   await expect(panel.locator('.supplier-classes-figure')).toContainText('1200.000000');
   const table = panel.getByRole('region', { name: 'Supplier class amounts table' });

@@ -95,6 +95,8 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText(/supplier-class request pinned to this version/)).toBeVisible();
   await expect(panel.getByText('Published coverage: 1 Mar 2026 to 31 Mar 2026')).toBeVisible();
+  // AUD-69: the report opens on company currency; these figures are the document ones.
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Document', exact: true }).click();
   await expect(panel.locator('.supplier-classes-figure')).toContainText('BHD 1,200.00');
   await expect(panel.locator('.supplier-classes-figure')).toContainText('1200.000000');
   await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
@@ -170,7 +172,10 @@ test('Spend by supplier class sorts groups and buckets with visible controls on 
     'Supplier class: A–Z',
   ]);
 
-  // Default: highest invoiced group (Document BHD) and highest bucket amounts first.
+  // AUD-69: opens on the company-currency group. Then the document group, whose
+  // highest bucket amounts come first.
+  await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: 'S001 · Document · BHD' }).click();
   await expect(panel.getByRole('button', { name: 'S001 · Document · BHD' })).toHaveAttribute('aria-pressed', 'true');
   const chartBars = panel.locator('.supplier-classes-chart .supplier-classes-bar-row');
   await expect(chartBars.nth(0)).toHaveAttribute('data-bucket', 'CREDITOR');
@@ -179,8 +184,9 @@ test('Spend by supplier class sorts groups and buckets with visible controls on 
   await expect(overviewTable.locator('tbody tr').nth(0)).toContainText('Creditor');
   await expect(overviewTable.locator('tbody tr').nth(1)).toContainText('Unclassified');
 
-  // Lowest invoiced group first; the default selected group follows the sorted first group.
+  // Lowest invoiced group first, then the company-currency group again.
   await groupSort.selectOption('invoiced:asc');
+  await panel.getByRole('button', { name: 'S001 · Local · JPY' }).click();
   await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.locator('.supplier-classes-figure')).toContainText('JPY (125.25)');
   await expect(panel.locator('.supplier-classes-figure')).toContainText('-125.2500');
@@ -289,6 +295,8 @@ test('Spend by supplier class withholds values on a version change and recovers 
   await expect(panel.getByRole('alert')).toContainText('Previous values are withheld');
   await expect(panel.getByText('BHD 777.12')).toHaveCount(0);
   await panel.getByRole('alert').getByRole('button', { name: 'Refresh report' }).click();
+  // AUD-69: the report opens on company currency; these figures are the document ones.
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Document', exact: true }).click();
   await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
 });
 
@@ -298,6 +306,8 @@ test('Spend by supplier class names companies the service has not published', as
   });
   const panel = await openSupplierClasses(page);
   await expect(panel.getByText('Supplier classes not published for: S002.')).toBeVisible();
+  // AUD-69: the report opens on company currency; these figures are the document ones.
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Document', exact: true }).click();
   await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
 });
 
@@ -358,7 +368,8 @@ test('Spend by supplier class target report shell: back link, question, date sem
   await page.getByRole('button', { name: 'Close report coverage' }).click();
 
   const basis = panel.getByRole('group', { name: 'Currency basis' });
-  await expect(basis.getByRole('button', { name: 'Document' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
+  await basis.getByRole('button', { name: 'Document' }).click();
   await basis.getByRole('button', { name: 'Company' }).click();
   await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByRole('button', { name: 'S001 · Local · JPY' })).toHaveAttribute('aria-pressed', 'true');

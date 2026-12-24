@@ -440,7 +440,9 @@ function Page({ view, routeTab = null, onRouteState }) {
   const needle = search.trim().toLowerCase();
   const matchingGroups = groups.filter((group) => groupMatchesSearch(group, needle));
   const visibleGroups = sortRecords(matchingGroups, groupSort, GROUP_SORT_TYPES, GROUP_SORT_TIES);
-  const selectedGroup = visibleGroups.find((group) => groupKey(group) === selected) ?? visibleGroups[0] ?? null;
+  // AUD-69: opens on company currency, as the filter says.
+  const selectedGroup = visibleGroups.find((group) => groupKey(group) === selected)
+    ?? visibleGroups.find((group) => group.basis === 'LOCAL') ?? visibleGroups[0] ?? null;
   const selectedBuckets = selectedGroup ? sortedBuckets(selectedGroup, bucketSort) : [];
   const spendErrorInfo = spendError ? classifySupplierSpendError(spendError) : null;
   const tooManyRows = spendErrorInfo?.kind === 'too-many-rows';

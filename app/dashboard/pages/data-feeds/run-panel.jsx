@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
 import { dated } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 const RUNS_URL = 'odata/v4/run/runs()';
 const SERVICE = 'odata/v4/run/';
@@ -506,7 +507,7 @@ export default function RunPanel({ feeds = null }) {
             {startError.action === 'rebuild' ? 'Could not start the rebuild: ' : 'Could not start the run: '}{startError.message}
           </p>
         )}
-        {error && <p role="alert" className="run-warn">Run status could not be read: {error.message}. It will keep trying while a run is going.</p>}
+        {error && <p role="alert" className="run-warn">Run status could not be read: {noStop(error.message)}. It will keep trying while a run is going.</p>}
         {!runs && !error && <p role="status">Loading run status…</p>}
         {latest && (
           <div className="run-current">

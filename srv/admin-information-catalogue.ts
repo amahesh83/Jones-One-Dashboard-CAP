@@ -46,11 +46,25 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "tooltip": "Periods follow your company code's fiscal calendar. Comparisons are available only when both period values are present, and currencies are compared separately."
   },
   {
+    "sheet": "group-currency",
+    "title": "Group currency EUR",
+    "status": "rules agreed to build from; not implemented; not reconciled to SAP. Every point marked \"to be confirmed by Finance\" is built as written here until Finance says otherwise (decisions 37 and 38).",
+    "definition": "With group currency EUR selected, every report that shows money shows it in EUR. The server works out the EUR amount of each line when the report is built, rounds it to 2 decimals and stores it once for each of the rate types EURX, M and P. A total is the sum of these stored line amounts. The browser never converts or adds.",
+    "tooltip": "Group currency EUR. Companies with books in EUR show their books amount. Other companies are converted from the document currency with SAP's exchange rates. The rate type is set by an administrator."
+  },
+  {
     "sheet": "incomplete-origin",
     "title": "Incomplete invoice origin",
     "status": "synthetic-only calculation, CORE/MART publication, read-only `IncompleteOriginService` and Action-centre/Area-page read path; not reconciled to SAP; no real-source build or run-now job; no dedicated report route or export.",
     "definition": "For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when an origin explicitly required by Finance is absent. The required-origin setting has no default until Finance records step 0.9. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.",
     "tooltip": null
+  },
+  {
+    "sheet": "intercompany",
+    "title": "Intercompany",
+    "status": "synthetic implementation; SAP source mapping partly sampled, not certified; not reconciled to SAP. The reference app has no intercompany report, so the parity case is this app's own.",
+    "definition": "What group companies bought from, sold to and paid each other in the loaded year, whether both books agree, and the documents behind every figure. It is trading volume, not cost to the group: the total counts again at each step when one company buys and sells on. It never says whether a price is at arm's length. SAP holds no sales orders or billing documents between group companies for the loaded year, so the seller's side comes from accounting documents, and the page says so.",
+    "tooltip": "Intercompany: invoices and credit notes between group companies by posting date, in the buyer's and the seller's books. Bought and Sold mean goods and services; dividends, loans, migration entries and other bookings are shown apart. Currencies are never added. Confirmed and to-be-confirmed companies are never added. Paid is as in the Paid report: SAP payment documents, and netting looks the same."
   },
   {
     "sheet": "invoiced",

@@ -128,15 +128,47 @@ export function sortOptionsFor(spec = {}, columns = []) {
   return options;
 }
 
+// The currency chosen in the filter bar comes first (AUD-76). LOCAL sorts after DOCUMENT, so it leads descending.
+export function currencyFirst(currency) {
+  return currency === 'document'
+    ? { field: 'basis', direction: 'asc', text: 'Document currencies first' }
+    : { field: 'basis', direction: 'desc', text: 'Company currency first' };
+}
+
+// `spec.lead` stands before the default order only; a sort the reader picks is taken as it is.
+export function leadFor(sort, spec = {}) {
+  const current = normalizeSort(sort, spec);
+  const first = normalizeSort(null, spec);
+  const lead = spec.lead;
+  return lead && current.field === first.field && current.direction === first.direction
+    && current.field !== lead.field && isAllowedField(lead.field, spec.allowed) ? lead : null;
+}
+
 // Server-side $orderby: primary direction, then every stable tie-break key (ascending, once).
 export function orderByClause(sort, spec = {}) {
   const current = normalizeSort(sort, spec);
   if (!current.field) return '';
   const allowed = Array.isArray(spec.allowed) ? spec.allowed : [];
+  const lead = leadFor(sort, spec);
   const ties = [...new Set((Array.isArray(spec.tieBreakers) ? spec.tieBreakers : [])
-    .filter((field) => field !== current.field && isAllowedField(field, allowed)))];
-  const primary = current.direction === 'desc' ? `${current.field} desc` : current.field;
-  return [primary, ...ties].join(',');
+    .filter((field) => field !== current.field && field !== lead?.field && isAllowedField(field, allowed)))];
+  const term = ({ field, direction }) => (direction === 'desc' ? `${field} desc` : field);
+  return [...(lead ? [term(lead)] : []), term(current), ...ties].join(',');
+}
+
+// Items already in the service's order, with the chosen currency's first. Nothing is added or converted.
+export function chosenBasisFirst(items, currency) {
+  const first = currency === 'document' ? 'DOCUMENT' : 'LOCAL';
+  return [...items.filter((item) => item.basis === first), ...items.filter((item) => item.basis !== first)];
+}
+
+// A chart preview of up to `limit` series that never drops a company-currency series.
+export function previewSeries(series, currency, limit) {
+  const ordered = chosenBasisFirst(series, currency);
+  const company = ordered.filter((item) => item.basis === 'LOCAL').length;
+  const room = currency === 'document' ? limit : Math.max(0, limit - company);
+  const others = new Set(ordered.filter((item) => item.basis !== 'LOCAL').slice(0, room));
+  return ordered.filter((item) => item.basis === 'LOCAL' || others.has(item));
 }
 
 function allowedValues(field) {
@@ -274,6 +306,17 @@ export function pageInfo({ page = 0, pageSize = DEFAULT_PAGE_SIZE, rowCount = 0,
     totalKnown: true,
     hasNext: current + 1 < totalPages,
   };
+}
+
+// A page that brings its own request pages by marker: each answer says where the next page starts. `markers[n]` is
+// what page n was asked with (empty for the first), so going back sends the same one again.
+export function markersAfter(markers, page, nextMarker) {
+  return [...markers.slice(0, page + 1), nextMarker];
+}
+
+// As pageInfo, but whether there is a next page is what the answer's marker says, never what the count suggests.
+export function markerPageInfo({ nextMarker, ...page } = {}) {
+  return { ...pageInfo(page), hasNext: Boolean(nextMarker) };
 }
 
 // ---------------------------------------------------------------------------

@@ -428,6 +428,18 @@ export function filterCompanies(rows, query) {
   return orderCompanies(rows).filter((row) => matchesCompany(row, query));
 }
 
+// AUD-66: until the reader chooses a column, companies with figures are listed first. The order is left alone
+// while a figure is still being read, so rows move once, when the reading ends.
+const FIGURE_STATES = new Set(['ready', 'partial', 'stale']);
+
+export function figuresFirst(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const states = list.map((row) => Object.values(row?.cells ?? {}).map((cell) => cell?.state));
+  if (states.some((of) => of.includes('loading'))) return list;
+  const has = states.map((of) => of.some((state) => FIGURE_STATES.has(state)));
+  return [...list.filter((_, index) => has[index]), ...list.filter((_, index) => !has[index])];
+}
+
 function parseCellValue(cell) {
   if (!cell || typeof cell !== 'object') return null;
   const raw = cell.value;
@@ -867,7 +879,7 @@ export function currencySummaryLabel({ currency = 'company', iso = '', currencyC
 export function reportingSummaryLabel({ count, total = null, measure = '', currencyCount = null } = {}) {
   if (!Number.isInteger(count) || count < 0) return '';
   const head = Number.isInteger(total)
-    ? `${count} of ${total} companies reporting`
+    ? `${count} of ${total} ${total === 1 ? 'company' : 'companies'} reporting`
     : `${count} ${count === 1 ? 'company' : 'companies'} reporting`;
   const parts = [head];
   if (measure) parts.push(measure);

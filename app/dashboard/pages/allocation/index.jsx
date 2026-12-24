@@ -20,6 +20,7 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { usePinned } from '../../use-pinned.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
@@ -237,6 +238,7 @@ function ExportDialog({ disclosure, onCancel, onConfirm, returnFocusRef }) {
 }
 
 function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
+  const [pinned, togglePinned] = usePinned('allocation');
   const origin = useDataOrigin('allocation');
   const preferences = resolveNumberPreferences(numberPreferences);
   const [data, setData] = useState(null);
@@ -578,6 +580,8 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Allocation report"
+        pinned={pinned}
+        onTogglePin={togglePinned}
         reportTitle="Allocation"
         backLabel="Group finance"
         backHref="#/area/group-finance"

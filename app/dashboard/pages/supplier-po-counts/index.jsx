@@ -14,6 +14,7 @@ import { isSignInFailure } from '../../service-state.js';
 import { datedText, searchable } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -452,7 +453,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       state="error"
       reason={isVersionChanged(error)
         ? 'The data version changed while this report was loading or exporting. The previous values are withheld.'
-        : `Suppliers by PO count could not be loaded: ${error.message}.`}
+        : `Suppliers by PO count could not be loaded: ${noStop(error.message)}.`}
       source={sourceFacts}
       onRetry={refresh}
       retryLabel={isVersionChanged(error) ? 'Refresh counts' : 'Retry counts'}

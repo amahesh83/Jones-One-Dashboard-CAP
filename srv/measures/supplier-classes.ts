@@ -41,7 +41,7 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
-function classifySupplier(supplier: string | null): SupplierClass {
+export function classifySupplier(supplier: string | null): SupplierClass {
   if (supplier === null) return 'UNCLASSIFIED';
   const stripped = supplier.trim().toUpperCase().replace(/^0+/, '');
   if (!stripped) return 'UNCLASSIFIED';

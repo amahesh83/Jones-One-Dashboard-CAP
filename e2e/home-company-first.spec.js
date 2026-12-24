@@ -192,7 +192,7 @@ test('single company starts focused with name/code/ISO and exact amount trend; g
   await waitSettled(page);
   await expect(appliedScope(page)).toContainText('IE01 · Synthetic Euro Company One');
   await expect(appliedScope(page)).toContainText('Company currency · EUR');
-  await expect(appliedScope(page)).toContainText('1 of 1 companies reporting · Invoiced · 1 currency');
+  await expect(appliedScope(page)).toContainText('1 of 1 company reporting · Invoiced · 1 currency');
   await expect(appliedScope(page)).toContainText('Group EUR unavailable');
 
   const amountButton = page.getByRole('group', { name: 'Trend measure' }).getByRole('button', { name: 'Amount' });

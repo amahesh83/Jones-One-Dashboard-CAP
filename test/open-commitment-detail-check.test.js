@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
+import { detailCheckReport } from '../load/detail-check-report.ts';
 import { failedCondition } from '../srv/open-commitment-detail-check.ts';
 
 const { SELECT, INSERT, UPDATE, DELETE } = cds.ql;
@@ -301,4 +302,26 @@ test('a company with more than 5,000 lines passes with all of them, and not with
   assert.equal(await load.check(), null);
   await load.drop('jod.core.CommitmentAgeingLines', { document_key: '1005000' });
   assert.equal(await load.check(), 'P3');
+});
+
+test('the DEV report gives pass or fail, line counts and times for each company, and no amount or number', async () => {
+  const load = await published();
+  await load.line('A', { bucket: '31-60' });
+  for (const measure of ['open-commitment', 'commitment-ageing']) {
+    await db.run(cds.ql.UPSERT.into('jod.mart.Active').entries({ measure, version: load.clicked.open.version,
+      changed_at: new Date().toISOString() }));
+  }
+  const printed = [];
+  // Any other statement than a read would be refused here.
+  const reads = { run: (query) => {
+    assert.ok(query.SELECT, 'the report only reads');
+    return db.run(query);
+  } };
+  assert.equal(await detailCheckReport(reads, (line) => printed.push(line)), true);
+  const [head, first, second] = printed.map((line) => line.replace(/(?<=slowest |all )\d+/g, 'n'));
+  assert.equal(head, `Open Commitment version ${load.clicked.open.version}, Commitment Ageing version ${load.clicked.open.version}`);
+  // The two groups that hold the damaged line fail its band sums; the euro and the zero yen group reach P6 and see it there.
+  assert.equal(first, 'S001  fail P4 P6 (4 of 4 checks)  lines stored 6, published 6  ms per check: slowest n, all n');
+  assert.equal(second, 'S002  pass (2 checks)  lines stored 1, published 1  ms per check: slowest n, all n');
+  assert.equal(printed.length, 3);
 });

@@ -1,614 +1,213 @@
-// Group EUR reporting-currency policy core (build plan step 6.12; ADR-0028).
+// Group currency EUR: which SAP rate converts an amount, and the conversion itself (decision 37, rules 3 to 9 of
+// docs/measures/group-currency.md). Pure: no service, table, setting or screen.
 //
-// Pure module only: no CDS service, entity, SAP call, database or screen wiring. The EUR
-// group view stays off under decision 10 until the rate evidence and an owner decision exist;
-// this file only records the approved policy and the fail-closed conversion arithmetic.
-//
-// Rate type labels and SAP field meanings are the owner's approved labels, not verified SAP
-// codes (ADR-0028). Rates are supplied as explicit synthetic rows by tests or a future loader:
-// there is no default rate, no 1.0 identity conversion and no backfill.
-import {
-  addDecimal,
-  compareDecimal,
-  parseDecimal,
-  subtractDecimal,
-  toFixedDecimal,
-  type Decimal,
-} from './measures/decimal.ts';
+// Rows carry SAP's own field names (TCURR, TCURF, TCURV), so that a factor cannot be taken for its opposite. Nothing
+// is assumed: no rate of 1, no factor of 1, and no rate type that SAP's own setting does not point to.
+import { toFixedDecimal, type Decimal, parseDecimal } from './measures/decimal.ts';
 
-export const REPORTING_CURRENCY = 'EUR' as const;
-export const REPORTING_DECIMALS = 2;
-export const TOLERANCE = '0.01' as const;
-export const TIE_BREAKING = 'ROUND_HALF_UP' as const;
+export const RATE_TYPES = ['EURX', 'M', 'P'] as const;
+export type RateType = typeof RATE_TYPES[number];
+export const EUR = 'EUR';
+/** A rate older than this is used with a warning; one older than `TOO_OLD_DAYS` is not used. To be confirmed by Finance. */
+export const OLD_DAYS = 31;
+export const TOO_OLD_DAYS = 366;
 
-// Measure names follow this repository's CAP measure names (docs/measures/*.md); ADR-0028's
-// settings file calls open commitment "open_commitment" and commitment ageing "ageing".
-export type MeasureName =
-  | 'invoiced'
-  | 'paid'
-  | 'received'
-  | 'committed'
-  | 'open-commitment'
-  | 'commitment-ageing';
+export interface TcurrRow {
+  KURST: string; FCURR: string; TCURR: string; GDATU: string; UKURS: unknown; FFACT?: unknown; TFACT?: unknown;
+}
+export interface TcurfRow {
+  KURST: string; FCURR: string; TCURR: string; GDATU: string; FFACT: unknown; TFACT: unknown;
+  ABWCT?: string | null; ABWGA?: string | null;
+}
+export interface TcurvRow { KURST: string; XINVR?: string | null }
 
-export type RateType = 'M' | 'P/EURX';
-export type DateBasis = 'posting_date' | 'po_date' | 'as_of_date';
-export type DateField =
-  | 'invoice_posting_date'
-  | 'payment_posting_date'
-  | 'receipt_posting_date'
-  | 'po_date'
-  | 'as_of_date';
+export type MissingReason =
+  | 'no_rate'
+  | 'rate_too_old'
+  | 'first_rate_later'
+  | 'only_from_eur'
+  | 'no_factors'
+  | 'rate_zero'
+  | 'unreadable';
 
-export interface MeasurePolicy {
-  readonly measure: MeasureName;
-  readonly rateType: RateType;
-  readonly dateBasis: DateBasis;
-  readonly dateField: DateField;
-  readonly precision: typeof REPORTING_DECIMALS;
-  readonly tieBreaking: typeof TIE_BREAKING;
-  readonly reportingCurrency: typeof REPORTING_CURRENCY;
+export type RateAnswer =
+  | { state: 'eur' }
+  | { state: 'missing'; usedType: string; reason: MissingReason; firstRate?: string }
+  | {
+    state: 'found';
+    usedType: string;
+    /** `opposite`: the row is from EUR to the currency. */
+    direction: 'wanted' | 'opposite';
+    rate: Decimal;
+    factorFrom: Decimal;
+    factorTo: Decimal;
+    validFrom: string;
+    old: boolean;
+    /** TCURF and the rate row both hold factors and they differ: TCURF is used, and the administrator is told. */
+    factorsDiffer: boolean;
+  };
+
+export interface RateBook {
+  find(type: RateType, currency: string, date: string): RateAnswer;
 }
 
-export type GroupCurrencyErrorCode =
-  | 'MISSING_POLICY'
-  | 'MISSING_RATE'
-  | 'INVALID_RATE'
-  | 'RATE_NOT_FOUND'
-  | 'AMBIGUOUS_RATE'
-  | 'INVALID_RATE_DATE'
-  | 'MISSING_DATE'
-  | 'INVALID_DATE'
-  | 'RATE_DATE_MISMATCH'
-  | 'MISSING_RATE_DATE'
-  | 'INVALID_CURRENCY'
-  | 'IDENTITY_CONVERSION_NOT_ALLOWED'
-  | 'MISSING_FACTOR'
-  | 'INVALID_FACTOR'
-  | 'INVALID_CURRENCY_DECIMALS'
-  | 'MISSING_AMOUNT'
-  | 'INVALID_AMOUNT'
-  | 'INVALID_TOLERANCE_INPUT'
-  | 'NO_LINES'
-  | 'INVALID_LINE'
-  | 'OUT_OF_RANGE';
+const blank = (value: unknown) => value === null || value === undefined || String(value).trim() === '';
+const dayNumber = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
 
-export class GroupCurrencyError extends Error {
-  readonly code: GroupCurrencyErrorCode;
-
-  constructor(code: GroupCurrencyErrorCode, message: string) {
-    super(message);
-    this.name = 'GroupCurrencyError';
-    this.code = code;
-  }
+function isoOf(digits: string): string | null {
+  const iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6, 8)}`;
+  const date = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
-function fail(code: GroupCurrencyErrorCode, message: string): never {
-  throw new GroupCurrencyError(code, message);
+/** SAP stores a valid-from date inverted: 99999999 minus the date. */
+function validFrom(stored: unknown): string | null {
+  const text = String(stored ?? '');
+  return /^\d{8}$/.test(text) ? isoOf(String(99_999_999 - Number(text)).padStart(8, '0')) : null;
 }
 
-function policyEntry(
-  measure: MeasureName,
-  rateType: RateType,
-  dateBasis: DateBasis,
-  dateField: DateField,
-): MeasurePolicy {
-  return Object.freeze({
-    measure,
-    rateType,
-    dateBasis,
-    dateField,
-    precision: REPORTING_DECIMALS,
-    tieBreaking: TIE_BREAKING,
-    reportingCurrency: REPORTING_CURRENCY,
-  });
-}
-
-// ADR-0028's approved policy for the six measures later shown in UI. A change needs an owner
-// decision and a reviewed code change.
-export const POLICY: Readonly<Record<MeasureName, MeasurePolicy>> = Object.freeze({
-  invoiced: policyEntry('invoiced', 'M', 'posting_date', 'invoice_posting_date'),
-  paid: policyEntry('paid', 'M', 'posting_date', 'payment_posting_date'),
-  received: policyEntry('received', 'M', 'posting_date', 'receipt_posting_date'),
-  committed: policyEntry('committed', 'M', 'po_date', 'po_date'),
-  'open-commitment': policyEntry('open-commitment', 'P/EURX', 'as_of_date', 'as_of_date'),
-  'commitment-ageing': policyEntry('commitment-ageing', 'P/EURX', 'as_of_date', 'as_of_date'),
-});
-
-export function policyFor(measure: string): MeasurePolicy {
-  if (typeof measure !== 'string' || !Object.prototype.hasOwnProperty.call(POLICY, measure)) {
-    fail('MISSING_POLICY', `No approved Group EUR policy for measure ${JSON.stringify(measure)}`);
-  }
-  return POLICY[measure as MeasureName];
-}
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-const CURRENCY = /^[A-Z]{3}$/;
-
-function isoDate(value: unknown): string | null {
-  if (typeof value !== 'string' || !ISO_DATE.test(value)) return null;
-  const parsed = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== value) return null;
-  if (value < '1900-01-01' || value > '2200-01-01') return null;
-  return value;
-}
-
-function requireDate(
-  value: unknown,
-  missingCode: GroupCurrencyErrorCode,
-  invalidCode: GroupCurrencyErrorCode,
-  label: string,
-): string {
-  if (value === undefined || value === null || value === '') {
-    fail(missingCode, `${label} is required`);
-  }
-  if (typeof value !== 'string') fail(invalidCode, `${label} must be YYYY-MM-DD`);
-  const checked = isoDate(value);
-  if (checked === null) fail(invalidCode, `${label} must be a real YYYY-MM-DD date`);
-  return checked;
-}
-
-function requireCurrency(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !CURRENCY.test(value)) {
-    fail('INVALID_CURRENCY', `${label} must be a three-letter upper-case currency code`);
-  }
-  return value;
-}
-
-function parseRate(value: unknown): { text: string; decimal: Decimal } {
-  if (value === undefined || value === null || value === '') {
-    fail('MISSING_RATE', 'Rate is required; there is no default rate');
-  }
-  if (typeof value !== 'string') {
-    fail('INVALID_RATE', 'Rate must be exact plain decimal text, never a number');
-  }
-  let decimal: Decimal;
+function decimal(value: unknown): Decimal | null {
+  if (blank(value)) return null;
   try {
-    decimal = parseDecimal(value);
+    return parseDecimal(String(value).trim());
   } catch {
-    return fail('INVALID_RATE', 'Rate must be finite plain decimal text');
+    return null;
   }
-  if (decimal.coefficient < 0n) {
-    fail('INVALID_RATE', 'Negative rate (indirect quotation) is not implemented');
-  }
-  if (decimal.coefficient === 0n) fail('INVALID_RATE', 'Rate must be positive');
-  return { text: value, decimal };
-}
-
-function parseFactor(value: unknown, name: 'factorFrom' | 'factorTo'): { text: string; decimal: Decimal } {
-  if (value === undefined || value === null || value === '') {
-    fail('MISSING_FACTOR', `${name} is required`);
-  }
-  let text: string;
-  if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) {
-      fail('INVALID_FACTOR', `${name} must be an exact positive integer or plain decimal text`);
-    }
-    text = String(value);
-  } else if (typeof value === 'string') {
-    text = value;
-  } else {
-    return fail('INVALID_FACTOR', `${name} must be exact positive decimal text`);
-  }
-  let decimal: Decimal;
-  try {
-    decimal = parseDecimal(text);
-  } catch {
-    return fail('INVALID_FACTOR', `${name} must be finite plain decimal text`);
-  }
-  if (decimal.coefficient <= 0n) fail('INVALID_FACTOR', `${name} must be positive`);
-  return { text, decimal };
-}
-
-function requireCurrencyDecimals(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 6) {
-    fail('INVALID_CURRENCY_DECIMALS', 'currencyDecimals must be an integer from 0 through 6');
-  }
-  return value;
-}
-
-function rateSourceOf(
-  row: Record<string, unknown>,
-  details: { rateType: string; fromCurrency: string; toCurrency: string; validFrom: string; validTo: string; rateText: string },
-): string {
-  const explicit = row.rateSource !== undefined && row.rateSource !== null ? row.rateSource : row.source;
-  if (explicit !== undefined && explicit !== null) {
-    if (typeof explicit !== 'string' || explicit.trim() === '' || explicit.length > 200) {
-      fail('INVALID_RATE', 'Rate source must be non-empty text of at most 200 characters');
-    }
-    return explicit;
-  }
-  // Synthetic rows may omit a source label; keep a deterministic identifier of the exact row
-  // used so every converted amount still records where its rate came from.
-  return `synthetic:${details.rateType}:${details.fromCurrency}->${details.toCurrency}:${details.validFrom}/${details.validTo}:${details.rateText}`;
 }
 
 /**
- * An explicit synthetic rate row. `rate` is exact plain decimal text (never a JavaScript
- * number). `factorFrom` and `factorTo` are positive factors applied as
- * `amount * rate * factorFrom / factorTo`. `currencyDecimals` is the source currency's
- * declared decimal places (TCURX-style evidence, 0 through 6). An optional `rateDate` on an
- * input row, when present, must equal the policy basis date being selected.
+ * The rows of one type and pair, newest first. `unreadable` when a date cannot be read (an older row must not win), or
+ * when two rows have the same date (rows of two loads or clients: neither may be picked).
  */
-export interface RateRow {
-  rateType: string;
-  fromCurrency: string;
-  toCurrency: string;
-  validFrom: string;
-  validTo: string;
-  rate: string;
-  factorFrom: string | number;
-  factorTo: string | number;
-  currencyDecimals: number;
-  rateDate?: string;
-  rateSource?: string;
-  source?: string;
+interface Series<Row> { rows: Array<{ from: string; row: Row }>; unreadable: boolean }
+
+function index<Row extends { KURST: string; FCURR: string; TCURR: string; GDATU: string }>(rows: readonly Row[]) {
+  const series = new Map<string, Series<Row>>();
+  for (const row of rows) {
+    const key = `${row.KURST}\0${row.FCURR}\0${row.TCURR}`;
+    let held = series.get(key);
+    if (!held) series.set(key, held = { rows: [], unreadable: false });
+    const from = validFrom(row.GDATU);
+    if (from === null) held.unreadable = true;
+    else held.rows.push({ from, row });
+  }
+  for (const held of series.values()) {
+    held.rows.sort((a, b) => (a.from < b.from ? 1 : a.from > b.from ? -1 : 0));
+    if (held.rows.some((entry, at) => at > 0 && entry.from === held.rows[at - 1].from)) held.unreadable = true;
+  }
+  return (type: string, from: string, to: string): Series<Row> =>
+    series.get(`${type}\0${from}\0${to}`) ?? { rows: [], unreadable: false };
 }
 
-/** The selected rate row enriched with the policy date and measure that matched it. */
-export interface SelectedRate {
-  rateType: RateType;
-  fromCurrency: string;
-  toCurrency: 'EUR';
-  validFrom: string;
-  validTo: string;
-  rate: string;
-  factorFrom: string;
-  factorTo: string;
-  currencyDecimals: number;
-  rateDate: string;
-  rateSource: string;
-  measure: MeasureName;
-  policy: MeasurePolicy;
-}
+const on = <Row>(series: Series<Row>, date: string) => series.rows.find((entry) => entry.from <= date);
 
-interface NormalizedRate {
-  rateType: RateType;
-  fromCurrency: string;
-  toCurrency: 'EUR';
-  validFrom: string;
-  validTo: string;
-  rateDate: string;
-  rateText: string;
-  rateDecimal: Decimal;
-  factorFromText: string;
-  factorFromDecimal: Decimal;
-  factorToText: string;
-  factorToDecimal: Decimal;
-  currencyDecimals: number;
-  rateSource: string;
-}
+/** The rate rows, indexed once for a whole build. `date` is `YYYY-MM-DD`. */
+export function rateBook(tables: {
+  rates: readonly TcurrRow[]; factors: readonly TcurfRow[]; types: readonly TcurvRow[];
+}): RateBook {
+  const ratesOf = index(tables.rates);
+  const factorsOf = index(tables.factors);
+  const inverted = new Set(tables.types.filter((row) => row.XINVR === 'X').map((row) => row.KURST));
 
-function validateRateRow(
-  row: Record<string, unknown>,
-  rateDate: string,
-  expected?: { measure: MeasureName; policy: MeasurePolicy },
-): NormalizedRate {
-  if (typeof row.rateType !== 'string' || row.rateType === '') {
-    fail('INVALID_RATE', 'Rate type is required');
-  }
-  const rateType = row.rateType;
-  if (rateType !== 'M' && rateType !== 'P/EURX') {
-    fail('INVALID_RATE', `Unknown rate type ${JSON.stringify(rateType)}`);
-  }
-  if (row.measure !== undefined && row.measure !== null) {
-    if (typeof row.measure !== 'string') fail('INVALID_RATE', 'Rate row measure must be text');
-    const rowPolicy = policyFor(row.measure);
-    if (rowPolicy.rateType !== rateType) {
-      fail('INVALID_RATE', `Rate type ${rateType} does not match the policy for ${row.measure}`);
-    }
-  }
-  if (expected && expected.policy.rateType !== rateType) {
-    fail('INVALID_RATE', `Rate type ${rateType} does not match the policy for ${expected.measure}`);
+  // Rule 4: SAP's own setting may point the pair to another type from a date on. Followed once.
+  function typeUsed(type: RateType, currency: string, date: string): string | null {
+    const series = factorsOf(type, currency, EUR);
+    const setting = on(series, date);
+    if (series.unreadable) return null;
+    const other = String(setting?.row.ABWCT ?? '').trim();
+    if (!setting || !other || other === type) return type;
+    // Empty, or SAP's empty date as stored (also inverted): from the date of the TCURF row.
+    const stored = String(setting.row.ABWGA ?? '').trim();
+    const since = ['', '00000000', '99999999'].includes(stored) ? setting.from : validFrom(stored);
+    if (since === null) return null;
+    return date >= since ? other : type;
   }
 
-  const fromCurrency = requireCurrency(row.fromCurrency, 'fromCurrency');
-  const toCurrency = requireCurrency(row.toCurrency, 'toCurrency');
-  if (toCurrency !== REPORTING_CURRENCY) {
-    fail('INVALID_CURRENCY', `Rate target currency must be ${REPORTING_CURRENCY}`);
+  // Why no row could be taken, from the directions that may be used.
+  function reason(usable: Array<Series<TcurrRow>>, opposite: Series<TcurrRow> | null, usedType: string, date: string): RateAnswer {
+    if (usable.some((series) => on(series, date))) return { state: 'missing', usedType, reason: 'rate_too_old' };
+    const later = usable.flatMap((series) => series.rows.map((entry) => entry.from)).sort();
+    if (later.length) return { state: 'missing', usedType, reason: 'first_rate_later', firstRate: later[0] };
+    if (opposite && on(opposite, date)) return { state: 'missing', usedType, reason: 'only_from_eur' };
+    return { state: 'missing', usedType, reason: 'no_rate' };
   }
-  if (fromCurrency === toCurrency) {
-    fail(
-      'IDENTITY_CONVERSION_NOT_ALLOWED',
-      'EUR-to-EUR identity conversion is not allowed; an explicit non-identity rate row is required',
-    );
-  }
-
-  const validFrom = requireDate(row.validFrom, 'INVALID_RATE_DATE', 'INVALID_RATE_DATE', 'Rate validFrom');
-  const validTo = requireDate(row.validTo, 'INVALID_RATE_DATE', 'INVALID_RATE_DATE', 'Rate validTo');
-  if (validFrom > validTo) fail('INVALID_RATE_DATE', 'Rate validity start must not follow its end');
-
-  const checkedRateDate = requireDate(rateDate, 'MISSING_RATE_DATE', 'INVALID_DATE', 'Rate date');
-  if (checkedRateDate < validFrom || checkedRateDate > validTo) {
-    fail(
-      'RATE_DATE_MISMATCH',
-      `Rate date ${checkedRateDate} is outside the validity range ${validFrom}..${validTo}`,
-    );
-  }
-
-  const rate = parseRate(row.rate);
-  const factorFrom = parseFactor(row.factorFrom, 'factorFrom');
-  const factorTo = parseFactor(row.factorTo, 'factorTo');
-  const currencyDecimals = requireCurrencyDecimals(row.currencyDecimals);
-  const rateSource = rateSourceOf(row, {
-    rateType,
-    fromCurrency,
-    toCurrency,
-    validFrom,
-    validTo,
-    rateText: rate.text,
-  });
 
   return {
-    rateType,
-    fromCurrency,
-    toCurrency: REPORTING_CURRENCY,
-    validFrom,
-    validTo,
-    rateDate: checkedRateDate,
-    rateText: rate.text,
-    rateDecimal: rate.decimal,
-    factorFromText: factorFrom.text,
-    factorFromDecimal: factorFrom.decimal,
-    factorToText: factorTo.text,
-    factorToDecimal: factorTo.decimal,
-    currencyDecimals,
-    rateSource,
-  };
-}
-
-/**
- * Pick the single rate row for a measure on its exact policy basis date. Matching uses the
- * measure's approved rate type and an inclusive validity range containing `basisDate`; there
- * is no fallback to another type, another date or 1.0. Missing, ambiguous, malformed, negative
- * or zero-factor rows are refused with a named GroupCurrencyError.
- */
-export function selectRate(
-  rates: readonly RateRow[] | null | undefined,
-  measure: string,
-  basisDate: string,
-): SelectedRate {
-  const policy = policyFor(measure);
-  const date = requireDate(basisDate, 'MISSING_DATE', 'INVALID_DATE', 'Basis date');
-  if (!Array.isArray(rates)) fail('MISSING_RATE', 'Rate rows are required');
-
-  const matches: SelectedRate[] = [];
-  for (const raw of rates) {
-    if (raw === null || raw === undefined || typeof raw !== 'object' || Array.isArray(raw)) {
-      fail('INVALID_RATE', 'Each rate row must be an object');
-    }
-    const row = raw as unknown as Record<string, unknown>;
-    if (typeof row.rateType !== 'string' || row.rateType === '') {
-      fail('INVALID_RATE', 'Rate type is required');
-    }
-    const validFrom = requireDate(row.validFrom, 'INVALID_RATE_DATE', 'INVALID_RATE_DATE', 'Rate validFrom');
-    const validTo = requireDate(row.validTo, 'INVALID_RATE_DATE', 'INVALID_RATE_DATE', 'Rate validTo');
-    if (validFrom > validTo) fail('INVALID_RATE_DATE', 'Rate validity start must not follow its end');
-    if (row.rateType !== policy.rateType) continue;
-    if (date < validFrom || date > validTo) continue;
-
-    if (row.rateDate !== undefined && row.rateDate !== null) {
-      const declaredDate = requireDate(row.rateDate, 'MISSING_RATE_DATE', 'INVALID_DATE', 'Rate row date');
-      if (declaredDate !== date) {
-        fail(
-          'RATE_DATE_MISMATCH',
-          `Rate row date ${declaredDate} does not match the policy basis date ${date}`,
-        );
+    find(type, currency, date) {
+      // A wrong date is a fault of the caller, not a missing rate: saying "too old" would name a false reason.
+      if (typeof date !== 'string' || isoOf(date.replaceAll('-', '')) !== date) throw new Error(`Not a date (YYYY-MM-DD): ${date}`);
+      if (currency === EUR) return { state: 'eur' };
+      const usedType = typeUsed(type, currency, date);
+      if (usedType === null) return { state: 'missing', usedType: type, reason: 'unreadable' };
+      const unreadable = (): RateAnswer => ({ state: 'missing', usedType, reason: 'unreadable' });
+      const wanted = ratesOf(usedType, currency, EUR);
+      const opposite = ratesOf(usedType, EUR, currency);
+      const young = (series: Series<TcurrRow>) => {
+        const entry = on(series, date);
+        return entry && dayNumber(date) - dayNumber(entry.from) <= TOO_OLD_DAYS ? entry : undefined;
+      };
+      let direction: 'wanted' | 'opposite' = 'wanted';
+      if (wanted.unreadable) return unreadable();
+      let entry = young(wanted);
+      if (!entry && inverted.has(usedType)) {
+        if (opposite.unreadable) return unreadable();
+        entry = young(opposite);
+        direction = 'opposite';
       }
-    }
+      if (!entry) {
+        return inverted.has(usedType)
+          ? reason([wanted, opposite], null, usedType, date)
+          : reason([wanted], opposite, usedType, date);
+      }
 
-    const normalized = validateRateRow(row, date, { measure: policy.measure, policy });
-    matches.push({
-      rateType: normalized.rateType,
-      fromCurrency: normalized.fromCurrency,
-      toCurrency: normalized.toCurrency,
-      validFrom: normalized.validFrom,
-      validTo: normalized.validTo,
-      rate: normalized.rateText,
-      factorFrom: normalized.factorFromText,
-      factorTo: normalized.factorToText,
-      currencyDecimals: normalized.currencyDecimals,
-      rateDate: normalized.rateDate,
-      rateSource: normalized.rateSource,
-      measure: policy.measure,
-      policy,
-    });
-  }
-
-  if (matches.length === 0) {
-    fail('RATE_NOT_FOUND', `No ${policy.rateType} rate is valid on ${date} for ${measure}`);
-  }
-  if (matches.length > 1) {
-    fail('AMBIGUOUS_RATE', `More than one ${policy.rateType} rate is valid on ${date} for ${measure}`);
-  }
-  return matches[0]!;
-}
-
-export interface ConvertedAmount {
-  /** Reporting-currency amount, rounded HALF_UP to two EUR decimals. */
-  amount: string;
-  currency: 'EUR';
-  /** The untouched source amount text. */
-  sourceAmount: string;
-  fromCurrency: string;
-  rate: string;
-  rateType: RateType;
-  rateDate: string;
-  rateSource: string;
-  factorFrom: string;
-  factorTo: string;
-  currencyDecimals: number;
-  precision: typeof REPORTING_DECIMALS;
-  tieBreaking: typeof TIE_BREAKING;
-  measure: MeasureName | null;
-}
-
-function tenPow(exponent: number): bigint {
-  if (!Number.isInteger(exponent) || exponent < 0) fail('OUT_OF_RANGE', 'Decimal exponent is out of range');
-  return 10n ** BigInt(exponent);
-}
-
-// Round the exact rational value `amount * rate * factorFrom / factorTo` to `places` decimal
-// places, half up (ties away from zero, matching ROUND_HALF_UP and decimal.ts roundHalfUp).
-// Working in bigint rational terms avoids any binary floating point and any loss from a
-// repeating decimal intermediate; it agrees with ADR-0028's 80-digit working precision for
-// any value that can affect a cent.
-function convertExactRationalHalfUp(
-  amount: Decimal,
-  rate: Decimal,
-  factorFrom: Decimal,
-  factorTo: Decimal,
-): Decimal {
-  const numerator = amount.coefficient * rate.coefficient * factorFrom.coefficient * tenPow(factorTo.scale);
-  const denominator = factorTo.coefficient * tenPow(amount.scale + rate.scale + factorFrom.scale);
-  if (denominator <= 0n) fail('INVALID_FACTOR', 'factorTo must be positive');
-  const scaled = numerator * tenPow(REPORTING_DECIMALS);
-  const negative = scaled < 0n;
-  const absolute = negative ? -scaled : scaled;
-  let quotient = absolute / denominator;
-  const remainder = absolute % denominator;
-  if (remainder * 2n >= denominator) quotient += 1n;
-  const result: Decimal = { coefficient: negative ? -quotient : quotient, scale: REPORTING_DECIMALS };
-  try {
-    toFixedDecimal(result, REPORTING_DECIMALS);
-  } catch {
-    fail('OUT_OF_RANGE', 'Converted amount exceeds supported decimal precision');
-  }
-  return result;
-}
-
-/**
- * Convert one signed source line at a selected rate row:
- * `amount * rate * factorFrom / factorTo`, rounded HALF_UP to two EUR decimals. The rate row
- * must carry the applied rate date (selectRate sets it) within its validity range; there is
- * no default rate, factor or date. The returned amount keeps the applied rate type, rate
- * date, rate source and untouched source amount.
- */
-export function convertLine(
-  amount: string,
-  rateRow: RateRow | SelectedRate | null | undefined,
-): ConvertedAmount {
-  if (rateRow === undefined || rateRow === null) {
-    fail('MISSING_RATE', 'A selected rate row is required; there is no default rate');
-  }
-  if (typeof rateRow !== 'object' || Array.isArray(rateRow)) {
-    fail('INVALID_RATE', 'Rate row must be an object');
-  }
-  const row = rateRow as unknown as Record<string, unknown>;
-  if (row.rateDate === undefined || row.rateDate === null || row.rateDate === '') {
-    fail('MISSING_RATE_DATE', 'Rate date is required; select the rate for the policy basis date first');
-  }
-  const rateDate = requireDate(row.rateDate, 'MISSING_RATE_DATE', 'INVALID_DATE', 'Rate date');
-  const normalized = validateRateRow(row, rateDate);
-
-  if (amount === undefined || amount === null || amount === '') {
-    fail('MISSING_AMOUNT', 'Source amount is required');
-  }
-  if (typeof amount !== 'string') {
-    fail('INVALID_AMOUNT', 'Source amount must be exact plain decimal text, never a number');
-  }
-  let source: Decimal;
-  try {
-    source = parseDecimal(amount);
-  } catch {
-    return fail('INVALID_AMOUNT', 'Source amount must be finite plain decimal text');
-  }
-
-  const converted = convertExactRationalHalfUp(
-    source,
-    normalized.rateDecimal,
-    normalized.factorFromDecimal,
-    normalized.factorToDecimal,
-  );
-  const formatted = toFixedDecimal(converted, REPORTING_DECIMALS);
-  return {
-    amount: formatted,
-    currency: REPORTING_CURRENCY,
-    sourceAmount: amount,
-    fromCurrency: normalized.fromCurrency,
-    rate: normalized.rateText,
-    rateType: normalized.rateType,
-    rateDate: normalized.rateDate,
-    rateSource: normalized.rateSource,
-    factorFrom: normalized.factorFromText,
-    factorTo: normalized.factorToText,
-    currencyDecimals: normalized.currencyDecimals,
-    precision: REPORTING_DECIMALS,
-    tieBreaking: TIE_BREAKING,
-    measure: typeof row.measure === 'string' ? (row.measure as MeasureName) : null,
+      const rate = decimal(entry.row.UKURS);
+      if (!rate) return unreadable();
+      if (rate.coefficient === 0n) return { state: 'missing', usedType, reason: 'rate_zero' };
+      const pair: [string, string] = direction === 'wanted' ? [currency, EUR] : [EUR, currency];
+      const series = factorsOf(usedType, ...pair);
+      if (series.unreadable) return unreadable();
+      const own = factorPair(on(series, date)?.row);
+      const onRate = factorPair(entry.row);
+      const factors = own ?? onRate;
+      if (!factors) return { state: 'missing', usedType, reason: 'no_factors' };
+      return {
+        state: 'found', usedType, direction, rate, factorFrom: factors[0], factorTo: factors[1], validFrom: entry.from,
+        old: dayNumber(date) - dayNumber(entry.from) > OLD_DAYS,
+        factorsDiffer: !!own && !!onRate && (!sameValue(own[0], onRate[0]) || !sameValue(own[1], onRate[1])),
+      };
+    },
   };
 }
 
-export interface ConvertibleLine {
-  amount: string;
-  rateRow: RateRow | SelectedRate;
+// Both factors above zero, or none.
+function factorPair(row: { FFACT?: unknown; TFACT?: unknown } | undefined): [Decimal, Decimal] | null {
+  const from = decimal(row?.FFACT);
+  const to = decimal(row?.TFACT);
+  return from && to && from.coefficient > 0n && to.coefficient > 0n ? [from, to] : null;
 }
 
-export interface ConvertedLines {
-  currency: 'EUR';
-  /** Sum of the individually rounded EUR line amounts, exact two-decimal text. */
-  total: string;
-  lineCount: number;
-  precision: typeof REPORTING_DECIMALS;
-  tieBreaking: typeof TIE_BREAKING;
-  lines: ConvertedAmount[];
-}
+const power = (scale: number) => 10n ** BigInt(scale);
+const sameValue = (a: Decimal, b: Decimal) => a.coefficient * power(b.scale) === b.coefficient * power(a.scale);
 
 /**
- * Convert each line and round it individually to two EUR decimals, then sum the rounded
- * line amounts (ADR-0028 B7). The result keeps every converted line and its rate evidence.
+ * The EUR amount of an amount already at its currency's real decimals (TCURX), signed. One exact fraction, rounded once
+ * to 2 decimals, half away from zero. `null` when no rate was found: never zero.
  */
-export function convertLines(lines: readonly ConvertibleLine[]): ConvertedLines {
-  if (!Array.isArray(lines) || lines.length === 0) {
-    fail('NO_LINES', 'At least one line is required to convert a total');
+export function toEur(amount: Decimal, answer: RateAnswer): string | null {
+  if (answer.state === 'missing') return null;
+  let numerator = amount.coefficient;
+  let denominator = power(amount.scale);
+  if (answer.state === 'found') {
+    const { rate, factorFrom, factorTo, direction } = answer;
+    const size: Decimal = { coefficient: rate.coefficient < 0n ? -rate.coefficient : rate.coefficient, scale: rate.scale };
+    // A rate below zero is SAP's indirect quotation: it divides where a rate above zero multiplies. In the opposite
+    // direction the two change places, and so do the factors.
+    const multiplies = (rate.coefficient > 0n) === (direction === 'wanted');
+    const [over, under] = direction === 'wanted' ? [factorTo, factorFrom] : [factorFrom, factorTo];
+    numerator *= over.coefficient * power(under.scale) * (multiplies ? size.coefficient : power(size.scale));
+    denominator *= under.coefficient * power(over.scale) * (multiplies ? power(size.scale) : size.coefficient);
   }
-  const converted: ConvertedAmount[] = [];
-  let total: Decimal = parseDecimal('0');
-  for (const line of lines) {
-    if (line === null || line === undefined || typeof line !== 'object' || Array.isArray(line)) {
-      fail('INVALID_LINE', 'Each line must be an object with amount and rateRow');
-    }
-    const record = line as unknown as Record<string, unknown>;
-    const result = convertLine(record.amount as string, record.rateRow as RateRow | SelectedRate | null | undefined);
-    converted.push(result);
-    try {
-      total = addDecimal(total, parseDecimal(result.amount));
-    } catch {
-      fail('OUT_OF_RANGE', 'Converted total exceeds supported decimal precision');
-    }
-  }
-  return {
-    currency: REPORTING_CURRENCY,
-    total: toFixedDecimal(total, REPORTING_DECIMALS),
-    lineCount: converted.length,
-    precision: REPORTING_DECIMALS,
-    tieBreaking: TIE_BREAKING,
-    lines: converted,
-  };
-}
-
-function toleranceAmount(value: unknown, label: string): Decimal {
-  if (value === undefined || value === null || value === '') {
-    fail('INVALID_TOLERANCE_INPUT', `${label} amount is required`);
-  }
-  if (typeof value !== 'string') {
-    fail('INVALID_TOLERANCE_INPUT', `${label} amount must be exact plain decimal text, never a number`);
-  }
-  try {
-    return parseDecimal(value);
-  } catch {
-    return fail('INVALID_TOLERANCE_INPUT', `${label} amount must be finite plain decimal text`);
-  }
-}
-
-/**
- * B7 reconciliation tolerance: true only when the absolute difference between the two EUR
- * amounts is at most 0.01. Inputs are exact decimal strings in EUR; no wider allowance exists.
- */
-export function withinTolerance(left: string, right: string): boolean {
-  const a = toleranceAmount(left, 'Left');
-  const b = toleranceAmount(right, 'Right');
-  let difference = subtractDecimal(a, b);
-  if (difference.coefficient < 0n) difference = { coefficient: -difference.coefficient, scale: difference.scale };
-  return compareDecimal(difference, parseDecimal(TOLERANCE)) <= 0;
+  const scaled = (numerator < 0n ? -numerator : numerator) * 100n;
+  const rounded = scaled / denominator + (scaled % denominator * 2n >= denominator ? 1n : 0n);
+  return toFixedDecimal({ coefficient: numerator < 0n ? -rounded : rounded, scale: 2 }, 2);
 }

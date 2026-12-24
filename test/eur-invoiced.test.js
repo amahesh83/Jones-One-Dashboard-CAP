@@ -27,7 +27,7 @@ const RATES = [
 // Supplier invoice 5100000001 became accounting document 5000000001, which SAP translated a day later.
 const TRANSLATED = { '5000000001': '20260102', '1900000001': '20260101' };
 
-async function publish({ rates = true, damage } = {}) {
+async function publish({ rates = true, prepare, damage } = {}) {
   const load_id = await loadSynthetic(db, 'invoiced');
   if (rates) {
     await db.run(INSERT.into('jod.raw.TCURR').entries(RATES.map(([KURST, FCURR, day, UKURS]) => ({
@@ -37,6 +37,7 @@ async function publish({ rates = true, damage } = {}) {
       await db.run(UPDATE('jod.raw.BKPF').set({ WWERT }).where({ load_id, MANDT: '300', BUKRS: 'S001', BELNR }));
     }
   }
+  if (prepare) await prepare(load_id);
   await buildInvoiced(db, load_id);
   if (damage) await damage(load_id);
   const { version, problem } = await stageInvoiced(db, load_id, CONTROLS);
@@ -150,4 +151,16 @@ test('when the EUR checks cannot run, company currency is published all the same
   assert.equal((await call('bob', 'invoiced/Lines?companies=all')).status, 200);
   const held = await lines('bob');
   assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
+});
+
+test('an amount too long for its column, from an absurd rate, is a missing rate and stops nothing', async () => {
+  const absurd = await publish({
+    prepare: (load_id) => db.run(UPDATE('jod.raw.TCURR').set({ UKURS: '9999999', TFACT: 999999999 })
+      .where({ load_id, KURST: 'M', FCURR: 'BHD' })),
+  });
+  assert.deepEqual(await states(absurd), ['EURX ready', 'M incomplete', 'P incomplete']);
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: absurd }));
+  const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id, company_code: 'S001' }));
+  assert.deepEqual([...new Set(stored.map((row) => `${row.eur_m} ${row.eur_m_reason}`))], ['null unreadable']);
+  assert.equal((await call('bob', 'invoiced/Lines?companies=all')).body.value.length, 5);
 });

@@ -17,6 +17,8 @@ import { classifySupplierSpendError } from './supplier-spend-window.js';
 import { REPORT_DEFINITIONS } from './library.jsx';
 import { decodeGroupKey, encodeGroupKey } from './po-ageing-key.js';
 import { serializeSlice } from './report-slice.js';
+import { monthLabel } from './home-drill.js';
+import { invoicedDrillHash } from './home-company-first.js';
 import SortByControl from './sort-control.jsx';
 import { sortRecords } from './sort-utils.js';
 import { upcoming } from './upcoming.jsx';
@@ -205,6 +207,9 @@ const summaryUrl = (service, view) => `odata/v4/${service}/summary(companies=${t
 // and two-step snapshot reads pin Groups to the returned Coverage version.
 const FETCHERS = {
   'invoiced-summary': async (view, signal) => summaryPayload(await readJson(summaryUrl('invoiced', view), signal)),
+  'invoiced-monthly': async (view, signal) => summaryPayload(
+    await readJson(`odata/v4/invoiced/monthly(companies=${text(view.companies)}${dated(view)})`, signal),
+  ),
   'paid-summary': async (view, signal) => summaryPayload(await readJson(summaryUrl('paid', view), signal)),
   'committed-summary': async (view, signal) => summaryPayload(await readJson(summaryUrl('committed', view), signal)),
   'open-commitment-summary': async (view, signal) => summaryPayload(
@@ -2275,6 +2280,79 @@ function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasSc
   );
 }
 
+// AUD-70: invoiced by calendar month, one company, basis and currency to a row, as the service sums it. A month
+// without invoices has no row and is not drawn as zero. A row opens its own invoice lines: company, month, basis
+// and currency.
+const MONTHS_SHOWN = 12;
+
+function MonthGroup({ rows, unknown, widths, open }) {
+  const [all, setAll] = useState(false);
+  const { company_code: company, basis, currency } = rows[0];
+  const from = all ? 0 : Math.max(0, rows.length - MONTHS_SHOWN);
+  return (
+    <details className="area-month-group" open={open}>
+      <summary>{company} · {basisLabel(basis)} basis · {currency} · {rows.length === 1 ? '1 month' : `${rows.length} months`}</summary>
+      {from > 0 && (
+        <button type="button" className="area-mini-btn" onClick={() => setAll(true)}>Show all {rows.length} months</button>
+      )}
+      <div className="area-chart-bars">
+        {rows.slice(from).map((row, index) => (
+          <a className="area-bar-row" key={row.month}
+            href={invoicedDrillHash({ company, month: row.month, basis, currency })}>
+            <span className="area-bar-label">{monthLabel(row.month)} · <CountValue value={row.lines} /> {Number(row.lines) === 1 ? 'line' : 'lines'}</span>
+            <span className="area-bar-track" aria-hidden="true">
+              <span className={`area-bar-fill${isNegativeAmount(row.total) ? ' negative' : ''}`} style={{ width: `${widths.get(row)[0]}%` }} />
+            </span>
+            <span className="area-bar-value"><Money value={row.total} iso={currency} /></span>
+            <span className="area-sr">, {company}, {basisLabel(basis)} basis. Open these Invoiced rows.</span>
+          </a>
+        ))}
+      </div>
+      {unknown > 0 && (
+        <p className="area-chart-note"><CountValue value={unknown} /> invoice {unknown === 1 ? 'line' : 'lines'} of unknown origin {unknown === 1 ? 'is' : 'are'} not in these totals. The opened rows include {unknown === 1 ? 'it' : 'them'}.</p>
+      )}
+    </details>
+  );
+}
+
+function InvoicedByMonth({ result, hasScope, currency, onRetry }) {
+  const data = result?.status === 'ready' ? result.payload?.data : null;
+  const rows = (data?.months ?? []).filter((row) => row.currency === currency);
+  const state = panelState({ hasScope, result, count: rows.length });
+  const scaled = barWidths(rows.map((row) => ({ value: row.total })));
+  const widths = new Map(rows.map((row, index) => [row, [scaled[index]]]));
+  const groups = [...new Set(rows.map((row) => `${row.basis}|${row.company_code}`))].sort()
+    .map((key) => rows.filter((row) => `${row.basis}|${row.company_code}` === key));
+  const unknownFor = ([first]) => (data?.notes ?? [])
+    .filter((note) => note.company_code === first.company_code && note.basis === first.basis && note.currency === currency)
+    .reduce((sum, note) => sum + Number(note.lines), 0);
+  return (
+    <section className="area-panel area-chart" aria-label="Invoiced by month">
+      <div className="area-panel-head">
+        <div>
+          <h2>Invoiced by month</h2>
+          <p className="area-panel-sub">Calendar month of the posting date, in the chosen currency. A month without invoices is not listed. Select a month to open its invoice lines.</p>
+        </div>
+      </div>
+      {state === 'ready' ? (
+        <>
+          {groups.map((group, index) => (
+            <MonthGroup key={`${group[0].basis}|${group[0].company_code}|${currency}`} rows={group}
+              unknown={unknownFor(group)} widths={widths} open={index === 0} />
+          ))}
+          {data.not_published?.length > 0 && <p className="area-chart-note">Not published: {data.not_published.join(', ')}.</p>}
+          <p className="area-footnote">{panelFootnote({ source: 'Service: invoiced/monthly' }, result.payload)}</p>
+          <HowCalculated descriptor={{ how: 'Signed invoice amounts net of tax, with and without a purchase order, added by the server for each calendar month of the posting date. Currencies and bases are never added together.' }} />
+        </>
+      ) : state === 'empty' ? (
+        <p className="area-state">— No monthly Invoiced totals were returned for {currency || 'this scope'}.</p>
+      ) : (
+        <StatePanel state={state} label="Invoiced by month" error={result?.error} meta={result?.payload?.meta} onRetry={onRetry} />
+      )}
+    </section>
+  );
+}
+
 function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, onRetry }) {
   const format = useAreaFormat();
   const resultFor = (call) => results[call];
@@ -2394,6 +2472,8 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
           <StatePanel state={invoicedState} label="Invoiced by currency" error={invoiced?.error} meta={invoiced?.payload?.meta} onRetry={onRetry} />
         )}
       </section>
+
+      <InvoicedByMonth result={resultFor('invoiced-monthly')} hasScope={hasScope} currency={chosenCurrency} onRetry={onRetry} />
 
       <div className="area-charts-grid two">
         <ChartPanel descriptor={currencyDocument} result={invoiced} hasScope={hasScope}

@@ -232,10 +232,16 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
   })).toBe(true);
 });
 
-// What holds until calendar-month totals are published (AUD-70; the month the test above expects): the page says they
-// are unavailable, and never passes a fiscal period off as a month.
+// Where calendar-month totals are not published (AUD-70; the month the test above expects): the page says so, and
+// never passes a fiscal period off as a month.
 test('Group finance: while monthly totals are unavailable, no fiscal period is offered as a calendar month', async ({ page }) => {
-  const state = await installAcceptanceRoutes(page);
+  const state = await installAcceptanceRoutes(page, {
+    handle: async (route) => {
+      if (!decodeURIComponent(route.request().url()).includes('/invoiced/monthly(')) return false;
+      await route.fulfill({ status: 424, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published' } }) });
+      return true;
+    },
+  });
   await openHome(page);
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
@@ -243,7 +249,8 @@ test('Group finance: while monthly totals are unavailable, no fiscal period is o
   await areaLoaded(page, /Loading (invoiced by currency|invoiced by company|fiscal trend)/i);
   const periods = page.getByRole('group', { name: 'Fiscal period totals' });
   await expect(periods.getByRole('button')).toHaveCount(1);
-  expect(await mainText(page)).toContain('Unavailable: calendar-month invoiced totals and a contract-approved monthly average are not published.');
+  await expect(page.getByRole('region', { name: 'Invoiced by month' })).toContainText('Not published yet');
+  expect(await mainText(page)).toContain('Unavailable: there is no contract-approved monthly average');
   const calendarMonth = /(January|February|March|April|Jun|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May) 20\d\d|\b20\d\d-\d\d\b/;
   await expect(page.getByRole('button', { name: calendarMonth }).or(page.getByRole('link', { name: calendarMonth }))).toHaveCount(0);
 

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import cds from '@sap/cds';
-import { failedCondition, forgetProofs, proofFor, proveLines } from '../srv/open-commitment-detail-check.ts';
+import { compared, failedCondition, forgetProofs, proofFor, proveLines } from '../srv/open-commitment-detail-check.ts';
 import { db, ORDERS, published } from './detail-fixture.js';
 
 const { INSERT, SELECT } = cds.ql;
@@ -99,6 +99,15 @@ test('the population is the orders of the load\'s year, walked from RAW', async 
   assert.equal(await proven(unknown), 'P8', 'the year of the load is not known');
 });
 
+// Through the ledger each line asked for is valued, listed or refused, and the key of TCURF keeps two rates of one date
+// out of a load, so the case is made on the comparison itself.
+test('a line the ledger gives no outcome for is not proven', () => {
+  const rules = { categories: ['PO'], included_states: ['ACTIVE'] };
+  const none = { lines: [], excluded: [], refused: [], tooMuchHistory: false };
+  assert.equal(compared(0, [], [none], rules), 0);
+  assert.equal(compared(1, [], [none], rules), null);
+});
+
 test('a batch with too much history is halved, and one line over the limit is not proven', async () => {
   const two = [...ORDERS, H, { ...H, document_key: 'I' }];
   assert.equal(await proven(await published(two), { historyLimit: 1 }), null);
@@ -147,6 +156,17 @@ test('one proof serves every request of its key until something in the key chang
   }
   const elsewhere = await published();
   assert.equal(await ran(await ask(elsewhere)), 'PASSED', 'another load has its own');
+});
+
+test('another Open Commitment version on the same load needs a proof of its own', async () => {
+  forgetProofs();
+  const load = await published();
+  assert.equal(await ran(await ask(load)), 'PASSED');
+  await load.change('jod.raw.EKPO', { NETWR: '1' }, { EBELN: 'A' });
+  const { open } = load.clicked;
+  const next = await proofFor(db, { ...load.clicked, open: { ...open, version: open.version + 1 } });
+  assert.equal(await ran(next), 'FAILED');
+  assert.equal(await ran(await ask(load)), 'PASSED', 'the first key keeps its own result');
 });
 
 test('a contradiction fails a passed proof at once, and a forgotten proof proves nothing', async () => {
@@ -266,4 +286,22 @@ test('over 200 kept results, finished ones make room and one still running is ne
   gate.release();
   await others.at(-1).done;
   assert.equal(running.outcome(), 'PASSED');
+});
+
+test('proofs run one at a time: the next reads nothing until the one before has ended', async (t) => {
+  forgetProofs();
+  t.mock.method(cds.log('drill-down'), 'info', () => {});
+  const [first, second] = [await published(), await published()];
+  const gate = gated();
+  t.after(gate.release);
+  const held = await proofFor(gate.db, first.clicked);
+  await gate.reached;
+  let began = 0;
+  const watched = { run: (query) => db.run(query), tx: (work) => { began += 1; return db.tx(work); } };
+  const next = await proofFor(watched, second.clicked);
+  await delay(200);
+  assert.deepEqual([began, next.outcome()], [0, 'RUNNING']);
+  gate.release();
+  assert.equal(await ran(next), 'PASSED');
+  assert.equal(held.outcome(), 'PASSED');
 });

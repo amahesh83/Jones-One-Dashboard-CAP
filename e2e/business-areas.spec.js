@@ -197,3 +197,27 @@ test('registered report actions work by keyboard and the library fits small scre
   await switchTheme(page, 'dark');
   expect(await libraryViolations()).toEqual([]);
 });
+
+test('AUD-72: the menu marks a report with no published data differently, and Payables Ageing says so once', async ({ page }) => {
+  await page.route(/\/odata\/v4\/information\/measures\(\)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, value: body.value.map((row) => (
+      row.measure === 'payables-ageing' ? { ...row, live_version: null }
+        : row.measure === 'paid' ? { ...row, live_version: 1 } : row)) } });
+  });
+  await page.route(/\/odata\/v4\/payables-ageing\//, (route) => route.fulfill({ status: 424, contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }) }));
+  await page.goto('/');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('radio', { name: 'All companies' }).check();
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await page.goto('/#/report/payables-ageing');
+  const main = page.locator('#main-content');
+  await expect(main).toContainText('Not published for this selection');
+  expect((await main.innerText()).match(/Not published/g)).toHaveLength(1);
+  const menu = page.getByRole('navigation', { name: 'Primary' });
+  await expect(menu.getByRole('img', { name: 'Not published yet: Payables Ageing' })).toBeVisible();
+  await expect(menu.getByRole('img', { name: 'Screen ready: Paid' })).toBeVisible();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});

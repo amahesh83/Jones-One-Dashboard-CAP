@@ -819,7 +819,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   // "Screen ready" (screen exists); data availability is shown in each report.
   const legend = page.getByRole('group', { name: 'Report status legend' });
   await expect(legend).toBeVisible();
-  for (const label of ['Screen ready', 'Held report', 'Upcoming report']) {
+  for (const label of ['Screen ready', 'Held report', 'Upcoming report', 'Not published yet']) {
     await expect(legend.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(legend.getByText('Data status is shown in the report.', { exact: true })).toBeVisible();
@@ -834,7 +834,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
     };
   }));
   const byKey = Object.fromEntries(dotStyles.map((style) => [style.key, style]));
-  expect(Object.keys(byKey).sort()).toEqual(['available', 'held', 'upcoming']);
+  expect(Object.keys(byKey).sort()).toEqual(['available', 'held', 'unpublished', 'upcoming']);
   // Available is a filled blue circle, Held a filled square in a different colour, and
   // Upcoming a hollow dashed ring: distinguishable without relying on colour alone.
   expect(byKey.available.background).not.toBe(byKey.held.background);
@@ -843,6 +843,9 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   expect(byKey.held.borderStyle).toBe('none');
   expect(byKey.upcoming.background).toBe('rgba(0, 0, 0, 0)');
   expect(byKey.upcoming.borderStyle).toBe('dashed');
+  // AUD-72: Not published yet is a hollow solid ring, unlike the filled and the dashed marks.
+  expect(byKey.unpublished.background).toBe('rgba(0, 0, 0, 0)');
+  expect(byKey.unpublished.borderStyle).toBe('solid');
 
   // Each report dot has an accessible name; the report button keeps its exact title name.
   await page.getByRole('button', { name: 'Expand Finance & Payables reports' }).click();

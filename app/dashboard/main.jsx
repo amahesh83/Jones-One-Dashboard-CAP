@@ -1642,6 +1642,7 @@ function App({ pages }) {
             onNavigate={navigateFromHome}
             onSelectCompany={selectCompanyScope}
             amountMode={amountMode}
+            chartMode={chartMode}
             numberPreferences={numberPreferences} />}
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}

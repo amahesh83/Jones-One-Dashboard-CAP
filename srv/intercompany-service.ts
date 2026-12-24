@@ -61,10 +61,8 @@ function pairRow(pair: any, lines: any[], held: Set<string>, text: Text): { row:
     if (!visible) return null;
     const found = own(figure, nature);
     const total = found.length ? sum(found, 'amount') : null;
-    if (both) {
-      const stored = pair[name] === null || pair[name] === undefined ? null : parseDecimal(String(pair[name]));
-      ties &&= stored === null || total === null ? stored === total : compareDecimal(stored, total) === 0;
-    }
+    const stored = pair[name] === null || pair[name] === undefined ? null : parseDecimal(String(pair[name]));
+    ties &&= stored === null || total === null ? stored === total : compareDecimal(stored, total) === 0;
     return text(total === null ? null : exact(total), pair.currency_code);
   };
   const row = {

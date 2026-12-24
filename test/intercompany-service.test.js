@@ -104,7 +104,7 @@ test('a changed account list is told, and a stored total that no longer agrees w
 
   await db.run(UPDATE('jod.core.IntercompanyPairs').set({ bought: '1.00' })
     .where({ load_id, seller: 'ZB01', buyer: 'ZA01', currency_code: 'EUR', state: 'CONFIRMED' }));
-  for (const body of [await overview('both'), await pairOf('both', 'ZB01', 'ZA01')]) {
+  for (const body of [await overview('both'), await pairOf('both', 'ZB01', 'ZA01'), await overview('one')]) {
     assert.deepEqual([body.state, body.version], ['WAITING', staged.version]);
     assert.ok(!body.pairs?.length && !body.totals?.length && !body.blocks?.length);
   }

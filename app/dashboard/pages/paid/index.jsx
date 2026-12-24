@@ -19,6 +19,7 @@ import {
   PAID_LINES_ORDER,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { typedMoney } from '../po-overview/procurement-cf.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { isExportBusy } from '../../export-limits.js';
@@ -41,9 +42,9 @@ import { isExportBusy } from '../../export-limits.js';
 // Slice drill-down: quick chips set company, basis, currency and entry class,
 // all Lines fields, and re-query Lines on the server with a $filter. Clearing
 // the slice restores the unfiltered Lines query. Rows are never filtered or
-// sorted in the browser and amounts are never summed here; the headline band
-// shows no total because Net Paid is withheld. Exports always cover the full
-// company and month scope.
+// sorted in the browser and amounts are never summed here: the Paid figure is the
+// service's own gross total per company and currency, the same as on Home, and
+// Net Paid is withheld. Exports always cover the full company and month scope.
 const SERVICE = 'odata/v4/paid/';
 const PAID_NOTES = notesFor('paid');
 const PINS_KEY = 'jod-pinned-reports';
@@ -721,7 +722,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const coverage = matchedSummary ? {
     reporting: reportingCompanies,
     total: totalCompanies ?? undefined,
-    note: `Published month coverage: ${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}; Net Paid is withheld and no Paid total is shown.`,
+    note: `Published month coverage: ${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}; Net Paid is withheld.`,
     items: coverageItems,
   } : (summaryState.status === 'ready' && summaryState.data?.version !== meta.version ? {
     note: 'The Paid summary version does not match the shown row version; coverage is withheld rather than mixed.',
@@ -855,14 +856,35 @@ function Page({ view, routeTab = null, onRouteState }) {
       Event months: {period?.invalid ? 'Invalid date range' : period ? `${period.from} through ${period.to}` : 'All months'}
     </button>
   );
+  // AUD-77: the same server totals as Home's Paid, in the chosen currency and only for a matching version.
+  const figureBasis = slice?.basis ?? (view.currency === 'document' ? 'DOCUMENT' : 'LOCAL');
+  const figureTotals = (matchedSummary?.totals ?? []).filter((item) => item.basis === figureBasis
+    && (!slice?.company_code || item.company_code === slice.company_code)
+    && (!slice?.currency || item.currency === slice.currency));
+  const figureEmpty = matchedSummary?.readiness === 'wrong-period'
+    ? 'The selected months are outside the published months, so no Paid is shown.'
+    : 'No Paid was returned for this selection. This does not mean zero.';
   const figure = (
     <div className="paid-figure">
-      <p className="eyebrow">Paid total</p>
-      <p className="paid-figure-big">Net Paid withheld</p>
-      <p className="muted">No Paid total is shown here; Net Paid is withheld. Entry classes, basis and currencies stay separate. Invoice minus payment is never used to infer a liability.</p>
+      <p className="eyebrow">Paid</p>
+      {figureTotals.length ? (
+        <ul className={`paid-figure-totals${figureTotals.length === 1 ? ' one' : ''}`} aria-label="Paid by company and currency">
+          {figureTotals.map((item) => (
+            <li key={`${item.company_code}|${item.currency}`}>
+              <span>{item.company_code} · {basisLabel(item.basis)}</span>
+              <b>{typedMoney(item.total, { iso: item.currency, company: item.company_code, basis: item.basis, preferences }).display}</b>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="paid-figure-big">—</p>}
+      {matchedSummary && !figureTotals.length ? <p>{figureEmpty}</p> : null}
+      {matchedSummary?.readiness === 'partial' ? <p>Only part of the selected months is published.</p> : null}
+      <p className="muted">Gross vendor payment amounts (ZP and KZ), with reversals on their own dates. Down payments, non-cash and unclassified amounts are not in it. This is the same figure as Paid on Home.</p>
+      <p className="eyebrow">Net Paid withheld</p>
+      <p className="muted">Net Paid is withheld until the tax part of each payment can be separated and checked. Invoice minus payment is never used to infer a liability.</p>
       <p className="muted">{matchedSummary
         ? `Version ${matchedSummary.version} · published months ${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}`
-        : 'Published month coverage is shown when the Paid summary matches the row version.'}</p>
+        : 'Paid is shown when the Paid summary matches the row version.'}</p>
     </div>
   );
   const rowCountResult = resolveReportValue(String(linesCount ?? ''), { role: 'count', label: 'Payment event rows', preferences });
@@ -909,7 +931,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onBasisChange={changeBasis}
         currencyModes={['DOCUMENT', 'LOCAL']}
         question="Which payments were released?"
-        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; no Paid total is shown and Net Paid is withheld. Vendor payment lines are VENDOR_PAYMENT; non-cash key 21, unclassified settlements and down payments stay in their own classes and out of Paid. Invoice minus payment is never used to infer a liability."
+        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; Paid is the gross amount from the service and Net Paid is withheld. Vendor payment lines are VENDOR_PAYMENT; non-cash key 21, unclassified settlements and down payments stay in their own classes and out of Paid. Invoice minus payment is never used to infer a liability."
         coverage={coverage}
         scopeBar={<AppliedScope view={view} period={period} versionText={versionText} />}
         tab={tab}

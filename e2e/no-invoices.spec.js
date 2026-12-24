@@ -85,3 +85,30 @@ for (const [name, quiet, words] of [
     await expect(trend.locator('svg.area-trend-svg')).toHaveCount(0);
   });
 }
+
+// AUD-18: the same split in Home's two gap panels and in Compare's company table.
+for (const quiet of [['S002'], []]) {
+  test(`gap panels and the company table ${quiet.length ? 'do not call a listed company unpublished' : 'still name an unlisted company'}`, async ({ page }) => {
+    const none = { version: 1, covered_from: '2025-01-02', covered_to: '2025-12-31', not_published: [], readiness: 'ready', totals: [] };
+    await page.route(/\/odata\/v4\/(paid|committed|open-commitment)\/summary/, (route) => route.fulfill({ json: none }));
+    await page.route(/\/odata\/v4\/po-counts\/Companies(?:\?|$)/, (route) => route.fulfill({ json: { value: ['S001', 'S002']
+      .map((company_code) => ({ version: 1, company_code, date_from: '2025-01-01', date_to: '2025-12-31', po_headers: 2, po_lines: 4 })) } }));
+    await open(page, quiet, few);
+    for (const name of ['Needs attention', 'Top business exceptions']) {
+      const panel = page.getByRole('region', { name, exact: true });
+      await expect(panel).toBeVisible();
+      await expect(panel).not.toContainText('Checking');
+      if (quiet.length) await expect(panel).not.toContainText('S002');
+      else await expect(panel).toContainText('S002');
+    }
+    await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
+    const main = page.getByRole('main');
+    await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
+    if (quiet.length) {
+      await expect(main.getByRole('button', { name: /^No invoices/ }).first()).toBeVisible();
+      await expect(main).not.toContainText('Invoices are not published for this company');
+    } else {
+      await expect(main).toContainText('Invoices are not published for this company');
+    }
+  });
+}

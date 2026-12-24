@@ -1,6 +1,7 @@
 // The synthetic case put through the code, in the shape of expected.json.
 import { addDecimal, parseDecimal, toFixedDecimal } from '../../srv/measures/decimal.ts';
 import { calculateIntercompany } from '../../srv/measures/intercompany.ts';
+import { booksDiffer } from '../../srv/measures/intercompany-pairs.ts';
 import { recognisePartners, sapNumber, SIGNS } from '../../srv/measures/intercompany-partners.ts';
 
 const keyOf = (row) => `${row.company}/${row.document}/${row.item}`;
@@ -74,10 +75,16 @@ export function shaped(result) {
       ...result.excluded.map((row) => ({ row: rowOf(row), reason: row.reason })),
       ...result.lines.filter((line) => line.figure === 'SPECIAL_GL').map((line) => ({ row: rowOf(line), reason: 'SPECIAL_GL' })),
     ],
+    pairs: result.pairs.map((pair) => ({
+      seller: pair.seller, buyer: pair.buyer, currency: pair.currency, state: pair.state, bought: pair.bought, sold: pair.sold,
+      notKnownBought: pair.not_known_bought, notKnownSold: pair.not_known_sold, paid: pair.paid, difference: pair.difference,
+      result: pair.result, reason: pair.reason || null, otherState: pair.other_state,
+    })),
     points: [
       ...result.points.map((point) => `${point.code} ${rowOf(result.lines[point.line])}`),
       ...result.excluded.filter((row) => row.reason === 'OWN_PARTNER').map((row) => `OWN_PARTNER ${rowOf(row)}`),
       ...result.unconfirmed_accounts.map((row) => `ACCOUNT_NOT_CONFIRMED ${row.account}`),
+      ...result.pairs.filter(booksDiffer).map((pair) => `BOOKS_DIFFER ${pair.seller}/${pair.buyer}/${pair.currency}/${pair.state}`),
     ],
   };
 }

@@ -119,6 +119,9 @@
     {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000400000"},
     {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000600000"},
     {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000700000"},
-    {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000710000"}
+    {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000710000"},
+    {"code":"BOOKS_DIFFER","key":"ZB01/ZA01/EUR/TO_BE_CONFIRMED"},
+    {"code":"BOOKS_DIFFER","key":"ZB01/ZA01/GBP/CONFIRMED"},
+    {"code":"BOOKS_DIFFER","key":"ZB01/ZA01/JPY/CONFIRMED"}
   ]
 }

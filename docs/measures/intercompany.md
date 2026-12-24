@@ -237,7 +237,7 @@ own currency. References are never repaired. No result depends on the order of t
 Each is a question for Finance or tax, never an error: company not confirmed; trading partner without a
 second sign; confirmed company that the Invoiced class misses (supplier number without `IC`); trading
 partner conflict; flag not set on a supplier that its number or trading partner names; flag value other
-than `Y`; `IC` number with no company (with count and amount); books differ or one side only; no partner
+than `Y`; `IC` number with no company (with count and amount); books differ or one side only (one for each such pair row); no partner
 document; linked documents in different months, or with different natures; no order (goods and services or
 not known; 100,000 or more and a multiple of 50,000 first, PROPOSED); booked as an invoice but not a
 purchase; nature not known, by reason; account not confirmed (one for each account that gave a nature); reference or text says dividend, div, loan or

@@ -4,6 +4,7 @@ import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import styles from './styles.js';
 import { dated } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 // Reference worked examples are literal numbers at the source precision, so
 // they use the shared exact formatter with original precision kept on screen.
@@ -61,7 +62,7 @@ function ServiceSection({ service, children, empty }) {
       {result.error && (
         <ReportStatePanel
           state="error"
-          reason={`${service.title} could not be loaded: ${result.error.message}.`}
+          reason={`${service.title} could not be loaded: ${noStop(result.error.message)}.`}
           onRetry={result.retry}
           retryLabel="Retry"
         />
@@ -115,7 +116,7 @@ function MeasuresSection({ empty }) {
       {result.error && (
         <ReportStatePanel
           state="error"
-          reason={`${service.title} could not be loaded: ${result.error.message}.`}
+          reason={`${service.title} could not be loaded: ${noStop(result.error.message)}.`}
           onRetry={result.retry}
           retryLabel="Retry"
         />

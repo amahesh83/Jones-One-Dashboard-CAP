@@ -56,8 +56,8 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "sheet": "intercompany",
     "title": "Intercompany",
     "status": "synthetic implementation; SAP source mapping partly sampled, not certified; not reconciled to SAP. The reference app has no intercompany report, so the parity case is this app's own.",
-    "definition": "What group companies bought from, sold to and paid each other in the loaded year, whether both books agree, and the documents behind every figure. It is trading volume, not cost to the group: the total counts again at each step when one company buys and sells on. It never says whether a price is at arm's length.",
-    "tooltip": "Intercompany: invoices and credit notes between group companies by posting date, in the buyer's and the seller's books. Currencies are never added. Confirmed and to-be-confirmed companies are never added. Paid is as in the Paid report: SAP payment documents, and netting looks the same."
+    "definition": "What group companies bought from, sold to and paid each other in the loaded year, whether both books agree, and the documents behind every figure. It is trading volume, not cost to the group: the total counts again at each step when one company buys and sells on. It never says whether a price is at arm's length. SAP holds no sales orders or billing documents between group companies for the loaded year, so the seller's side comes from accounting documents, and the page says so.",
+    "tooltip": "Intercompany: invoices and credit notes between group companies by posting date, in the buyer's and the seller's books. Bought and Sold mean goods and services; dividends, loans, migration entries and other bookings are shown apart. Currencies are never added. Confirmed and to-be-confirmed companies are never added. Paid is as in the Paid report: SAP payment documents, and netting looks the same."
   },
   {
     "sheet": "invoiced",

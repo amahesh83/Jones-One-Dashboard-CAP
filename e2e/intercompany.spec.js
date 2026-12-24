@@ -1,0 +1,67 @@
+// The intercompany report: the overview, one pair, a book the person does not hold, a phone and the keyboard. The
+// answers are made up; the service itself is tested in test/intercompany-service.test.js.
+import { expect, test } from '@playwright/test';
+
+const row = (extra) => ({
+  seller: 'ZB01', buyer: 'ZA01', currency: 'EUR', state: 'CONFIRMED', access: 'BOTH', compared: true,
+  bought: '2205.00', sold: '2150.00', difference: '55.00', outcome: 'NOT_SETTLED', outcome_reason: null, paid: '1500.00',
+  migration_count: 0, ...extra,
+});
+const PAIRS = [
+  row({}),
+  row({ seller: 'ZA01', buyer: 'ZC01', access: 'SELLER', bought: null, difference: null, outcome: null, paid: null }),
+];
+const OVERVIEW = {
+  state: 'READY', version: 1, published_at: '2026-01-05T08:00:00Z', account_list_changed: true, account_groups_set: false,
+  companies: ['ZA01', 'ZB01'], pairs: PAIRS, points: [{ name: 'MIGRATION_ENTRY', lines: 2 }],
+  totals: [{ currency: 'EUR', state: 'CONFIRMED', figure: 'BOUGHT', nature: 'ALL', reason: '', amount: '2205.00', lines: 3 }],
+};
+const PAIR = {
+  state: 'READY', version: 1, published_at: OVERVIEW.published_at, pairs: [PAIRS[0]], matches: [{ name: 'REFERENCE', lines: 2 }],
+  held_back: [{ name: 'SPECIAL_GL', lines: 1 }],
+  blocks: [{ currency: 'EUR', state: 'CONFIRMED', figure: 'BOUGHT', nature: 'DIVIDEND', direction: 'PAYABLE', reason: '',
+    amount: '50.00', lines: 1 }],
+};
+
+const open = async (page, answers = true) => {
+  // The approuter hands out the request token; the test server has none in front of it.
+  await page.route(/\/odata\/v4\/intercompany\/$/, (route) => route.fulfill({ headers: { 'x-csrf-token': 'MADE-UP' }, json: {} }));
+  if (answers) {
+    await page.route(/\/odata\/v4\/intercompany\/(overview|pair)$/, (route) => route.fulfill({
+      json: route.request().url().endsWith('overview') ? OVERVIEW : PAIR,
+    }));
+  }
+  await page.goto('/#/report/intercompany');
+  await page.locator('.scope-summary').click();
+  for (const company of ['S001', 'S002']) await page.getByRole('checkbox', { name: company, exact: true }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+};
+
+test('before a version is published the page says so', async ({ page }) => {
+  await open(page, false);
+  await expect(page.getByText('The intercompany report has not been published for these companies.')).toBeVisible();
+});
+
+test('the overview shows the pairs, hides what the person may not see, and opens a pair by keyboard', async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
+  await expect(page.getByText('The account list has changed since this report was built.')).toBeVisible();
+  await expect(page.getByText('No account groups set')).toBeVisible();
+  const pairs = page.getByRole('region', { name: 'Pairs compared' });
+  await expect(pairs.getByRole('row').filter({ hasText: 'ZA01 to ZC01' })).toContainText('You do not have access to this company');
+  await expect(page.getByRole('region', { name: 'Booked invoices EUR Confirmed' })).toContainText('Not known: none');
+
+  await pairs.getByRole('button', { name: 'ZB01 to ZA01' }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'ZB01 sells to ZA01' })).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Booked invoices of this pair' })).toContainText('Dividend, payable');
+  await expect(page.getByText('Linked by the reference: 2')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to all pairs' }).click();
+  await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
+});
+
+test('on a phone the tables scroll, not the page', async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

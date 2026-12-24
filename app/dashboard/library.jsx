@@ -44,6 +44,7 @@ export const REPORT_DEFINITIONS = {
   people: 'PR and PO documents created in the selected period, grouped by technical, business and unclassified creator; business figures are a floor and amounts stay in document currency.',
   invoiced: 'Supplier invoices signed and net of tax, with credit memos and linked reversals netted, by posting date; PO and non-PO origins stay separate.',
   paid: 'Vendor cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
+  intercompany: 'What the companies of the group booked as bought from and sold to one another, pair by pair; not certified to SAP.',
   'invoice-timing': 'The lag in days between an unambiguous goods receipt posting date and the invoice posting date; ambiguous invoices are unscored and counted separately.',
   'payables-ageing': 'Open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
   'down-payment-summary': 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',
@@ -68,6 +69,7 @@ export const REPORT_QUESTIONS = {
   invoiced: 'Which invoices came through without a PO?',
   'payables-ageing': 'How long have unpaid invoices been open?',
   'invoice-timing': 'Where are invoices taking longer to process?',
+  intercompany: 'Do the companies of the group agree what they bought and sold?',
   paid: 'Which payments were released?',
   'down-payment-summary': 'How much certified work is still unpaid?',
   'dpc-chain-list': 'Which contracts explain the balance?',
@@ -82,7 +84,7 @@ export const REPORT_QUESTIONS = {
 // their registry `order`, so additions are never dropped.
 export const REPORT_ORDER = {
   procurement: ['po-overview', 'po-counts', 'committed', 'open-commitment', 'commitment-ageing', 'received', 'people'],
-  payables: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid'],
+  payables: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid', 'intercompany'],
   projects: ['down-payment-summary', 'dpc-chain-list'],
   suppliers: ['supplier-classes', 'supplier-po-counts'],
   'group-finance': ['invoiced-by-company', 'fiscal-trend', 'allocation'],

@@ -6,9 +6,9 @@
 import { JoDialog, Segmented, CompanyIdentity } from './compare-common.jsx';
 import {
   THRESHOLDS, basisLabel, canonicalCodes, compareNumberPreferences, figureOfRows,
-  formatCountDisplay, formatRateDisplay, invoiceCounts,
+  coverageGapText, formatCountDisplay, formatRateDisplay, invoiceCounts,
   isUnpublishedError, isVersionError, measureCoverage, originLabel, ratioPercent,
-  rowsForCompany,
+  rowsForCompany, splitNotPublished,
 } from './compare-model.js';
 import { datedText } from './date-format.js';
 import { savedNumberFormat } from './number-format.js';
@@ -267,8 +267,9 @@ export function CoverageDialog({
                     const status = sourceState(state);
                     return (
                       <td key={label}>
-                        <span className={`jo-tag ${cov.missing.includes(company.code) || cov.status === 'unpublished' ? 'warn' : status.tone}`}>
-                          {cov.missing.includes(company.code) || cov.status === 'unpublished' ? 'Not published' : status.label}
+                        <span className={`jo-tag ${cov.quiet?.includes(company.code) ? 'muted' : cov.missing.includes(company.code) || cov.status === 'unpublished' ? 'warn' : status.tone}`}>
+                          {cov.quiet?.includes(company.code) ? cov.quietText
+                            : cov.missing.includes(company.code) || cov.status === 'unpublished' ? 'Not published' : status.label}
                         </span>
                       </td>
                     );
@@ -284,12 +285,13 @@ export function CoverageDialog({
       <div className="jo-space">
         {sources.map(([label, state, noDates]) => {
           const status = sourceState(state);
-          const notPublished = canonicalCodes(state?.data?.not_published);
+          const gaps = splitNotPublished(state?.data);
           return (
             <div className="jo-field jo-between" key={label}>
               <span><strong>{label}</strong> · {coverageTextFor(state?.data, noDates)}</span>
               <span className={`jo-tag ${status.tone}`}>
-                {status.label}{notPublished.length ? ` · Missing ${notPublished.join(', ')}` : ''}
+                {status.label}{gaps.missing.length ? ` · Missing ${gaps.missing.join(', ')}` : ''}
+                {gaps.quiet.length ? ` · ${coverageGapText({ quiet: gaps.quiet, quietText: gaps.quietText })}` : ''}
               </span>
             </div>
           );

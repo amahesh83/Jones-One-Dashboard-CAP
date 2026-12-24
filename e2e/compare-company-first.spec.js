@@ -456,3 +456,28 @@ test('Compare missing publication version requires refresh and never shows stale
   await expect(row).not.toContainText('PO + Invoiced');
   await expect(row).not.toContainText('Published zero');
 });
+
+// AUD-18: read by the load with no invoices is not "not published" on Compare either.
+for (const quiet of [['EU04'], []]) {
+  test(`Compare ${quiet.length ? 'says a listed company has no invoices' : 'keeps "not published" for a company outside the list'}`, async ({ page }) => {
+    await mockCompare(page, {
+      summary: {
+        readiness: 'partial', version: 21, covered_from: '2025-01-02', covered_to: '2025-12-31',
+        not_published: ['EU04'], no_activity: quiet,
+        totals: [{ company_code: 'IE01', basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '100.00', lines: 2 }],
+      },
+      poCompanies: [{ version: 8, company_code: 'EU04', date_from: '2025-01-01', date_to: '2025-12-31', po_headers: 3, po_lines: 5 }],
+    });
+    await applyHomeScope(page, { all: true });
+    await openCompare(page);
+    const main = page.getByRole('main');
+    if (quiet.length) {
+      await expect(main).toContainText('No invoices in FY2025: EU04');
+      await expect(main.getByRole('button', { name: /^No invoices/ }).first()).toBeVisible();
+      await expect(main).not.toContainText('Not published: EU04');
+    } else {
+      await expect(main).toContainText('Not published: EU04');
+      await expect(main).not.toContainText('No invoices in');
+    }
+  });
+}

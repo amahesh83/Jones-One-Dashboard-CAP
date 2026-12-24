@@ -14,6 +14,7 @@ import {
   monthLabel,
   monthWithinRange,
 } from './home-drill.js';
+import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { parseSlice, serializeSlice, sliceMonthRange } from './report-slice.js';
 import {
   savedNumberFormat,
@@ -670,6 +671,25 @@ export function figureOfRows(rows, exact = false, options = {}) {
 }
 
 // Coverage for one measure over a group of companies (usually one currency).
+// AUD-18: `not_published` also lists companies the load read and found no invoices
+// for. The server names those, and they are said so instead of "not published".
+export function splitNotPublished(data, codes) {
+  const listed = codes ?? canonicalCodes(data?.not_published);
+  const quiet = quietCodes(data, listed);
+  return {
+    missing: listed.filter((code) => !quiet.includes(code)),
+    quiet,
+    quietText: noInvoicesText([data?.covered_from, data?.covered_to]),
+  };
+}
+
+export function coverageGapText({ missing, quiet, quietText } = {}) {
+  return [
+    missing?.length ? `Not published: ${missing.join(', ')}` : null,
+    quiet?.length ? `${quietText}: ${quiet.join(', ')}` : null,
+  ].filter(Boolean).join(' · ');
+}
+
 // `not_published` from the service is the only source of missing companies; a
 // published company with no rows is no activity, not missing.
 export function measureCoverage(state, groupCodes) {
@@ -681,8 +701,17 @@ export function measureCoverage(state, groupCodes) {
   }
   if (state.error) {
     if (isUnpublishedError(state.error)) {
+      // A refusal carries the list too, without any dates.
+      const quiet = quietCodes(state.error, codes);
+      const missing = codes.filter((code) => !quiet.includes(code));
+      if (!missing.length) {
+        return {
+          status: 'empty', total, reported: 0, missing, quiet, quietText: noInvoicesText(), partial: false,
+          label: noInvoicesText(),
+        };
+      }
       return {
-        status: 'unpublished', total, reported: 0, missing: [...codes], partial: true,
+        status: 'unpublished', total, reported: 0, missing, quiet, quietText: noInvoicesText(), partial: true,
         label: `0 of ${total} reporting · Not published`,
       };
     }
@@ -716,15 +745,18 @@ export function measureCoverage(state, groupCodes) {
     };
   }
   const notPublished = canonicalCodes(data.not_published);
-  const missing = codes.filter((code) => notPublished.includes(code)).sort();
-  const reported = total - missing.length;
+  const listed = codes.filter((code) => notPublished.includes(code)).sort();
+  const reported = total - listed.length;
   const noActivity = data.readiness === 'no-data' || !(Array.isArray(data.totals) && data.totals.length > 0);
-  const partial = missing.length > 0 || data.readiness === 'partial';
+  const partial = listed.length > 0 || data.readiness === 'partial';
+  const { missing, quiet, quietText } = splitNotPublished(data, listed);
   return {
-    status: reported === 0 ? 'unpublished' : 'ready',
+    status: reported > 0 ? 'ready' : missing.length ? 'unpublished' : 'empty',
     total,
     reported,
     missing,
+    quiet,
+    quietText,
     partial,
     noActivity,
     readiness: data.readiness ?? null,
@@ -826,7 +858,7 @@ function summaryChipPresentation(key, measure, coverage, state, dateBasis) {
     dateBasis,
     versionText,
     covered,
-    coverage.missing?.length ? `Not published: ${coverage.missing.join(', ')}` : null,
+    coverageGapText(coverage) || null,
   ].filter(Boolean).join(' · ');
   return {
     key,

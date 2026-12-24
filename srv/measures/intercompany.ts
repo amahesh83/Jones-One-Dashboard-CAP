@@ -4,6 +4,7 @@
 import { addTo } from '../group.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
 import { accountParts, otherAccounts, partyCount, type AccountKind, type LedgerLine } from './intercompany-accounts.ts';
+import { matchLines, type Matching } from './intercompany-matching.ts';
 import { bookingRoute, documentNature, migrationNature, paymentNature, ROUTES_THAT_GIVE, type LineNature, type ListedAccount,
   type Route } from './intercompany-nature.ts';
 import { pairsOf, type Pair } from './intercompany-pairs.ts';
@@ -13,7 +14,7 @@ import { partnerKey, sapNumber, type Partner, type PartnerState, type Side } fro
 export type Figure = 'BOUGHT' | 'SOLD' | 'PAID' | 'ON_ACCOUNT' | 'SPECIAL_GL';
 export type Exclusion = 'NOT_A_PARTNER' | 'OWN_PARTNER' | 'NO_HEADER' | 'REVERSAL_DOCUMENT' | 'NOT_IN_A_FIGURE';
 export type LinePointCode = 'OWN_PARTNER' | 'TEXT_SAYS' | 'NO_ORDER_LARGE_ROUND' | 'CHAIN_WITHOUT_ORDER' |
-  'BOOKED_NOT_PURCHASE' | 'NATURE_NOT_KNOWN' | 'MIGRATION_ENTRY' | 'ACCOUNT_NOT_LISTED';
+  'BOOKED_NOT_PURCHASE' | 'NATURE_NOT_KNOWN' | 'MIGRATION_ENTRY' | 'ACCOUNT_NOT_LISTED' | 'DIFFERENT_MONTHS' | 'DIFFERENT_NATURES';
 
 export interface DocumentKey { company: string; document: string; year: string }
 export interface Header extends DocumentKey {
@@ -91,6 +92,8 @@ export interface IntercompanyResult {
   lines: Line[];
   accounts: LineAccount[];
   pairs: Pair[];
+  links: Matching['links'];
+  unlinked: Matching['unlinked']; // lines of a pair with no partner document, and why
   points: { code: LinePointCode; line: number }[]; // the own partner point names an excluded item instead
   unconfirmed_accounts: { chart: string; account: string }[]; // accounts that gave a nature before Finance confirmed them
   excluded: { company: string; document: string; year: string; item: string; reason: Exclusion }[];
@@ -297,8 +300,10 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
   }
   // Paid here cannot differ from the Paid report without a word: a Paid line with no item stops the calculation.
   if ([...events.keys()].some((key) => !seen.has(key))) throw new Error('A Paid line names an item that was not given');
+  const matching = matchLines(lines, input.decimals);
+  points.push(...matching.points);
   return {
-    lines, accounts, pairs: pairsOf(lines, companies), points, excluded,
+    lines, accounts, pairs: pairsOf(lines, companies), links: matching.links, unlinked: matching.unlinked, points, excluded,
     unconfirmed_accounts: [...unconfirmed.keys()].sort(compare).map((key) => unconfirmed.get(key)!),
   };
 }

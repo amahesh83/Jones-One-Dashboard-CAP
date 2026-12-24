@@ -13,6 +13,11 @@ export interface EurSelection {
   measure: string; load_id: string; rate_type: RateType;
   /** Further columns to group by, and the date column whose calendar month splits the sums. */
   by?: string[]; monthOf?: string;
+  /**
+   * The lines that are in the figures, where the rows also answer for lines that are not. What is said beside a figure
+   * (not converted, rates used, posting dates) is said about these only.
+   */
+  counted?: Record<string, unknown>;
 }
 
 /** One group of lines as the database added it. */
@@ -59,6 +64,7 @@ export function eurGroups(rows: readonly EurRow[], key: (row: EurRow) => string)
 export async function eurFigures(db: any, at: EurSelection) {
   const { SELECT } = (cds as any).ql;
   const where = { ...at.where, rate_type: at.rate_type };
+  const inFigures = { ...where, ...at.counted };
   const by = at.by ?? [];
   const count = (column: unknown, as: string) => ({ func: 'count', args: [column], as });
   const adds = (column: string, as: string) => ({ func: 'sum', args: [{ ref: [column] }], as, cast: money });
@@ -74,7 +80,7 @@ export async function eurFigures(db: any, at: EurSelection) {
   }));
 
   // What could not be converted, in its own currency: for each company, and for all of them (company_code '').
-  const open = await db.run(SELECT.from(at.view).where({ ...where, amount_eur: null })
+  const open = await db.run(SELECT.from(at.view).where({ ...inFigures, amount_eur: null })
     .columns('company_code', 'original_currency', 'missing_reason', adds('original_amount', 'amount'), count({ val: 1 }, 'lines'))
     .groupBy('company_code', 'original_currency', 'missing_reason')
     .orderBy('company_code', 'original_currency', 'missing_reason'));
@@ -97,7 +103,7 @@ export async function eurFigures(db: any, at: EurSelection) {
   ];
 
   // The rates behind the selected lines: one rate for each currency and date.
-  const days = await db.run(SELECT.from(at.view).where(where)
+  const days = await db.run(SELECT.from(at.view).where(inFigures)
     .columns('original_currency', 'eur_date', count({ ref: ['amount_eur'] }, 'converted'))
     .groupBy('original_currency', 'eur_date'));
   const wanted = new Set(days.map((row: any) => `${row.original_currency}\0${String(row.eur_date).slice(0, 10)}`));
@@ -106,7 +112,7 @@ export async function eurFigures(db: any, at: EurSelection) {
     .filter((rate: any) => wanted.has(`${rate.currency}\0${String(rate.rate_date).slice(0, 10)}`));
   const currencies = (rates: any[]) => [...new Set<string>(rates.map((rate) => rate.currency))].sort();
   const others = [...new Set<string>(taken.map((rate: any) => rate.used_type))].filter((type) => type !== at.rate_type).sort();
-  const [posting] = await db.run(SELECT.from(at.view).where({ ...where, eur_date_source: 'posting' })
+  const [posting] = await db.run(SELECT.from(at.view).where({ ...inFigures, eur_date_source: 'posting' })
     .columns(count({ val: 1 }, 'lines')));
 
   return {

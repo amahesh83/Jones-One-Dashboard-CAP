@@ -227,3 +227,36 @@ test('an amount too long for its column, from an absurd rate, is a missing rate 
   assert.deepEqual([...new Set(stored.map((row) => `${row.eur_m} ${row.eur_m_reason}`))], ['null unreadable']);
   assert.equal((await call('bob', 'invoiced/Lines?companies=all')).body.value.length, 5);
 });
+
+test('a line of unknown origin is in the notes only: nothing beside the EUR figure speaks of it', async () => {
+  assert.equal((await set('M')).status, 204);
+  const at = await publish();
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: at }));
+  await db.run(UPDATE('jod.core.InvoiceLines').set({ origin: 'OTHER' }).where({ load_id, company_code: 'S002' }));
+  const { eur, totals, notes } = (await inEur('bob', 'headline')).body;
+  assert.deepEqual(notes.map((row) => [row.company_code, row.origin, row.lines]), [['S002', 'OTHER', 1]]);
+  assert.deepEqual(totals.map((row) => row.company_code), ['S001']);
+  assert.deepEqual([eur.state, eur.lines, eur.lines_without_rate, eur.not_converted], ['ready', 4, 0, []]);
+  const posted = (await lines('bob')).body.value.filter((row) => row.company_code === 'S001' && row.eur_date_source === 'posting');
+  assert.equal(eur.posting_date_lines, posted.length);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('EUR totals are held back after a failed check, and not shown from a load without rates', async () => {
+  await publish({
+    damage: (load_id) => db.run(UPDATE('jod.core.InvoiceLines').set({ eur_eurx: '1' })
+      .where({ load_id, company_code: 'S001', document_key: 'FI-2026-1900000001' })),
+  });
+  const answers = async () => {
+    const found = [];
+    for (const name of ['summary', 'headline', 'monthly']) {
+      const { status, body } = await inEur('bob', name);
+      found.push([name, status, body.error?.code]);
+    }
+    return found;
+  };
+  assert.deepEqual(await answers(), ['summary', 'headline', 'monthly'].map((name) => [name, 424, 'EurHeldBack']));
+  assert.equal((await total('bob', 'headline')).status, 200);
+  await publish({ rates: false });
+  assert.deepEqual(await answers(), ['summary', 'headline', 'monthly'].map((name) => [name, 424, 'EurNotAvailable']));
+});

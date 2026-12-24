@@ -69,3 +69,40 @@ for (const [name, rows] of [
     await expect(trend).not.toContainText('Load more periods');
   });
 }
+
+const OWN_EUR = (route) => route.fulfill({ json: { value: ['S001', 'S002'].map((code) => ({ code, name: null, currency: 'EUR' })) } });
+const MONTHS = Array.from({ length: 30 }, (_, index) => ({
+  fiscal_year: String(2024 + Math.floor(index / 12)), fiscal_period: (index % 12) + 1,
+  basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '10.00', lines: index + 1,
+}));
+
+async function activityWith(page, answer) {
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, OWN_EUR);
+  await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, periods(PAGED));
+  await page.route(/\/odata\/v4\/fiscal-periods\/trend\(/, (route) => route.fulfill({ json: { version: 7, ...answer } }));
+  await allCompanies(page);
+  return page.getByRole('region', { name: 'Business activity' });
+}
+
+test('AUD-71: Business activity reads the whole history itself, and its month labels do not overlap', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const activity = await activityWith(page, { not_published: [], rows: MONTHS });
+
+  await expect(activity.getByRole('button', { name: /June 2026 · 30 Invoice lines/ })).toBeVisible();
+  await expect(activity).not.toContainText('Trend not shown');
+  await expect(activity.getByRole('button', { name: 'Load more periods' })).toHaveCount(0);
+  const labels = await activity.locator('.jo-ghit em').evaluateAll((list) => list.map((label) => {
+    const box = label.getBoundingClientRect();
+    return { left: box.left, right: box.right };
+  }));
+  expect(labels.length).toBeGreaterThan(1);
+  expect(labels.length).toBeLessThanOrEqual(12);
+  labels.slice(1).forEach((box, index) => expect(box.left).toBeGreaterThanOrEqual(labels[index].right));
+});
+
+test('AUD-71: Business activity names a company the complete answer lacks and draws no combined trend', async ({ page }) => {
+  const activity = await activityWith(page, { not_published: ['S002'], rows: MONTHS });
+
+  await expect(activity).toContainText('Monthly figures are not published for S002, so no combined trend is drawn.');
+  await expect(activity.locator('svg')).toHaveCount(0);
+});

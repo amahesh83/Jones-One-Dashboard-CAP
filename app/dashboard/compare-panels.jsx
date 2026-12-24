@@ -7,6 +7,7 @@
 // population. Missing data is an explicit unavailable state, never zero.
 import { useEffect, useState } from 'react';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
+import { quietCodes } from './no-invoices.js';
 import {
   CompanyIdentity, Icon, IdentityButton, PanelState, Segmented, ThresholdsButton, goHash,
 } from './compare-common.jsx';
@@ -33,6 +34,20 @@ function shortMonth(label) {
   return match ? `${match[1].slice(0, 3)} ${match[2]}` : (label ?? '');
 }
 
+// One label per month would run into the next on a narrow card or a long history, so at most twelve are
+// written, counted back from the newest, with the year only where it changes (AUD-71).
+function axisLabels(list) {
+  const step = Math.max(1, Math.ceil(list.length / 12));
+  let shownYear = '';
+  return list.map((row, index) => {
+    if ((list.length - 1 - index) % step !== 0) return null;
+    const [month, year = ''] = shortMonth(row.label).split(' ');
+    const newYear = year !== shownYear;
+    shownYear = year;
+    return <em>{month}{newYear && year ? <small>{year}</small> : null}</em>;
+  });
+}
+
 // --- Business activity chart (counts, gap-aware) ---------------------------
 export function ActivityChart({ rows, mode = 'line', seriesLabel, onSelect }) {
   const list = Array.isArray(rows) ? rows : [];
@@ -45,6 +60,7 @@ export function ActivityChart({ rows, mode = 'line', seriesLabel, onSelect }) {
   const bars = barGeometry(list);
   const segments = lineSegments(points);
   const tickEntries = [['max', ticks.max], ['half', ticks.half], ['zero', ticks.zero]];
+  const labels = axisLabels(list);
   return (
     <div className="jo-gframe" data-mode={isBars ? 'bars' : 'line'}>
       {tickEntries.map(([key, tick]) => (
@@ -70,14 +86,14 @@ export function ActivityChart({ rows, mode = 'line', seriesLabel, onSelect }) {
         ) : null))}
       </svg>
       <div className="jo-ghit">
-        {list.map((row) => (row.gap ? (
+        {list.map((row, index) => (row.gap ? (
           <span key={row.key} className="jo-ghit-gap" aria-hidden="true">
-            <em>{shortMonth(row.label)}</em>
+            {labels[index]}
           </span>
         ) : (
           <button type="button" key={row.key}
             onClick={() => onSelect?.(row)}>
-            <em>{shortMonth(row.label)}</em>
+            {labels[index]}
             <span className="jo-tooltip" role="presentation">
               {row.label}<br />{seriesLabel} · {row.value}
             </span>
@@ -119,6 +135,14 @@ export function BusinessActivityPanel({
   }) : null;
   // Nothing is charted until every page of fiscal periods is loaded (AUD-04).
   const incomplete = !fiscalState.loading && !fiscalState.error && Boolean(fiscalState.data?.more);
+  // AUD-04: the complete answer names the companies it lacks. One in the shown currency would silently be left
+  // out of a combined chart, so none is drawn.
+  const inView = companies.filter((company) => !selectedCurrency || selectedCurrency === 'UNSPECIFIED'
+    || company.currency === selectedCurrency).map((company) => company.code);
+  const lacking = fiscalState.data?.summed ? inView.filter((code) => fiscalState.data.notPublished?.includes(code)) : [];
+  const quiet = quietCodes(fiscalState.data, lacking);
+  const unpublished = lacking.filter((code) => !quiet.includes(code));
+  const withheld = unpublished.length > 0 && lacking.length < inView.length;
   const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${selectedCurrency ?? ''}`;
   useEffect(() => {
     setSelectedMonth('');
@@ -170,10 +194,15 @@ export function BusinessActivityPanel({
           <strong>{TREND_WITHHELD_TITLE}.</strong> {TREND_WITHHELD_REASON} Load more periods to complete it.
         </p>
       )}
-      {!incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
+      {withheld && (
+        <p role="status" className="jo-state jo-empty">
+          <strong>{TREND_WITHHELD_TITLE}.</strong> Monthly figures are not published for {unpublished.join(', ')}, so no combined trend is drawn.
+        </p>
+      )}
+      {!withheld && !incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
         <p role="status" className="jo-state jo-empty">{model.reason}</p>
       )}
-      {!incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
+      {!withheld && !incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
         <>
           <p className="jo-meta jo-space">
             Basis {basisLabel(model.basis)} · Currency view {model.currency && model.currency !== 'UNSPECIFIED' ? model.currency : 'all selected'}

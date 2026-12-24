@@ -1412,7 +1412,9 @@ export function activityModel({
   if (allRows.length === 0) {
     return { status: 'empty', rows: [], reason: 'No fiscal-period rows were returned for this scope. Counts are unknown, not zero.', ordersUnavailable };
   }
-  const wanted = selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
+  // The server's complete answer for several companies is already added up and names no company per row.
+  const summed = Boolean(fiscalState.data?.summed);
+  const wanted = !summed && selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
   const inScope = allRows.filter((row) => row && (!wanted || wanted.has(row.company_code))
     && (!selectedCurrency || selectedCurrency === 'UNSPECIFIED' || row.currency === selectedCurrency));
   if (inScope.length === 0) {
@@ -1470,7 +1472,7 @@ export function activityModel({
     if (lines === null) invalidLines = true;
     else { entry.total += lines; entry.hasValue = true; }
     entry.periods.add(String(row.fiscal_period));
-    if (typeof row.company_code === 'string') entry.companies.add(row.company_code);
+    if (!summed && typeof row.company_code === 'string') entry.companies.add(row.company_code);
     buckets.set(month, entry);
   }
   const months = [...buckets.keys()].sort();

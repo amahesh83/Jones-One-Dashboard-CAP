@@ -91,6 +91,7 @@ test('a reader sees their own companies, the set rate type and no other, and say
   assert.deepEqual([other.status, other.body.error.code], [409, 'RateTypeChanged']);
   const page = `&$top=2&$skip=2&expected_version=${version}`;
   assert.equal((await lines('bob', page)).status, 400);
+  assert.equal((await lines('bob', `${page}&expected_rate_type=`)).status, 400, 'an empty one is a missing one');
   const second = await lines('bob', `${page}&expected_rate_type=EURX`);
   assert.deepEqual([second.status, second.body.value.map((row) => row.amount_eur).length], [200, 2]);
 });
@@ -201,4 +202,15 @@ test('EUR totals keep the company access, the set rate type, and leave the other
     assert.equal(plain.eur, undefined, name);
     assert.deepEqual([...new Set((plain.totals ?? plain.months).map((row) => row.basis))].sort(), ['DOCUMENT', 'LOCAL'], name);
   }
+});
+
+test('when the EUR checks cannot run, company currency is published all the same and EUR is held back', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  // The rate table is out of reach while the version is staged, and back again after it.
+  const blind = await publish({ damage: () => db.run('ALTER TABLE jod_raw_TCURR RENAME TO jod_raw_TCURR_away') });
+  await db.run('ALTER TABLE jod_raw_TCURR_away RENAME TO jod_raw_TCURR');
+  assert.deepEqual(await states(blind), ['EURX failed', 'M failed', 'P failed']);
+  assert.equal((await call('bob', 'invoiced/Lines?companies=all')).status, 200);
+  const held = await lines('bob');
+  assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
 });

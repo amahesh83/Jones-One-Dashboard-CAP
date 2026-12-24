@@ -76,7 +76,7 @@ export function tieProblems(result: IntercompanyResult): string[] {
 
 /** `book` is the load's SAP rates; with none, the EUR columns stay empty. */
 export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null,
-  built: { partners: Partner[]; points: PartnerPoint[]; account_list_version?: string } = { partners: [], points: [] }): Promise<void> {
+  built: { partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; account_groups_set?: boolean } = { partners: [], points: [] }): Promise<void> {
   const problems = tieProblems(result);
   if (problems.length) throw new Error(`Intercompany totals do not tie: ${problems.slice(0, 5).join('; ')}`.slice(0, 500));
 
@@ -120,7 +120,8 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       evidence: partner.evidence.join(' ').slice(0, 255),
     })),
     // What the report was built with, so that a screen can say when a changed account list needs a new build.
-    IntercompanyBuilds: [{ account_list_version: built.account_list_version ?? '', built_at: new Date().toISOString() }],
+    IntercompanyBuilds: [{ account_list_version: built.account_list_version ?? '',
+      account_groups_set: built.account_groups_set ?? false, built_at: new Date().toISOString() }],
   };
 
   const { SELECT, INSERT } = (cds as any).ql;

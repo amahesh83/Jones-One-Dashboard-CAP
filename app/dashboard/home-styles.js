@@ -131,7 +131,8 @@ export default `
 .jo-ghit button, .jo-ghit-gap { flex: 1; min-width: 0; position: relative; border: 0; border-radius: 5px; background: transparent; padding: 0; cursor: pointer; color: inherit; font: inherit; }
 .jo-ghit-gap { cursor: default; }
 .jo-ghit button:hover, .jo-ghit button:focus-visible { background: #709aff16; }
-.jo-ghit em { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); font-style: normal; font-size: .76rem; color: var(--jo-sub); white-space: nowrap; }
+.jo-ghit em { position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); font-style: normal; font-size: .76rem; line-height: 1.25; text-align: center; color: var(--jo-sub); white-space: nowrap; }
+.jo-ghit em small { display: block; font-size: inherit; }
 .jo-ghit button > .jo-tooltip { display: none; position: absolute; z-index: 2; bottom: 53%; left: 50%; transform: translateX(-50%); background: #112849; color: #fff; font-size: .77rem; font-weight: 500; line-height: 1.6; border-radius: 10px; padding: 10px 12px; width: max-content; max-width: 240px; text-align: left; box-shadow: 0 4px 15px #0e274433; pointer-events: none; }
 .jo-ghit button:hover > .jo-tooltip, .jo-ghit button:focus-visible > .jo-tooltip { display: block; }
 .jo-ghit button:nth-child(-n+2) > .jo-tooltip { left: 0; transform: none; }

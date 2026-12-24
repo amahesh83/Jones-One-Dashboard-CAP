@@ -16,6 +16,7 @@ import {
   visibleExpansionState,
 } from './model.js';
 import { datedText } from '../date-format.js';
+import { ShortListToggle, shortList } from '../short-list.jsx';
 
 const FINANCE_COLUMNS = Object.freeze([
   { key: 'invoiced', label: 'Invoiced', monetary: true },
@@ -286,12 +287,19 @@ export function CompanyHierarchy({
   onCurrencyNotes,
   emptyReason,
   className = '',
+  // Home shows the first few companies until asked for all of them.
+  shortened = false,
+  showAll,
+  onShowAllChange,
 }) {
   const generatedId = useId();
   const titleId = `cf-table-title-${generatedId.replace(/[^A-Za-z0-9_-]/g, '')}`;
   const [innerQuery, setInnerQuery] = useState('');
   const [innerExpanded, setInnerExpanded] = useState(() => new Set());
   const [innerSort, setInnerSort] = useState(null);
+  const [innerShowAll, setInnerShowAll] = useState(false);
+  const allShown = showAll ?? innerShowAll;
+  const changeShowAll = onShowAllChange ?? setInnerShowAll;
 
   const format = typeof formatValue === 'function' ? formatValue : defaultFormatValue;
   const formatExactValue = typeof formatExact === 'function' ? formatExact : defaultFormatValue;
@@ -313,7 +321,8 @@ export function CompanyHierarchy({
   const ordered = effectiveSort
     ? sortCompanyRows(filtered, effectiveSort, { measureIsMonetary: activeColumn.monetary })
     : figuresFirst(filtered);
-  const expansion = visibleExpansionState(ordered, expandedSet);
+  const shown = shortened && !allShown ? shortList(ordered, (row) => Boolean(focus) && companyKey(row) === String(focus)) : ordered;
+  const expansion = visibleExpansionState(shown, expandedSet);
 
   const setQuery = (value) => {
     if (query === undefined) setInnerQuery(value);
@@ -470,7 +479,7 @@ export function CompanyHierarchy({
           </tr>
         </thead>
         <tbody>
-          {ordered.map((row) => {
+          {shown.map((row) => {
             const code = companyKey(row);
             const name = permittedCompanyName(row);
             const iso = companyIso(row);
@@ -576,10 +585,11 @@ export function CompanyHierarchy({
   );
 
   return (
-    <section className={`cf-panel${className ? ` ${className}` : ''}`} aria-labelledby={titleId}>
+    <section className={`cf-panel${shortened ? ' cf-short' : ''}${className ? ` ${className}` : ''}`} aria-labelledby={titleId}>
       {header}
       <StatePanel state={tableState} reason={reason} hint={hint} source={source} onRetry={onRetry}>
         {tableBody}
+        {shortened && <ShortListToggle total={ordered.length} expanded={allShown} onChange={changeShowAll} />}
       </StatePanel>
       {footer}
     </section>

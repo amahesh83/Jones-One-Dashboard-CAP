@@ -64,6 +64,7 @@ function sameUi(left, right) {
     && left.modeTouched === right.modeTouched
     && left.query === right.query
     && left.selectedPoint === right.selectedPoint
+    && left.showAll === right.showAll
     && JSON.stringify(left.sort) === JSON.stringify(right.sort)
     && JSON.stringify(left.expanded) === JSON.stringify(right.expanded);
 }
@@ -812,6 +813,9 @@ export function CompanyFirstHome({
         state={tableState}
         reason={tableReason}
         idPrefix="home-cf"
+        shortened
+        showAll={ui.showAll}
+        onShowAllChange={(showAll) => updateUi({ showAll })}
         expanded={ui.expanded}
         onToggle={handleToggleCompany}
         onToggleAll={handleToggleAll}

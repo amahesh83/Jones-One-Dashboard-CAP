@@ -252,6 +252,13 @@ const REQUEST_NOTICE_STYLES = `
 .session-expired-banner p span { color: var(--muted, inherit); }
 .scope-restore-notice { border-color: color-mix(in srgb, var(--warning, #b35210) 45%, var(--line, var(--border))); }
 .scope-restore-notice span { flex: 1 1 220px; }
+/* AUD-73: Home holds the room its lists and charts will need. */
+.jo-cf .cf-short .cf-state-loading { min-height: 640px; align-content: start; }
+.jo-activity-wait { min-height: 224px; }
+.jo-finance-home .jo-company-table tbody td { height: 84px; }
+.jo-finance-home .jo-moneycard { min-height: 148px; align-content: start; }
+.short-list-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; font-size: 13px; }
+.short-list-button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line, var(--border)); border-radius: 9px; background: var(--panel2, var(--panel)); color: var(--text, inherit); font: inherit; cursor: pointer; }
 `;
 
 function ReportStatusDot({ page }) {

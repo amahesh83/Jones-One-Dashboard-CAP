@@ -27,6 +27,7 @@ import {
 } from './home-chart.js';
 import { MonthDetailDialog } from './compare-dialogs.jsx';
 import { datedText } from './date-format.js';
+import { SHORT_LIST, ShortListToggle, shortList } from './short-list.jsx';
 
 const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
 
@@ -190,6 +191,8 @@ export function BusinessActivityPanel({
         </div>
       )}
       <PanelState label="Fiscal periods" state={fiscalState} onRefresh={onRefresh} />
+      {/* AUD-73: the chart's room is held while its months are read. */}
+      {fiscalState.loading && <div className="jo-activity-wait" aria-hidden="true" />}
       {incomplete && (
         <p role="status" className="jo-state jo-empty">
           <strong>{TREND_WITHHELD_TITLE}.</strong> {TREND_WITHHELD_REASON} Load more periods to complete it.
@@ -999,6 +1002,7 @@ export function FinancialsPanel({
   numberPreferences = savedNumberFormat(), display: displayProp = null, view,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
+  const [allCompanies, setAllCompanies] = useState(false);
   const prefs = compareNumberPreferences(numberPreferences);
   const resolvedExact = exact === undefined || exact === null ? prefs.display !== 'compact' : Boolean(exact);
   const display = displayProp ?? (resolvedExact ? 'exact' : 'compact');
@@ -1142,6 +1146,11 @@ export function FinancialsPanel({
   const barBases = new Set(barItems.map((item) => item.basis).filter(Boolean));
   const mixedBases = barBases.size > 1;
   const maxBar = mixedBases ? null : maxExactMagnitude(barItems.map((item) => item.value));
+  // Home lists the first few companies; the bars keep the scale of all of them.
+  const shortened = variant === 'home' && !allCompanies;
+  const barCompanies = [...new Set(barItems.map((item) => item.company.code))];
+  const barCodes = new Set(shortened ? shortList(barCompanies) : barCompanies);
+  const shownTableRows = shortened ? shortList(tableRows) : tableRows;
 
   const heading = headingProp ?? (group.currency !== '' && groups.length === 1 && !singleCompany
     ? 'Financials'
@@ -1153,7 +1162,7 @@ export function FinancialsPanel({
       : 'Select a currency to compare companies on the same scale. Company amounts stay separate.';
 
   return (
-    <section className="jo-panel jo-finance" aria-label="Financials" data-panel="financials">
+    <section className={`jo-panel jo-finance${variant === 'home' ? ' jo-finance-home' : ''}`} aria-label="Financials" data-panel="financials">
       <div className="jo-between jo-panel-head">
         <div>
           <h2>{heading}</h2>
@@ -1253,14 +1262,19 @@ export function FinancialsPanel({
                 <h3>{cards.find((card) => card.key === selectedMetric)?.label ?? 'Invoiced'} · {group.currency}</h3>
                 <small>Select an amount above to change the chart</small>
               </div>
-              {barItems.length === 0 ? (
+              {activeMetric.state?.loading ? (
+                // AUD-73: the room for the bars is held while the amounts are read.
+                <div className="jo-bars-wait" style={{ minHeight: `${Math.min(SHORT_LIST, groupCompanies.length) * 47 + (groupCompanies.length > SHORT_LIST ? 56 : 0)}px` }}>
+                  <p className="jo-muted">Loading amounts…</p>
+                </div>
+              ) : barItems.length === 0 ? (
                 <p className="jo-muted">No published amounts for this measure and currency.</p>
               ) : mixedBases ? (
                 <p className="jo-state" role="note">
                   Companies report this measure on different bases ({[...barBases].map(basisLabel).join(', ')}). Amounts are
                   shown separately in the table with each row’s basis and are not ranked together across bases.
                 </p>
-              ) : barItems.map((item) => {
+              ) : barItems.filter((item) => barCodes.has(item.company.code)).map((item) => {
                 const company = item.company;
                 const origin = item.row.origin ? ` · ${originLabel(item.row.origin)}` : '';
                 const formatted = formatMoneyResult(item.row.total, {
@@ -1280,6 +1294,7 @@ export function FinancialsPanel({
                   </button>
                 );
               })}
+              {variant === 'home' && !mixedBases && <ShortListToggle total={barCompanies.length} expanded={allCompanies} onChange={setAllCompanies} />}
             </div>
           )}
           {groups.length > 1 && (
@@ -1295,13 +1310,14 @@ export function FinancialsPanel({
               open: figurePeriod(states.open?.data, { noDates: true }),
             }}
             datesFor={(code, measure) => (companies.length > 1 ? companyPeriod(states[measure]?.data, code, view) : '')}
-            rows={tableRows}
+            rows={shownTableRows}
             sortable={variant === 'compare'}
             onOpenCompany={onOpenCompany}
             onOpenCoverage={onOpenCoverage}
             regionLabel={variant === 'compare' ? 'Company financials' : 'Company amounts by currency'}
             currency={group.currency}
           />
+          {variant === 'home' && <ShortListToggle total={tableRows.length} expanded={allCompanies} onChange={setAllCompanies} />}
           <p className="jo-note" role="note">
             Amounts stay in each company’s own code currency; there is no total column and no cross-currency sum.
             Invoiced is shown separately for PO and No PO origins, so PO-only invoicing stays distinct. Each measure

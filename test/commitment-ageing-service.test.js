@@ -8,6 +8,7 @@ import { publishCommitmentAgeing, stageCommitmentAgeing } from '../srv/commitmen
 import { activeVersion } from '../srv/publish.ts';
 import { parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 import { grant, startServer } from './server.js';
+import { exportLimits } from '../srv/export.ts';
 
 const scenario = JSON.parse(readFileSync(new URL('../parity/open-commitment/input/scenario.json', import.meta.url), 'utf8'));
 const expected = JSON.parse(readFileSync(new URL('../parity/commitment-ageing/expected.json', import.meta.url), 'utf8'));
@@ -82,6 +83,10 @@ test('commitment ageing publishes complete groups and company coverage, reads an
 });
 
 test('commitment ageing preserves every line per company after multi-company calculation', async (t) => {
+  // The limit of a CSV file is 500,000 rows (test/export-paged.test.js). The boundary is checked here at 5,000.
+  const limit = exportLimits.csv;
+  exportLimits.csv = 5000;
+  t.after(() => { exportLimits.csv = limit; });
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   await grant(app.db, 'viewer', 'S001', 'S002');

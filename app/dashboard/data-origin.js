@@ -30,13 +30,20 @@ export function originText(origin, practiceText, otherText, mixedText) {
   return otherText;
 }
 
+// AUD-31: parts of one screen that ask at the same time share one request.
+let pendingMeasures = null;
+function readMeasures() {
+  pendingMeasures ??= json(MEASURES_URL).finally(() => { pendingMeasures = null; });
+  return pendingMeasures;
+}
+
 export function useDataOrigin(...measures) {
   const [rows, setRows] = useState([]);
   const wanted = measures.length > 0;
   useEffect(() => {
     if (!wanted) return undefined;
     const controller = new globalThis.AbortController();
-    json(MEASURES_URL, { signal: controller.signal })
+    readMeasures()
       .then((result) => { if (!controller.signal.aborted) setRows(result?.value ?? []); })
       // The label stays neutral. The page's own reads report their failures.
       .catch(() => {});

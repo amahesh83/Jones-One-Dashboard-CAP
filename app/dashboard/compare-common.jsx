@@ -4,6 +4,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { isUnpublishedError, isVersionError, summaryReadinessText } from './compare-model.js';
 import { resolveTabTarget } from './focus-trap.js';
+import { datedText } from './date-format.js';
 
 export const ICON_PATHS = {
   orders: 'M5 3h14v19l-4-2-3 2-3-2-4 2zM9 8h6M9 12h6M9 16h3',
@@ -194,7 +195,7 @@ export function ScopeBand({ companies, groups, selectedCurrency, view, onOpenHel
   else if (groups.length === 1 && groups[0].currency !== 'UNSPECIFIED') desc = `${groups[0].currency} · same currency`;
   else if (groups.length > 1) desc = `${groups.length} currencies · amounts kept separate`;
   else desc = 'No company selected';
-  const period = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  const period = view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   return (
     <div className="jo-scopeband scopeband" role="note" aria-label="Scope and currency">
       <div className="jo-scopeband-main">

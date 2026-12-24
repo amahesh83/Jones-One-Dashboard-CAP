@@ -128,10 +128,10 @@ test('procurement company rows use company currency, own coverage dates and no b
   assert.equal(s001.cells.poCount.kind, 'count');
   assert.equal(s001.cells.poCount.source.coverage, '2026-03-01 to 2026-03-31');
   assert.equal(s001.cells.poCount.source.asOf, '2026-04-01');
-  // Document basis is chosen where both bases exist; Local is never added.
-  assert.equal(s001.cells.committed.value, '900.00');
-  assert.equal(s001.cells.committed.basis, 'DOCUMENT');
-  assert.equal(s001.detail.note.includes('Document-basis rows'), true);
+  // Company currency (Local basis) is chosen where both exist, as on Home; the two are never added.
+  assert.equal(s001.cells.committed.value, '850.00');
+  assert.equal(s001.cells.committed.basis, 'LOCAL');
+  assert.equal(s001.detail.note.includes('company currency (Local basis)'), true);
   assert.equal(s001.cells.openCommitment.value, '300.00');
   assert.equal(s001.cells.coverage.state, 'ready');
   assert.equal(s001.cells.coverage.label, 'Reported · 2026-03-01 to 2026-03-31');
@@ -193,6 +193,28 @@ test('procurement rows keep unpublished and error states honest per read and per
   });
   assert.equal(many[0].cells.committed.state, 'unsupported');
   assert.equal(many[0].cells.committed.value, undefined);
+});
+
+test('AUD-64: a company that orders in several currencies still shows its company-currency figures', () => {
+  const totals = (total) => ({
+    status: 'ready',
+    payload: { data: { version: 4, totals: [
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'AED', total: '11.00' },
+      { company_code: 'S001', basis: 'DOCUMENT', currency: 'USD', total: '22.00' },
+      { company_code: 'S001', basis: 'LOCAL', currency: 'BHD', total },
+    ] }, meta: { version: 4 } },
+  });
+  const [row] = procurementCompanyRows({
+    poCounts: { status: 'ready', payload: { rows: [{ version: 1, company_code: 'S001', currency: 'BHD', po_headers: 1, po_lines: 2 }] } },
+    committed: totals('7.500'),
+    openCommitment: totals('2.250'),
+    selectedCompanies: ['S001'],
+  });
+  assert.equal(row.cells.committed.state, 'ready');
+  assert.equal(row.cells.committed.value, '7.500');
+  assert.equal(row.cells.committed.iso, 'BHD');
+  assert.equal(row.cells.openCommitment.value, '2.250');
+  assert.equal(row.cells.openCommitment.iso, 'BHD');
 });
 
 test('Allocation summary/coverage helpers and states never invent totals', () => {

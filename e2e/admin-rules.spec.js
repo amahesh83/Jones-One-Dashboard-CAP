@@ -479,7 +479,7 @@ test('drawer is keyboard accessible, shows typed values, unused warnings, action
   await expect(unused).toContainText('Using default');
   await expect(unused).toContainText('No effect on reports');
   await expect(unused.getByRole('link', { name: 'Open in Admin Settings' })).toHaveCount(0);
-  await expect(unused.getByRole('link', { name: 'Open Preferences' })).toHaveCount(0);
+  await expect(unused.getByRole('link', { name: 'Open Settings' })).toHaveCount(0);
   await closeDialog(page, unused);
 
   await page.getByLabel('Search rules').fill('Delivery tolerance');
@@ -507,7 +507,7 @@ test('drawer is keyboard accessible, shows typed values, unused warnings, action
   await page.getByLabel('Search rules').fill('Number appearance');
   const personal = await openRule(page, 'Number appearance');
   await expect(personal).toContainText('personal preference');
-  await expect(personal.getByRole('link', { name: 'Open Preferences' })).toHaveAttribute('href', '#/settings/appearance');
+  await expect(personal.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '#/settings/appearance');
   await closeDialog(page, personal);
 
   await page.getByLabel('Search rules').fill('Supplier invoice ageing policy');
@@ -640,7 +640,7 @@ test('403 denies with a return link, clears rows/counts/search and does not retr
   });
   await openRules(page);
   await expect(page.getByText('You don’t have access to report rules')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Return to Overview' })).toHaveAttribute('href', '#/home');
+  await expect(page.getByRole('link', { name: 'Return to Home' })).toHaveAttribute('href', '#/home');
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator('.rules-count')).toHaveCount(0);
   await expect(page.getByLabel('Search rules')).toHaveCount(0);

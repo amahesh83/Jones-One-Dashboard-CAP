@@ -257,7 +257,7 @@ test('accessible labels include company, exact amount, ISO, dates and status', (
   assert.match(amount, /Invoiced/);
   assert.match(amount, /AED 4307094\.84/);
   assert.match(amount, /partial/);
-  assert.match(amount, /effective 2025-01-01 to 2025-12-31/);
+  assert.match(amount, /effective 1 Jan 2025 to 31 Dec 2025/);
   const gap = trendPointAriaLabel({ periodLabel: 'Mar 2025', value: null });
   assert.equal(gap, 'Mar 2025: No data (gap)');
   const point = trendPointAriaLabel({
@@ -543,7 +543,7 @@ test('KpiWidget renders loading, formatted zero, partial and withheld-name state
   assert.match(partial, /FMT\(6513502\.44\)/);
   assert.match(partial, /Partial data/);
   assert.match(partial, /December pending/);
-  assert.match(partial, /2025-01-01 to 2025-11-30/);
+  assert.match(partial, /1 Jan 2025 to 30 Nov 2025/);
   assert.match(partial, /version 2/);
 
   const withheld = render(h(primitives.KpiWidget, {
@@ -610,7 +610,7 @@ test('FinancialTable renders loading, ready, partial, error and denied states', 
   assert.match(partial, /<table/);
   assert.match(partial, /Partial data/);
   assert.match(partial, /December pending/);
-  assert.match(partial, /2025-01-01 to 2025-11-30/);
+  assert.match(partial, /1 Jan 2025 to 30 Nov 2025/);
 
   const error = render(h(primitives.FinancialTable, {
     caption: 'Synthetic table', columns, rows, state: 'error', reason: 'Boom', onRetry: () => {},

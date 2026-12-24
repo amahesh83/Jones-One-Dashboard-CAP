@@ -3,6 +3,8 @@
 // version pins and unavailable states as the Overview. No cross-currency
 // amounts, no averaged percentages and no spurious ranking for one company.
 import { useEffect, useMemo, useState } from 'react';
+import { DataDates } from './data-dates.jsx';
+import { COMPARE_MEASURES } from './data-dates-pages.js';
 import { serializeSlice } from './report-slice.js';
 import {
   CompanyIdentity, Icon, PanelState, goHash, openScopeDialog,
@@ -22,7 +24,8 @@ import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
-import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { datedText } from './date-format.js';
+import { savedNumberFormat } from './number-format.js';
 
 function companySelectionText(companies, view, companyList = null) {
   return scopeSummary({ companies, view, companyList }).selectionText;
@@ -80,7 +83,7 @@ function OrderVolumeSection({
                 </div>
                 <div className="jo-field jo-between">
                   <span>Service coverage dates</span>
-                  <b>{row?.dateFrom && row?.dateTo ? `${row.dateFrom} to ${row.dateTo}` : '—'}</b>
+                  <b>{row?.dateFrom && row?.dateTo ? `${datedText(row.dateFrom)} to ${datedText(row.dateTo)}` : '—'}</b>
                 </div>
                 <div className="jo-field jo-between">
                   <span>Overdue orders</span>
@@ -174,7 +177,7 @@ function OrderVolumeSection({
 
 export default function CompareCompaniesPage({
   view, onNavigate, filterBar, onOpenScope, onSelectCompany, onBack,
-  amountMode, onAmountModeChange, numberPreferences = NUMBER_FORMAT_DEFAULTS,
+  amountMode, onAmountModeChange, numberPreferences = savedNumberFormat(),
 }) {
   const data = useOverviewData(view);
   const prefs = useMemo(() => compareNumberPreferences(numberPreferences), [numberPreferences]);
@@ -258,7 +261,7 @@ export default function CompareCompaniesPage({
             </div>
             {typeof onBack === 'function' && (
               <div className="jo-actions">
-                <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+                <button type="button" className="jo-textbtn" onClick={onBack}>Back to Home</button>
               </div>
             )}
           </header>
@@ -284,12 +287,12 @@ export default function CompareCompaniesPage({
             <h1>Compare companies</h1>
             <p className="jo-muted">
               Compare operational rates, volumes or company amounts. Period{' '}
-              {view.from && view.to ? `${view.from} to ${view.to}` : 'All dates'} · Project forecast as-of not published.
+              {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'} · Project forecast as-of not published.
             </p>
           </div>
           <div className="jo-actions">
             {typeof onBack === 'function' && (
-              <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+              <button type="button" className="jo-textbtn" onClick={onBack}>Back to Home</button>
             )}
             <button type="button" className="jo-btn" onClick={openScope}>
               <Icon name="bank" /> {companySelectionText(companies, view, data.companies)} <Icon name="down" />
@@ -413,6 +416,8 @@ export default function CompareCompaniesPage({
             </>
           )}
         </div>
+        {/* Keyed so dates read for one scope are never kept for another. */}
+        <DataDates key={view.companies} measures={COMPARE_MEASURES} companies={view.companies} />
         {thresholdsOpen && <ThresholdsDialog onClose={() => setThresholdsOpen(false)} />}
         {currencyHelpOpen && (
           <CurrencyHelpDialog

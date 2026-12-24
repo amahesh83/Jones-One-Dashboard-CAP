@@ -59,7 +59,7 @@ test('a disjoint, reversed or incomplete local range is invalid and never sent',
   const outside = supplierWindow(FY2025, { from: '2024-01-01', to: '2024-12-31' });
   assert.equal(outside.valid, false);
   assert.equal(outside.error, 'outside-global');
-  assert.match(supplierWindowError(outside.error, FY2025), /outside the selected posting-date range 2025-01-01 to 2025-12-31/);
+  assert.match(supplierWindowError(outside.error, FY2025), /outside the selected posting-date range 1 Jan 2025 to 31 Dec 2025/);
   assert.match(supplierWindowError(outside.error, FY2025), /not widened/);
   assert.equal(supplierWindow(FY2025, { from: '2025-12-31', to: '2025-12-01' }).error, 'reversed');
   assert.equal(supplierWindow(FY2025, { from: '2025-12-01', to: '' }).error, 'missing');

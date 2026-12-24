@@ -29,6 +29,13 @@ entity PeopleCreatorGroups {
       ruleset          : String(40) not null;
 }
 
+// The display name of each listed creator, read from SAP's user list by user ID. Nothing else about a person is kept.
+entity PeopleCreatorNames {
+  key load_id      : String(36);
+  key creator_id   : String(12);
+      creator_name : String(80) not null;
+}
+
 entity PeopleCoverage {
   key load_id                 : String(36);
   key company_code            : String(4);
@@ -37,6 +44,8 @@ entity PeopleCoverage {
       state                    : String(12) not null;
       documents                : Integer not null;
       unclassified_documents   : Integer;
+      // Orders of the source left out because they have no currency (docs/blank-source-values.md, D4).
+      unvalued_documents       : Integer;
       reason                   : String(120) not null;
       ruleset                  : String(40) not null;
 }

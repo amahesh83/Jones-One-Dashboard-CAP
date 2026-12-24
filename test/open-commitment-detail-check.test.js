@@ -231,6 +231,44 @@ test('P7: the order, the item, the category and the local currency are those of 
   }
 });
 
+test('P6: each age at the edge of a band passes in its own band, and nothing older, later or unreadable does', async () => {
+  const dayBefore = (days) => new Date(Date.parse(`${BUSINESS_DATE}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
+  const order = (age_days, bucket, document_date = dayBefore(age_days)) => ({ document_key: 'A', company_code: 'S001',
+    currency: 'USD', document_date, age_days, bucket, open: 100 });
+  for (const [age, band] of [[0, '0-30'], [30, '0-30'], [31, '31-60'], [60, '31-60'], [61, '61-90'], [90, '61-90'],
+    [91, '91+'], [730, '91+']]) {
+    assert.equal(await (await published([order(age, band)])).check(), null, `age ${age}`);
+  }
+  for (const [name, line] of [
+    ['one day older than the window', order(731, '91+')],
+    ['after the business date', order(-1, '0-30')],
+  ]) {
+    assert.equal(await (await published([line])).check(), 'P6', name);
+  }
+  // The model would tidy these on the way in, so they are written past it. 29 February 2025 counts as 305 days, as
+  // 1 March does.
+  for (const [value, age, band] of [['unknown', 11, '0-30'], ['2025-02-29', 305, '91+']]) {
+    const load = await published([order(age, band)]);
+    await db.run(`UPDATE jod_core_CommitmentAgeingLines SET document_date = '${value}' WHERE load_id = '${load.load_id}'`);
+    assert.equal(await load.check(), 'P6', value);
+  }
+});
+
+test('P7: a missing company currency, or a row of another source or client, never fills the gap', async () => {
+  const noCurrency = await published();
+  await noCurrency.change('jod.raw.T001', { WAERS: null }, { BUKRS: 'S001' });
+  assert.equal(await noCurrency.check(), 'P7');
+  // Without its company row the load publishes no coverage row for the company, which already holds it back.
+  const noCompany = await published();
+  await noCompany.drop('jod.raw.T001', { BUKRS: 'S001' });
+  assert.equal(await noCompany.check(), 'P2');
+  for (const elsewhere of [{ source: 'other' }, { MANDT: '999' }]) {
+    const load = await published();
+    await load.change('jod.raw.EKKO', elsewhere, { EBELN: 'A' });
+    assert.equal(await load.check(), 'P7', JSON.stringify(elsewhere));
+  }
+});
+
 test('two different amounts swapped inside one band are not seen here: the page finds them row by row', async () => {
   const load = await published();
   await swap(load, 'A', 'F', ['open_document', 'open_local']);

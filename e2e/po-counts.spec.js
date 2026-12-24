@@ -136,10 +136,10 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
   await expect(panel.getByText('The selected dashboard date range is not applied to these service counts.')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-01.*–.*2025-01-31.*23.*145$/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*V100.*EUR.*2025-01-01.*–.*2025-01-31.*4$/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*V100.*USD.*2025-01-01.*–.*2025-01-31.*2$/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*V200.*EUR.*2025-01-01.*–.*2025-01-31.*7$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*1 Jan 2025.*–.*31 Jan 2025.*23.*145$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*V100.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*4$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*V100.*USD.*1 Jan 2025.*–.*31 Jan 2025.*2$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*V200.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*7$/ })).toBeVisible();
   await expect(panel.getByText('Synthetic S001')).toHaveCount(0);
 
   for (const width of [390, 320]) {
@@ -162,7 +162,7 @@ test('PO counts keep headers, lines, vendor currencies and service coverage dist
       for (let step = 0; step < 10; step += 1) await table.press('ArrowRight');
       expect(await table.evaluate((element) => element.scrollLeft + element.clientWidth)).toBeGreaterThanOrEqual(scrollWidth);
     }
-    await expect(panel.getByRole('row', { name: /S001.*V100.*USD.*2025-01-01.*–.*2025-01-31.*2$/ })).toBeVisible();
+    await expect(panel.getByRole('row', { name: /S001.*V100.*USD.*1 Jan 2025.*–.*31 Jan 2025.*2$/ })).toBeVisible();
   }
 
   await page.addScriptTag({ content: axe.source });
@@ -211,7 +211,7 @@ test('PO counts withhold the first view if its version changes before the vendor
   await expect(panel.getByRole('table')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Refresh counts' }).click();
   await expect(panel.getByText('Data version 7')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-01.*–.*2025-01-31.*23.*145$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*1 Jan 2025.*–.*31 Jan 2025.*23.*145$/ })).toBeVisible();
 });
 
 test('tabs keep exports separate and a company bar slice filters Companies and Vendors on the server', async ({ page }) => {
@@ -232,7 +232,7 @@ test('tabs keep exports separate and a company bar slice filters Companies and V
   expect(new URL((await slicedResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-01.*–.*2025-01-31.*23.*145$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*1 Jan 2025.*–.*31 Jan 2025.*23.*145$/ })).toBeVisible();
   await expect.poll(() => [...new Set(requests
     .filter(({ path, search }) => (path.endsWith('/Companies') || path.endsWith('/Vendors')) && search.get('$filter')?.includes("company_code eq 'S001'"))
     .map(({ path }) => path.split('/').at(-1)))].sort()).toEqual(['Companies', 'Vendors']);
@@ -248,9 +248,9 @@ test('tabs keep exports separate and a company bar slice filters Companies and V
 
   // The full tables are on the Rows tab; the first vendor rows are on Overview.
   await page.getByRole('tab', { name: 'Overview' }).click();
-  await expect(panel.getByRole('row', { name: /S001.*V100.*EUR.*2025-01-01.*–.*2025-01-31.*4$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*V100.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*4$/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Rows' }).click();
-  await expect(panel.getByRole('row', { name: /S001.*V200.*EUR.*2025-01-01.*–.*2025-01-31.*7$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*V200.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*7$/ })).toBeVisible();
 
   await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('button', { name: 'Export CSV for company counts' })).toBeVisible();
@@ -304,7 +304,7 @@ test('PO counts tables never invent a total when the server returns no @odata.co
   await mockPoCounts(page, { omitCount: true });
   await openPoCounts(page);
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
-  await expect(panel.getByRole('row', { name: /S001.*V200.*EUR.*2025-01-01.*–.*2025-01-31.*7$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*V200.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*7$/ })).toBeVisible();
   await expect(panel.getByText('Showing 3 rows on page 1')).toBeVisible();
   await expect(panel.getByText(/of 3 rows/)).toHaveCount(0);
 });
@@ -321,10 +321,10 @@ test('PO counts rows pages on the server with the real @odata.count total', asyn
   const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
   await expect(vendorTable.getByText('Showing 1–50 of 60 rows')).toBeVisible();
   await expect(vendorTable.getByText('Page 1 of 2')).toBeVisible();
-  await expect(vendorTable.getByRole('row', { name: /S001.*V060.*EUR.*2025-01-01.*–.*2025-01-31.*60$/ })).toBeVisible();
+  await expect(vendorTable.getByRole('row', { name: /S001.*V060.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*60$/ })).toBeVisible();
   await vendorTable.getByRole('button', { name: 'Next page' }).click();
   await expect(vendorTable.getByText('Showing 51–60 of 60 rows')).toBeVisible();
-  await expect(vendorTable.getByRole('row', { name: /S001.*V001.*EUR.*2025-01-01.*–.*2025-01-31.*1$/ })).toBeVisible();
+  await expect(vendorTable.getByRole('row', { name: /S001.*V001.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*1$/ })).toBeVisible();
 
   expect(requests.some(({ path, search }) => path.endsWith('/Vendors')
     && search.get('$count') === 'true' && search.get('$skip') === '50')).toBe(true);

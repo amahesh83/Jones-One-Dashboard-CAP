@@ -7,6 +7,7 @@
 // Restore moves focus to the narrowed-range control that is still on screen.
 import { useEffect, useRef } from 'react';
 import { normalizeDate } from './supplier-spend-window.js';
+import { datedText } from './date-format.js';
 
 export default function SupplierSpendWindowControls({
   view,
@@ -56,7 +57,7 @@ export default function SupplierSpendWindowControls({
       {narrowed && (
         <div className="supplier-spend-window-narrowed">
           <p>
-            Supplier classes show {windowRange.from} to {windowRange.to} (panel only). {unchangedText}
+            Supplier classes show {datedText(windowRange.from)} to {datedText(windowRange.to)} (panel only). {unchangedText}
           </p>
           <div className="supplier-spend-window-actions">
             <button type="button" className="linkish" ref={restoreRef} onClick={onRestore}>Restore full range</button>
@@ -81,7 +82,7 @@ export default function SupplierSpendWindowControls({
         >
           <p className="supplier-spend-window-hint">
             Applies to the supplier-class breakdown only. It never widens the selected posting-date range
-            {globalActive ? ` (${globalFrom} to ${globalTo})` : ''}.
+            {globalActive ? ` (${datedText(globalFrom)} to ${datedText(globalTo)})` : ''}.
           </p>
           <div className="supplier-spend-window-fields">
             <label htmlFor={fromId}>Supplier-class dates from</label>

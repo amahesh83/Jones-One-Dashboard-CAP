@@ -9,6 +9,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, listed, listText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 // Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
 // chart and the first preview of groups on Overview; the full coverage and
@@ -175,8 +178,8 @@ const COVERAGE_ROWS_COLUMNS = [
   { key: 'time_zone', label: 'Time zone' },
   { key: 'metric_revision', label: 'Metric revision' },
   { key: 'max_lookback_days', label: 'Look-back days', amount: true, render: (row) => <ReportNumber value={row.max_lookback_days === null || row.max_lookback_days === undefined ? null : String(row.max_lookback_days)} role="count" company={row.company_code} label="Look-back days" /> },
-  { key: 'categories', label: 'Categories' },
-  { key: 'included_states', label: 'Included states' },
+  { key: 'categories', label: 'Categories', render: (row) => listText(row.categories) },
+  { key: 'included_states', label: 'Included states', render: (row) => listText(row.included_states) },
   { key: 'included_lines', label: 'Included lines', amount: true, render: (row) => <ReportNumber value={row.included_lines === null || row.included_lines === undefined ? null : String(row.included_lines)} role="count" company={row.company_code} label="Included lines" /> },
   { key: 'lines_outside_window', label: 'Outside-window lines', amount: true, render: (row) => <ReportNumber value={row.lines_outside_window === null || row.lines_outside_window === undefined ? null : String(row.lines_outside_window)} role="count" company={row.company_code} label="Outside-window lines" /> },
   { key: 'lines_truncated', label: 'Line list truncated', render: (row) => (row.lines_truncated ? 'Yes' : 'No') },
@@ -439,7 +442,7 @@ function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], bas
   const incomplete = more ? allSeries.pop() : null;
   const preview = allSeries.slice(0, 6);
   const beyondPreview = allSeries.length > preview.length;
-  const referenceText = referenceDates.length ? referenceDates.join(', ') : 'not returned';
+  const referenceText = referenceDates.length ? datedText(referenceDates.join(', ')) : 'not returned';
   const basisText = basisValue === 'DOCUMENT' ? 'Document' : basisValue === 'LOCAL' ? 'Company local' : 'All bases (DOCUMENT and LOCAL kept separate)';
   const bucketLabels = orderBuckets([...rows.map((row) => row.bucket), '0-30', '31-60', '61-90', '91+']);
   const hasUnknown = rows.some((row) => typeof row.bucket === 'string' && !['0-30', '31-60', '61-90', '91+'].includes(row.bucket));
@@ -471,6 +474,7 @@ function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], bas
 }
 
 function Exports({ companies, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(entity, format) {
     const startedGeneration = generationRef.current;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
@@ -486,16 +490,18 @@ function Exports({ companies, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return <div className="commitment-ageing-exports">
     <div role="group" aria-label="Export Commitment Ageing coverage"><span>Coverage</span>
-      <button type="button" onClick={() => download('Coverage', 'csv')}>CSV</button>
-      <button type="button" onClick={() => download('Coverage', 'xlsx')}>Excel</button></div>
+      <button type="button" disabled={exporting.running(['Coverage', 'csv'])} onClick={() => exporting.run(['Coverage', 'csv'], () => download('Coverage', 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running(['Coverage', 'xlsx'])} onClick={() => exporting.run(['Coverage', 'xlsx'], () => download('Coverage', 'xlsx'))}>Excel</button></div>
     <div role="group" aria-label="Export Commitment Ageing groups"><span>Age-bucket groups</span>
-      <button type="button" onClick={() => download('Groups', 'csv')}>CSV</button>
-      <button type="button" onClick={() => download('Groups', 'xlsx')}>Excel</button></div>
+      <button type="button" disabled={exporting.running(['Groups', 'csv'])} onClick={() => exporting.run(['Groups', 'csv'], () => download('Groups', 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running(['Groups', 'xlsx'])} onClick={() => exporting.run(['Groups', 'xlsx'], () => download('Groups', 'xlsx'))}>Excel</button></div>
+    {exporting.status}
   </div>;
 }
 
@@ -692,7 +698,7 @@ function Page({ view }) {
   }
 
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const coverageRows = snapshot?.coverage ?? [];
   const groupRows = snapshot?.groups ?? [];
   const coverageCompanies = uniqueValues(coverageRows.map((row) => row.company_code));
@@ -702,7 +708,7 @@ function Page({ view }) {
   const businessDates = uniqueValues(coverageRows.map((row) => row.business_date));
   const asOfText = businessDates.length === 0
     ? undefined
-    : businessDates.length === 1 ? businessDates[0] : `${businessDates.length} dates (${businessDates.join(', ')})`;
+    : datedText(businessDates.length === 1 ? businessDates[0] : `${businessDates.length} dates (${businessDates.join(', ')})`);
   const versionChanged = isVersionConflict(error);
   const unpublished = error?.code === 'SourceNotPublished';
   const snapshotState = error
@@ -715,7 +721,7 @@ function Page({ view }) {
   const currencyOptions = withCurrent(uniqueValues(groupRows.map((row) => row.currency)), effectiveSlice?.currency);
   const categoryOptions = withCurrent(uniqueValues([
     ...groupRows.map((row) => row.category),
-    ...coverageRows.flatMap((row) => String(row.categories ?? '').split(',').map((value) => value.trim())),
+    ...coverageRows.flatMap((row) => listed(row.categories)),
   ]), effectiveSlice?.category);
   const bucketOptions = withCurrent(uniqueValues(groupRows.map((row) => row.bucket)), effectiveSlice?.bucket);
   const coverageItems = [];
@@ -725,7 +731,7 @@ function Page({ view }) {
         code: row.company_code,
         state: 'ready',
         stateLabel: 'Published snapshot',
-        detail: `As of ${row.business_date ?? 'not returned'} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${row.categories ?? 'not returned'}, states ${row.included_states ?? 'not returned'}.`,
+        detail: `As of ${datedText(row.business_date ?? 'not returned')} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${listText(row.categories)}, states ${listText(row.included_states)}.`,
       });
     }
     if (selectedCompanies && !snapshot.coverageMore) {
@@ -860,7 +866,7 @@ function Page({ view }) {
       {status}
       {loadingPanel}
       {snapshot?.version !== null && snapshot?.version !== undefined && <>
-        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={snapshot.version} generationRef={generationRef} onError={handleFailure} />
       </>}
       {snapshot && snapshot.version === null && <p role="status" className="commitment-ageing-status">Exports are unavailable without a snapshot version for this scope.</p>}
@@ -880,7 +886,7 @@ function Page({ view }) {
       <p>Signed open commitment by whole-day age bucket. Amounts and line counts stay separate by company, basis, currency, category and bucket; no total is added across currencies or bases.</p>
       <dl className="commitment-ageing-figure-facts">
         <div><dt>Snapshot version</dt><dd>{snapshot.version}</dd></div>
-        <div><dt>Business date</dt><dd>{businessDates.length ? businessDates.join(', ') : 'Not returned'}</dd></div>
+        <div><dt>Business date</dt><dd>{businessDates.length ? datedText(businessDates.join(', ')) : 'Not returned'}</dd></div>
         <div><dt>Coverage rows</dt><dd>{snapshot.coverage.length} loaded{snapshot.coverageMore ? ' (more may exist)' : ''}</dd></div>
         <div><dt>Age buckets</dt><dd>{uniqueValues(snapshot.groups.map((row) => row.bucket)).join(', ') || 'None loaded'}</dd></div>
       </dl>
@@ -897,7 +903,7 @@ function Page({ view }) {
     <details className="report-frame-export-menu commitment-ageing-export-menu">
       <summary className="btn primary sm">Export</summary>
       <div className="commitment-ageing-export-menu-body panel">
-        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="commitment-ageing-table-hint">Exports cover the full snapshot scope and are pinned to snapshot version {snapshot.version}. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={snapshot.version} generationRef={generationRef} onError={handleFailure} />
       </div>
     </details>

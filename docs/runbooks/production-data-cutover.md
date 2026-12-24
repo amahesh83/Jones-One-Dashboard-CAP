@@ -35,7 +35,7 @@ The DPIA is the owner's document. These facts are in the repository today and be
 | Sign-in ids and roles | `jod.access.AppUsers`, `UserCompanies` | Yes | Admins only; every change audited |
 | Audit trail | Audit tables | Yes: who did what | Read by the two named admins only (decision 26) |
 | Raw SAP rows | HANA Cloud, kept, not cleared (decision 6) | Mixed | Retention rule still open (build plan 7.5); the DPIA must state it |
-| Exports | Downloads from the app | Mixed | Scope applies; export refuses more than 5,000 rows |
+| Exports | Downloads from the app | Mixed | Scope applies; export refuses more than 500,000 rows as CSV and 5,000 as Excel |
 
 Questions the DPIA must answer that the repository cannot: lawful basis, retention period, who is the
 controller contact, subject-rights process, and whether a processor review of BTP and HANA Cloud is on file.

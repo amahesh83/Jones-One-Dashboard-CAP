@@ -1,6 +1,9 @@
 // Pure presentation helpers for the Payables Ageing report page. Presentation
 // only: never sums, converts, infers a due date or labels posting age overdue.
 
+import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
+
 export const AGEING_CONTRACT_FACTS = Object.freeze({
   invoiceAge: 'Invoice age — open since posting date. Age is whole calendar days from invoice posting date to the published as-of date and is never presented as a due date or overdue.',
   specialGl: 'Normal vendor items match FBL1N and form the payable. Standard SAP special G/L items are shown separately and are never counted in the payable or treated as Jones down-payment chains.',
@@ -21,7 +24,7 @@ export function ageBasisText(value) {
 }
 
 export function asOfText(value) {
-  return valueText(value);
+  return valueText(datedText(value));
 }
 
 export function ageingFailureInfo(error, safeMessage) {
@@ -32,7 +35,7 @@ export function ageingFailureInfo(error, safeMessage) {
     return {
       state: 'unpublished',
       title: 'Not published for this selection',
-      reason: 'Not published for this selection. Missing publication is not an empty result and does not mean zero.',
+      reason: 'Missing publication is not an empty result and does not mean zero.',
     };
   }
   if (status === 409 || code === 'VersionChanged') {
@@ -46,14 +49,7 @@ export function ageingFailureInfo(error, safeMessage) {
   if (status === 403 || code === 'Forbidden' || code === 'AccessDenied') {
     return { state: 'denied', title: 'Access denied' };
   }
-  const kind = error.kind ?? '';
-  if (kind === 'sign-in' || status === 401) {
-    return {
-      state: 'denied',
-      title: 'Sign-in required',
-      reason: 'Sign-in is required before Payables Ageing can be shown.',
-    };
-  }
+  if (isSignInFailure(error)) return { state: 'sign-in', title: 'Sign-in required' };
   return {
     state: 'error',
     title: 'Could not load',

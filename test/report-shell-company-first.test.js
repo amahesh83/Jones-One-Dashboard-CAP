@@ -44,7 +44,7 @@ test('typed values use the shared exact formatter across styles, zero, negatives
   assert.match(result.ariaLabel, /currency EUR/);
   assert.match(result.ariaLabel, /company IE01/);
   assert.match(result.ariaLabel, /basis LOCAL/);
-  assert.match(result.ariaLabel, /effective 2025-01-01 to 2025-12-31/);
+  assert.match(result.ariaLabel, /effective 1 Jan 2025 to 31 Dec 2025/);
   assert.match(result.ariaLabel, /status Published/);
   assert.match(result.ariaLabel, /exact source 4307094\.84/);
   assert.match(result.title, /exact source 4307094\.84/);
@@ -150,10 +150,10 @@ test('partial and stale keep exact values, limitation and effective dates in vis
   assert.equal(partial.state, 'partial');
   assert.equal(partial.display, 'EUR 6,513,502.44');
   assert.equal(partial.limitation, 'December pending');
-  assert.equal(partial.effectiveDates, '2025-01-01 to 2025-11-30');
+  assert.equal(partial.effectiveDates, '1 Jan 2025 to 30 Nov 2025');
   assert.match(partial.ariaLabel, /^Invoiced: /);
   assert.match(partial.ariaLabel, /status Partial data: December pending/);
-  assert.match(partial.ariaLabel, /effective 2025-01-01 to 2025-11-30/);
+  assert.match(partial.ariaLabel, /effective 1 Jan 2025 to 30 Nov 2025/);
   assert.match(partial.ariaLabel, /exact source 6513502\.44/);
 
   const noDates = resolveReportValue('10.00', {
@@ -166,7 +166,7 @@ test('partial and stale keep exact values, limitation and effective dates in vis
   });
   assert.equal(stale.state, 'stale');
   assert.match(stale.ariaLabel, /status Stale data: Version 1/);
-  assert.match(stale.ariaLabel, /effective 2025-01-01 to 2025-01-31/);
+  assert.match(stale.ariaLabel, /effective 1 Jan 2025 to 31 Jan 2025/);
 });
 
 test('denied returns no value or metadata; withheld states stay distinct and truncated points forward', () => {
@@ -244,7 +244,7 @@ test('typed columns opt in and read explicit value, ISO, basis, company and date
   assert.equal(typed.iso, 'BHD');
   assert.equal(typed.basis, 'DOCUMENT');
   assert.equal(typed.company, 'S001');
-  assert.equal(typed.effectiveDates, '2026-01-01 to 2026-01-31');
+  assert.equal(typed.effectiveDates, '1 Jan 2026 to 31 Jan 2026');
   assert.match(typed.ariaLabel, /company S001/);
   assert.match(typed.ariaLabel, /basis DOCUMENT/);
   assert.match(typed.ariaLabel, /exact source -155245\.800000/);
@@ -405,7 +405,7 @@ test('ReportNumber renders exact value, title, accessible name and distinct stat
   assert.match(partial, /EUR 6,513,502\.44/);
   assert.match(partial, /Partial data/);
   assert.match(partial, /December pending/);
-  assert.match(partial, /2025-01-01 to 2025-11-30/);
+  assert.match(partial, /1 Jan 2025 to 30 Nov 2025/);
 
   const loading = render(h(shell.ReportNumber, { value: '10.00', role: 'amount', iso: 'EUR', state: 'loading' }));
   assert.match(loading, /aria-busy="true"/);

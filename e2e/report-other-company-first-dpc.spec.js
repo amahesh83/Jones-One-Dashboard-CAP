@@ -122,7 +122,10 @@ test('DPC unpublished state is honest, offers no values or exports and has no re
   await page.goto('/#/report/down-payment-summary');
   await applyScope(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chains summary' });
-  await expect(panel.getByText(/Not published for this selection\. Missing publication is not an empty result and does not mean zero\./)).toBeVisible();
+  // AUD-72: the sentence under the heading does not repeat the heading.
+  await expect(panel.getByText(/Not published for this selection\. Missing/)).toHaveCount(0);
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Missing publication is not an empty result and does not mean zero\./)).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
   await expect(panel.getByText(/EUR 0\.00/)).toHaveCount(0);

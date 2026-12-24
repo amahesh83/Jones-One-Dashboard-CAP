@@ -7,6 +7,7 @@ import { resolveReportValue } from '../../report-values.js';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import { useLayoutEffect, useRef, useState, useEffect } from 'react';
 import { dated, json, request, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import paidStyles from './styles.js';
 import {
   basisLabel,
@@ -18,6 +19,9 @@ import {
   PAID_LINES_ORDER,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 // The Paid page inside ReportFrame: the applied scope, the chart and concise
 // figure, the shared rows table (preview on Overview, full paged table on Rows)
@@ -115,7 +119,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -263,18 +267,21 @@ function AppliedScope({ view, period, versionText }) {
 }
 
 function Exports({ companies, period, version, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     try {
       const response = await request(`${SERVICE}exportLines(companies=${text(companies)},date_from='${period.from}',date_to='${period.to}',format='${format}',expected_version=${version})`);
       await save(response, `jod_paid_v${version}.${format}`);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       onError(failure);
     }
   }
   return (
     <div className="paid-exports" aria-label="Export Paid rows">
-      <button type="button" onClick={() => download('csv')}>Export CSV</button>
-      <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
+      {exporting.status}
     </div>
   );
 }
@@ -698,7 +705,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: 'ready',
         stateLabel: 'Published',
-        detail: `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`,
+        detail: `${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}`,
       });
     }
     for (const code of selectedCodes ?? []) {
@@ -707,14 +714,14 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: 'no-data',
         stateLabel: 'No Paid total-class group returned',
-        detail: `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`,
+        detail: `${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}`,
       });
     }
   }
   const coverage = matchedSummary ? {
     reporting: reportingCompanies,
     total: totalCompanies ?? undefined,
-    note: `Published month coverage: ${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}; Net Paid is withheld and no Paid total is shown.`,
+    note: `Published month coverage: ${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}; Net Paid is withheld and no Paid total is shown.`,
     items: coverageItems,
   } : (summaryState.status === 'ready' && summaryState.data?.version !== meta.version ? {
     note: 'The Paid summary version does not match the shown row version; coverage is withheld rather than mixed.',
@@ -854,7 +861,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       <p className="paid-figure-big">Net Paid withheld</p>
       <p className="muted">No Paid total is shown here; Net Paid is withheld. Entry classes, basis and currencies stay separate. Invoice minus payment is never used to infer a liability.</p>
       <p className="muted">{matchedSummary
-        ? `Version ${matchedSummary.version} · published months ${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}`
+        ? `Version ${matchedSummary.version} · published months ${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}`
         : 'Published month coverage is shown when the Paid summary matches the row version.'}</p>
     </div>
   );
@@ -885,7 +892,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         definition={PAID_NOTES.definition}
         calculation={calculation}
         definitionDetails={[
-          { label: 'Published months', text: matchedSummary ? `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}` : 'Not available until the matching Paid summary is loaded' },
+          { label: 'Published months', text: matchedSummary ? `${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}` : 'Not available until the matching Paid summary is loaded' },
           { label: 'Partial month', text: partialMonthNotice(view, period) ?? 'The selected dates align to whole event months.' },
           { label: 'Entry classes', text: 'VENDOR_PAYMENT is the Paid total class; NON_CASH_21, UNCLASSIFIED and DOWN_PAYMENT stay as separate classes. ZR clearing groups and open payments on account are excluded; down payments stay separate from Paid.' },
         ]}
@@ -924,7 +931,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         ) : null}
         chart={<PaidChart summaryState={summaryState} summary={summaryForDisplay}
           slice={slice} onSlice={applyChartSlice}
-          summaryDates={matchedSummary ? `${matchedSummary.covered_from ?? '—'} to ${matchedSummary.covered_to ?? '—'}` : undefined} />}
+          summaryDates={matchedSummary ? `${datedText(matchedSummary.covered_from ?? '—')} to ${datedText(matchedSummary.covered_to ?? '—')}` : undefined} />}
         figure={figure}
         resultCount={resultCount}
         exportAction={exportAction}

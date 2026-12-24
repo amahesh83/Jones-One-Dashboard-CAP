@@ -66,7 +66,7 @@ test('Invoiced Exports opens a scoped accessible dialog; Escape closes it, locks
   expect(text).toMatch(/Exclusions/i);
   expect(text).toMatch(/Row count\s*\d+ invoice lines|Row count\s*Unknown until/i);
   expect(text).toMatch(/Row limit/i);
-  expect(text).toMatch(/5,000 rows maximum/i);
+  expect(text).toMatch(/500,000 rows maximum/i);
   expect(text).toMatch(/All matching rows in the full company scope/i);
   expect(text).toMatch(/never truncates silently/i);
   expect(text).toMatch(/includes both Document and Local currency columns/i);

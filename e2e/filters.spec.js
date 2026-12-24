@@ -60,7 +60,7 @@ async function mockServices(page, companies = COMPANIES) {
 
 async function openHome(page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
   return bar;
@@ -187,12 +187,12 @@ test('compact filter bar opens the compact V3 dialog and applies IE01 + FY2025 +
   await expect(dialog.getByLabel('Posted from')).toHaveCount(0);
   await expect(dialog.getByLabel('Posted to')).toHaveCount(0);
   await dialog.getByRole('radio', { name: 'Company currency' }).check();
-  await expect(dialog.getByText('2025-01-01 to 2025-12-31 (inclusive)')).toBeVisible();
+  await expect(dialog.getByText('1 Jan 2025 to 31 Dec 2025 (inclusive)')).toBeVisible();
 
   await apply.click();
   await expect(dialog).toHaveCount(0);
   await expect(bar).toContainText('IE01');
-  await expect(bar).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(bar).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(bar).toContainText('Company currency');
   await expect(bar.getByRole('button', { name: 'Edit filters' })).toBeFocused();
   await expect.poll(() => requests.summary.length).toBeGreaterThan(0);
@@ -215,7 +215,7 @@ test('Cancel, Close and Escape discard the dialog draft and leave the previous s
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(bar).toContainText('IE01');
-  await expect(bar).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(bar).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   const requestsAfterApply = requests.summary.length;
   expect(requestsAfterApply).toBeGreaterThan(0);
 
@@ -227,7 +227,7 @@ test('Cancel, Close and Escape discard the dialog draft and leave the previous s
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(bar).toContainText('IE01');
-  await expect(bar).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(bar).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   expect(requests.summary.length).toBe(requestsAfterApply);
 
   // Reopening shows the applied draft, not the cancelled edits.
@@ -246,7 +246,7 @@ test('Cancel, Close and Escape discard the dialog draft and leave the previous s
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(bar).toContainText('IE01');
-  await expect(bar).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(bar).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   expect(requests.summary.length).toBe(requestsAfterApply);
 
   // Close discards edits as well.
@@ -254,7 +254,7 @@ test('Cancel, Close and Escape discard the dialog draft and leave the previous s
   await dialog.getByLabel('Period').selectOption('All dates');
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(bar).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(bar).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   expect(requests.summary.length).toBe(requestsAfterApply);
 });
 

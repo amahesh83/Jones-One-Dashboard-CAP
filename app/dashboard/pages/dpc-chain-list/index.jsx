@@ -4,6 +4,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
+import { RowPartPager, useRowPart } from '../../row-parts.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import {
@@ -12,16 +13,22 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { IDENTITY, identityProblems } from './identity.js';
 import { CHAIN_MEASURES, chainAmount, chainCount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, listText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
 const PAGE_SIZE = 200;
+// AUD-35: the chart draws the largest few chains per currency; the table has every row.
+const CHART_BARS = 10;
 const PINS_KEY = 'jod-pinned-reports';
 const FIELDS = ['version', 'company_code', 'currency', 'chain_id', 'purchase_order', 'purchase_order_item',
   'vendor_code', 'flags', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable',
@@ -102,7 +109,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -207,7 +214,7 @@ function ChainTable({ rows }) {
         {MEASURES.map(([key, label]) => <td className={`dpcl-number${key === 'certified_running_total' ? ' dpcl-running-cell' : ''}`} key={key}>
           <AmountValue value={row[key]} iso={row.currency} company={row.company_code} label={label} />
         </td>)}
-        <td><details><summary>Show flags</summary><code><TextValue value={row.flags} /></code></details></td>
+        <td><details><summary>Show flags</summary><code>{row.flags === null || row.flags === undefined ? <TextValue value={row.flags} /> : listText(row.flags)}</code></details></td>
         <td><details><summary>Show row keys</summary><code><TextValue value={row.contributing_row_keys} /></code></details></td>
       </tr>)}</tbody>
     </table>
@@ -249,6 +256,16 @@ function CertifiedChart({ rows, slice, onSlice }) {
     group.items.push({ row, index });
     groups.set(currency, group);
   });
+  const size = (index) => {
+    const value = magnitudes[index];
+    return value === null ? -1n : value < 0n ? -value : value;
+  };
+  for (const group of groups.values()) {
+    group.loaded = group.items.length;
+    group.items = [...group.items]
+      .sort((a, b) => (size(a.index) === size(b.index) ? a.index - b.index : size(a.index) > size(b.index) ? -1 : 1))
+      .slice(0, CHART_BARS);
+  }
   const width = (value, max) => {
     if (value === null || max <= 0n) return 0;
     const magnitude = value < 0n ? -value : value;
@@ -257,11 +274,12 @@ function CertifiedChart({ rows, slice, onSlice }) {
   return (
     <section className="dpcl-chart panel" aria-label="Certified this period by chain">
       <h2>Certified this period by chain</h2>
-      <p className="dpcl-hint">Each bar is one returned chain figure, labelled with its exact value. Bars are compared only within one currency. Activate a bar to filter the rows to that company and currency on the server.</p>
+      <p className="dpcl-hint">Each bar is one returned chain figure, labelled with its exact value. Bars are compared only within one currency. At most the {CHART_BARS} largest loaded chains of a currency are drawn; the table has every row. Activate a bar to filter the rows to that company and currency on the server.</p>
       <div className="dpcl-chart-bars" role="group" aria-label="Certified this period bars by chain">
-        {[...groups.values()].map(({ currency, max, items }) => (
+        {[...groups.values()].map(({ currency, max, items, loaded }) => (
           <div className="dpcl-chart-group" role="group" aria-label={`${currency} bars`} key={currency}>
             {groups.size > 1 && <h3>{currency}</h3>}
+            {loaded > items.length && <p className="dpcl-hint">{currency}: the {items.length} largest of {loaded} loaded chains.</p>}
             {items.map(({ row, index }) => {
               const canSlice = hasSliceIdentity(row);
               const resolved = chainAmount(row.certified_period, {
@@ -299,18 +317,23 @@ function CertifiedChart({ rows, slice, onSlice }) {
 }
 
 function Exports({ companies, version, generation, onError, onStart }) {
+  const exporting = useExportRun();
   async function download(format) {
     const started = generation;
     onStart();
     try {
       const response = await request(`${SERVICE}exportChains(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_down-payment-chains_v${version}.${format}`);
-    } catch (failure) { onError(failure, started); }
+    } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
+      onError(failure, started);
+    }
   }
   return <div className="dpcl-exports" role="group" aria-label="Export Down Payment Chain List">
     <span>Chains</span>
-    <button type="button" onClick={() => download('csv')}>CSV</button>
-    <button type="button" onClick={() => download('xlsx')}>Excel</button>
+    <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>CSV</button>
+    <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Excel</button>
+    {exporting.status}
   </div>;
 }
 
@@ -408,6 +431,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       setIdentity(identityProblems(rows));
       setData((current) => (!current || current.version !== next.version
         ? current : { ...current, rows, more: next.more }));
+      // Show the part where the rows just loaded begin.
+      rowsPart.showRow(data.rows.length);
     } catch (error) {
       if (!controller.signal.aborted) handleError(error, 'page', started);
     } finally {
@@ -421,7 +446,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const versionChanged = isVersionConflict(failure?.error);
   const failureKind = failure ? classifyServiceFailure(failure.error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionLine = data ? <p className="dpcl-version">{data.version === null
     ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
     : `Data version ${data.version} · first page bounded to ${PAGE_SIZE} rows`}</p> : null;
@@ -440,11 +465,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const sortedRows = data ? sortRows(data.rows, sort, SORT_FIELD_TYPES, SORT_TIE_BREAKERS) : [];
   const shownRows = sortedRows.filter((row) => rowMatchesSearch(row, needle));
   const searchActive = needle !== '';
+  const partKey = [data?.version, sortKey, needle, slice?.company_code, slice?.currency].join('|');
+  const overviewPart = useRowPart(shownRows.slice(0, PAGE_SIZE), partKey);
+  const rowsPart = useRowPart(shownRows, partKey);
   // One shared state panel, rendered at the top of the active panel only, so
   // loading, not published, version changed, denied, page or export failure
   // stay distinct and each carries a way to recover. Version changes and
   // unpublished sources withdraw rows; paging/export failures keep loaded rows.
   const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
+  const refusedState = failureKind === 'sign-in' ? 'sign-in' : 'denied';
   const sourceFacts = {
     id: 'published down payments',
     version: data?.version ?? undefined,
@@ -457,7 +486,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         <ReportStatePanel
           state="unpublished"
           title="Not published for this selection"
-          reason={`Not published for this selection. Missing publication is not an empty result and does not mean zero. Down Payment Chain List has no active publication for this company scope. This publication status is shared with the Down Payment Chains summary.`}
+          reason={`Missing publication is not an empty result and does not mean zero. Down Payment Chain List has no active publication for this company scope. This publication status is shared with the Down Payment Chains summary.`}
           source={{ id: sourceFacts.id }}
         />
         {failure.kind !== 'load' && <button type="button" onClick={refresh}>Refresh list</button>}
@@ -465,7 +494,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     );
   } else if (failure) {
     if (denied) {
-      status = <ReportStatePanel state="denied" />;
+      status = <ReportStatePanel state={refusedState} />;
     } else {
       const reason = versionChanged
         ? 'The publication version changed while this chain list was loading, paging, or exporting. Previous rows and export actions are withheld.'
@@ -515,7 +544,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           onChange={setSortChoice}
           options={SORT_OPTIONS}
         />
-        <ChainTable rows={shownRows.slice(0, PAGE_SIZE)} />
+        <ChainTable rows={overviewPart.rows} />
+        <RowPartPager part={overviewPart} noun="Chains" />
         {searchActive && shownRows.length === 0 && data.rows.length > 0 && (
           <ReportStatePanel state="no-match" reason="No loaded rows match this loaded-row search." />
         )}
@@ -538,7 +568,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           onChange={setSortChoice}
           options={SORT_OPTIONS}
         />
-        <ChainTable rows={shownRows} />
+        <ChainTable rows={rowsPart.rows} />
+        <RowPartPager part={rowsPart} noun="Chains" />
         {data.version !== null && data.more && <button className="dpcl-more" type="button" onClick={loadMore} disabled={loadingMore}>
           {loadingMore ? 'Loading chains…' : 'More chains'}</button>}
         {loadingMore && <ReportStatePanel state="loading" skeleton="row" />}
@@ -663,7 +694,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         }}
         onClearFilters={(searchActive || slice) ? () => { setSearch(''); applySlice(null); } : undefined}
         chart={data && shownRows.length > 0
-          ? <CertifiedChart rows={shownRows.slice(0, PAGE_SIZE)} slice={slice}
+          ? <CertifiedChart rows={shownRows} slice={slice}
             onSlice={(next) => { setTab('rows'); applySlice(next, 'rows'); }} />
           : undefined}
         figure={figure}

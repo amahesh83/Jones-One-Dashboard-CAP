@@ -135,3 +135,16 @@ test('one chosen company keeps only the column dates', async ({ page }) => {
   await expect(page.getByRole('region', { name: 'Company financials' }).locator('tr[data-company-code="S001"]')).toBeVisible();
   await expect(page.getByText(/^Records (from|:)/)).toHaveCount(0);
 });
+
+// AUD-72: the PO count dates broke over four lines in their narrow column.
+test('the PO count dates stay on two lines at most', async ({ page }) => {
+  await page.route(/\/odata\/v4\/po-counts\/Companies(?:\?|$)/, (route) => route.fulfill({ json: { value: ['S001', 'S002'].map((company_code) => (
+    { version: 7, company_code, date_from: '2025-01-02', date_to: '2025-12-31', po_headers: 3, po_lines: 5 })) } }));
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto('/#/compare');
+  await allCompanies(page);
+  const dates = page.getByRole('region', { name: 'Company financials' }).locator('tbody tr').first().locator('td').first().locator('.jo-period');
+  await expect(dates).toContainText(' to ');
+  const lines = await dates.evaluate((node) => Math.round(node.getBoundingClientRect().height / parseFloat(globalThis.getComputedStyle(node).lineHeight)));
+  expect(lines).toBeLessThanOrEqual(2);
+});

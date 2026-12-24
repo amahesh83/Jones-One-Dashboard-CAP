@@ -64,6 +64,41 @@ service InvoicedService {
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
   }
 
+  // Calendar months by posting date. A row's Invoiced rows are those of its company posted from `date_from` to
+  // `date_to` in its currency (`currency_document` for DOCUMENT, `currency_local` for LOCAL): all three are needed.
+  // Lines of unknown origin match that filter too, but are only counted in `notes`, not in `total`.
+  type MonthTotal {
+    month        : String(7); // YYYY-MM
+    date_from    : Date;
+    date_to      : Date;
+    company_code : String(4);
+    basis        : String(8); // DOCUMENT or LOCAL currency
+    currency     : String(3);
+    total        : String;    // exact decimal text in the currency's own places
+    lines        : Integer;
+  }
+
+  type MonthNote {
+    month        : String(7);
+    company_code : String(4);
+    basis        : String(8);
+    currency     : String(3);
+    origin       : String(6);
+    lines        : Integer;
+  }
+
+  type Monthly {
+    readiness     : String; // ready, partial, no-data or wrong-period
+    version       : Integer;
+    covered_from  : Date;
+    covered_to    : Date;
+    company_dates : many CompanyDates;
+    not_published : many String;
+    no_activity   : many String;
+    months        : many MonthTotal; // a month with no rows for a company and currency is absent, not zero
+    notes         : many MonthNote;
+  }
+
   type SupplierBucket {
     bucket : String(24);
     amount : String;
@@ -87,6 +122,8 @@ service InvoicedService {
   function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
   // One row per company, basis and currency: PO and non-PO summed on the server in exact decimals.
   function headline(companies : String, date_from : Date, date_to : Date) returns Headline;
+  // One row per calendar month, company, basis and currency; currencies are never added together.
+  function monthly(companies : String, date_from : Date, date_to : Date, expected_version : Integer) returns Monthly;
   function supplierSpend(
     companies : String, date_from : Date, date_to : Date, expected_version : Integer
   ) returns SupplierSpend;

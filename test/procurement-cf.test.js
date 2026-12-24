@@ -61,7 +61,7 @@ test('typed money uses the shared exact formatter and keeps missing distinct fro
   assert.equal(partial.state, 'partial');
   assert.equal(partial.display, 'EUR 10.00');
   assert.match(partial.ariaLabel, /status Partial data: December pending/);
-  assert.match(partial.ariaLabel, /effective 2025-01-01 to 2025-11-30/);
+  assert.match(partial.ariaLabel, /effective 1 Jan 2025 to 30 Nov 2025/);
 
   const denied = typedMoney('10.00', { iso: 'EUR', company: 'S001', state: 'denied' });
   assert.equal(denied.ok, false);
@@ -136,7 +136,9 @@ test('failure mapping produces distinct ReportStatePanel states without denied m
   assert.equal(denied.reason, undefined);
 
   const signIn = panelStateForFailure({ status: 401, code: 'Unauthorized' });
-  assert.equal(signIn.state, 'denied');
+  // AUD-62: an ended session asks for sign-in; only a 403 is a refusal of access.
+  assert.equal(signIn.state, 'sign-in');
+  assert.equal(signIn.title, 'Sign-in required');
 
   const server = panelStateForFailure({ status: 503, message: 'Unavailable' }, {
     subject: 'PO counts',

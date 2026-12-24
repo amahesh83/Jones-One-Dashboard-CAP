@@ -112,7 +112,7 @@ test('Coverage and results use one scoped version and export without dashboard d
   await expect(panel.getByRole('status')).toContainText('Loading');
   mock.initialCoverage.release();
   await expect(panel.getByText('Synthetic publication · not reconciled or certified to SAP')).toBeVisible();
-  await expect(panel.getByText(/dashboard date range \(2026-01-01 to 2026-01-31\) is not applied/)).toBeVisible();
+  await expect(panel.getByText(/dashboard date range \(1 Jan 2026 to 31 Jan 2026\) is not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   await expect(panel.getByText(/lag in days between an unambiguous goods receipt/)).toBeVisible();
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
@@ -120,9 +120,9 @@ test('Coverage and results use one scoped version and export without dashboard d
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
   await expect(panel.getByText('Date rule', { exact: true })).toBeVisible();
   await expect(panel.getByText('As of', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/Data version 11; coverage: S001 loaded at 2026-12-12T15:45:00\.000Z; S002 loaded at 2026-12-12T15:45:00\.000Z\./)).toBeVisible();
+  await expect(panel.getByText(/Data version 11; coverage: S001 loaded at 12 Dec 2026, 15:45; S002 loaded at 12 Dec 2026, 15:45\./)).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'Data loaded at' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 8; .* status Published; exact source 8 Date-pair rows: 5; .* status Published; exact source 5 Ambiguous multi-receipt invoices: 3; .* status Published; exact source 3/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 12 Dec 2026, 15:45 Source invoices: 8; .* status Published; exact source 8 Date-pair rows: 5; .* status Published; exact source 5 Ambiguous multi-receipt invoices: 3; .* status Published; exact source 3/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001 invoice-timing-v1 .* available Measured: 3; .* exact source 3 Unknown: 2; .* exact source 2 Ambiguous multi-receipt invoices: 3; .* exact source 3 Median days: 0\.0; .* status Published zero; exact source 0\.0 Negative exceptions: 2; .* exact source 2 Earliest exception \(days\): -5; .* exact source -5 Latest exception \(days\): -1; .* exact source -1/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S002 invoice-timing-v1 .* no_data Measured: 0; .* status Published zero; exact source 0 Unknown: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1 Median days: No activity is recorded in this selection\. This is not zero\. Negative exceptions: 0; .* status Published zero; exact source 0 Earliest exception \(days\): No activity is recorded in this selection\. This is not zero\. Latest exception \(days\): No activity is recorded in this selection\. This is not zero\./ })).toBeVisible();
   await expect(panel.getByText('null', { exact: true })).toHaveCount(0);
@@ -260,7 +260,7 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   await expect(panel.getByRole('button', { name: 'CSV' })).toHaveCount(0);
 
   // A company slice button re-queries Coverage and results on the server with $filter.
-  const sliceButton = panel.getByRole('button', { name: /^S001 8 source invoices — Filter rows: company S001, source invoices 8, date-pair rows 5, ambiguous multi-receipt invoices 3\. Source invoices: 8; company S001; effective 2026-12-12T15:45:00\.000Z; status Published; exact source 8\./ });
+  const sliceButton = panel.getByRole('button', { name: /^S001 8 source invoices — Filter rows: company S001, source invoices 8, date-pair rows 5, ambiguous multi-receipt invoices 3\. Source invoices: 8; company S001; status Published; exact source 8\./ });
   await expect(sliceButton).toBeVisible();
   await sliceButton.focus();
   await expect(sliceButton).toBeFocused();
@@ -273,7 +273,7 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   expect(new URL((await slicedGroupsResponse).url()).searchParams.get('$filter')).toContain("company_code eq 'S001'");
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 8; .* exact source 8 Date-pair rows: 5; .* exact source 5 Ambiguous multi-receipt invoices: 3; .* exact source 3/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 12 Dec 2026, 15:45 Source invoices: 8; .* exact source 8 Date-pair rows: 5; .* exact source 5 Ambiguous multi-receipt invoices: 3; .* exact source 3/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S002/ })).toHaveCount(0);
 
   // Keyboard: a row button opens the drawer; Esc closes it and returns focus.
@@ -303,7 +303,7 @@ test('Invoice Timing tabs, company slice on the server and row drawer', async ({
   await panel.getByRole('button', { name: 'Clear slice filter' }).click();
   await clearedResponse;
   await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toHaveCount(0);
-  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: /^S002 2026-12-12T15:45:00\.000Z Source invoices: 4; .* exact source 4 Date-pair rows: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: /^S002 12 Dec 2026, 15:45 Source invoices: 4; .* exact source 4 Date-pair rows: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row', { name: /S002 invoice-timing-v1 .* no_data Measured: 0; .* status Published zero; exact source 0 Unknown: 3; .* exact source 3 Ambiguous multi-receipt invoices: 1; .* exact source 1 Median days: No activity is recorded in this selection\. This is not zero\. Negative exceptions: 0; .* status Published zero; exact source 0 Earliest exception \(days\): No activity is recorded in this selection\. This is not zero\. Latest exception \(days\): No activity is recorded in this selection\. This is not zero\./ })).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Exports' }).click();
@@ -318,7 +318,7 @@ test('Invoice Timing load-more under a company slice keeps $filter and pinning f
   const groups = Array.from({ length: 201 }, (_, i) => groupRow('S001', { measured: i }));
   const mock = await mockTiming(page, { coverage, groups }); await openTiming(page, { companies: [], dates: false });
   const panel = page.getByRole('region', { name: 'Invoice Timing report' });
-  const sliceButton = panel.getByRole('button', { name: /^S001 0 source invoices — Filter rows: company S001, source invoices 0, date-pair rows 5, ambiguous multi-receipt invoices 3\. Source invoices: 0; company S001; effective 2026-12-12T15:45:00\.000Z; status Published zero; exact source 0\./ });
+  const sliceButton = panel.getByRole('button', { name: /^S001 0 source invoices — Filter rows: company S001, source invoices 0, date-pair rows 5, ambiguous multi-receipt invoices 3\. Source invoices: 0; company S001; status Published zero; exact source 0\./ });
   await expect(sliceButton).toBeVisible();
   const sliced = (entity) => page.waitForResponse((response) => response.url().includes(`/odata/v4/invoice-timing/${entity}?`)
     && new URL(response.url()).searchParams.get('$filter')?.includes("company_code eq 'S001'")
@@ -343,7 +343,7 @@ test('Invoice Timing load-more under a company slice keeps $filter and pinning f
   await moreCoverage; await moreGroups;
   await expect(panel.getByRole('button', { name: 'More coverage' })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'More results' })).toHaveCount(0);
-  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: /^S001 2026-12-12T15:45:00\.000Z Source invoices: 200; .* exact source 200 Date-pair rows: 5; .* exact source 5 Ambiguous multi-receipt invoices: 3; .* exact source 3/ })).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row', { name: /^S001 12 Dec 2026, 15:45 Source invoices: 200; .* exact source 200 Date-pair rows: 5; .* exact source 5 Ambiguous multi-receipt invoices: 3; .* exact source 3/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Invoice Timing results table' }).getByRole('row', { name: /S001 invoice-timing-v1 .* available Measured: 200; .* exact source 200 Unknown: 2; .* exact source 2 Ambiguous multi-receipt invoices: 3; .* exact source 3 Median days: 0\.0; .* status Published zero; exact source 0\.0 Negative exceptions: 2; .* exact source 2 Earliest exception \(days\): -5; .* exact source -5 Latest exception \(days\): -1; .* exact source -1/ })).toBeVisible();
   const pages = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && query.get('$skip') === '200');
   expect(pages).toHaveLength(2);
@@ -411,7 +411,7 @@ test('Invoice Timing target report shell: back link, question, snapshot coverage
   const panel = page.getByRole('region', { name: 'Invoice Timing report' });
   await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
   await expect(panel.getByRole('heading', { name: 'Where are invoices taking longer to process?' })).toBeVisible();
-  await expect(panel.getByText('As-of snapshot · 2026-12-12T15:45:00.000Z')).toBeVisible();
+  await expect(panel.getByText('Data loaded · 12 Dec 2026, 15:45')).toBeVisible();
   await expect(panel.getByRole('button', { name: '2 / 2 reporting' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Source invoices by company' })).toBeVisible();
   await expect(panel.locator('.invoice-timing-figure')).toContainText('2 coverage rows loaded');
@@ -431,3 +431,21 @@ test('Invoice Timing target report shell: back link, question, snapshot coverage
   await search.fill('');
   await expect(panel.getByRole('region', { name: 'Invoice Timing coverage table' }).getByRole('row')).toHaveCount(3);
 });
+
+// AUD-52: a load time is read in the reader's own time; a plain date is the same day everywhere. The stored moment is
+// late on a summer evening, so it is the next day in Ireland.
+for (const [timezoneId, loaded] of [['Europe/Dublin', '13 Jul 2026, 00:30'], ['America/New_York', '12 Jul 2026, 19:30']]) {
+  test.describe(`reader in ${timezoneId}`, () => {
+    test.use({ timezoneId });
+
+    test('sees the load time in local time and the dates as they were chosen', async ({ page }) => {
+      const loaded_at = '2026-07-12T23:30:00.000Z';
+      await mockTiming(page, { coverage: [coverageRow('S001', { loaded_at }), coverageRow('S002', { loaded_at })] });
+      await openTiming(page);
+      const panel = page.getByRole('region', { name: 'Invoice Timing report' });
+      await expect(page.locator('.report-title-line')).toContainText(`Data loaded ${loaded}`);
+      await expect(panel.getByText(`S001 loaded at ${loaded}`).first()).toBeVisible();
+      await expect(panel.getByText(/dashboard date range \(1 Jan 2026 to 31 Jan 2026\) is not applied/)).toBeVisible();
+    });
+  });
+}

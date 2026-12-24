@@ -8,13 +8,13 @@ function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function countAria(label, value, company, asOf = '2026-06-30') {
+function countAria(label, value, company, asOf = '30 Jun 2026') {
   const source = String(value);
   const status = source === '0' ? 'Published zero' : 'Published';
   return `${label}: ${source}; company ${company}; effective as of ${asOf}; status ${status}; exact source ${source}`;
 }
 
-function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', asOf = '2026-06-30', source, open, cleared, eligible, zero }) {
+function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', asOf = '30 Jun 2026', source, open, cleared, eligible, zero }) {
   return new RegExp('^' + [
     company, basis, currency, ageBasis, asOf,
     countAria('Source rows', source, company, asOf),
@@ -26,7 +26,7 @@ function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', 
 }
 
 function groupRowName({
-  company, basis, currency, bucket, ageBasis = 'posting_date', asOf = '2026-06-30',
+  company, basis, currency, bucket, ageBasis = 'posting_date', asOf = '30 Jun 2026',
   totalText, display, lineCount,
 }) {
   const amountAria = display ?? `${currency} ${totalText}`;
@@ -165,7 +165,7 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   await expect(panel.getByRole('heading', { name: 'Open amount by age bucket' })).toBeVisible();
   const figure = panel.locator('.payables-ageing-figure');
   await expect(figure).toContainText('posting_date');
-  await expect(figure).toContainText('2026-06-30');
+  await expect(figure).toContainText('30 Jun 2026');
   await expect(figure).toContainText(/Aggregate groups only; no due-date implication/);
   await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
   await expect(panel.getByRole('link', { name: 'Invoice Timing' })).toHaveAttribute('href', '#/report/invoice-timing');
@@ -294,10 +294,13 @@ test('exact total sorting says it covers loaded rows while more groups remain an
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  // AUD-67: the loaded rows are drawn 50 at a time.
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
   await expect(panel.getByText('Total sorting applies to the 200 loaded group rows; more rows are available with More groups.')).toBeVisible();
   await panel.getByRole('button', { name: 'More groups' }).click();
-  await expect.poll(() => groupsTable.locator('tbody tr').count()).toBe(201);
+  await expect(panel.getByText('Age-bucket groups 201 to 201 of 201 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(1);
   await expect(panel.getByText(/Total sorting applies to the/)).toHaveCount(0);
 });
 
@@ -337,6 +340,8 @@ test('unpublished selection shows the 424 not-published state and no rows', asyn
   await openPayablesAgeing(page);
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  // AUD-72: said once, not repeated in the sentence under the heading.
+  await expect(panel.getByText(/Not published for this selection/)).toHaveCount(1);
   await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
   // AUD-26: plain wording; no code or status on a business screen.
   await expect(panel).toContainText('Ask your dashboard administrator');
@@ -410,6 +415,11 @@ test('Payables Ageing filters run on the server, the chart drills to an age buck
   await expect(coverageTable.getByRole('row', { name: /S002/ })).toBeVisible();
   await search.fill('no-such-row');
   await expect(panel.getByText('No loaded coverage rows match this loaded-row search.')).toBeVisible();
+  // AUD-52: the date is found as the screen writes it and as it is stored.
+  for (const date of ['30 Jun 2026', '2026-06-30']) {
+    await search.fill(date);
+    await expect(coverageTable.locator('tbody tr')).toHaveCount(3);
+  }
   await search.fill('');
   await expect(coverageTable.locator('tbody tr')).toHaveCount(3);
 
@@ -706,14 +716,16 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
   const moreResponse = page.waitForResponse((response) => {
     if (!response.url().includes('/payables-ageing/Groups?')) return false;
     return new URL(response.url()).searchParams.get('$skip') === '200';
   });
   await panel.getByRole('button', { name: 'More groups' }).click();
   await moreResponse;
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(201);
+  // The part with the rows just loaded is the one on screen.
+  await expect(panel.getByText('Age-bucket groups 201 to 201 of 201 loaded')).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Overview' }).click();
   const groupsFiltered = waitFiltered(page, 'Groups', "company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'EUR' and bucket eq 'B000'");
@@ -741,7 +753,8 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   const afterCompanyChip = waitFiltered(page, 'Groups', "basis eq 'DOCUMENT' and currency eq 'EUR'");
   await panel.getByRole('button', { name: 'Remove Company filter' }).click();
   await afterCompanyChip;
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
   await expect(panel.getByText('Company: S001')).toHaveCount(0);
 
   const clearedCoverage = waitFiltered(page, 'Coverage', null);
@@ -750,7 +763,8 @@ test('chart slices reset paging, and removing chips or clearing all restores the
   await Promise.all([clearedCoverage, clearedGroups]);
   await expect(panel.getByText('Basis: Document')).toHaveCount(0);
   await expect(panel.getByText('Currency: EUR')).toHaveCount(0);
-  await expect(groupsTable.locator('tbody tr')).toHaveCount(200);
+  await expect(panel.getByText('Age-bucket groups 1 to 50 of 200 loaded')).toBeVisible();
+  await expect(groupsTable.locator('tbody tr')).toHaveCount(50);
   const clearedRequest = mock.requests.filter(({ path }) => path.endsWith('/Groups')).at(-1);
   expect(clearedRequest.query.get('$filter')).toBeNull();
   expect(clearedRequest.query.get('$skip')).toBe('0');

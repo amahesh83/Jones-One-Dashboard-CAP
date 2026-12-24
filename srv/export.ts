@@ -34,7 +34,12 @@ import { boundMeasure, needsMeasureFilter, unmarkedName } from './measure-source
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
 import { checkDates, liveVersion } from './summary.ts';
 
-export const MAX_EXPORT_ROWS = 5000;
+/** A CSV file is written to disk a page at a time; a workbook is built in memory, so its limit stays low. */
+export const exportLimits = { csv: 500_000, xlsx: 5_000 };
+// A file with more rows than a workbook takes is large: building it uses much of the app's spare memory and disk, so
+// only one is in hand at a time, from counting to the end of its download. The app runs one instance (mta.yaml).
+let largeInHand = false;
+export const largeExportInHand = (): boolean => largeInHand;
 /** Rows are read this many at a time, so memory does not grow with the file. Tests set it lower. */
 export const exportPaging = { rows: 5000 };
 
@@ -237,8 +242,12 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   const res = http?.res;
   // Inside a $batch there is one answer for all the requests in it: a file has no length or end of its own there.
   if (/\/\$batch\/?(\?|$)/i.test(http?.req?.originalUrl ?? '')) refuse(400, 'Ask for an export on its own, not inside a $batch');
-  const held: { file?: FileHandle } = {};
-  const make = () => makeExport(db, user, data, entityName, service, held, refusal);
+  const held: Held = {};
+  const gone = () => res?.destroyed === true;
+  const release = () => {
+    if (held.large) largeInHand = held.large = false;
+  };
+  const make = () => makeExport(db, user, data, entityName, service, held, gone, refusal);
   // CAP commits a request's transaction only after the response has been sent. The export is made in one of its own,
   // so the audit row is committed before the first byte leaves and stays if the download breaks off, and no database
   // connection is held while a large file travels. Outside a request, each statement already commits by itself.
@@ -246,21 +255,29 @@ export async function exportRows(db: any, user: any, data: any, entityName: stri
   try {
     made = res ? await (cds as any).tx(make) : await make();
   } catch (error) {
+    release();
     await held.file?.close(); // refused, failed part-way, or not committed: nothing is handed over
     throw error;
   }
   // The file is read only now that the export is recorded. Whatever becomes of the answer (sent, broken off, or gone
   // before anything was read), the stream is destroyed with it, which closes the file.
   const value = made.workbook ? Readable.from([made.workbook]) : held.file!.createReadStream({ start: 0 });
-  if (res) finished(res, () => value.destroy());
+  if (res) finished(res, () => { value.destroy(); release(); });
+  else finished(value, release);
   noStore();
   // With its length stated, a file that arrives short is an error to the browser, never a smaller export.
   if (res && !res.headersSent && typeof res.setHeader === 'function') res.setHeader('Content-Length', made.size);
   return { value, ...made.labels };
 }
 
+/** What a request holds while it makes a file; the caller gives it back, however the request ends. */
+interface Held {
+  file?: FileHandle;
+  large?: boolean;
+}
+
 async function makeExport(db: any, user: any, data: any, entityName: string, service: { name: string },
-  held: { file?: FileHandle }, refusal?: ExportRefusal) {
+  held: Held, gone: () => boolean, refusal?: ExportRefusal) {
   // The rows are read straight from the table, so the only role check is the calling service's own: it may
   // export its own entities and no other's.
   if (entityName.slice(0, entityName.lastIndexOf('.')) !== service?.name) {
@@ -296,7 +313,20 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
   // Counted first, so that too large a selection is refused without reading it.
   const [counted] = await db.run(SELECT.from(SELECT.from(source).where(where)).columns('count(*) as total'));
   const count = Number(counted.total);
-  if (count > MAX_EXPORT_ROWS) refuse(422, 'Narrow the filter: more than 5,000 rows', 'TooManyRows');
+  const limit = exportLimits[format as keyof typeof exportLimits];
+  if (count > limit) {
+    refuse(422, `Narrow the filter: more than ${limit.toLocaleString('en-US')} rows`
+      + (format === 'xlsx' ? ' for an Excel file; CSV takes more' : ''), 'TooManyRows');
+  }
+  const large = count > exportLimits.xlsx;
+  if (large) {
+    if (largeInHand) refuse(429, 'Another large export is running. Try again in a few minutes.', 'ExportBusy');
+    largeInHand = held.large = true;
+  }
+  // Nothing more is read, and no export is recorded, for a person who is no longer there.
+  const stillThere = () => {
+    if (gone()) refuse(400, 'The download was cancelled before the file was ready');
+  };
   const periodColumn = setting('period');
 
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
@@ -363,6 +393,7 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
   const kept: Sheet['rows'] = [];
   let written = 0;
   for await (const page of pages(db, source, where, [...wanted, 'company_code'], setting('order'))) {
+    stillThere();
     const rows = page.map(cellsOf);
     if (file) await file.writeFile(csvRows(columns, rows));
     else kept.push(...rows);
@@ -372,7 +403,12 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
   if (written !== count) throw new Error(`${entityName}: ${written} rows written of ${count} counted`);
   const workbook = file ? undefined : toXlsx({ columns, about, rows: kept });
   const size = file ? (await file.stat()).size : workbook!.length;
+  // The rows all come from one version. A large file takes long enough for a newer one to be published meanwhile.
+  if (large && (await liveVersion(db, companies, measure)).version !== live.version) {
+    refuse(409, 'The data changed while the file was being made; refresh and export again', 'VersionChanged');
+  }
   await checkStillAllowed(db, user, companies);
+  stillThere();
   // If this fails, the request fails and no file is sent.
   // The full name: two services may each have an entity called Rows.
   await recordExport(db, user.id, entityName,

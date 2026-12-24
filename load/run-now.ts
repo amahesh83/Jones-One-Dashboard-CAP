@@ -24,6 +24,7 @@ import { publishPayablesAgeing, stagePayablesAgeingFromSource } from '../srv/pay
 import type { PayablesAgeingSettings } from '../srv/measures/payablesAgeing.ts';
 import { buildPeopleFromLoad } from '../srv/core-people.ts';
 import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
+import { loadCreatorNames } from './creator-names.ts';
 import { buildDpc } from '../srv/core-dpc.ts';
 import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { fiControlGaps } from '../srv/measures/downPaymentChains.ts';
@@ -68,7 +69,7 @@ interface Job {
   measure: string;
   publish: (db: any, version: number) => Promise<void>;
   run: (db: any, load_id: string, controls: ControlSource, c: ControlContext,
-    settings?: { payables?: RunConfig['payables'] }) => Promise<{ version: number; status: string; problem: string }>;
+    settings?: { payables?: RunConfig['payables']; source?: { relations?: Record<string, string>; schema?: string } }) => Promise<{ version: number; status: string; problem: string }>;
 }
 // The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
 // A test keeps the two the same; change both together.
@@ -264,19 +265,30 @@ export const JOBS: Job[] = [
   },
   {
     // People publishes the supported PO activity from RAW on the document-date basis and marks
-    // creator classification not available. The existing PO-count control is a cross-check:
-    // its population is eligible TR_LINE_EXP lines, not EKKO header rows, so a difference can
-    // occur and stages as failed safely, preserving Active.
+    // creator classification not available. It counts every order created, so it is checked against the source's
+    // own order headers, not against PO counts, which count only orders with an eligible line.
     measure: 'people',
     publish: publishPeople,
-    async run(db, load_id, controls, c) {
-      const poCounts = await controls.read('po_counts', c) as any[];
-      if (!poCounts.length) throw new Error('No PO counts from the source for People');
-      const companies = new Set(poCounts.map((row) => String(row.company_code)));
-      await buildPeopleFromLoad(db, load_id, { companies, start: `${c.year}-01-01`, end: `${c.year}-12-31` });
-      return stagePeopleFromSource(db, load_id, poCounts.map((row) => ({
-        company_code: String(row.company_code), po_headers: Number(row.po_headers), po_lines: Number(row.po_lines),
+    async run(db, load_id, controls, c, settings) {
+      const headers = await controls.read('people_orders', c) as any[];
+      if (!headers.length) throw new Error('No order headers from the source for People');
+      // Every company of the load is built too, so a company the control leaves out fails instead of going missing.
+      const [load] = await db.run((cds as any).ql.SELECT.from('jod.raw.Loads').where({ load_id }));
+      const loaded = await db.run((cds as any).ql.SELECT.from('jod.raw.EKKO').columns('BUKRS')
+        .where({ load_id, source: load.source, MANDT: load.client, BSTYP: 'F',
+          BEDAT: { between: `${c.year}0101`, and: `${c.year}1231` } }).groupBy('BUKRS'));
+      const companies = new Set([...headers.map((row) => String(row.company_code)), ...loaded.map((row: any) => String(row.BUKRS))]);
+      const built = await buildPeopleFromLoad(db, load_id, { companies, start: `${c.year}-01-01`, end: `${c.year}-12-31` });
+      // The orders left out are listed in this run's exception report.
+      if (c.run_id && built.excluded.length) {
+        await persistRunProblems(db, c.run_id, 'people', new RunProblem('blank_po_currency', built.excluded, 'LIST', 'build'));
+      }
+      const staged = await stagePeopleFromSource(db, load_id, headers.map((row) => ({
+        company_code: String(row.company_code), po_headers: Number(row.po_headers),
+        currency: String(row.currency), amount: String(row.total),
       })));
+      await loadCreatorNames(db, load_id, settings?.source);
+      return staged;
     },
   },
   {
@@ -450,7 +462,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         try {
           // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
           if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
-          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables });
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables, source: { relations: config.load.relations, schema: config.load.schema } });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';

@@ -1,4 +1,4 @@
-// The Home section order model and safe persistence for the V3 "Customize Home" dialog.
+// The Home section order model and safe persistence for the V3 "Customise Home" dialog.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {

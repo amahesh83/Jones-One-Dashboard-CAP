@@ -57,9 +57,13 @@ async function seedLoad() {
   return load_id;
 }
 
-// Builds the canonical synthetic rows, then checks and publishes them.
-async function publish() {
+const header = (load_id, year) => db.run(cds.ql.INSERT.into('jod.load.LoadHeader').entries(
+  { load_id, year, client: '300', source: 'synthetic', plan: 'test', started_at: new Date().toISOString(), state: 'complete' }));
+
+// Builds the canonical synthetic rows, then checks and publishes them. `year` is the load's, when it has one.
+async function publish(year) {
   const load_id = await seedLoad();
+  if (year !== undefined) await header(load_id, year);
   const options = {
     currency_decimals: scenario.currency_decimals,
     company_currencies: scenario.company_currencies,
@@ -116,6 +120,20 @@ test('a granted company the live version does not hold is not_published', async 
 test('scope first: an ungranted company is 403 and the viewer role is allowed', async () => {
   assert.equal((await summary('limited', "companies='S002'")).status, 403);
   assert.equal((await summary('limited', "companies='S001'")).status, 200);
+});
+
+test('ledger_year is the year of the load behind the live version, and null when it is not known', async () => {
+  const ledgerYear = async () => (await summary('viewer', "companies='S001'")).body.ledger_year;
+  assert.equal(await ledgerYear(), null, 'the live version is from a load without a header');
+  await publish('2024');
+  assert.equal(await ledgerYear(), '2024');
+  // A newer load that is not published says nothing about the live figures.
+  await header(await seedLoad(), '2031');
+  assert.equal(await ledgerYear(), '2024');
+  await publish('2023');
+  assert.equal(await ledgerYear(), '2023');
+  await publish('');
+  assert.equal(await ledgerYear(), null, 'a year that is not four digits is unknown');
 });
 
 test('the summary query is recorded in the audit trail', async () => {

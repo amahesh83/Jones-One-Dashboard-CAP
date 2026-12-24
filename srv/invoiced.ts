@@ -6,7 +6,7 @@ import { contribution, type ExceptionContribution, type MeasureException } from 
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { recordQuery } from './audit.ts';
 import { chosenCompanies } from './scope.ts';
-import { summarise } from './summary.ts';
+import { checkVersion, summarise } from './summary.ts';
 
 export type Origin = 'PO' | 'NON_PO';
 export type Basis = 'DOCUMENT' | 'LOCAL';
@@ -435,6 +435,34 @@ export async function summariseHeadline(db: any, companies: string[], date_from?
   return { ...summary, totals, notes };
 }
 
+// The headline's totals again, one set per calendar month of the posting date, summed from the published rows. Each
+// row says the dates of its Invoiced rows: the month, cut to the dates asked for. Opening them takes the row's company,
+// those dates and its currency (a company can invoice in several document currencies in a month).
+export async function summariseMonthly(db: any, companies: string[], date_from?: string, date_to?: string) {
+  const { totals, ...summary } = await summarise(db, companies, date_from, date_to, true);
+  const byMonth = new Map<string, HeadlineSourceTotal[]>();
+  for (const row of totals as (HeadlineSourceTotal & { month: string })[]) {
+    const same = byMonth.get(row.month);
+    if (same) same.push(row);
+    else byMonth.set(row.month, [row]);
+  }
+  const months = [];
+  const notes = [];
+  for (const month of [...byMonth.keys()].sort()) {
+    const [year, number] = month.split('-').map(Number);
+    const first = `${month}-01`;
+    const last = new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
+    const dates = {
+      date_from: date_from && date_from > first ? date_from : first,
+      date_to: date_to && date_to < last ? date_to : last,
+    };
+    const collapsed = headlineTotals(byMonth.get(month)!);
+    months.push(...collapsed.totals.map((total) => ({ month, ...dates, ...total })));
+    notes.push(...collapsed.notes.map((note) => ({ month, ...note })));
+  }
+  return { ...summary, months, notes };
+}
+
 // The Invoiced service implementation lives in srv/invoiced-service.ts; register the headline
 // read on it when CAP builds the service, so the existing summary and its handlers stay untouched.
 (cds as any).on('serving:InvoicedService', (service: any) => {
@@ -443,6 +471,14 @@ export async function summariseHeadline(db: any, companies: string[], date_from?
     const companies = await chosenCompanies(db, req.user.id, req.data.companies);
     const answer = await summariseHeadline(db, companies, req.data.date_from, req.data.date_to);
     await recordQuery(db, req.user.id, 'InvoicedService.headline', JSON.stringify(req.data));
+    return answer;
+  });
+  service.on('monthly', async (req: any) => {
+    const db = (cds as any).db;
+    const companies = await chosenCompanies(db, req.user.id, req.data.companies);
+    const answer = await summariseMonthly(db, companies, req.data.date_from, req.data.date_to);
+    checkVersion(answer as any, req.data.expected_version);
+    await recordQuery(db, req.user.id, 'InvoicedService.monthly', JSON.stringify(req.data));
     return answer;
   });
 });

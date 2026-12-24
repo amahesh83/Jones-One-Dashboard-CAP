@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DataDates } from './data-dates.jsx';
 import { json } from './api.js';
+import { readMyCompanies } from './my-companies.js';
 import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
 import {
   clearStoredScope, inspectStoredScope, scopeAccessError, validateStoredScope, writeStoredScope,
@@ -14,6 +15,7 @@ import {
   applyPreferencesToDocument, normalizeNumberPreferences, preferenceFromStorageEvent,
   readPreferences, subscribeNumberPreferences, writePreference,
 } from './preferences.js';
+import { setSavedNumberFormat } from './number-format.js';
 import {
   acceptNumberPreferencesNotification, numberPreferencesFromStorageEventForScope,
   readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
@@ -33,6 +35,9 @@ import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
 import { initialsFrom } from './initials.js';
+import { signInAgain } from './sign-in.js';
+import { identityFrom } from './identity.js';
+import { datedText } from './date-format.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -61,19 +66,16 @@ function browserSessionStorage() {
 // Snapshot reports with as-of semantics show their returned as-of date beside
 // the title. The shell does not fetch report data itself, so it reads the
 // date the report already rendered in its own coverage/applied-scope output
-// (invoice-timing loaded_at; commitment-ageing Coverage business_date) and
-// never invents a date when the service has not returned one.
+// (invoice-timing load time; commitment-ageing Coverage business_date) and
+// never invents a date when the service has not returned one. A load time is
+// named as one, not as an as-of date (AUD-52).
 function readAsOfLabel(pageId, root) {
   if (!root) return null;
   const unique = (values) => [...new Set(values.filter(Boolean))];
   if (pageId === 'invoice-timing') {
-    const scope = root.querySelector('[aria-label="Applied scope"]');
-    const matches = scope
-      ? [...(scope.textContent ?? '').matchAll(/loaded at\s+([^\s;]+)/g)].map((match) => match[1])
-      : [];
-    const dates = unique(matches);
+    const dates = unique([...root.querySelectorAll('[data-loaded-at]')].map((node) => node.getAttribute('data-loaded-at')));
     if (dates.length === 0) return null;
-    return dates.length === 1 ? `As of ${dates[0]}` : 'As of date per company';
+    return dates.length === 1 ? `Data loaded ${dates[0]}` : 'Data load time per company';
   }
   if (pageId === 'commitment-ageing') {
     for (const table of root.querySelectorAll('table')) {
@@ -119,7 +121,7 @@ function useReportAsOf(pageId, resetKey) {
 
 // Jones One workspace navigation. Every destination is wired to a route.
 const WORKSPACE_NAV = [
-  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
@@ -127,14 +129,14 @@ const WORKSPACE_NAV = [
 
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
-  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
   { id: 'reports', label: 'All reports', icon: 'folder' },
   { id: 'downloads', label: 'Downloads', icon: 'export' },
   { id: 'information', label: 'Information', icon: 'info' },
-  { id: 'settings', label: 'Preferences', icon: 'tune' },
+  { id: 'settings', label: 'Settings', icon: 'tune' },
 ];
 
 const DRAWER_QUERY = '(max-width: 825px)';
@@ -224,7 +226,7 @@ function reportAllowedForRoles(page, roles) {
 }
 
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
-// and each dot's accessible name. A working screen is "Report available" (a filled
+// and each dot's accessible name. A working screen is "Screen ready" (a filled
 // circle), Held a filled square and Upcoming a hollow dashed ring, so the states differ
 // without relying on colour alone. Data availability for the selected scope is not
 // known here; each report states it, so the rail never invents a live data state.
@@ -425,6 +427,8 @@ function App({ pages }) {
   const [numberPreferences, setNumberPreferences] = useState(
     () => readShellNumberPreferences(browserStorage(), null),
   );
+  // Every screen below formats with the saved format, whether or not it is handed it.
+  setSavedNumberFormat(numberPreferences);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -549,7 +553,7 @@ function App({ pages }) {
         filters: [],
       };
   const asOfPageId = selectedPage?.kind === 'report' && filterMeta.context === 'report'
-    && filterMeta.dateSemantics === 'as-of' ? selectedPage.id : null;
+    && ['as-of', 'data-load'].includes(filterMeta.dateSemantics) ? selectedPage.id : null;
   const [reportPageRef, reportAsOf] = useReportAsOf(
     asOfPageId,
     `${selectedPage?.id ?? ''}|${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${scopeRun}`,
@@ -589,7 +593,7 @@ function App({ pages }) {
     : routeArea ? areaLabel(routeArea) : selectedUpcoming?.title
       || (route.name === 'admin' && (gateLoading || access.error) ? 'Administration'
         : adminLanding && adminBreadcrumbReady ? 'Admin home' : selectedPage?.title)
-      || navItems.find((item) => item.id === route.name)?.label || 'Overview';
+      || navItems.find((item) => item.id === route.name)?.label || 'Home';
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
@@ -616,7 +620,7 @@ function App({ pages }) {
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
       const scope = scopeFromAccessPayload(mine);
-      setAccess({ roles: mine.roles, initials: initialsFrom(mine), scope, error: null });
+      setAccess({ roles: mine.roles, initials: initialsFrom(mine), identity: identityFrom(mine), scope, error: null });
       return { ok: true, roles: mine.roles };
     } catch (failure) {
       const denied = failure.status === 401 || failure.status === 403 || failure.requiresSignIn === true;
@@ -688,10 +692,10 @@ function App({ pages }) {
         : 'Your saved scope is no longer valid. Choose a scope to continue.');
   }, []);
 
-  const loadCompanies = useCallback(async () => {
+  const loadCompanies = useCallback(async ({ fresh = false } = {}) => {
     setError(null);
     try {
-      const result = await json('odata/v4/companies/myCompanies()');
+      const result = await readMyCompanies({ fresh });
       setCompanies(result.value);
       // The admin gate, once, after the companies fetch has succeeded.
       const outcome = await loadAccess();
@@ -747,7 +751,7 @@ function App({ pages }) {
       // present its own denial state; the host still sends a plain event to
       // request a full access re-read.
       if (Array.isArray(event?.detail?.roles)) return;
-      loadCompanies();
+      loadCompanies({ fresh: true });
     };
     window.addEventListener('jod:access-changed', onAccessChanged);
     return () => window.removeEventListener('jod:access-changed', onAccessChanged);
@@ -1375,7 +1379,7 @@ function App({ pages }) {
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .map(({ item }) => item);
 
-  const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
+  const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${datedText(view.from)} to ${datedText(view.to)}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
   const filterBar = showInlineFilter ? (
     <FilterBar
@@ -1497,7 +1501,7 @@ function App({ pages }) {
         )}
         <div className="bottom">
           <BridgeArtwork />
-          <div className="sidebar-foot foot"><span className="environment-dot" /> Development workspace<br />
+          <div className="sidebar-foot foot">{access.identity?.environment && <><span className="environment-dot" /> {access.identity.environment} workspace<br /></>}
             <small>Scope and data version appear on each report</small></div>
         </div>
       </aside>
@@ -1582,11 +1586,7 @@ function App({ pages }) {
                 <strong>Session expired</strong>
                 <span>Your session has expired. Sign in again to reload this data.</span>
               </p>
-              <button type="button" className="button button-primary" onClick={() => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('_auth', String(Date.now()));
-                window.location.replace(url.toString());
-              }}>
+              <button type="button" className="button button-primary" onClick={signInAgain}>
                 Reload and sign in
               </button>
             </div>
@@ -1603,7 +1603,7 @@ function App({ pages }) {
           <div className="status-banner" role="note">
             <span className="banner-icon" aria-hidden="true">i</span>
             <p><strong>Unaudited management information</strong><span>Figures are for review until reconciled with SAP.</span></p>
-            <span className="banner-tag">DEVELOPMENT</span>
+            {access.identity?.environment && <span className="banner-tag">{access.identity.environment.toUpperCase()}</span>}
           </div>
 
           {showScope && !showInlineFilter && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
@@ -1661,7 +1661,7 @@ function App({ pages }) {
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
-            numberPreferences={numberPreferences}
+            numberPreferences={numberPreferences} companies={companies ?? undefined}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}
@@ -1688,7 +1688,7 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <div className="report-title-line">
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
-              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? 'As of —'}</span>}
+              {asOfPageId && <span className="report-asof" role="status">{datedText(reportAsOf) ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
             </div>
             <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p>
               <DataDates key={selectedPage.id} pageId={selectedPage.id} companies={view?.companies} /></div></div>
@@ -1708,8 +1708,8 @@ function App({ pages }) {
 
           {isNotFound && <section className="page-panel panel not-found-panel">
             <p className="eyebrow">WORKSPACE</p><h1>Page not found</h1>
-            <p className="muted">This page is not registered. Use Overview to return to the dashboard.</p>
-            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Overview</button>
+            <p className="muted">This page is not registered. Use Home to return to the dashboard.</p>
+            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Home</button>
           </section>}
 
           <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{isNotFound ? 'Unknown page' : selectedPage?.scopeFree ? 'Global reference · no company scope' : selectedUpcoming ? 'Upcoming destination' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
@@ -1730,13 +1730,17 @@ function App({ pages }) {
       {profileOpen && (
         <Modal title="My workspace" onClose={() => setProfileOpen(false)} returnFocusRef={profileButtonRef}>
           <p className="muted">Connected workspace preferences, downloads and help.</p>
+          {(access.identity?.shownName || access.identity?.role) && <p className="profile-who">
+            {access.identity.shownName && <strong>{access.identity.shownName}</strong>}
+            {access.identity.role && <span>{access.identity.role}</span>}
+          </p>}
           <div className="profile-menu">
             <button type="button" className="item profile-item" onClick={() => {
               setProfileOpen(false);
               navigateTo({ name: 'settings', section: 'appearance' }, true);
             }}>
               <Icon name="tune" />
-              <span>Preferences<small>Display, appearance and home layout</small></span>
+              <span>Settings<small>Display, appearance and home layout</small></span>
               <Icon name="right" />
             </button>
             <button type="button" className="item profile-item" onClick={() => {
@@ -1756,6 +1760,12 @@ function App({ pages }) {
               <span>Help<small>Definitions, date rules and examples</small></span>
               <Icon name="right" />
             </button>
+            {/* A plain link: the sign-out is a full page load that the app router answers. */}
+            <a className="item profile-item" href="/do/logout">
+              <Icon name="user" />
+              <span>Sign out<small>End this session</small></span>
+              <Icon name="right" />
+            </a>
           </div>
         </Modal>
       )}

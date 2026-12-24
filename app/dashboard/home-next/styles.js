@@ -7,7 +7,7 @@ ${eurPartStyles}
 .hn-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 20px; }
 .hn-head h1 { margin: 0; overflow-wrap: break-word; }
 .hn-head p { margin: 6px 0 0; color: var(--jo-sub); }
-.filter-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.filter-choices { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .filter-choice { min-height: 44px; max-width: 100%; padding: 0 13px; border: 1px solid var(--jo-line); border-radius: 11px; background: var(--jo-paper); color: var(--jo-ink); font: inherit; font-weight: 600; cursor: pointer; }
 .filter-choice:hover { border-color: var(--jo-blue); }
 .filter-choice:focus-visible, .hn-link:focus-visible, .hn-amount:focus-visible, .hn-info:focus-visible { outline: 2px solid var(--jo-blue); outline-offset: 2px; }
@@ -46,7 +46,7 @@ ${eurPartStyles}
   .hn-figures { grid-template-columns: minmax(0, 1fr); }
   .hn-figure { min-height: 0; border-left: 0; }
   .hn-figure:nth-child(n+2) { border-top: 1px solid var(--jo-line); }
-  .filter-choices, .filter-choices .eur-switch { width: 100%; }
+  .filter-choices, .filter-choices .eur-choice, .filter-choices .eur-switch { width: 100%; }
   .filter-choice { flex: 1 1 140px; }
   .filter-choices .eur-switch button { flex: 1; }
 }

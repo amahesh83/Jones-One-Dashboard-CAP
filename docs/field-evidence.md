@@ -416,9 +416,11 @@ copies anything: a wrong required name stops the load with nothing copied, and a
 | `TCURF` (new columns) | `ABWCT`, `ABWGA` | As today | Recalled |
 | `BKPF` (currency) | `WWERT` (required); `HWAE2`, `CURT2`, `KURS2` | As today | Recalled |
 | `BSIK`, `BSAK` (check only) | `DMBE2`, `MWST2` | As today | Recalled |
+| `USR21` | `MANDT`, `BNAME`, `PERSNUMBER`, `ADDRNUMBER` | Listed creator IDs only, in the People build, not in the load | Design check |
+| `ADR6` | `CLIENT`, `PERSNUMBER`, `ADDRNUMBER`, `CONSNUMBER`, `SMTP_ADDR`, `FLGDEFAULT` | The persons of those creators only | Design check; `CONSNUMBER` recalled |
 
 Before the load (owner, after the deploy): `cf run-task jod-srv --command "node load/check-new-tables.ts"` asks each new
 table for at most one row and prints only yes or no. Load only when `CABN`, `AUSP`, `KNA1`, `SKAT`, `TCURR` and `TCURV`
-say yes.
+say yes. A "no" for `USR21` or `ADR6` does not stop the load: creator e-mail addresses then stay empty.
 Then one canary load of one company (inline execution), then the full load. Line text is read from `BSEG` itself, so
 `BSEG_TEXT` has no source relation of its own.

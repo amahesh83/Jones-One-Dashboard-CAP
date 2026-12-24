@@ -1,8 +1,10 @@
-// What the load copies for the intercompany report and group currency (planner version 5). All values are made up.
+// What the load copies for the intercompany report and group currency (planner version 5), and the e-mail addresses of
+// the listed order creators. All values are made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { checkNewTables } from '../load/check-new-tables.ts';
+import { loadCreatorEmails, loadCreatorNames } from '../load/creator-names.ts';
 import { loadFromSource, relationFor } from '../load/loader.ts';
 import { PLANNER_VERSION } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
@@ -160,9 +162,16 @@ test('line text comes from BSEG: there is no second source table for it', () => 
   assert.equal(relationFor('BSEG_TEXT', {}, 'PILOT'), '"PILOT"."BSEG"');
 });
 
+async function personTables(db) {
+  await db.run('CREATE TABLE SRC_USR21 (MANDT, BNAME, PERSNUMBER, ADDRNUMBER)');
+  await db.run('CREATE TABLE SRC_ADR6 (CLIENT, ADDRNUMBER, PERSNUMBER, CONSNUMBER, SMTP_ADDR, FLGDEFAULT)');
+}
+
 test('the check before the load says yes or no for each new table, and only a needed one stops it', async () => {
   const db = await database();
+  await personTables(db);
   await put(db, 'SRC_AUSP', { MANDT: '100', OBJEK: 'V' });
+  await put(db, 'SRC_USR21', { MANDT: M, BNAME: 'USER_A' });
   const asked = [];
   const run = db.run.bind(db);
   db.run = (sql, ...rest) => { if (typeof sql === 'string') asked.push(sql); return run(sql, ...rest); };
@@ -170,9 +179,88 @@ test('the check before the load says yes or no for each new table, and only a ne
   db.run = run;
   assert.equal(asked.length, all.lines.length);
   assert.ok(asked.every((sql) => /^SELECT \w+ AS c FROM \S+ WHERE \w+ = \? LIMIT 1$/.test(sql)), 'one row at most from each table');
-  assert.deepEqual(all, { ready: true, lines: ['CABN yes', 'AUSP yes', 'KNA1 yes', 'SKAT yes', 'TCURR yes', 'TCURV yes'] });
+  assert.deepEqual(all, { ready: true, lines: ['CABN yes', 'AUSP yes', 'KNA1 yes', 'SKAT yes', 'TCURR yes', 'TCURV yes', 'USR21 yes', 'ADR6 no'] });
   await db.run('DROP TABLE SRC_SKAT');
   const missing = await checkNewTables(db);
   assert.equal(missing.ready, false);
   assert.ok(missing.lines.includes('SKAT no'));
+});
+
+test('one e-mail address for each listed creator: the standard one, else the first; a refused read costs only the addresses', async () => {
+  const db = await database();
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id: 'made-up-load', source: 'qas-extract', client: M, loaded_at: new Date().toISOString() }));
+  const messages = [];
+  const log = cds.log('people-emails');
+  const { info, warn } = log;
+  log.info = (message) => messages.push(message);
+  log.warn = (message) => messages.push(message);
+  try {
+    assert.deepEqual(await loadCreatorEmails(db, 'made-up-load', ['USER_A']), { asked: 1, found: 0 });
+    assert.match(messages[0], /^creator e-mail addresses not read \(asked 1\): /);
+    assert.ok(!messages[0].includes('USER_A'));
+
+    await personTables(db);
+    await put(db, 'SRC_USR21', ...['A', 'B', 'C'].map((u) => ({ MANDT: M, BNAME: `USER_${u}`, PERSNUMBER: `P${u}`, ADDRNUMBER: `D${u}` })),
+      { MANDT: '100', BNAME: 'USER_C', PERSNUMBER: 'PX', ADDRNUMBER: 'DX' });
+    const address = (PERSNUMBER, ADDRNUMBER, CONSNUMBER, SMTP_ADDR, FLGDEFAULT = '', CLIENT = M) => ({ CLIENT, PERSNUMBER, ADDRNUMBER, CONSNUMBER, SMTP_ADDR, FLGDEFAULT });
+    await put(db, 'SRC_ADR6', address('PA', 'DA', '001', 'a.first@example.test'), address('PA', 'DA', '002', 'a.standard@example.test', 'X'),
+      address('PB', 'DB', '003', 'b.later@example.test'), address('PB', 'DB', '002', 'b.first@example.test'), address('PB', 'OTHER', '001', 'b.other@example.test', 'X'),
+      address('PC', 'DC', '001', 'c@example.test', 'X', '100'), address('PC', 'DC', '002', ''),
+      address('PX', 'DX', '001', 'other.client@example.test', 'X'));
+    messages.length = 0;
+    assert.deepEqual(await loadCreatorEmails(db, 'made-up-load', ['USER_A', 'USER_B', 'USER_C']), { asked: 3, found: 2 });
+    const stored = await db.run(cds.ql.SELECT.from('jod.core.PeopleCreatorEmails').where({ load_id: 'made-up-load' }));
+    assert.deepEqual(stored.map((row) => `${row.creator_id} ${row.email}`).sort(), ['USER_A a.standard@example.test', 'USER_B b.first@example.test']);
+    assert.deepEqual(messages, ['creator e-mail addresses: asked 3, found 2'], 'the log carries counts only');
+  } finally {
+    Object.assign(log, { info, warn });
+  }
+});
+
+test('the People build reads the addresses with the names, and nothing while creator display is off', async () => {
+  const db = await database();
+  const load_id = 'made-up-load';
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id, source: 'qas-extract', client: M, loaded_at: new Date().toISOString() }));
+  await personTables(db);
+  await db.run('CREATE TABLE SRC_V_USR_NAME (MANDT, BNAME, NAME_TEXT)');
+  await put(db, 'SRC_USR21', { MANDT: M, BNAME: 'USER_A', PERSNUMBER: 'PA', ADDRNUMBER: 'DA' });
+  await put(db, 'SRC_ADR6', { CLIENT: M, PERSNUMBER: 'PA', ADDRNUMBER: 'DA', CONSNUMBER: '001', SMTP_ADDR: 'a@example.test', FLGDEFAULT: 'X' });
+  const asked = [];
+  const run = db.run.bind(db);
+  db.run = (sql, ...rest) => { if (typeof sql === 'string') asked.push(sql); return run(sql, ...rest); };
+  const emails = () => run(cds.ql.SELECT.from('jod.core.PeopleCreatorEmails').where({ load_id }));
+
+  // Display off: the build lists no creator.
+  assert.deepEqual(await loadCreatorNames(db, load_id), { asked: 0, found: 0 });
+  assert.deepEqual(asked, [], 'no SAP relation is read');
+  assert.equal((await emails()).length, 0);
+
+  await run(cds.ql.INSERT.into('jod.core.PeopleCreatorGroups').entries(
+    { load_id, company_code: 'C1', document_kind: 'PO', currency_code: 'EUR', classification: 'EXTERNAL', creator_id: 'USER_A',
+      amount_text: '1.00', documents: 1, basis: 'DOCUMENT', label: 'made up', ruleset: 'made-up' }));
+  await loadCreatorNames(db, load_id);
+  assert.deepEqual((await emails()).map((row) => row.email), ['a@example.test']);
+});
+
+test('a failed address read logs neither a user ID nor a person number', async () => {
+  const db = await database();
+  const load_id = 'made-up-load';
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id, source: 'qas-extract', client: M, loaded_at: new Date().toISOString() }));
+  await personTables(db);
+  await put(db, 'SRC_USR21', { MANDT: M, BNAME: 'USER_A', PERSNUMBER: 'PERSON77', ADDRNUMBER: 'DA' });
+  const run = db.run.bind(db);
+  db.run = (sql, ...rest) => (String(sql).includes('SRC_ADR6')
+    ? Promise.reject(new Error('not allowed for USER_A, person PERSON77')) : run(sql, ...rest));
+  const messages = [];
+  const log = cds.log('people-emails');
+  const { warn } = log;
+  log.warn = (message) => messages.push(message);
+  try {
+    assert.deepEqual(await loadCreatorEmails(db, load_id, ['USER_A']), { asked: 1, found: 0 });
+  } finally {
+    log.warn = warn;
+  }
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /not allowed for/);
+  assert.doesNotMatch(messages[0], /USER_A|PERSON77/);
 });

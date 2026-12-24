@@ -139,9 +139,10 @@ service IntercompanyService {
   action pair(seller : String, buyer : String, expected_version : Integer) returns Pair;
 
   // The values a person types have no length here: the handler checks them, so that no refusal repeats one.
+  // `reason` and `direction` narrow a nature to one row of a pair's blocks; empty means the lines that have none.
   action lines(seller : String, buyer : String, currency : String, state : String, figure : String, nature : String,
-    expected_version : Integer, top : Integer, marker : String) returns Lines;
+    reason : String, direction : String, expected_version : Integer, top : Integer, marker : String) returns Lines;
 
   action document(seller : String, buyer : String, currency : String, state : String, figure : String, nature : String,
-    line_no : Integer, expected_version : Integer) returns Document;
+    reason : String, direction : String, line_no : Integer, expected_version : Integer) returns Document;
 }

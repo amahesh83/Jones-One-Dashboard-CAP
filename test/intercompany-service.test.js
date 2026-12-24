@@ -138,6 +138,15 @@ test('a pair with no invoice to compare and the held back lines open too', async
   assert.ok(held.rows.length && held.rows.every((row) => row.figure === 'SPECIAL_GL'));
 });
 
+test('each row of a pair\'s blocks opens exactly its own lines', async () => {
+  const { blocks } = await pairOf('both', 'ZB01', 'ZA01');
+  for (const block of blocks) {
+    const body = await linesOf('both', { currency: block.currency, state: block.state, figure: block.figure, nature: block.nature,
+      reason: block.reason, direction: block.direction, top: 100 });
+    assert.deepEqual([body.total, body.total_lines], [block.amount, block.lines], `${block.figure} ${block.nature}`);
+  }
+});
+
 test('the lines of a book a person does not hold are refused, and one book alone names no partner document', async () => {
   const refused = await act('one', 'lines', { ...figure, figure: 'SOLD' });
   assert.deepEqual([refused.status, refused.body.error.message], [403, 'You do not have access to this company']);

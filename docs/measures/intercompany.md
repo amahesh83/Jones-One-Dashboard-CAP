@@ -93,14 +93,15 @@ without an order; everything else journal.
 ## Pair
 
 Seller, buyer, document currency and state. Bought in the buyer's books is compared with Sold in the
-seller's books. Difference = Bought - Sold. First matching row wins (thresholds PROPOSED):
+seller's books. Difference = Bought - Sold. Every size below is taken without its sign, so a net credit of
+50,000 is as large as a net invoice of 50,000. First matching row wins (thresholds PROPOSED):
 
 | Result | Rule |
 |---|---|
 | Cannot compare | The other company has no posting in this load. Its side stays empty, never zero |
-| Small | Both sides below 1,000 |
+| Small | Each side is below 1,000 without its sign. A side with no line counts as below 1,000 |
 | Buyer only / Seller only | The other book has no line for this pair, currency and state |
-| Agrees | Difference at most 100, or at most 0.1% of the larger side |
+| Agrees | The difference, without its sign, is at most 100, or at most 0.1% of the larger side without its sign |
 | Differs | Above that |
 
 A one-sided row says so when the other book has an amount in the other state. A number in conflict has no
@@ -132,8 +133,10 @@ Buyer lines are Bought, seller lines are Sold. Each line is used once. Rules run
 | L4 | More than one candidate under L3 | Several possible matches |
 | L5 | Nothing | No partner document found |
 
-L1 and L2 link whole documents, show the difference between their totals, and link even when it is
-not zero. References are never repaired. No result depends on the order of the input rows.
+L1 and L2 link whole documents and link even when their totals differ. The difference between the totals is
+shown only when both documents are in the same currency. L1 can link two currencies: then both totals are
+shown, each in its own currency, no difference is worked out, and each document stays in the pair of its
+own currency. References are never repaired. No result depends on the order of the input rows.
 
 ## Points to check
 
@@ -152,9 +155,10 @@ currency at a time. No conversion, no total across currencies.
 
 ## Parity cases
 
-`parity/intercompany/`: synthetic companies, numbers and documents. It covers each evidence rule,
-both states, signs, a reversal in a later month, a 3-decimal currency, the account cases, the link
-rules and a company with no posting.
+`parity/intercompany/`: synthetic companies, numbers and documents. It covers each evidence rule, the
+conflicts (number against trading partner, flag `N` or both `Y` and `N`, another company on a line), both
+states, signs, a pair that agrees, a pair of net credits, a reversal in a later month, a 3-decimal currency,
+the account cases, the link rules and a company with no posting.
 
 ## Reconciliation test
 

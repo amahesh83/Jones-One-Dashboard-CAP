@@ -66,7 +66,8 @@ export async function published(orders = ORDERS, target = db) {
     GDATU: '79799898', FFACT: 1, TFACT: 1 }))));
   const headers = [...new Map(orders.map((order) => [order.document_key, order])).values()];
   await target.run(INSERT.into('jod.raw.EKKO').entries(headers.map((order) => ({ ...raw, EBELN: order.document_key,
-    BUKRS: order.company_code, BSTYP: 'F', WAERS: order.currency, BEDAT: order.document_date.replaceAll('-', ''), WKURS: 2 }))));
+    BUKRS: order.company_code, BSTYP: 'F', WAERS: order.currency, BEDAT: order.document_date.replaceAll('-', ''), WKURS: 2, LIFNR: '0000900001', EKGRP: 'P01' }))));
+  await target.run(INSERT.into('jod.raw.LFA1').entries({ ...raw, LIFNR: '0000900001', NAME1: 'Synthetic Supplier One' }));
   await target.run(INSERT.into('jod.raw.EKPO').entries(orders.map((order) => ({ ...raw, EBELN: order.document_key,
     EBELP: line(order), NETWR: String(net(order)), NETPR: String(net(order)), PEINH: 1, MENGE: '1', LOEKZ: '', ELIKZ: '', EREKZ: '',
     REPOS: order.open === 0 && order.invoiced === undefined ? '' : 'X', RETPO: order.open < 0 ? 'X' : '', ...order.item }))));

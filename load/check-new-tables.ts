@@ -2,17 +2,13 @@
 // Reads at most one row from each and prints the table name with "yes" or "no", nothing else. Run it as a one-off task:
 //   cf run-task jod-srv --command "node load/check-new-tables.ts"
 // Exit code 0: every table the load needs said yes. 2: at least one said no, so do not start the load.
-// USR21 and ADR6 hold only the creators' e-mail addresses, so a "no" there does not stop the load.
 import { pathToFileURL } from 'node:url';
 import cds from '@sap/cds';
 import { relationFor } from './loader.ts';
 import { selectRows } from './sql.ts';
 
-export const CHECKS: { table: string; client: string; needed: boolean }[] = [
-  ...['CABN', 'AUSP', 'KNA1', 'SKAT', 'TCURR', 'TCURV'].map((table) => ({ table, client: 'MANDT', needed: true })),
-  { table: 'USR21', client: 'MANDT', needed: false },
-  { table: 'ADR6', client: 'CLIENT', needed: false },
-];
+export const CHECKS: { table: string; client: string; needed: boolean }[] =
+  ['CABN', 'AUSP', 'KNA1', 'SKAT', 'TCURR', 'TCURV'].map((table) => ({ table, client: 'MANDT', needed: true }));
 
 export async function checkNewTables(
   db: any, client = '300', source: { relations?: Record<string, string>; schema?: string } = {},

@@ -38,16 +38,29 @@ async function open(db: any, held: string[], expected: unknown) {
 }
 
 const lineKey = (seller: string, buyer: string, currency: string, state: string) => [seller, buyer, currency, state].join('|');
-/** The lines of each pair, in the book they are in: a sale is the seller's line, a purchase or payment the buyer's. */
+/** The lines of each pair, in the book they are in: a sale is the seller's line, a purchase or payment the buyer's; any other goes by its side. */
 function byPair(lines: any[]): Map<string, any[]> {
   const found = new Map<string, any[]>();
   for (const line of lines) {
     if (!line.partner_company) continue;
-    const sold = line.figure === 'SOLD';
+    const sold = line.figure === 'SOLD' || (line.figure !== 'BOUGHT' && line.figure !== 'PAID' && line.side === 'CUSTOMER');
     addTo(found, lineKey(sold ? line.company_code : line.partner_company, sold ? line.partner_company : line.company_code,
       line.currency_code, line.state), line);
   }
   return found;
+}
+
+// The stored rows, and a row for each pair the calculation compares nothing of (payments, a loan or a dividend only),
+// which has none stored. Such a row holds the payments alone; a line that should have been compared fails its check.
+function withUnstored(stored: any[], rows: Map<string, any[]>): any[] {
+  const found = new Map(stored.map((pair) => [lineKey(pair.seller, pair.buyer, pair.currency_code, pair.state), pair]));
+  for (const [key, lines] of rows) {
+    if (found.has(key)) continue;
+    const [seller, buyer, currency_code, state] = key.split('|');
+    const paid = lines.filter((line) => line.figure === 'PAID');
+    found.set(key, { seller, buyer, currency_code, state, paid: paid.length ? exact(sum(paid, 'amount')) : null });
+  }
+  return [...found.keys()].sort().map((key) => found.get(key));
 }
 
 // One pair as the person may see it, and whether its stored row agrees with the lines.
@@ -68,8 +81,9 @@ function pairRow(pair: any, lines: any[], held: Set<string>, text: Text): { row:
   const row = {
     seller: pair.seller, buyer: pair.buyer, currency: pair.currency_code, state: pair.state,
     access: both ? 'BOTH' : seller ? 'SELLER' : 'BUYER',
+    compared: invoices(lines).some((line) => ['GOODS_SERVICES', 'NOT_KNOWN', 'MIGRATION'].includes(line.nature)),
     bought: column('bought', 'BOUGHT', 'GOODS_SERVICES', buyer), sold: column('sold', 'SOLD', 'GOODS_SERVICES', seller),
-    difference: null as string | null, outcome: both ? pair.outcome : null, outcome_reason: both ? pair.outcome_reason : null,
+    difference: null as string | null, outcome: both ? pair.outcome ?? null : null, outcome_reason: both ? pair.outcome_reason ?? null : null,
     paid: column('paid', 'PAID', undefined, buyer),
     not_known_bought: column('not_known_bought', 'BOUGHT', 'NOT_KNOWN', buyer),
     not_known_sold: column('not_known_sold', 'SOLD', 'NOT_KNOWN', seller),
@@ -89,7 +103,7 @@ function pairRow(pair: any, lines: any[], held: Set<string>, text: Text): { row:
 
 // With one book alone, a pair is there only when that book has a line: its existence says nothing of the other's.
 const shown = (pair: any, lines: any[], held: Set<string>): boolean =>
-  (held.has(pair.seller) && held.has(pair.buyer)) || lines.some((line) => ['BOUGHT', 'SOLD', 'PAID'].includes(line.figure));
+  (held.has(pair.seller) && held.has(pair.buyer)) || lines.length > 0;
 // These points come from the partner document, so they need both books.
 const TWO_BOOKS = new Set(['DIFFERENT_MONTHS', 'DIFFERENT_NATURES']);
 
@@ -118,9 +132,9 @@ async function overview(db: any, held: string[], expected: unknown) {
   const companies = new Set(live.published);
   const rows = byPair(lines);
   const of = (pair: any): any[] => rows.get(lineKey(pair.seller, pair.buyer, pair.currency_code, pair.state)) ?? [];
-  const pairs = (await stored(db, 'Pairs', live.load_id))
-    .filter((pair: any) => (companies.has(pair.seller) || companies.has(pair.buyer)) && shown(pair, of(pair), companies))
-    .sort((a: any, b: any) => (lineKey(a.seller, a.buyer, a.currency_code, a.state) < lineKey(b.seller, b.buyer, b.currency_code, b.state) ? -1 : 1))
+  const held_rows = (await stored(db, 'Pairs', live.load_id)).filter((pair: any) => companies.has(pair.seller) || companies.has(pair.buyer));
+  const pairs = withUnstored(held_rows, rows)
+    .filter((pair: any) => shown(pair, of(pair), companies))
     .map((pair: any) => pairRow(pair, of(pair), companies, text));
   const head = { version: live.version, published_at };
   if (pairs.some((pair: any) => !pair.ties)) return { state: 'WAITING', ...head };
@@ -129,9 +143,15 @@ async function overview(db: any, held: string[], expected: unknown) {
   return {
     state: 'READY', ...head,
     account_list_changed: (build?.account_list_version ?? '') !== listVersion(await accountList(db)),
+    account_groups_set: Boolean(build?.account_groups_set),
     companies: live.published,
-    totals: grouped(invoices(lines), { currency: 'local_currency', state: 'state', figure: 'figure', nature: 'nature', reason: 'nature_reason' },
-      'local_amount', 'local_currency', text),
+    totals: [
+      ...grouped(invoices(lines), { currency: 'local_currency', state: 'state', figure: 'figure', nature: 'nature', reason: 'nature_reason' },
+        'local_amount', 'local_currency', text),
+      // Added up here, so that the screen adds up nothing.
+      ...grouped(invoices(lines), { currency: 'local_currency', state: 'state', figure: 'figure' }, 'local_amount', 'local_currency', text)
+        .map((row) => ({ ...row, nature: 'ALL', reason: '' })),
+    ],
     pairs: pairs.map((pair: any) => pair.row),
     // A point about a line is counted only for a person who holds its company.
     points: counted((await stored(db, 'Points', live.load_id))
@@ -149,7 +169,8 @@ async function pair(db: any, held: string[], seller: string, buyer: string, expe
   const { SELECT } = (cds as any).ql;
   const rows = byPair(lines);
   const of = (row: any): any[] => rows.get(lineKey(seller, buyer, row.currency_code, row.state)) ?? [];
-  const found = (await db.run(SELECT.from(core('Pairs')).where({ load_id: live.load_id, seller, buyer }).orderBy('currency_code', 'state')))
+  const between = new Map([...rows].filter(([key]) => key.startsWith(`${seller}|${buyer}|`)));
+  const found = withUnstored(await db.run(SELECT.from(core('Pairs')).where({ load_id: live.load_id, seller, buyer })), between)
     .filter((row: any) => shown(row, of(row), companies));
   if (!found.length) refuse(404, 'No such pair');
   const own = found.flatMap(of);
@@ -162,6 +183,7 @@ async function pair(db: any, held: string[], seller: string, buyer: string, expe
     blocks: grouped(invoices(own), {
       currency: 'currency_code', state: 'state', figure: 'figure', nature: 'nature', direction: 'nature_direction', reason: 'nature_reason',
     }, 'amount', 'currency_code', text),
+    held_back: counted(own.filter((line: any) => ['ON_ACCOUNT', 'SPECIAL_GL'].includes(line.figure)).map((line: any) => line.figure)),
     // How partner documents were found tells whether the other book has them.
     matches: companies.has(seller) && companies.has(buyer) ? counted(invoices(own).map((line) => line.match_label).filter(Boolean)) : [],
   };

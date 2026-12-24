@@ -13,6 +13,7 @@ service IntercompanyService {
     currency         : String(3);    // document currency
     state            : String(16);   // CONFIRMED or TO_BE_CONFIRMED
     access           : String(6);    // BOTH, or SELLER or BUYER: whose book alone the person may see
+    compared         : Boolean;      // false: the books shown hold no invoice that is compared (payments or a loan only, say)
     bought           : String;       // goods and services, in the buyer's book
     sold             : String;       // goods and services, in the seller's book
     difference       : String;       // bought less sold; only with both books
@@ -31,7 +32,7 @@ service IntercompanyService {
     currency : String(3);
     state    : String(16);
     figure   : String(12);           // BOUGHT or SOLD
-    nature   : String(16);
+    nature   : String(16);           // ALL: every nature of this currency, state and figure
     reason   : String(20);           // why a nature is not known
     amount   : String;
     lines    : Integer;
@@ -56,6 +57,7 @@ service IntercompanyService {
     version              : Integer;
     published_at         : Timestamp;
     account_list_changed : Boolean;   // the list was changed since this report was built
+    account_groups_set   : Boolean;   // false: no account group was used as a sign of a group company
     companies            : many String(4);
     totals               : many Total;
     pairs                : many PairRow;
@@ -68,6 +70,7 @@ service IntercompanyService {
     pairs        : many PairRow;      // each currency and state
     blocks       : many Block;        // the person's books, document currency
     matches      : many Count;        // bought and sold lines by how the partner document was found
+    held_back    : many Count;        // lines in no figure above: ON_ACCOUNT and SPECIAL_GL
   }
 
   action overview(companies : String, expected_version : Integer) returns Overview;

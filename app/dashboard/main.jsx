@@ -256,8 +256,11 @@ const REQUEST_NOTICE_STYLES = `
 .jo-cf .cf-short .cf-state-loading { min-height: calc(var(--cf-wait-rows, 8) * 84px + 100px); align-content: start; }
 /* AUD-73: a company name wraps between words and a row has its full height before its figures arrive. */
 @container (min-width: 851px) {
-  .jo-cf .cf-short .cf-toggle .cf-name { overflow-wrap: break-word; min-width: 9em; }
-  .jo-cf .cf-short .cf-company-table :is(th, td) { padding-inline: 12px; }
+  .jo-cf .cf-short .cf-toggle .cf-name { overflow-wrap: break-word; min-width: 7em; }
+  /* Coverage is the last column and stays in view: the headings and its label take a second line instead. */
+  .jo-cf .cf-short .cf-company-table :is(th, td) { padding-inline: 10px; }
+  .jo-cf .cf-short .cf-company-table th, .jo-cf .cf-short .cf-company-table th * { white-space: normal; }
+  .jo-cf .cf-short .cf-co td:last-child > * { white-space: normal; min-width: 7.5em; }
   .jo-cf .cf-short .cf-co td { height: 84px; }
 }
 .jo-activity-wait { min-height: 224px; }

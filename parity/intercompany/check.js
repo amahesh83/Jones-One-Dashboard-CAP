@@ -97,9 +97,14 @@ function compareCalculation(input, expected) {
   }
   assert.deepEqual(sorted(actual.excluded), sorted(expected.excluded), 'calculated exclusions');
   assert.deepEqual(sorted(actual.pairs), sorted(expected.pairs), 'calculated pairs');
-  // Partner points are compared with the recognition, and the months of linked documents with the matching.
+  const linked = (links) => links.map((link) => JSON.stringify([[...link.buyer].sort(), [...link.seller].sort(), link.rule, link.difference])).sort();
+  assert.deepEqual(linked(actual.links), linked(expected.links), 'calculated links');
+  for (const [label, rows] of Object.entries(expected.unlinked)) {
+    assert.deepEqual(actual.unlinked[label], [...rows].sort(), `calculated ${label}`);
+  }
+  // Partner points are compared with the recognition.
   const codes = new Set(['OWN_PARTNER', 'TEXT_SAYS', 'NO_ORDER_LARGE_ROUND', 'CHAIN_WITHOUT_ORDER', 'BOOKED_NOT_PURCHASE',
-    'NATURE_NOT_KNOWN', 'MIGRATION_ENTRY', 'ACCOUNT_NOT_CONFIRMED', 'BOOKS_DIFFER']);
+    'NATURE_NOT_KNOWN', 'MIGRATION_ENTRY', 'ACCOUNT_NOT_CONFIRMED', 'BOOKS_DIFFER', 'DIFFERENT_MONTHS', 'DIFFERENT_NATURES']);
   assert.deepEqual(actual.points.sort(),
     expected.points.filter((point) => codes.has(point.code)).map((point) => `${point.code} ${point.key}`).sort(),
     'calculated points');

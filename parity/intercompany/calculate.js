@@ -80,6 +80,10 @@ export function shaped(result) {
       notKnownBought: pair.not_known_bought, notKnownSold: pair.not_known_sold, paid: pair.paid, difference: pair.difference,
       result: pair.result, reason: pair.reason || null, otherState: pair.other_state,
     })),
+    links: result.links.map((link) => ({ buyer: link.buyer.map((i) => rowOf(result.lines[i])),
+      seller: link.seller.map((i) => rowOf(result.lines[i])), rule: link.rule, difference: link.difference })),
+    unlinked: Object.fromEntries(['SEVERAL', 'NONE', 'MIGRATION'].map((label) => [label,
+      result.unlinked.filter((row) => row.label === label).map((row) => rowOf(result.lines[row.line])).sort()])),
     points: [
       ...result.points.map((point) => `${point.code} ${rowOf(result.lines[point.line])}`),
       ...result.excluded.filter((row) => row.reason === 'OWN_PARTNER').map((row) => `OWN_PARTNER ${rowOf(row)}`),

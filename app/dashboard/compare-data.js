@@ -25,7 +25,7 @@ const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', '
 const FISCAL_PAGE = 200;
 const ENTITY_PAGE = 200;
 
-async function read(url, signal) {
+export async function read(url, signal) {
   let response;
   try {
     response = await fetch(url, { signal });
@@ -37,7 +37,7 @@ async function read(url, signal) {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw sanitizeServiceError(Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
-      status: response.status, code: body.error?.code,
+      status: response.status, code: body.error?.code, noActivity: body.error?.['@jod.no_activity'],
     }), `Request failed (${response.status})`);
   }
   try {

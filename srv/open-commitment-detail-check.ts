@@ -315,7 +315,7 @@ async function ledgerOf(db: any, load_id: string, keys: LineKey[], historyLimit?
 
 // One batch: each order line has exactly one outcome, and each stored line is exactly what the shared rules give.
 // Answers the number of stored lines matched, or `null` when anything differs. There is no tolerance.
-function compared(asked: number, held: any[], answers: LineLedger[],
+export function compared(asked: number, held: any[], answers: LineLedger[],
   rules: { categories: string[]; included_states: string[] }): number | null {
   const id = (document_key: string, line_key: string) => `${document_key}\0${line_key}`;
   const stored = new Map<string, any>(held.map((row) => [id(row.document_key, row.line_key), row]));

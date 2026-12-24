@@ -816,10 +816,10 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   await expect(page.getByText('Unaudited management information')).toBeVisible();
 
   // A short legend sits with the rail tree where the dots appear. A ready route is
-  // "Report available" (screen exists); data availability is shown in each report.
+  // "Screen ready" (screen exists); data availability is shown in each report.
   const legend = page.getByRole('group', { name: 'Report status legend' });
   await expect(legend).toBeVisible();
-  for (const label of ['Report available', 'Held report', 'Upcoming report']) {
+  for (const label of ['Screen ready', 'Held report', 'Upcoming report']) {
     await expect(legend.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(legend.getByText('Data status is shown in the report.', { exact: true })).toBeVisible();
@@ -849,7 +849,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
   const invoiced = reportsNav.getByRole('button', { name: 'Invoiced', exact: true });
   await expect(invoiced).toBeVisible();
-  const invoicedDot = reportsNav.getByRole('img', { name: 'Report available: Invoiced', exact: true });
+  const invoicedDot = reportsNav.getByRole('img', { name: 'Screen ready: Invoiced', exact: true });
   await expect(invoicedDot).toBeVisible();
   await expect(invoicedDot).toHaveClass(/dot-available/);
   await expect(invoicedDot).toHaveAttribute('data-readiness', 'ready');
@@ -859,7 +859,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   const pinned = page.getByRole('navigation', { name: 'Pinned and recent reports' });
   await expect(pinned.getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
-  await expect(pinned.getByRole('img', { name: 'Report available: Invoiced', exact: true })).toBeVisible();
+  await expect(pinned.getByRole('img', { name: 'Screen ready: Invoiced', exact: true })).toBeVisible();
 });
 
 test('scope picker and company list add no nested scroll and keep opaque surfaces in both themes', async ({ page }) => {

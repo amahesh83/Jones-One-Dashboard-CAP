@@ -223,7 +223,7 @@ function reportAllowedForRoles(page, roles) {
 }
 
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
-// and each dot's accessible name. A working screen is "Report available" (a filled
+// and each dot's accessible name. A working screen is "Screen ready" (a filled
 // circle), Held a filled square and Upcoming a hollow dashed ring, so the states differ
 // without relying on colour alone. Data availability for the selected scope is not
 // known here; each report states it, so the rail never invents a live data state.

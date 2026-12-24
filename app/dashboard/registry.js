@@ -608,7 +608,7 @@ export function entriesByArea(area) {
 // selection and is reported by the report itself, never guessed from this registry.
 // A held or upcoming route is never labelled as available.
 export const READINESS_STATUS = {
-  ready: { key: 'available', label: 'Report available' },
+  ready: { key: 'available', label: 'Screen ready' },
   held: { key: 'held', label: 'Held' },
   upcoming: { key: 'upcoming', label: 'Upcoming' },
 };

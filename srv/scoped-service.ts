@@ -7,6 +7,7 @@
 // here and in the export, because version numbers are counted per measure.
 import cds from '@sap/cds';
 import { recordRead } from './audit.ts';
+import { checkRateType, eurState, isEurView, rateType } from './eur-read.ts';
 import { bindMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, limit, namesAllowed, refuse } from './scope.ts';
 import { isUnsupportedRankingFunction } from './query-options.ts';
@@ -186,11 +187,26 @@ export function scopeReads(service: any, measure: string, subject: string): void
       refuse(400, 'expected_version is required for a later page: the version the first page came from');
     }
     checkVersion(live, expected);
+    // EUR rows are held to the administrator's rate type: the caller cannot choose another (their own filter on it
+    // only narrows to nothing). A page says which type it shows, and a later page has to.
+    let eurType: string | undefined;
+    if (isEurView(req.target?.name)) {
+      if (!elements.rate_type) throw new Error(`${req.target.name} has EUR rows without a rate_type column`);
+      const type = await rateType(db);
+      const shown = req.req?.query.expected_rate_type;
+      if (shown === undefined && pages(req.query.SELECT)) {
+        refuse(400, 'expected_rate_type is required for a later page: the rate type the first page came from');
+      }
+      checkRateType(shown, type);
+      await eurState(db, measure, live.version, type);
+      eurType = type;
+    }
     // Taken before the company and version limits are added: the fields the caller themself filtered on.
     const filtered = referenced(req.query.SELECT.where);
     // Only the companies the live version holds: an authorised company it has no data for is not read.
     limit(req.query, 'company_code', live.published);
     limit(req.query, 'version', [live.version]);
+    if (eurType) limit(req.query, 'rate_type', [eurType]);
     if (needsMeasureFilter(req.target, measure)) limit(req.query, 'measure', [measure]);
     withholdNames(req);
     // Named with its service, as an export is: two services may each have a Lines.

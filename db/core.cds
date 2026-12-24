@@ -17,6 +17,17 @@ entity InvoiceLines {
       reversal_document : String(40) not null;
       reversal_line     : String(60) not null;
       supplier_key      : String(10);
+      // Group currency EUR (decision 37): empty when the load holds no rates. `eur_original` is the amount converted.
+      eur_eurx              : Decimal(28, 6);
+      eur_m                 : Decimal(28, 6);
+      eur_p                 : Decimal(28, 6);
+      eur_eurx_reason       : String(20);
+      eur_m_reason          : String(20);
+      eur_p_reason          : String(20);
+      eur_original          : Decimal(28, 6);
+      eur_original_currency : String(3);
+      eur_date              : Date;
+      eur_date_source       : String(12);
 }
 
 // PO lines a measure could not value, counted per company and reason (the PO ledger lists them; nothing leaves silently).

@@ -3,7 +3,8 @@
 // checks E1 to E5. The rate itself is `group-currency.ts`. A report calls these; none has a rule of its own.
 //
 // Nothing here logs or returns an order, document or line amount with a failure.
-import { RATE_TYPES, EUR, toEur, type RateBook, type RateType, type TcurfRow, type TcurrRow, type TcurvRow } from './group-currency.ts';
+import cds from '@sap/cds';
+import { RATE_TYPES, EUR, toEur, rateBook, type RateBook, type RateType, type TcurfRow, type TcurrRow, type TcurvRow } from './group-currency.ts';
 import { addDecimal, compareDecimal, parseDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 
 /** `sap`: books amount for companies with books in EUR, document currency for the others. `company`: books for all. */
@@ -22,7 +23,37 @@ export function eurSource(line: LineAmounts, rule: SourceRule = SOURCE_RULE): Mo
 }
 
 export type EurColumns = { eur_eurx: string | null; eur_m: string | null; eur_p: string | null };
-const COLUMN: Record<RateType, keyof EurColumns> = { EURX: 'eur_eurx', M: 'eur_m', P: 'eur_p' };
+export const COLUMN: Record<RateType, keyof EurColumns> = { EURX: 'eur_eurx', M: 'eur_m', P: 'eur_p' };
+/** Why a line has no amount of a rate type. */
+export type EurReasons = { eur_eurx_reason: string | null; eur_m_reason: string | null; eur_p_reason: string | null };
+
+export interface RateDate { date: string; source: 'translation' | 'posting' }
+
+/** SAP's translation date (BKPF-WWERT) of an accounting document; the posting date when it is not there. */
+export function translationDate(wwert: unknown, posting_date: string): RateDate {
+  const text = String(wwert ?? '');
+  const iso = `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+  const day = /^\d{8}$/.test(text) ? new Date(`${iso}T00:00:00Z`) : null;
+  return day && !Number.isNaN(day.valueOf()) && day.toISOString().slice(0, 10) === iso
+    ? { date: iso, source: 'translation' } : { date: posting_date, source: 'posting' };
+}
+
+export interface RateRows { rates: TcurrRow[]; factors: TcurfRow[]; types: TcurvRow[] }
+
+/** The rates of a load to and from EUR, or null when it holds none: then no EUR figure is built from that load. */
+export async function loadRates(db: any, load_id: string): Promise<RateRows | null> {
+  const { SELECT } = (cds as any).ql;
+  const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
+  if (!load) throw new Error('Unknown load');
+  const at = { load_id, MANDT: load.client };
+  const rows = async (table: string, more: object) => [
+    ...await db.run(SELECT.from(`jod.raw.${table}`).where({ ...at, ...more })),
+  ];
+  const rates = [...await rows('TCURR', { TCURR: EUR }), ...await rows('TCURR', { FCURR: EUR })];
+  if (!rates.length) return null;
+  const factors = [...await rows('TCURF', { TCURR: EUR }), ...await rows('TCURF', { FCURR: EUR })];
+  return { rates, factors, types: await rows('TCURV', {}) };
+}
 
 export interface EurLine { company_code: string; source: Money; rateDate: string }
 export interface EurRateUsed {
@@ -38,16 +69,28 @@ export interface EurGap {
 const add = (total: string, amount: string) => plain(addDecimal(parseDecimal(total), parseDecimal(amount)));
 const plain = (value: Decimal) => toFixedDecimal(value, value.scale);
 
+/** What a stored line keeps of its EUR side, beside its own amounts. */
+export function eurLine(build: ReturnType<typeof eurBuild>, company_code: string, line: LineAmounts, rate: RateDate) {
+  const source = eurSource(line);
+  return {
+    ...build.line({ company_code, source, rateDate: rate.date }),
+    eur_original: source.amount, eur_original_currency: source.currency, eur_date: rate.date, eur_date_source: rate.source,
+  };
+}
+
 /**
  * Collects the EUR side of one measure on one load: call `line` for each stored line and write what it answers into the
  * line's columns, then store `ratesUsed` and `gaps`. The month of a gap is that of the rate date.
  */
-export function eurBuild(book: RateBook, load_id: string, measure: string) {
+export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: string) {
+  const book = 'find' in rates ? rates : rateBook(rates);
   const used = new Map<string, EurRateUsed>();
   const gaps = new Map<string, EurGap>();
   return {
-    line({ company_code, source, rateDate }: EurLine): EurColumns {
-      const columns: EurColumns = { eur_eurx: null, eur_m: null, eur_p: null };
+    line({ company_code, source, rateDate }: EurLine): EurColumns & EurReasons {
+      const columns: EurColumns & EurReasons = {
+        eur_eurx: null, eur_m: null, eur_p: null, eur_eurx_reason: null, eur_m_reason: null, eur_p_reason: null,
+      };
       for (const rate_type of RATE_TYPES) {
         const answer = book.find(rate_type, source.currency, rateDate);
         columns[COLUMN[rate_type]] = toEur(parseDecimal(source.amount), answer);
@@ -59,6 +102,7 @@ export function eurBuild(book: RateBook, load_id: string, measure: string) {
             factors_differ: answer.factorsDiffer,
           });
         } else if (answer.state === 'missing') {
+          columns[`${COLUMN[rate_type]}_reason` as keyof EurReasons] = answer.reason;
           const month = rateDate.slice(0, 7);
           const key = `${rate_type}\0${company_code}\0${month}\0${source.currency}\0${answer.reason}`;
           const gap = gaps.get(key) ?? { load_id, measure, rate_type, company_code, month, currency: source.currency,

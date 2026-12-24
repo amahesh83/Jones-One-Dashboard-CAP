@@ -58,7 +58,10 @@ export default class InvoicedService extends (cds as any).ApplicationService {
     });
     (this as any).on('supplierSpend', async (req: any) =>
       supplierSpend((cds as any).db, req.user, req.data));
-    (this as any).on('exportLines', (req: any) => exportRows((cds as any).db, req.user, req.data, 'InvoicedService.Lines', this as any));
+    (this as any).on('exportLines', (req: any) => exportRows((cds as any).db, req.user, req.data,
+      'InvoicedService.Lines', this as any));
+    (this as any).on('exportLinesEur', (req: any) => exportRows((cds as any).db, req.user, req.data,
+      'InvoicedService.LinesEur', this as any));
     return super.init();
   }
 }

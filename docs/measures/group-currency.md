@@ -1,6 +1,6 @@
 # Group currency EUR
 
-Status: **rules agreed to build from; not implemented; not reconciled to SAP.** Every point marked "to be confirmed by
+Status: **rules agreed to build from; built for Invoiced lines only, the other reports follow; not reconciled to SAP.** Every point marked "to be confirmed by
 Finance" is built as written here until Finance says otherwise (decisions 37 and 38).
 
 ## Definition

@@ -28,6 +28,7 @@ import { finished, Readable } from 'node:stream';
 import cds from '@sap/cds';
 import { accessMode, heldCompanies, roleOf, rolesFor } from './access.ts';
 import { recordExport } from './audit.ts';
+import { checkRateType, eurState, isEurView, rateType } from './eur-read.ts';
 import { csvHead, csvRows, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
 import { boundMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
@@ -308,6 +309,14 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
   const where: Record<string, unknown> = { version: live.version, company_code: { in: live.published } };
   // Version numbers are counted per measure: a table that holds several measures is read for this one only.
   if (needsMeasureFilter(entity, measure)) where.measure = measure;
+  // EUR rows: the administrator's rate type only, and only from a version whose EUR figures passed their checks.
+  const eurType = isEurView(entityName) ? await rateType(db) : undefined;
+  if (eurType) {
+    if (!entity.elements?.rate_type) throw new Error(`${entityName} has EUR rows without a rate_type column`);
+    checkRateType(data.expected_rate_type, eurType);
+    await eurState(db, measure, live.version, eurType);
+    where.rate_type = eurType;
+  }
   const rangeColumn = setting('period') ?? setting('date');
   if (date_from) where[rangeColumn] = { between: date_from, and: date_to };
   // Counted first, so that too large a selection is refused without reading it.
@@ -384,6 +393,10 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
     ['row_count', String(count)],
     ['status', 'unaudited management information'],
   ];
+  if (eurType) {
+    const [open] = await db.run(SELECT.from(SELECT.from(source).where({ ...where, amount_eur: null })).columns('count(*) as total'));
+    about.push(['rate_type', eurType], ['date_rule', setting('date_rule')], ['lines_without_rate', String(Number(open.total))]);
+  }
 
   // A CSV file is written to disk page by page. A workbook is zipped as a whole, so its rows are kept until the end.
   // The caller closes the file.
@@ -408,6 +421,8 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
     refuse(409, 'The data changed while the file was being made; refresh and export again', 'VersionChanged');
   }
   await checkStillAllowed(db, user, companies);
+  // The type is one setting for all reports: a change while the file was made means the file is not handed over.
+  if (eurType) checkRateType(eurType, await rateType(db));
   stillThere();
   // If this fails, the request fails and no file is sent.
   // The full name: two services may each have an entity called Rows.

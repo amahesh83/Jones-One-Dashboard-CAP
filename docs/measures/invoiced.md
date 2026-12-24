@@ -65,3 +65,17 @@ versus zero, failed load keeping the last good version.
 
 - How the owner's 2025 workbook treats credit memos and reversals (reconciliation, not definition).
 - Invoicing party (`RBKP-LIFNR`) versus PO vendor (`EKKO-LIFNR`) for supplier views.
+
+## Group currency EUR
+
+The rules are in [group-currency.md](group-currency.md). How Invoiced applies them:
+
+- Each stored line keeps its EUR amount for EURX, M and P, the amount converted with its currency, and the date of the
+  rate. A rate type without a rate leaves its amount empty, never zero.
+- The rate date is SAP's translation date (`BKPF-WWERT`). A supplier invoice has none of its own: it is that of the
+  accounting document with `AWTYP` `RMRP` and `AWKEY` = invoice number and year, in the same company. This form of
+  `AWKEY` is still to be checked with a count on a load. Without a date the posting date is used and the line says
+  `posting` in `eur_date_source`.
+- A load without rates gives no EUR amount: the reader is told that EUR is available after the next load.
+- `LinesEur` and its export hold the rows of the administrator's rate type only. A check that fails at staging holds
+  back EUR for that rate type; company and document currency are still published.

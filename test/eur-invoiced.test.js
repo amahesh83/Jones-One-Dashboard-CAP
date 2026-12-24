@@ -1,0 +1,141 @@
+// Invoiced in group currency EUR (decisions 37 and 38): the EUR amounts built with the lines, the view held to the
+// administrator's rate type, the status of a version and the export. Made-up rates and documents only.
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import cds from '@sap/cds';
+import { loadSynthetic } from '../load/synthetic.ts';
+import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { CONTROLS, grant, startServer } from './server.js';
+
+const viewer = { roles: ['DASH_Viewer'] };
+const { db, call, stop } = await startServer({
+  alice: viewer, bob: viewer, root: { roles: ['DASH_Viewer', 'DASH_Admin'] },
+});
+after(stop);
+const { SELECT, INSERT, UPDATE } = cds.ql;
+await grant(db, 'alice', 'S001');
+await grant(db, 'bob', 'S001', 'S002');
+
+const gdatu = (day) => String(99_999_999 - Number(day));
+// BHD changes every day, so that a line shows which date its rate was taken on. JPY is quoted the other way round
+// (below zero) and only for EURX. P holds nothing.
+const RATES = [
+  ['EURX', 'BHD', '20260101', '2.4'], ['EURX', 'BHD', '20260102', '2.5'], ['EURX', 'BHD', '20260103', '2.6'],
+  ['EURX', 'JPY', '20260101', '-160'], ['M', 'BHD', '20260101', '3'],
+];
+// Supplier invoice 5100000001 became accounting document 5000000001, which SAP translated a day later.
+const TRANSLATED = { '5000000001': '20260102', '1900000001': '20260101' };
+
+async function publish({ rates = true, damage } = {}) {
+  const load_id = await loadSynthetic(db, 'invoiced');
+  if (rates) {
+    await db.run(INSERT.into('jod.raw.TCURR').entries(RATES.map(([KURST, FCURR, day, UKURS]) => ({
+      load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR', GDATU: gdatu(day), UKURS, FFACT: 1, TFACT: 1,
+    }))));
+    for (const [BELNR, WWERT] of Object.entries(TRANSLATED)) {
+      await db.run(UPDATE('jod.raw.BKPF').set({ WWERT }).where({ load_id, MANDT: '300', BUKRS: 'S001', BELNR }));
+    }
+  }
+  await buildInvoiced(db, load_id);
+  if (damage) await damage(load_id);
+  const { version, problem } = await stageInvoiced(db, load_id, CONTROLS);
+  assert.equal(problem, '');
+  await publishInvoiced(db, version);
+  return version;
+}
+
+const lines = (user, query = '') => call(user, `invoiced/LinesEur?companies=all&$orderby=company_code,document_key${query}`);
+const shown = (body) => body.value.map((row) => [row.company_code, row.document_key.replace(/^(..)-2026-/, '$1 '),
+  row.rate_type, row.amount_eur === null ? null : Number(row.amount_eur), row.eur_status, row.eur_date, row.eur_date_source]);
+const set = (value) => call('root', 'settings/set', {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ name: 'currency.eur_rate_type', value: JSON.stringify(value) }),
+});
+const states = (version) => db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'invoiced', version }))
+  .then((rows) => rows.map((row) => `${row.rate_type} ${row.state}`).sort());
+
+let version;
+
+test('a version built from a load without rates shows no EUR figure', async () => {
+  const before = await publish({ rates: false });
+  assert.deepEqual(await states(before), []);
+  const answer = await lines('bob');
+  assert.deepEqual([answer.status, answer.body.error.code, answer.body.error.message],
+    [424, 'EurNotAvailable', 'EUR is available after the next load']);
+  const file = await call('bob', `invoiced/exportLinesEur(companies='all',format='csv',expected_version=${before})`);
+  assert.equal(file.status, 424);
+  assert.equal((await call('bob', 'invoiced/Lines?companies=all')).status, 200, 'company currency is not held back');
+});
+
+test('each line has its EUR amount at the translation date of its accounting document, else at the posting date', async () => {
+  version = await publish();
+  const { status, body } = await lines('bob');
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(shown(body), [
+    ['S001', 'FI 1700000001', 'EURX', -130, 'converted', '2026-01-04', 'posting'],
+    ['S001', 'FI 1900000001', 'EURX', 120, 'converted', '2026-01-01', 'translation'],
+    ['S001', 'MM 5100000001', 'EURX', 250.31, 'converted', '2026-01-02', 'translation'],
+    ['S001', 'MM 5100000002', 'EURX', -52.33, 'converted', '2026-01-03', 'posting'],
+    ['S002', 'FI 1900000002', 'EURX', 0.63, 'converted', '2026-01-05', 'posting'],
+  ]);
+  assert.deepEqual(body.value.map((row) => [row.currency, row.original_currency]).at(-1), ['EUR', 'JPY']);
+  assert.deepEqual(await states(version), ['EURX ready', 'M incomplete', 'P incomplete']);
+});
+
+test('a reader sees their own companies, the set rate type and no other, and says which type a later page follows', async () => {
+  assert.deepEqual([...new Set((await lines('alice')).body.value.map((row) => row.company_code))], ['S001']);
+  assert.deepEqual((await lines('bob', "&$filter=rate_type eq 'P'")).body.value, []);
+  const other = await lines('bob', '&expected_rate_type=M');
+  assert.deepEqual([other.status, other.body.error.code], [409, 'RateTypeChanged']);
+  const page = `&$top=2&$skip=2&expected_version=${version}`;
+  assert.equal((await lines('bob', page)).status, 400);
+  const second = await lines('bob', `${page}&expected_rate_type=EURX`);
+  assert.deepEqual([second.status, second.body.value.map((row) => row.amount_eur).length], [200, 2]);
+});
+
+test('a change of the rate type shows at once, is audited, and a line without a rate stays empty', async () => {
+  assert.equal((await set('M')).status, 204);
+  const [change] = await db.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: 'currency.eur_rate_type' }));
+  assert.deepEqual([change.user_id, change.filter, Boolean(change.at)],
+    ['root', '{"after":"M","before":"EURX","setting":"currency.eur_rate_type"}', true]);
+  const { body } = await lines('bob');
+  assert.deepEqual(shown(body).map((row) => row.slice(2, 5)), [
+    ['M', -150, 'converted'], ['M', 150, 'converted'], ['M', 300.38, 'converted'], ['M', -60.38, 'converted'],
+    ['M', null, 'missing_rate'],
+  ]);
+  assert.equal(body.value.at(-1).missing_reason, 'no_rate');
+  const stale = await lines('bob', '&expected_rate_type=EURX');
+  assert.deepEqual([stale.status, stale.body.error.code, stale.body.error.message],
+    [409, 'RateTypeChanged', 'The EUR rate type was changed to M. Figures were refreshed.']);
+});
+
+test('the EUR export names its rate type and date rule and counts the lines without a rate', async () => {
+  const file = (more = '') => call('bob',
+    `invoiced/exportLinesEur(companies='all',format='csv',expected_version=${version}${more})`);
+  const { status, body } = await file();
+  assert.equal(status, 200, String(body));
+  for (const line of [/rate_type,M/, /date_rule,.*translation date/, /lines_without_rate,1\b/, /row_count,5\b/]) {
+    assert.match(body, line);
+  }
+  const missing = body.split(/\r?\n/).find((line) => line.includes('missing_rate'));
+  assert.match(missing, /^S002,.*,,EUR,missing_rate,100,JPY,M,/, 'the EUR cell is empty, never zero');
+  assert.equal((await file(",expected_rate_type='EURX'")).status, 409);
+  const plain = await call('bob', `invoiced/exportLines(companies='all',format='csv',expected_version=${version})`);
+  assert.doesNotMatch(plain.body, /rate_type|amount_eur/);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('a failed check holds EUR back for that rate type only, and company currency is still published', async () => {
+  const damaged = await publish({
+    damage: (load_id) => db.run(UPDATE('jod.core.InvoiceLines').set({ eur_m: '1' })
+      .where({ load_id, company_code: 'S001', document_key: 'FI-2026-1900000001' })),
+  });
+  assert.deepEqual(await states(damaged), ['EURX ready', 'M failed', 'P incomplete']);
+  assert.equal((await lines('bob')).status, 200);
+  assert.equal((await set('M')).status, 204);
+  const held = await lines('bob');
+  assert.deepEqual([held.status, held.body.error.code, held.body.error.message],
+    [424, 'EurHeldBack', 'EUR is held back: a check failed']);
+  assert.equal((await call('bob', 'invoiced/Lines?companies=all')).status, 200);
+});

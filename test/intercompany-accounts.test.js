@@ -62,3 +62,16 @@ test('a line with an unknown debit or credit sign is not worked out', () => {
 test('a chain whose order has no account stays on the order', () => {
   assert.deepEqual(kinds([supplierLine, cost], { onOrder: '' }), ['ON_ORDER']);
 });
+
+test('several lines of one party are one party, and one amount is never split', () => {
+  const half = (amount, local, party = 'A1') => ({ ...line('K', 'H', amount, local, '160000'), party });
+  const two = [half('60.00', '54.00'), half('40.00', '36.00')];
+  const of = (lines, more = {}) => accountParts({ ...amounts, amount: parseDecimal('60.00'), local_amount: parseDecimal('54.00'), ...more, lines })
+    .map((part) => `${part.kind} ${part.account} ${toFixedDecimal(part.amount, 2)}`.replace('  ', ' '));
+  assert.deepEqual(of([...two, cost]), ['NET 400000 60.00']);
+  const mixed = [...two, line('S', 'S', '80.00', '72.00'), line('S', 'S', '20.00', '18.00', '400000', 'VST')];
+  assert.deepEqual(of(mixed), ['NOT_WORKED_OUT 60.00']);
+  assert.deepEqual(of(mixed, { amount: null, local_amount: null }), ['NET 400000 80.00', 'VAT 400000 20.00']);
+  assert.deepEqual(of([two[0], half('40.00', '36.00', 'A2'), cost]), ['SEVERAL_PARTIES 60.00']);
+  assert.deepEqual(of([two[0], { ...line('D', 'H', '40.00', '36.00', '140000'), party: 'A1' }, cost]), ['SEVERAL_PARTIES 60.00']);
+});

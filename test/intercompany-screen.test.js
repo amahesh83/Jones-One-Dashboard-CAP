@@ -1,7 +1,8 @@
 // What the intercompany screen says and how it arranges an answer. Made-up companies and amounts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NO_ACCESS, bookTables, errorWords, holds, outcomeWords, pairCounts, rowWords, splitPairs }
+import { NO_ACCESS, accountWords, bookTables, errorWords, figureOfBlock, figureOfPair, figureWords, holds, natureOfLine,
+  outcomeWords, pairCounts, rowWords, splitPairs }
   from '../app/dashboard/pages/intercompany/words.js';
 
 const total = (figure, nature, amount, extra = {}) =>
@@ -40,6 +41,21 @@ test('pairs with nothing to compare stand apart, and only pairs seen in both boo
   ];
   assert.deepEqual(splitPairs(pairs).map((rows) => rows.length), [3, 1]);
   assert.deepEqual(pairCounts(pairs), { agree: 1, both: 2, one: 1 });
+});
+
+test('a figure asks for exactly what it shows, and a line says where its nature comes from', () => {
+  const pair = { currency: 'EUR', state: 'CONFIRMED' };
+  assert.deepEqual(figureOfPair(pair, 'SOLD'), { ...pair, figure: 'SOLD', nature: 'GOODS_SERVICES' });
+  assert.deepEqual(figureOfPair(pair, 'PAID'), { ...pair, figure: 'PAID' });
+  assert.deepEqual(figureOfBlock({ ...pair, figure: 'BOUGHT', nature: 'DIVIDEND', direction: 'PAYABLE', amount: '1.00' }),
+    { ...pair, figure: 'BOUGHT', nature: 'DIVIDEND', reason: '', direction: 'PAYABLE' });
+  assert.equal(figureWords({ seller: 'ZB01', buyer: 'ZA01', ...pair, figure: 'BOUGHT', nature: 'DIVIDEND', direction: 'PAYABLE' }),
+    'ZB01 to ZA01 · Bought, Dividend, payable · EUR · Confirmed');
+  assert.equal(natureOfLine({ nature: 'LOAN', nature_direction: 'RECEIVABLE', nature_proposed: true, nature_from: 'ACCOUNTS' }),
+    'Loan, receivable (proposed)');
+  assert.equal(natureOfLine({ nature: 'GOODS_SERVICES', nature_from: 'ROUTE' }), 'Goods and services, from the booking route');
+  assert.equal(accountWords({ accounts: [{ account: '1' }, { account: '1' }, { account: '2' }] }), '1, 2');
+  assert.equal(accountWords({ accounts: [] }), 'Not available');
 });
 
 test('a failed request says what the person can do, and repeats nothing they sent', () => {

@@ -1,5 +1,5 @@
-// `explore` of the drill-down (docs/drill-down-pilot-contract.md, sections 4 and 5): the totals and the first page of
-// order lines, without filters or later pages so far. The order of
+// `explore` of the drill-down (docs/drill-down-pilot-contract.md, sections 4 and 5): the totals and a page of order
+// lines, filtered, searched and sorted. The order of
 // checks is that of section 5.1. The reads are made in short transactions of their own, so that no database connection
 // is held while the line proof is awaited.
 import cds from '@sap/cds';
@@ -7,6 +7,8 @@ import { recordQuery } from './audit.ts';
 import { checkStillAllowed, noStore } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { failedCondition, proofFor, type ClickedGroup, type Proof } from './open-commitment-detail-check.ts';
+import { badRequest, changed, inOrder, markerAfter, matching, rowAfter, selectionOf,
+  type Selection, type View } from './open-commitment-detail-query.ts';
 import { openOfLine } from './measures/commitmentAgeing.ts';
 import { compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { poLedgerLines } from './po-ledger.ts';
@@ -14,8 +16,6 @@ import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
 
 const LINES = 'jod.mart.CommitmentAgeingLines';
 const GROUPS = 'jod.mart.OpenCommitmentGroups';
-// PROPOSED in the contract.
-const PAGE = 50;
 // PROPOSED in the contract: how long a request waits for a proof that is running.
 const proofWait = (): number => (cds as any).env.jod?.proof_wait_ms ?? 5000;
 
@@ -33,28 +33,25 @@ async function live(db: any, measure: string): Promise<Live | null> {
 const wholeNumber = (value: unknown) => Number.isInteger(value);
 
 // Step 2: the input allow-list. CAP refuses a field the action does not declare.
-function checkInput(data: any): void {
-  const bad = () => refuse(400, 'This request is not accepted');
-  if (!['DOCUMENT', 'LOCAL'].includes(data.basis) || !/^[A-Z]{3}$/.test(data.currency ?? '') || data.category !== 'PO') bad();
-  if (!wholeNumber(data.expected_version)) bad();
-  if (data.expected_detail_version !== undefined && data.expected_detail_version !== null
-    && !wholeNumber(data.expected_detail_version)) bad();
+function inputOf(data: any): Selection {
+  if (!['DOCUMENT', 'LOCAL'].includes(data.basis) || !/^[A-Z]{3}$/.test(data.currency ?? '') || data.category !== 'PO') badRequest();
+  const expected = data.expected_detail_version;
+  const without = expected === undefined || expected === null;
+  if (!wholeNumber(data.expected_version) || (!without && !wholeNumber(expected))) badRequest();
+  const selection = selectionOf(data);
+  // Only the first page may be asked before the detail version is known.
+  if (selection.marker && without) badRequest();
+  return selection;
 }
 
-const changed = () => refuse(409, 'The data has changed since this view was loaded; refresh to continue', 'VersionChanged');
-
-// One page of the group's lines: the published open amounts, and beside them what the ledger rules give for these lines
-// only. `null` when the ledger refuses a line or gives another open amount than the published one, on either basis: then
-// no rows may be sent.
-async function pageOfLines(db: any, user: any, pinned: { load_id: string; version: number }, group: ClickedGroup,
-  text: (value: unknown) => string): Promise<Record<string, unknown>[] | null> {
+// The rows of a page: the published open amounts, and beside them what the ledger rules give for these lines only.
+// `null` when the ledger refuses a line or gives another open amount than the published one, on either basis: then no
+// rows may be sent.
+async function rowsOf(db: any, user: any, pinned: { load_id: string; version: number }, group: ClickedGroup,
+  stored: any[], text: (value: unknown) => string): Promise<Record<string, unknown>[] | null> {
   const { SELECT } = (cds as any).ql;
-  const { company_code, basis, currency, category } = group;
-  const [currencyColumn, amountColumn] = basis === 'LOCAL'
-    ? ['currency_local', 'open_local'] : ['currency_document', 'open_document'];
-  const stored: any[] = await db.run(SELECT.from(LINES)
-    .where({ version: pinned.version, company_code, [currencyColumn]: currency, category, [amountColumn]: { '!=': 0 } })
-    .orderBy('document_key', 'line_key').limit(PAGE));
+  const { company_code, basis, currency } = group;
+  const amountColumn = basis === 'LOCAL' ? 'open_local' : 'open_document';
   if (!stored.length) return [];
 
   const ledger = await poLedgerLines(db, pinned.load_id, stored);
@@ -114,10 +111,11 @@ async function explore(req: any): Promise<Record<string, unknown>> {
   const read = <T>(work: (tx: any) => Promise<T>): Promise<T> => db.tx(work);
 
   // Steps 1 to 5 up to P5.
+  let selection!: Selection;
   const pinned = await read(async (tx) => {
     const companies = await chosenCompanies(tx, req.user.id, data.companies);
     if (typeof company_code !== 'string' || !companies.includes(company_code)) refuse(403, 'No access to a chosen company');
-    checkInput(data);
+    selection = inputOf(data);
     const open = await live(tx, 'open-commitment');
     const [held] = open ? await tx.run(SELECT.from('jod.mart.ControlTotals').columns('company_code')
       .where({ measure: 'open-commitment', version: open.version, company_code }).limit(1)) : [];
@@ -151,12 +149,31 @@ async function explore(req: any): Promise<Record<string, unknown>> {
       .where({ version: open.version, basis, company_code, currency, category }));
     const [currencyColumn, amountColumn] = basis === 'LOCAL'
       ? ['currency_local', 'open_local'] : ['currency_document', 'open_document'];
-    const [population] = proof?.outcome() === 'PASSED' ? await tx.run(SELECT.from(LINES)
-      .columns({ func: 'count', args: [{ val: 1 }], as: 'lines' }, { func: 'sum', args: [{ ref: [amountColumn] }], as: 'total' })
-      .where({ version: ageing!.version, company_code, [currencyColumn]: currency, category, [amountColumn]: { '!=': 0 } })) : [];
-    const page = population ? await pageOfLines(tx, req.user, ageing!, group, text) : null;
-    // A row that does not agree with its published line ends what the proof said (contract section 2.1).
-    if (population && !page) proof!.contradict();
+    // The group's lines, and those of them that the request asks for.
+    const lines = () => SELECT.from(LINES)
+      .where({ version: ageing!.version, company_code, [currencyColumn]: currency, category, [amountColumn]: { '!=': 0 } });
+    const asked = () => matching(lines(), selection,
+      { rawKey: { load_id: load.load_id, source: load.source, MANDT: load.client }, company_code, amountColumn });
+    const sumOf = async (query: any) => (await tx.run(query.columns({ func: 'count', args: [{ val: 1 }], as: 'lines' },
+      { func: 'sum', args: [{ ref: [amountColumn] }], as: 'total' })))[0];
+    let population: any = null;
+    let filtered: any = null;
+    let page: Record<string, unknown>[] | null = null;
+    let next_marker: string | null = null;
+    if (proof?.outcome() === 'PASSED') {
+      population = await sumOf(lines());
+      // Step 7: the marker, before any filter or sort is used.
+      const view: View = { versions: [open.version, ageing!.version], companies, company_code, basis, currency, category };
+      const after = rowAfter(view, selection, amountColumn);
+      filtered = selection.used.length ? await sumOf(asked()) : population;
+      // One row more than the page, to know whether another page follows.
+      const stored: any[] = await tx.run(inOrder(asked(), selection, amountColumn, after).limit(selection.top + 1));
+      const shown = stored.slice(0, selection.top);
+      page = await rowsOf(tx, req.user, ageing!, group, shown, text);
+      if (stored.length > shown.length) next_marker = markerAfter(view, selection, amountColumn, shown[shown.length - 1]);
+      // A row that does not agree with its published line ends what the proof said (contract section 2.1).
+      if (!page) proof.contradict();
+    }
 
     // Step 9, after the last read: the companies and the role are still held, and both versions are still live.
     await checkStillAllowed(tx, req.user, companies, 'Your access changed while this was being read');
@@ -164,18 +181,17 @@ async function explore(req: any): Promise<Record<string, unknown>> {
     if (now[0]?.version !== open.version || now[1]?.version !== ageing?.version) changed();
     // Still proven now: a result that expired or was contradicted meanwhile proves nothing.
     const ties = !!page && proof!.outcome() === 'PASSED';
-    const rows = ties ? Number(population.lines) : null;
-    const total = ties ? text(population.total) : null;
 
     // Step 10: the audit row, with names only: no amount, number or search text.
     await recordQuery(tx, req.user.id, 'OpenCommitmentDetailService.explore', JSON.stringify({ companies, company_code,
-      version: open.version, detail_version: ageing?.version ?? null, filters: [] }));
+      version: open.version, detail_version: ageing?.version ?? null, filters: selection.used }));
     return {
-      state: !ties ? 'WAITING' : rows ? 'READY' : 'NO_ROWS',
+      state: !ties ? 'WAITING' : Number(population.lines) ? 'READY' : 'NO_ROWS',
       version: open.version, detail_version: ageing?.version ?? null, published_at: open.published_at,
       parent_total: parent ? text(parent.open_commitment) : null,
-      population_total: total, population_rows: rows, filtered_total: total, filtered_rows: rows, ties,
-      rows: ties ? page : [],
+      population_total: ties ? text(population.total) : null, population_rows: ties ? Number(population.lines) : null,
+      filtered_total: ties ? text(filtered.total) : null, filtered_rows: ties ? Number(filtered.lines) : null, ties,
+      rows: ties ? page : [], next_marker: ties ? next_marker : null,
     };
   });
 }

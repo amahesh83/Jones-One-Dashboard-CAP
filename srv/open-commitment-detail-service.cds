@@ -39,12 +39,17 @@ service OpenCommitmentDetailService {
     parent_total     : String; // the published group total
     population_total : String; // all order lines of the group
     population_rows  : Integer;
-    filtered_total   : String; // the same, until filters are accepted
+    filtered_total   : String; // the lines that match the filters and the search, not only this page
     filtered_rows    : Integer;
     ties             : Boolean; // true only when every condition holds
-    rows             : many Row; // the first 50, by order and item
+    rows             : many Row; // one page
+    next_marker      : String; // to ask for the page after; empty on the last one
   }
 
+  // The values a person types have no length here: the handler checks them, so that no refusal repeats one.
   action explore(companies : String, company_code : String(4), basis : String(8), currency : String(3),
-    category : String(24), expected_version : Integer, expected_detail_version : Integer) returns Explore;
+    category : String(24), expected_version : Integer, expected_detail_version : Integer,
+    bucket : String, purchasing_group : String, supplier_code : String, date_from : Date, date_to : Date,
+    open_min : String, open_max : String, search : String, sort : String, top : Integer,
+    marker : String) returns Explore;
 }

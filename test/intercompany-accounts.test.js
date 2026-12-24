@@ -38,3 +38,27 @@ test('accounts that do not add up in either currency are not shown', () => {
 test('a load without the G/L account says so, and is not read as no account', () => {
   assert.deepEqual(kinds([supplierLine, line('S', 'S', '100.00', '90.00', null)], { copied: false }), ['NOT_COPIED']);
 });
+
+test('on the sales side a debit on another line takes off, and MWS is output VAT', () => {
+  const customerLine = line('D', 'S', '100.00', '90.00', '140000');
+  const split = (lines, more = {}) => accountParts({ ...amounts, plus: 'H', lines, ...more })
+    .map((part) => `${part.kind} ${part.account} ${toFixedDecimal(part.amount, 2)} ${toFixedDecimal(part.local_amount, 2)}`);
+  assert.deepEqual(split([customerLine, line('S', 'H', '90.00', '81.00', '800000'), line('S', 'H', '30.00', '27.00', '175000', 'MWS'),
+    line('S', 'S', '20.00', '18.00', '800000')]), ['NET 800000 70.00 63.00', 'VAT 175000 30.00 27.00']);
+  // A credit memo: the whole figure is negative, and so are its parts.
+  assert.deepEqual(split([line('D', 'H', '100.00', '90.00', '140000'), line('S', 'S', '100.00', '90.00', '800000')],
+    { amount: parseDecimal('-100.00'), local_amount: parseDecimal('-90.00') }), ['NET 800000 -100.00 -90.00']);
+});
+
+test('VAT and net on one account stay two parts', () => {
+  const parts = accountParts({ ...amounts, lines: [supplierLine, line('S', 'S', '80.00', '72.00'), line('S', 'S', '20.00', '18.00', '400000', 'VST')] });
+  assert.deepEqual(parts.map((part) => `${part.kind} ${part.account} ${toFixedDecimal(part.amount, 2)}`), ['NET 400000 80.00', 'VAT 400000 20.00']);
+});
+
+test('a line with an unknown debit or credit sign is not worked out', () => {
+  for (const sign of ['', 'X']) assert.deepEqual(kinds([supplierLine, line('S', sign, '100.00', '90.00')]), ['NOT_WORKED_OUT'], sign);
+});
+
+test('a chain whose order has no account stays on the order', () => {
+  assert.deepEqual(kinds([supplierLine, cost], { onOrder: '' }), ['ON_ORDER']);
+});

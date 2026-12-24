@@ -266,16 +266,17 @@ export async function proveLines(db: any, pair: PublishedPair, options: ProofOpt
   for (;;) {
     if (options.stopped?.()) throw new ProofStopped();
     const next = SELECT.from('jod.raw.EKPO').columns('EBELN', 'EBELP').where(rawKey).where({ EBELN: { in: orders } });
-    if (after) next.where([keyPast(['EBELN', 'EBELP'], '>', '>', after)]);
+    // The first column on its own too, so that the database can start at it and does not read from the top each time.
+    if (after) next.where({ EBELN: { '>=': after.EBELN } }).where([keyPast(['EBELN', 'EBELP'], '>', '>', after)]);
     const items: Array<{ EBELN: string; EBELP: string }> = await read(next.orderBy('EBELN', 'EBELP').limit(size));
     if (!items.length) break;
     const first = items[0];
     const last = items[items.length - 1];
     lines += items.length;
     const found = await db.tx(async (tx: any) => {
-      const held = await tx.run(SELECT.from(LINES).where({ load_id, company_code }).where([
-        keyPast(['document_key', 'line_key'], '>', '>=', first), 'and',
-        keyPast(['document_key', 'line_key'], '<', '<=', last)]));
+      const held = await tx.run(SELECT.from(LINES).where({ load_id, company_code })
+        .where({ document_key: { '>=': first.EBELN } }).where({ document_key: { '<=': last.EBELN } })
+        .where([keyPast(['document_key', 'line_key'], '>', '>=', first), 'and', keyPast(['document_key', 'line_key'], '<', '<=', last)]));
       const answers = await ledgerOf(tx, load_id,
         items.map((item) => ({ document_key: item.EBELN, line_key: item.EBELP })), options.historyLimit);
       return answers && compared(items.length, held, answers, rules);

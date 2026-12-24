@@ -48,15 +48,16 @@ test('one company shows its months, says each one, and links to the invoices', a
   await expect(trend(page).getByRole('button', { name: /invoiced$/ })).toHaveCount(4);
   await trend(page).getByRole('button', { name: /^Apr(il)? 2025/ }).focus();
   await expect(trend(page).locator('.hn-tip')).toContainText('no amount');
+  // Checked before the list opens: what is behind an open window is not examined.
+  await page.addScriptTag({ content: axe.source });
+  const violations = await page.evaluate(async () => (await window.axe.run(document.querySelector('.home-next'))).violations
+    .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html.slice(0, 120)).join(' | ')}`));
+  expect(violations).toEqual([]);
   await trend(page).getByRole('button', { name: 'See the monthly amounts' }).click();
   const dialog = page.getByRole('dialog', { name: 'Invoiced by month' });
   await expect(dialog.getByRole('listitem')).toHaveCount(5);
   await expect(dialog.getByRole('link')).toHaveCount(4);
   await expect(dialog.getByRole('link').first()).toHaveAttribute('href', /report\/invoiced\/rows\?slice=month%3D2025-01%3Bcompany%3DT001/);
-  await page.addScriptTag({ content: axe.source });
-  const violations = await page.evaluate(async () => (await window.axe.run(document.querySelector('.home-next'))).violations
-    .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html.slice(0, 120)).join(' | ')}`));
-  expect(violations).toEqual([]);
 });
 
 test('several companies have no months until the server adds them', async ({ page }) => {

@@ -48,16 +48,17 @@ the synthetic contract tests. The source build:
   - Clearing date is `BSIK/BSAK.AUGDT`. Present and `<= as_of`: the item was cleared by the key
     date and is excluded from the open buckets. Present and `> as_of`, or blank: it was still open
     at the key date and is included.
-  - Reversal is read from `BKPF.STBLG` (the reversed document), matched by company and document
-    number preferring the same `GJAHR`. If the reversal posting date is `<= as_of`, the original
-    item is excluded and the reversal document's own items are excluded too. If the reversal is
-    after `as_of`, the original stays. When both headers carry the mutual link, the later document
-    is the reversal. Chained or conflicting reversal links are refused with a clear error. If
-    `STBLG` is set but the target header is not in the load (or is ambiguous), the build records a
-    `reversal_target_missing` LIST DataNote and excludes the visible header's items from the open
-    balance (CLEARED), conservatively: the counterpart is not in the loaded single-year
-    population, so netting against an absent document would be a guess, and the required source
-    control still gates publication.
+  - Whether an item is open is decided by its clearing date alone, as the vendor line item report
+    (FBL1N) does: SAP clears the items of a reversal itself. **To be confirmed by Finance.** The
+    reversal links of `BKPF.STBLG` (matched by company and document number, preferring the same
+    `GJAHR`) change no figure. They are read so that nothing about them is silent:
+    - Links that contradict each other (chained, a document naming itself, one document named by
+      two) stop the build when any document joined to them has a supplier item. Otherwise the
+      documents are counted as `reversal_links_conflicting` (LIST).
+    - An open item whose link names a document the load does not hold, or not only one, is counted
+      in the payable and noted as `reversal_target_missing` (BUCKET).
+    - Any other open item with a reversal link is counted and noted as `open_with_reversal_link`
+      (BUCKET).
   - Standard SAP special G/L items (`UMSKZ` nonblank) are excluded from the normal payable ageing
     to match FBL1N; their count and signed document-currency amount stay in `jod.core.DataNotes`
     (`measure = payables-ageing`, `reason = special_gl_item`, `outcome = BUCKET`,
@@ -114,13 +115,10 @@ load's fiscal year and is always visible in the publication.
 - Only items whose accounting document year is the loaded year are present. Under decision 19,
   nothing from later years and no older open items are loaded, so **opening balances from earlier
   years cannot be reconstructed** and a key date outside the loaded year is not supported.
-- A reversal's original document may be absent from the load (a later-year reversal of an earlier
-  original). The build records `reversal_target_missing` and excludes the visible leg's items
-  (CLEARED) rather than guessing the pair or leaving a lone negative payable; the required source
-  control still gates publication. A wider load window would be needed to reconstruct the pair.
-- `BKPF-STJAH` (fiscal year of the reversed document) is not in RAW. A reversal target is resolved
-  by company and document number, preferring the same `GJAHR`; cross-year targets cannot be fully
-  verified without `STJAH`.
+- A reversal's other document may be absent from the load (a different year). Its visible items are
+  open or cleared by their own clearing date; open ones are noted as `reversal_target_missing`.
+- `BKPF-STJAH` (fiscal year of the reversed document) is not in RAW. A link is resolved by company
+  and document number, preferring the same `GJAHR`; it affects the notes only, never a figure.
 - Standard SAP special G/L items (`UMSKZ` nonblank) are excluded from the normal payable ageing
   to match FBL1N and are never treated as Jones down-payment chains (`docs/measures/down-payment-chains.md`);
   `DataNotes` exposes their count and signed document-currency amount per company and currency.
@@ -138,7 +136,7 @@ load's fiscal year and is always visible in the publication.
 | Company/local currency | T001 | `WAERS` | Keyed by company `BUKRS`; missing/blank stops (`company_currency_missing`) | Available (TST 300 exists; QAS 25 company codes) | Present but malformed stops | None |
 | Currency decimals | TCURX | `CURRDEC` | `rawCurrencyPlaces`; missing row defaults to 2 only when the load's TCURX extract is complete | Available (TST/QAS recorded; keys 7–14 outside 0–6 ignored) | Incomplete extract stops (`reference_table_incomplete`) | None |
 | Special G/L indicator | BSIK, BSAK | `UMSKZ` | Nonblank items are excluded from the normal payable ageing to match FBL1N; count/signed amount recorded as `special_gl_item` BUCKET DataNote; standard SAP special G/L, not Jones down-payment chains | Available (TST `A`, `F` recorded; meaning `A`/`F` known) | Shown separately, not in payable total; `/SAPPCE` DPC tables are a separate measure | None (owner decision 33) |
-| Reversal reference | BKPF | `STBLG` | Matched to same company reversed document, preferring same `GJAHR`; reversal `BUDAT <= as_of` excludes original and reversal own items; missing/ambiguous target excludes the visible leg and records `reversal_target_missing` | Available (TST/QAS `RBKP`/`BKPF` existence; `BKPF-STBLG` recorded) | Target may be outside the load window (which older items are not loaded); missing/ambiguous target is recorded, not guessed; `BKPF-STJAH` is not in RAW, so cross-year targets cannot be fully verified | Confirm reversal treatment/window with Finance; owner approval for `STJAH` if cross-year verification is needed |
+| Reversal reference | BKPF | `STBLG` | Changes no figure; openness comes from `AUGDT`. Contradicting links with a supplier item stop the build; other findings are DataNotes | Available (TST/QAS `RBKP`/`BKPF` existence; `BKPF-STBLG` recorded) | The other document may be outside the load; `BKPF-STJAH` is not in RAW | Finance to confirm that the clearing date decides |
 | Payment terms | — | Not in RAW | — | **Not available (source allow-list gap)** | `ZTERM`/`T052` are not loaded | Owner approval to widen RAW allow-list and SAP evidence |
 | Baseline date | — | Not in RAW | — | **Not available (source allow-list gap)** | `ZFBDT` is not loaded | Owner approval to widen RAW allow-list and SAP evidence |
 | Net due date | — | Not in RAW | — | **Not available (source allow-list gap)** | Due-date ageing is unavailable; cannot be derived without terms/baseline | Owner approval to widen RAW allow-list, SAP evidence, Finance rule |
@@ -184,28 +182,25 @@ only, display/read only, never PRD, bounded selections.
   `total_text` rows for that company/basis/currency. Credits (`H`) are positive and debits (`S`)
   are negative, so a debit balance is a negative total.
 - Differences must be investigated against the exclusions above (posting after key date, cleared
-  by key date, reversals, special G/L, missing reversal targets); do not adjust the app to force a
-  match.
+  by key date, special G/L); do not adjust the app to force a match.
 
 **Configure the control relation** under deployment setting
 `jod.load.controls.payables_ageing` as a `RelationMap`: map the relation (`relation`) and its
 columns to the required logical names `company_code`, `basis`, `currency`, `lines`, `total`.
-`JOD_TESTREF.EXP_PAYABLES_AGEING` has columns `BUKRS`, `BASIS`, `CCY`, `BUCKET`, `KIND`, `ITEMS`,
-`AMOUNT` (`docs/field-evidence.md`), so the control columns are `ITEMS` and `AMOUNT`. Use
-`CTL_PAYABLES` (`KIND = 'NORMAL'`, defined in `docs/runbooks/oracle-control-views.sql`) for the
-run control; standard SAP special G/L is shown separately in `CTL_PAYABLES_SPECIAL` for a manual
-check against the `special_gl_item` DataNote and is not a run control. Three cautions before
-mapping:
+Use the table `CTL_PAYABLES` (`docs/runbooks/oracle-control-views.sql`) for the run control. It is
+built straight from the source `BSIK` and `BSAK` of the same copy as the load, for one key date, by
+the same rule as the app: normal items (blank special G/L indicator) posted up to the key date and
+not cleared by it. Three cautions:
 
-- `EXP_PAYABLES_AGEING` is a **materialized table built for one fixed `<AS_OF>`** (`docs/test-evidence/sql/80-allocation-fiscal-payables.sql`).
-  It must be rebuilt for exactly the key date the run uses, or the comparison silently checks a
-  different date.
-- `ITEMS` counts every source row, while the app's `open_rows` also applies the reversal rules:
-  a reversal pair can differ in count while the amounts net to zero. Investigate such a group;
-  do not relax the count check to force it.
-- `AMOUNT` applies the oracle's `TR_CURR` factor, the same normalization the app applies from
-  `TCURX`, so the totals are comparable; still check a non-two-decimal currency (for example JPY)
-  on the first run.
+- It is built for one fixed `<AS_OF>`. Rebuild it for exactly the key date the run uses, or the
+  comparison silently checks a different date.
+- It reads the source copy, not the oracle's ageing table: `EXP_PAYABLES_AGEING` takes open items
+  only as they were on the day of the copy, so it can differ for a past key date.
+- It applies the currency factor of `TCURX` itself; still check a currency without two decimals
+  (for example JPY) on the first run.
+
+Standard SAP special G/L items are compared by hand with the `special_gl_item` DataNote
+(`CTL_PAYABLES_SPECIAL`); they are not a run control.
 
 For example:
 
@@ -265,8 +260,8 @@ and `stagePayablesAgeing`) is kept intact and refuses non-synthetic loads.
 
 `test/payables-ageing-source.test.js` exercises the RAW build and source staging with small
 synthetic RAW fixtures in an in-memory database (never live publication): posting before/after
-key date, clearing before/on/after key date, reversals before/after key date (including mutual
-links, chained/conflicting links refused, and a missing target excluding the visible leg),
+key date, clearing before/on/after key date, reversal links that change no figure (contradicting
+links with and without supplier items, and a missing target noted),
 credit sign, partial payment residual, special G/L exclusion from groups/coverage and its
 DataNote, every bucket boundary, multiple companies/currencies, duplicate item key, orphan item,
 missing/unsupported age basis, key date outside the load year, source control mismatch leaving

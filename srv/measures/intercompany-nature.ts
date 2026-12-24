@@ -22,7 +22,7 @@ export interface LineNature {
 }
 
 const DIRECT_TYPES = new Set(['KR', 'KG', 'KA', 'DR', 'DG', 'DA']);
-const ROUTES_THAT_GIVE = new Set<Route>(['SUBCONTRACT_CHAIN', 'PURCHASE_ORDER', 'TIMESHEET', 'COST_REPOSTING']);
+export const ROUTES_THAT_GIVE = new Set<Route>(['SUBCONTRACT_CHAIN', 'PURCHASE_ORDER', 'TIMESHEET', 'COST_REPOSTING']);
 
 export function bookingRoute(awtyp: string, type: string): Exclude<Route, 'MIGRATION'> {
   if (awtyp === 'DIDPC') return 'SUBCONTRACT_CHAIN';
@@ -42,10 +42,29 @@ export function documentNature(input: {
   accounts: Map<string, ListedAccount>; // the account list of the company's chart
   route: Route;
   onlyPartnerLine: boolean; // the document has no other line at all
+  oneParty?: boolean; // its supplier and customer lines are all of one number
+  others?: string[]; // the accounts on its other lines, without VAT
 }): LineNature {
   const routeGives = ROUTES_THAT_GIVE.has(input.route);
   const fromRoute = () => nature('GOODS_SERVICES', 'ROUTE');
   const notKnown = (reason: NatureReason) => nature('NOT_KNOWN', '', reason);
+  const fromAccounts = (telling: ListedAccount[]): LineNature => {
+    const directions = new Set(telling.map((entry) => entry.direction));
+    return {
+      ...nature(telling[0].nature as Nature, 'ACCOUNTS'),
+      direction: directions.size === 1 ? [...directions][0] : '',
+      proposed: telling.some((entry) => entry.state !== 'CONFIRMED'),
+    };
+  };
+  // Order routes of one party: a listed dividend, loan or other still decides; all else is goods and services.
+  if (routeGives && input.oneParty) {
+    const listed = (input.others ?? []).map((account) => input.accounts.get(account));
+    const telling = listed.filter((entry) => entry && entry.nature !== 'CLEARING') as ListedAccount[];
+    const natures = new Set(telling.map((entry) => entry.nature));
+    if (natures.size > 1) return notKnown('SEVERAL_NATURES');
+    const decides = natures.size === 1 && (telling[0].nature !== 'GOODS_SERVICES' || !listed.includes(undefined));
+    return decides ? fromAccounts(telling) : fromRoute();
+  }
   for (const part of input.parts) {
     if (part.kind === 'SEVERAL_PARTIES') return notKnown('SEVERAL_PARTIES');
     if (part.kind === 'NOT_COPIED') return routeGives ? fromRoute() : notKnown('NOT_COPIED');
@@ -58,13 +77,7 @@ export function documentNature(input: {
   const natures = new Set(telling.map((entry) => entry.nature as Nature));
   if (natures.size > 1) return notKnown('SEVERAL_NATURES');
   if (listed.includes(undefined)) return notKnown('ACCOUNT_NOT_LISTED');
-  if (!natures.size) return routeGives ? fromRoute() : notKnown('NOT_WORKED_OUT');
-  const directions = new Set(telling.map((entry) => entry.direction));
-  return {
-    ...nature([...natures][0], 'ACCOUNTS'),
-    direction: directions.size === 1 ? [...directions][0] : '',
-    proposed: telling.some((entry) => entry.state !== 'CONFIRMED'),
-  };
+  return natures.size ? fromAccounts(telling) : routeGives ? fromRoute() : notKnown('NOT_WORKED_OUT');
 }
 
 // Where the cleared lines give different reasons, the payment shows the first of these, whatever their order.

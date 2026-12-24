@@ -23,7 +23,7 @@ export const CORE_TABLES: Record<string, string[]> = {
   'people': ['PeopleGroups', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCoverage'],
 };
 /** Tables shared by several measures, whose rows carry the measure name (cleared by measure, not by table). */
-export const SHARED_CORE_TABLES = ['LedgerNotes', 'DataNotes'];
+export const SHARED_CORE_TABLES = ['LedgerNotes', 'DataNotes', 'EurRatesUsed', 'EurGaps'];
 
 /** Measures built from another measure's CORE rows of the same load: they are rebuilt together with it, so their totals stay in step. */
 export const DEPENDENTS: Record<string, string[]> = { invoiced: ['fiscal-periods'] };

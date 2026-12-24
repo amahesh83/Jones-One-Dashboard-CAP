@@ -61,7 +61,7 @@ test('Procurement Company First reference: table, coverage dates, all seven link
   await expect(row).toContainText('10');
   await expect(row).toContainText('EUR 50.00');
   await expect(row).toContainText('EUR 30.00');
-  await expect(row).toContainText('Reported · 2026-01-01 to 2026-02-28');
+  await expect(row).toContainText('Reported · 1 Jan 2026 to 28 Feb 2026');
   await expect(page.getByText(/No cross-currency total or ranking/)).toBeVisible();
   await expect(page.getByText(/no monthly PO history is published/i).first()).toBeVisible();
 
@@ -72,7 +72,7 @@ test('Procurement Company First reference: table, coverage dates, all seven link
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Enter');
   await expect(table.getByRole('button', { name: /Collapse details for IE01/ })).toHaveAttribute('aria-expanded', 'true');
-  await expect(table.getByRole('region', { name: /Details for IE01/ })).toContainText('PO counts coverage 2026-01-01 to 2026-02-28');
+  await expect(table.getByRole('region', { name: /Details for IE01/ })).toContainText('PO counts coverage 1 Jan 2026 to 28 Feb 2026');
   const collapse = table.getByRole('button', { name: /Collapse details for IE01/ });
   await collapse.focus();
   await page.keyboard.press('Space');

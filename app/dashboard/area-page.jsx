@@ -32,6 +32,7 @@ import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.j
 import { originText, useDataOrigin } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
+import { datedText } from './date-format.js';
 
 const PAGE_TOP = 200;
 const AGEING_GROUP_COLUMNS = 'version,company_code,basis,currency,bucket,age_basis,as_of,total_text,line_count';
@@ -684,7 +685,7 @@ function emptyMessage(meta) {
   if (meta?.readiness === 'wrong-period') {
     return {
       title: '— No rows for this date range.',
-      body: `The published data covers ${meta.coveredFrom ?? '—'} to ${meta.coveredTo ?? '—'}. Widen or change the date range. An empty result does not mean a zero amount.`,
+      body: `The published data covers ${datedText(meta.coveredFrom ?? '—')} to ${datedText(meta.coveredTo ?? '—')}. Widen or change the date range. An empty result does not mean a zero amount.`,
     };
   }
   return {
@@ -704,7 +705,7 @@ function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,
     meta.note,
   ];
-  return parts.filter(Boolean).join(' · ');
+  return datedText(parts.filter(Boolean).join(' · '));
 }
 
 function panelFootnote(descriptor, payload) {
@@ -999,7 +1000,7 @@ function AgeingBucketsPanel({ descriptor, result, hasScope, reportTitle, onNavig
                     <td>{valueText(row.bucket)}</td>
                     <td className="amount"><Money value={row.total_text} iso={row.currency} /></td>
                     <td>{ageBasisText(row.age_basis)}</td>
-                    <td>{valueText(row.as_of)}</td>
+                    <td>{datedText(valueText(row.as_of))}</td>
                     <td className="amount"><CountValue value={row.line_count} /></td>
                   </tr>
                 ))}
@@ -1195,7 +1196,7 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
     value: countLabel(format, row.po_headers),
     unit: 'orders',
     label: joinLabel(row.company_code, `${countLabel(format, row.po_lines)} lines`,
-      row.date_from && row.date_to ? `coverage ${row.date_from} to ${row.date_to}` : null),
+      row.date_from && row.date_to ? `coverage ${datedText(row.date_from)} to ${datedText(row.date_to)}` : null),
   }));
   const countState = panelState({ hasScope, result: counts, count: countItems.length });
 
@@ -1272,7 +1273,7 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
         <MetricCard label="Over 90 days" icon="layers" state={over90State} items={over90Items}
           result={ageing} hasScope={hasScope} reportId="commitment-ageing"
           reportTitle={titleFor('commitment-ageing', 'Commitment Ageing')} onNavigate={onNavigate} onRetry={onRetry}
-          extraNote={ageingMeta?.asOf ? `Business-date snapshot ${ageingMeta.asOf} · published 91+ bucket from PO document date, not a missed delivery date.` : 'Published 91+ bucket from PO document date, not a missed delivery date.'} />
+          extraNote={ageingMeta?.asOf ? `Business-date snapshot ${datedText(ageingMeta.asOf)} · published 91+ bucket from PO document date, not a missed delivery date.` : 'Published 91+ bucket from PO document date, not a missed delivery date.'} />
       </section>
 
       {/* The Currency column identifies each company's ISO; amounts still keep
@@ -1282,7 +1283,7 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
         mode="procurement"
         title="Purchase commitments"
         subtitle="PO counts use their own publication coverage dates; Committed applies the dashboard dates; Open commitment is a separate snapshot. Amounts stay in company currency."
-        periodLabel={view?.from && view?.to ? `${view.from} to ${view.to}` : 'Service coverage dates shown per read'}
+        periodLabel={view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'Service coverage dates shown per read'}
         rows={companyRows}
         state={companyTableState}
         reason={companyTableState === 'error' ? 'The procurement summary reads could not be loaded. Retry or open the report.' : companyTableState === 'unpublished' ? 'No procurement publication is available for this selection.' : undefined}
@@ -1475,7 +1476,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
           <div><dt>Age bucket</dt><dd>{valueText(row.bucket)}</dd></div>
           <div><dt>Open commitment</dt><dd><Money value={data?.open_commitment ?? row.open_commitment} iso={data?.currency ?? row.currency} /></dd></div>
           <div><dt>Lines in group</dt><dd><CountValue value={data?.lines ?? row.lines} /></dd></div>
-          <div><dt>As of</dt><dd>{valueText(data?.as_of)}</dd></div>
+          <div><dt>As of</dt><dd>{datedText(valueText(data?.as_of))}</dd></div>
           <div><dt>Version</dt><dd>{valueText(data?.version ?? group.version)}</dd></div>
         </dl>
         <p className="area-ageing-note">Shows the published commitment-ageing line list for this group only. PO item text, supplier, status, quantities, ordered value and invoice/receipt history are not published in this data; nothing is inferred. Supplier and 91–180 / 181+ filters are therefore not offered here.</p>
@@ -1524,7 +1525,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
                       <tr key={`${line.document_key}|${line.line_key}`}>
                         <td>{valueText(line.document_key)}</td>
                         <td>{valueText(line.line_key)}</td>
-                        <td>{valueText(line.document_date)}</td>
+                        <td>{datedText(valueText(line.document_date))}</td>
                         <td className="amount"><CountValue value={line.age_days} /></td>
                         <td className="amount"><Money value={line.open_document} iso={line.currency_document} /></td>
                         <td>{valueText(line.currency_document)}</td>
@@ -1956,7 +1957,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
             {specialRows.length > 0 && <p className="area-chart-note">Special periods 13–16 have no calendar dates and are listed separately, never drawn as calendar months.</p>}
             {companyRows.some((row) => !sameGroup(row)) && <p className="area-chart-note">Only the first returned basis, currency and fiscal-year group for {chosenCompany} is charted; the other groups are in the Fiscal Trend report.</p>}
             {view.from && view.to && (
-              <p className="area-chart-note">View invoice rows opens the Invoiced report under the dashboard posting-date range {view.from} to {view.to}; the fiscal-period totals above ignore the dashboard date range.</p>
+              <p className="area-chart-note">View invoice rows opens the Invoiced report under the dashboard posting-date range {datedText(view.from)} to {datedText(view.to)}; the fiscal-period totals above ignore the dashboard date range.</p>
             )}
             <div className="area-panel-head">
               <button type="button" className="area-primary-btn"
@@ -2046,8 +2047,8 @@ function ProjectsDashboard({ area, results, reports, hasScope, onNavigate, onRet
                 {coverageRows.map((row) => (
                   <tr key={row.company_code}>
                     <th scope="row">{valueText(row.company_code)}</th>
-                    <td>{valueText(row.period_from)}</td><td>{valueText(row.period_through)}</td>
-                    <td>{valueText(row.running_from)}</td><td>{valueText(row.running_through)}</td>
+                    <td>{datedText(valueText(row.period_from))}</td><td>{datedText(valueText(row.period_through))}</td>
+                    <td>{datedText(valueText(row.running_from))}</td><td>{datedText(valueText(row.running_through))}</td>
                     <td className="amount"><CountValue value={row.chain_rows} /></td>
                     <td className="amount"><CountValue value={row.document_rows} /></td>
                     <td className="amount"><CountValue value={row.segment_rows} /></td>
@@ -2514,7 +2515,7 @@ function ScopeBand({ area, view, hasScope, results }) {
   const companies = view?.companies === 'all'
     ? 'All accessible companies'
     : parsed.codes.join(', ');
-  const dates = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates (service coverage shown per panel)';
+  const dates = view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates (service coverage shown per panel)';
   const currencies = collectAreaCurrencies(results);
   const primaryCalls = (area.reads ?? []).map((read) => read.call);
   const reported = reportedCompanyCount(results, primaryCalls);

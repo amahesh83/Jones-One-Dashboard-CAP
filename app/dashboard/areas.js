@@ -166,6 +166,7 @@ export const AREAS = [
     reportIds: ['invoiced-by-company', 'fiscal-trend', 'allocation'],
     reads: [
       { call: 'invoiced-summary', label: 'Invoiced summary (invoiced/summary)' },
+      { call: 'invoiced-monthly', label: 'Invoiced by month (invoiced/monthly)' },
       { call: 'fiscal-periods', label: 'Fiscal periods (fiscal-periods/Periods)' },
       { call: 'allocation-summary', label: 'Allocation summary (allocation/summary)' },
       { call: 'allocation-coverage', label: 'Allocation coverage (allocation/Coverage)' },
@@ -179,9 +180,9 @@ export const AREAS = [
       },
       {
         id: 'monthly-invoiced-average',
-        title: 'Invoiced by month and monthly average',
+        title: 'Monthly average',
         status: 'unavailable',
-        reason: 'Unavailable: calendar-month invoiced totals and a contract-approved monthly average are not published. Fiscal Trend publishes fiscal-period totals only; special periods 13–16 stay separate and are never drawn as calendar months.',
+        reason: 'Unavailable: there is no contract-approved monthly average; Finance has not defined one. Invoiced by month shows each month as published. Fiscal periods stay separate and are never drawn as calendar months.',
       },
     ],
   },

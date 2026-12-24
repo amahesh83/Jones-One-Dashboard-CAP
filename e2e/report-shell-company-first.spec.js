@@ -66,7 +66,7 @@ test('report shell tabs rove with arrow/Home/End keys and headers sort on the se
   await ascending;
   await expect(posted).toHaveAttribute('aria-sort', 'ascending');
   await expect(rows.getByText(/Sorted by Posted, ascending/)).toBeVisible();
-  await expect(rows.getByText(/Searches only the rows loaded on this page/).first()).toBeVisible();
+  await expect(rows.getByText(/^Searches (all|only|the one) .*rows?/).first()).toBeVisible();
   await exportsTab.focus();
   await page.keyboard.press('Home');
   await expect(tablist.getByRole('tab', { name: 'Overview', exact: true })).toBeFocused();

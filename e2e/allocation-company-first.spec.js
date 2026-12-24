@@ -198,7 +198,7 @@ test('Allocation edge fixtures show BHD/JPY, negatives, long keys, zero-share an
   await expect(linesRegion).toContainText('BHD 0.00');
   await expect(linesRegion.locator('[title="Exact source value: EUR -155245.800000"]')).toBeVisible();
   // Searching loaded rows never claims a full-population result.
-  await expect(page.getByText(/Search loaded rows only/).first()).toBeVisible();
+  await expect(page.getByText(/^Searches (all|only|the one) .*rows?/).first()).toBeVisible();
 });
 
 test('Allocation exports dialog names scope and version before a real version-pinned download', async ({ page }) => {

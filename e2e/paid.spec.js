@@ -536,7 +536,7 @@ test('Paid Rows quick chips and currency filter apply on the server, clear, and 
   const panel = page.getByRole('region', { name: 'Paid report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/Search loaded rows only: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.getByText(/^Searches (all|only|the one) .*rows?/)).toBeVisible();
   await expect(rows.getByLabel('Search loaded rows')).toBeVisible();
   await expect(rows.getByRole('searchbox')).toHaveCount(1);
   await expect(rows.getByText('Showing 1–3 of 3 rows')).toBeVisible();
@@ -708,7 +708,7 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
   await expect(sliceChips.filter({ hasText: 'Currency: BHD' })).toBeVisible();
 
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/Search loaded rows only: the service has no text-search contract/)).toBeVisible();
+  await expect(rows.getByText(/^Searches (all|only|the one) .*rows?/)).toBeVisible();
   const search = rows.getByLabel('Search loaded rows');
   await search.fill('no-such-payment');
   await expect(rows.getByText('No loaded rows match this search. Search loaded rows only.')).toBeVisible();

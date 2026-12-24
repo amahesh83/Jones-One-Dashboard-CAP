@@ -165,12 +165,13 @@ test('a gap counts every line and adds its amount, and is kept apart by company,
     ['S001', '2025-06', 'USD', 'first_rate_later', 2, '15.5', '2025-07-10'],
     ['S002', '2025-06', 'USD', 'first_rate_later', 1, '1', '2025-07-10'],
   ]);
-  // Two reasons in one company, month and currency stay two gaps.
-  const two = build(tablesOf([rate('EURX', 'CHF', '1.1', '2025-06-20')]));
-  two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate: '2025-06-02' });
-  two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate: '2024-01-02' });
-  two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate: '2025-06-03' });
-  assert.equal(two.gaps().filter((gap) => gap.rate_type === 'EURX').length, 2, 'one month each');
+  // Two reasons in one company, month and currency stay two gaps: before the first rate, and on a rate of zero.
+  const two = build(tablesOf([rate('EURX', 'CHF', '0', '2025-06-15')]));
+  for (const rateDate of ['2025-06-02', '2025-06-20']) {
+    two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate });
+  }
+  assert.deepEqual(two.gaps().filter((gap) => gap.rate_type === 'EURX').map((gap) => gap.reason).sort(),
+    ['first_rate_later', 'rate_zero']);
 });
 
 test('each rate used is kept for its own date, with its age, direction, factors and whether the factors differ', () => {
@@ -258,7 +259,7 @@ test('a stored date that is no day gives no rate to what needs it: a gap with it
   const spoiled = [
     ...['79749768', '00000000', '99999999'].map((GDATU) => tablesOf([good, usd, { ...good, GDATU }])),
     tablesOf([good, usd], [factor('EURX', 'GBP', 1, 1), { ...factor('EURX', 'GBP', 1, 1), GDATU: '79749768' }]),
-    tablesOf([good, usd], [factor('EURX', 'GBP', 1, 1, { ABWCT: 'M', ABWGA: '79749768' })]),
+    tablesOf([good, usd, rate('M', 'GBP', '2')], [factor('EURX', 'GBP', 1, 1, { ABWCT: 'M', ABWGA: '79749768' })]),
   ];
   for (const over of spoiled) {
     agreed(over, null);

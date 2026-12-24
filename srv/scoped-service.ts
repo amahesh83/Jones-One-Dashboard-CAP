@@ -194,7 +194,7 @@ export function scopeReads(service: any, measure: string, subject: string): void
       if (!elements.rate_type) throw new Error(`${req.target.name} has EUR rows without a rate_type column`);
       const type = await rateType(db);
       const shown = req.req?.query.expected_rate_type;
-      if (shown === undefined && pages(req.query.SELECT)) {
+      if ((shown === undefined || shown === '') && pages(req.query.SELECT)) {
         refuse(400, 'expected_rate_type is required for a later page: the rate type the first page came from');
       }
       checkRateType(shown, type);

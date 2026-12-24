@@ -24,7 +24,22 @@ const text = (value: unknown): string => (value === null || value === undefined 
 const valueOf = (value: unknown): string | null => (value === null || value === undefined ? null : text(value));
 
 export async function stageEurLines(db: any, at: StoredLines): Promise<void> {
-  const { SELECT, INSERT } = (cds as any).ql;
+  const { INSERT } = (cds as any).ql;
+  const status = (rows: object[]) => db.run(INSERT.into('jod.mart.EurStatus')
+    .entries(rows.map((row) => ({ measure: at.measure, version: at.version, ...row }))));
+  let states;
+  try {
+    states = await checkedStates(db, at);
+  } catch (error) {
+    // EUR never holds back company currency: the version is published, and no EUR figure is shown from it.
+    (cds as any).log('publish').warn(`EUR checks could not run for ${at.measure}: ${String((error as Error).message).slice(0, 300)}`);
+    states = RATE_TYPES.map((rate_type) => ({ rate_type, state: 'failed', reason: 'the checks could not run' }));
+  }
+  if (states) await status(states);
+}
+
+async function checkedStates(db: any, at: StoredLines) {
+  const { SELECT } = (cds as any).ql;
   const rates = await loadRates(db, at.load_id);
   if (!rates) return; // no status row: the reader is told that EUR comes with the next load
   const where = { load_id: at.load_id };
@@ -85,6 +100,5 @@ export async function stageEurLines(db: any, at: StoredLines): Promise<void> {
     (cds as any).log('publish').warn(`EUR checks failed for ${at.measure}: ${failed
       .map((entry) => `${entry.check} ${entry.rate_type} ${entry.company_code}`.trim()).join('; ').slice(0, 900)}`);
   }
-  await db.run(INSERT.into('jod.mart.EurStatus').entries(eurStatus(gaps, failed)
-    .map((state) => ({ measure: at.measure, version: at.version, ...state }))));
+  return eurStatus(gaps, failed);
 }

@@ -10,5 +10,7 @@ gives for the same lines; `on_account` marks a payment line that Paid leaves out
 
 `check.js` checks that the hand-worked result is complete and adds up: every vendor and customer item is in one
 figure or one exclusion, each figure is the signed sum of its rows, the account groups of a figure equal it, and
-each pair and link agrees with its figures and rows. Each calculation step adds its comparison with `expected.json`
+each pair and link agrees with its figures and rows. Figures are split by nature, and a pair compares goods and
+services. `account_list.csv`, `account_groups.csv` and
+`migration_document_types.csv` hold invented values: the real lists are admin data. Each calculation step adds its comparison with `expected.json`
 to the same file.

@@ -26,32 +26,57 @@ export default async function check() {
   assert.deepEqual(expected.figures.filter((figure) => figure.figure === 'PAID').flatMap((figure) => figure.rows).sort(),
     [...events.keys()].sort(), 'Paid holds every Paid event once');
 
+  const natures = ['GOODS_SERVICES', 'MIGRATION', 'DIVIDEND', 'LOAN', 'OTHER', 'NOT_KNOWN'];
+  const keys = expected.figures.map((figure) =>
+    [figure.figure, figure.company, figure.partner, figure.state, figure.currency, figure.nature].join('|'));
+  assert.equal(new Set(keys).size, keys.length, 'one row for each figure and nature');
   for (const figure of expected.figures) {
+    assert.ok(natures.includes(figure.nature), `a nature: ${figure.nature}`);
     const amounts = figure.figure === 'PAID' ? figure.rows.map((key) => parseDecimal(events.get(key).amount))
       : figure.rows.map((key) => signed(figure.figure, items.get(key)));
     same(sum(amounts), figure.amount, `${figure.figure} ${figure.company} ${figure.partner} ${figure.state} ${figure.currency}`);
   }
 
-  const figureOf = (figure, company, partner, state, currency) => expected.figures.find((entry) => entry.figure === figure &&
-    entry.company === company && entry.partner === partner && entry.state === state && entry.currency === currency);
+  // The amounts of a figure, one for each nature, or only those of one nature.
+  const amountsOf = (figure, company, partner, state, currency, nature) => expected.figures.filter((entry) =>
+    entry.figure === figure && entry.company === company && entry.partner === partner && entry.state === state &&
+    entry.currency === currency && (!nature || entry.nature === nature)).map((entry) => parseDecimal(entry.amount));
+  const expectAmount = (amounts, value, what) => (value === null ? assert.equal(amounts.length, 0, what)
+    : same(sum(amounts), value, what));
   for (const account of expected.accounts) {
-    const figure = figureOf(account.figure, account.company, account.partner, account.state, account.currency);
-    same(sum(account.groups.map((group) => parseDecimal(group.amount))), figure.amount, 'account groups equal the figure');
+    const amounts = amountsOf(account.figure, account.company, account.partner, account.state, account.currency);
+    assert.equal(compareDecimal(sum(account.groups.map((group) => parseDecimal(group.amount))), sum(amounts)), 0,
+      'account groups equal the figure');
   }
 
   for (const pair of expected.pairs) {
-    assert.equal(figureOf('BOUGHT', pair.buyer, pair.seller, pair.state, pair.currency)?.amount ?? null, pair.bought);
-    assert.equal(figureOf('SOLD', pair.seller, pair.buyer, pair.state, pair.currency)?.amount ?? null, pair.sold);
-    assert.equal(figureOf('PAID', pair.buyer, pair.seller, pair.state, pair.currency)?.amount ?? null, pair.paid);
+    const bought = ['BOUGHT', pair.buyer, pair.seller, pair.state, pair.currency];
+    const sold = ['SOLD', pair.seller, pair.buyer, pair.state, pair.currency];
+    expectAmount(amountsOf(...bought, 'GOODS_SERVICES'), pair.bought, 'pair bought');
+    expectAmount(amountsOf(...sold, 'GOODS_SERVICES'), pair.sold, 'pair sold');
+    expectAmount(amountsOf(...bought, 'NOT_KNOWN'), pair.notKnownBought, 'pair bought, nature not known');
+    expectAmount(amountsOf(...sold, 'NOT_KNOWN'), pair.notKnownSold, 'pair sold, nature not known');
+    expectAmount(amountsOf('PAID', pair.buyer, pair.seller, pair.state, pair.currency), pair.paid, 'pair paid');
     if (pair.difference !== null) same(subtractDecimal(parseDecimal(pair.bought), parseDecimal(pair.sold)), pair.difference, 'pair difference');
   }
+
+  // A pair has a row when it holds goods and services, migration entries or amounts of no known nature.
+  const compared = new Set(expected.figures.filter((figure) => ['BOUGHT', 'SOLD'].includes(figure.figure) && figure.partner &&
+    ['GOODS_SERVICES', 'MIGRATION', 'NOT_KNOWN'].includes(figure.nature)).map((figure) => {
+    const [seller, buyer] = figure.figure === 'BOUGHT' ? [figure.partner, figure.company] : [figure.company, figure.partner];
+    return [seller, buyer, figure.currency, figure.state].join('|');
+  }));
+  assert.deepEqual(expected.pairs.map((pair) => [pair.seller, pair.buyer, pair.currency, pair.state].join('|')).sort(),
+    [...compared].sort(), 'pair rows');
 
   for (const link of expected.links) {
     const total = (figure, keys) => sum(keys.map((key) => signed(figure, items.get(key))));
     same(subtractDecimal(total('BOUGHT', link.buyer), total('SOLD', link.seller)), link.difference, 'link difference');
   }
   const labelled = [...expected.links.flatMap((link) => [...link.buyer, ...link.seller]),
-    ...expected.unlinked.SEVERAL, ...expected.unlinked.NONE];
+    ...expected.unlinked.SEVERAL, ...expected.unlinked.NONE, ...expected.unlinked.MIGRATION];
+  const migrated = expected.figures.filter((figure) => figure.nature === 'MIGRATION').flatMap((figure) => figure.rows);
+  assert.deepEqual([...expected.unlinked.MIGRATION].sort(), [...migrated].sort(), 'no migration entry is matched');
   const paired = expected.figures.filter((figure) => ['BOUGHT', 'SOLD'].includes(figure.figure) && figure.partner)
     .flatMap((figure) => figure.rows);
   assert.deepEqual([...labelled].sort(), [...paired].sort(), 'every line of a pair has exactly one match label');

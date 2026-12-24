@@ -148,3 +148,12 @@ test('each answer leaves one audit row with names only', async (t) => {
   assert.deepEqual(JSON.parse(rows[0].filter), { companies: ['S001', 'S002'], company_code: 'S001', version,
     detail_version: version, filters: ['type'] });
 });
+
+test('a proof lost while the audit row is being written sends no record', async (t) => {
+  const { history, record, posted, app } = await server(t);
+  await posted([record(), record()]);
+  assert.equal((await history()).rows.length, 2);
+  app.db.before('CREATE', 'jod.audit.Events', () => forgetProofs());
+  const body = await history();
+  assert.deepEqual([body.state, 'rows' in body, 'total_rows' in body], ['WAITING', false, false]);
+});

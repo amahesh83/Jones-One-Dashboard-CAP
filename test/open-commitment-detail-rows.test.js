@@ -104,9 +104,15 @@ test('a page with more receipts and invoices than the limit shows the open amoun
 
 test('the version on screen is the one read, when a newer load is staged but not yet live', async (t) => {
   const { explore, load, app } = await server(t);
-  await app.db.run(UPDATE('jod.raw.EKKO').set({ EKGRP: 'P02' }).where({ load_id: load.load_id, EBELN: 'B' }));
+  // A newer load of the same orders with other amounts and another purchasing group.
+  const newer = await published(ORDERS.map((order) => ({ ...order, open: order.open * 3 })), app.db);
+  await newer.change('jod.raw.EKKO', { EKGRP: 'P09' });
+  await app.db.run(UPDATE('jod.mart.Active').set({ version: load.clicked.open.version }));
   const body = await explore();
-  assert.deepEqual(body.rows.map((row) => row.purchasing_group), ['P01', 'P02', 'P01', 'P01', 'P01']);
+  assert.deepEqual([body.state, body.version, body.detail_version, body.parent_total],
+    ['READY', load.clicked.open.version, load.clicked.ageing.version, '270.00']);
+  assert.deepEqual(body.rows.map((row) => [row.open, row.purchasing_group]),
+    [['100.00', 'P01'], ['100.00', 'P01'], ['-40.00', 'P01'], ['40.00', 'P01'], ['70.00', 'P01']]);
 });
 
 test('a line that the rules leave out is in no row and no count', async (t) => {

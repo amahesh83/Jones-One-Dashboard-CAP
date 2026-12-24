@@ -30,6 +30,11 @@ const LINES = 'jod.core.CommitmentAgeingLines';
 const amount = (value: unknown) => parseDecimal(String(value));
 const same = (left: unknown, right: unknown) => compareDecimal(amount(left), amount(right)) === 0;
 const day = (value: unknown) => String(value).slice(0, 10);
+// A date the calendar does not have (30 February) is read as a later day by the arithmetic, so it is refused by name.
+const realDate = (value: string) => {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+};
 // A driver may answer a Boolean as false, 0 or their text; anything else does not prove the list is whole.
 const NOT_CUT: unknown[] = [false, 0, '0', 'false'];
 const count = () => ({ func: 'count', args: [{ val: 1 }], as: 'lines' });
@@ -80,7 +85,7 @@ export async function failedCondition(db: any, group: ClickedGroup): Promise<Con
   const window = { ...AGEING_SETTINGS, max_lookback_days: Number(coverage.max_lookback_days) };
   const agedRight = (kind: any) => {
     const age = ageOfLine(day(kind.document_date), day(coverage.business_date));
-    return Number(kind.age_days) === age && !outsideWindow(age, window)
+    return realDate(day(kind.document_date)) && Number(kind.age_days) === age && !outsideWindow(age, window)
       && kind.bucket === commitmentAgeBucket(age, window, names);
   };
   if (coverage.metric_revision !== AGEING_SETTINGS.metric_revision || !kinds.every(agedRight)) return 'P6';

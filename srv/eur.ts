@@ -154,14 +154,14 @@ export interface SourceSum {
  * it must not call `group-currency.ts`, so that a wrong direction or swapped factors there are seen here. The stored
  * sum may differ by at most 0.005 EUR for each line, the rounding of the lines.
  */
-export function checkRecalculation(sums: readonly SourceSum[], tables: {
-  rates: readonly TcurrRow[]; factors: readonly TcurfRow[]; types: readonly TcurvRow[];
-}): EurFailure[] {
+export function checkRecalculation(sums: readonly SourceSum[], tables: RateTables): EurFailure[] {
+  // The rows are grouped once: a load has many thousands of rates and a report many thousands of sums.
+  const held: Grouped = { rates: grouped(tables.rates), factors: grouped(tables.factors), types: tables.types };
   const wrong: EurFailure[] = [];
   for (const sum of sums) {
     for (const type of RATE_TYPES) {
       const stored = sum.eur[type];
-      const again = sum.currency === EUR ? Number(sum.source) : recalculated(tables, type, sum);
+      const again = sum.currency === EUR ? Number(sum.source) : recalculated(held, type, sum);
       // One currency and date has one rate: all of its lines have an amount, or none. Floating point is enough here,
       // because the allowance is half a cent a line.
       const holds = again === null ? stored.lines === 0
@@ -174,17 +174,51 @@ export function checkRecalculation(sums: readonly SourceSum[], tables: {
   return wrong;
 }
 
+interface RateTables { rates: readonly TcurrRow[]; factors: readonly TcurfRow[]; types: readonly TcurvRow[] }
+interface RateKey { KURST: string; FCURR: string; TCURR: string; GDATU: string }
+
+// Whether a stored (inverted) date is a day of the calendar.
+function storedDay(stored: string): boolean {
+  if (!/^\d{8}$/.test(stored)) return false;
+  const digits = String(99_999_999 - Number(stored)).padStart(8, '0');
+  const iso = `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}`;
+  const day = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(day.valueOf()) && day.toISOString().slice(0, 10) === iso;
+}
+
+// The rows of each type and pair, newest first. A series with a date that is no day, or with two rows of one date,
+// cannot be trusted: it gives no rate to anything that needs it.
+function grouped<Row extends RateKey>(rows: readonly Row[]) {
+  const series = new Map<string, { rows: Row[]; doubtful: boolean }>();
+  for (const row of rows) {
+    const key = `${row.KURST}\0${row.FCURR}\0${row.TCURR}`;
+    let held = series.get(key);
+    if (!held) series.set(key, held = { rows: [], doubtful: false });
+    if (!storedDay(row.GDATU)) held.doubtful = true;
+    held.rows.push(row);
+  }
+  for (const held of series.values()) {
+    held.rows.sort((a, b) => Number(a.GDATU) - Number(b.GDATU));
+    if (new Set(held.rows.map((row) => row.GDATU)).size !== held.rows.length) held.doubtful = true;
+  }
+  return (kind: string, from: string, to: string) => series.get(`${kind}\0${from}\0${to}`) ?? { rows: [], doubtful: false };
+}
+
+interface Grouped {
+  rates: ReturnType<typeof grouped<TcurrRow>>; factors: ReturnType<typeof grouped<TcurfRow>>; types: readonly TcurvRow[];
+}
+
 // Rules 4 to 8 of the sheet, written a second time on purpose, on the stored (inverted) dates themselves: a smaller
 // stored date is a later day, so "on or before" is "at least the date's own inverted number".
-function recalculated(tables: Parameters<typeof checkRecalculation>[1], type: RateType, sum: SourceSum): number | null {
+function recalculated(tables: Grouped, type: RateType, sum: SourceSum): number | null {
   const inverted = (iso: string) => 99_999_999 - Number(iso.replaceAll('-', ''));
   const asked = inverted(sum.rateDate);
-  // Rows that cannot be trusted give no rate: a date that is not eight digits, or two rows with one date.
   let doubtful = false;
-  const newest = <Row extends { KURST: string; FCURR: string; TCURR: string; GDATU: string }>(rows: readonly Row[], kind: string, from: string, to: string) => {
-    const pair = rows.filter((row) => row.KURST === kind && row.FCURR === from && row.TCURR === to);
-    if (pair.some((row) => !/^\d{8}$/.test(row.GDATU)) || new Set(pair.map((row) => row.GDATU)).size !== pair.length) doubtful = true;
-    return pair.filter((row) => Number(row.GDATU) >= asked).sort((a, b) => Number(a.GDATU) - Number(b.GDATU))[0];
+  const newest = <Row extends RateKey>(of: (kind: string, from: string, to: string) => { rows: Row[]; doubtful: boolean },
+    kind: string, from: string, to: string): Row | undefined => {
+    const series = of(kind, from, to);
+    if (series.doubtful) doubtful = true;
+    return series.rows.find((row) => Number(row.GDATU) >= asked);
   };
   const setting = newest(tables.factors, type, sum.currency, EUR);
   let used: string = type;
@@ -192,7 +226,7 @@ function recalculated(tables: Parameters<typeof checkRecalculation>[1], type: Ra
   if (setting && other && other !== type) {
     const text = String(setting.ABWGA ?? '').trim();
     const empty = ['', '00000000', '99999999'].includes(text);
-    if (!empty && !/^\d{8}$/.test(text)) return null;
+    if (!empty && !storedDay(text)) return null;
     if (asked <= Number(empty ? setting.GDATU : text)) used = other;
   }
   const limit = new Date(Date.parse(`${sum.rateDate}T00:00:00Z`) - 366 * 86_400_000).toISOString().slice(0, 10);

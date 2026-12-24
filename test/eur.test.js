@@ -137,3 +137,149 @@ test('E4 gives no rate where the module gives none: two rows with one date, or a
     assert.deepEqual(failedTypes(nothing, spoiled), []);
   }
 });
+
+// ----- What the module and the checks must notice, case by case -----
+
+const factor = (KURST, FCURR, FFACT, TFACT = 1, extra = {}, from = '2025-01-01', TCURR = 'EUR') =>
+  ({ KURST, FCURR, TCURR, GDATU: gdatu(from), FFACT, TFACT, ...extra });
+const tablesOf = (rates, factors = [], types = []) => ({ rates, factors, types });
+const gbp = (amount) => ({ amount, currency: 'GBP' });
+const build = (over = tables) => eurBuild(rateBook(over), 'load-1', 'invoiced');
+
+test('a gap counts every line and adds its amount, and is kept apart by company, month, currency and reason', () => {
+  const book = build(tablesOf([rate('EURX', 'USD', '0.5', '2025-07-10'), rate('EURX', 'CHF', '0', '2025-01-01')]));
+  const line = (company_code, amount, currency, rateDate) =>
+    book.line({ company_code, source: { amount, currency }, rateDate });
+  line('S001', '10', 'USD', '2025-06-02');
+  line('S001', '5.5', 'USD', '2025-06-03');
+  line('S002', '1', 'USD', '2025-06-02');
+  line('S001', '2', 'USD', '2025-05-02');
+  line('S001', '3', 'JPY', '2025-06-02');
+  line('S001', '4', 'CHF', '2025-06-02');
+  const found = book.gaps().filter((gap) => gap.rate_type === 'EURX')
+    .map((gap) => [gap.company_code, gap.month, gap.currency, gap.reason, gap.lines, gap.amount, gap.first_rate]).sort();
+  assert.deepEqual(found, [
+    ['S001', '2025-05', 'USD', 'first_rate_later', 1, '2', '2025-07-10'],
+    ['S001', '2025-06', 'CHF', 'rate_zero', 1, '4', null],
+    ['S001', '2025-06', 'JPY', 'no_rate', 1, '3', null],
+    ['S001', '2025-06', 'USD', 'first_rate_later', 2, '15.5', '2025-07-10'],
+    ['S002', '2025-06', 'USD', 'first_rate_later', 1, '1', '2025-07-10'],
+  ]);
+  // Two reasons in one company, month and currency stay two gaps.
+  const two = build(tablesOf([rate('EURX', 'CHF', '1.1', '2025-06-20')]));
+  two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate: '2025-06-02' });
+  two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate: '2024-01-02' });
+  two.line({ company_code: 'S001', source: { amount: '1', currency: 'CHF' }, rateDate: '2025-06-03' });
+  assert.equal(two.gaps().filter((gap) => gap.rate_type === 'EURX').length, 2, 'one month each');
+});
+
+test('each rate used is kept for its own date, with its age, direction, factors and whether the factors differ', () => {
+  const book = build(tablesOf(
+    [rate('EURX', 'GBP', '1.25', '2025-01-01'), rate('EURX', 'EUR', '0.8', '2025-06-01', 'CHF')],
+    [factor('EURX', 'GBP', 10, 1)], [{ KURST: 'EURX', XINVR: 'X' }]));
+  book.line({ company_code: 'S001', source: gbp('80'), rateDate: '2025-01-15' });
+  book.line({ company_code: 'S001', source: gbp('80'), rateDate: DATE });
+  book.line({ company_code: 'S001', source: { amount: '8', currency: 'CHF' }, rateDate: DATE });
+  const used = book.ratesUsed().filter((row) => row.rate_type === 'EURX')
+    .map((row) => [row.currency, row.rate_date, row.direction, row.old, row.factors_differ, row.factor_from]).sort();
+  // The CHF row has factors of its own and TCURF has none for EUR to CHF, so nothing differs there.
+  assert.deepEqual(used, [
+    ['CHF', DATE, 'opposite', false, false, '1'],
+    ['GBP', '2025-01-15', 'wanted', false, true, '10'],
+    ['GBP', DATE, 'wanted', true, true, '10'],
+  ]);
+});
+
+test('E1 sees a EUR line without its EUR amount, and E2 sees more gaps than lines without an amount', () => {
+  const { lines, gaps } = built();
+  assert.deepEqual(checkEuroCompanies([{ ...lines[2], eur_p: null }]), [{ check: 'E1', rate_type: 'P', company_code: 'S002' }]);
+  const counted = gaps.map((gap) => (gap.rate_type === 'M' ? { ...gap, lines: gap.lines + 1 } : gap));
+  assert.deepEqual(checkGaps(lines, counted), [{ check: 'E2', rate_type: 'M', company_code: 'S001' }]);
+});
+
+// One company, one currency and one date: what the module makes of `lines` equal lines, and what E4 says about it.
+function recalculation(over, { amount = '80', currency = 'GBP', rateDate = DATE, lines = 1, add = 0 } = {}) {
+  const book = build(over);
+  const columns = book.line({ company_code: 'S001', source: { amount, currency }, rateDate });
+  const eur = Object.fromEntries([['EURX', 'eur_eurx'], ['M', 'eur_m'], ['P', 'eur_p']].map(([type, column]) => [type,
+    columns[column] === null ? { amount: '0', lines: 0 } : { amount: String(Number(columns[column]) * lines + add), lines }]));
+  const sum = { company_code: 'S001', currency, rateDate, source: String(Number(amount) * lines), lines, eur };
+  return { eurx: columns.eur_eurx, failed: checkRecalculation([sum], over).map((entry) => entry.rate_type) };
+}
+const agreed = (over, expected, options) => assert.deepEqual(recalculation(over, options), { eurx: expected, failed: [] });
+
+test('E4 allows half a cent for each line and no more', () => {
+  const one = tablesOf([rate('EURX', 'GBP', '1.25')]);
+  assert.deepEqual(recalculation(one, { add: 0.004 }).failed, []);
+  assert.deepEqual(recalculation(one, { add: 0.006 }).failed, ['EURX']);
+  assert.deepEqual(recalculation(one, { lines: 3, add: 0.012 }).failed, []);
+  assert.deepEqual(recalculation(one, { lines: 3, add: -0.017 }).failed, ['EURX']);
+});
+
+test('E4 takes the newest rate on or before the date, up to 366 days old, never a later one', () => {
+  agreed(tablesOf([rate('EURX', 'GBP', '1.25', '2025-03-01'), rate('EURX', 'GBP', '2', '2025-06-30'),
+    rate('EURX', 'GBP', '3', '2025-07-01'), rate('EURX', 'GBP', '4', '2024-09-01')]), '160.00');
+  agreed(tablesOf([rate('EURX', 'GBP', '1.25', '2024-06-29')]), '100.00');
+  agreed(tablesOf([rate('EURX', 'GBP', '1.25', '2024-06-28')]), null);
+  agreed(tablesOf([rate('EURX', 'GBP', '1.25', '2025-07-01')]), null);
+});
+
+test('E4 turns a rate round only with XINVR of the used type, and takes the factors of the used type and direction', () => {
+  const back = rate('EURX', 'EUR', '0.8', '2025-06-01', 'GBP');
+  const factors = [factor('EURX', 'EUR', 1, 1, {}, '2025-01-01', 'GBP'), factor('EURX', 'GBP', 7, 1)];
+  agreed(tablesOf([back], factors, [{ KURST: 'EURX', XINVR: 'X' }]), '100.00');
+  agreed(tablesOf([back], factors), null);
+  agreed(tablesOf([back], factors, [{ KURST: 'M', XINVR: 'X' }, { KURST: 'EURX', XINVR: '' }]), null);
+  // Factors: TCURF before the rate row, for the type really used and the direction of the rate.
+  const own = { ...rate('EURX', 'GBP', '1.25'), FFACT: 100, TFACT: 1 };
+  agreed(tablesOf([own]), '1.00');
+  agreed(tablesOf([own], [factor('EURX', 'GBP', 10, 1), factor('EURX', 'EUR', 3, 1, {}, '2025-01-01', 'GBP')]), '10.00');
+  const pointed = [factor('M', 'GBP', 1000, 1, { ABWCT: 'EURX', ABWGA: '' }), factor('EURX', 'GBP', 2, 1)];
+  const both = tablesOf([rate('EURX', 'GBP', '1.25')], pointed);
+  const sum = { company_code: 'S001', currency: 'GBP', rateDate: DATE, source: '80', lines: 1,
+    eur: { EURX: { amount: '50.00', lines: 1 }, M: { amount: '50.00', lines: 1 }, P: { amount: '0', lines: 0 } } };
+  assert.deepEqual(checkRecalculation([sum], both), [], 'M points to EURX: its rate and its factors');
+});
+
+test('E4 follows the alternative type from its date on, and leaves an amount in EUR as it is', () => {
+  const rates = [rate('EURX', 'GBP', '1.25'), rate('M', 'GBP', '2')];
+  const alternative = (ABWGA) => tablesOf(rates, [factor('EURX', 'GBP', 1, 1, { ABWCT: 'M', ABWGA })]);
+  agreed(alternative(''), '160.00');
+  agreed(alternative('99999999'), '160.00');
+  agreed(alternative(gdatu(DATE)), '160.00');
+  agreed(alternative(gdatu('2025-07-01')), '100.00');
+  agreed(tablesOf([]), '80.00', { currency: 'EUR' });
+  assert.deepEqual(recalculation(tablesOf([]), { currency: 'EUR', add: 1 }).failed, ['EURX', 'M', 'P']);
+});
+
+test('a stored date that is no day gives no rate to what needs it: a gap with its reason, and E4 agrees', () => {
+  const good = rate('EURX', 'GBP', '1.25');
+  const usd = rate('EURX', 'USD', '0.5');
+  const spoiled = [
+    ...['79749768', '00000000', '99999999'].map((GDATU) => tablesOf([good, usd, { ...good, GDATU }])),
+    tablesOf([good, usd], [factor('EURX', 'GBP', 1, 1), { ...factor('EURX', 'GBP', 1, 1), GDATU: '79749768' }]),
+    tablesOf([good, usd], [factor('EURX', 'GBP', 1, 1, { ABWCT: 'M', ABWGA: '79749768' })]),
+  ];
+  for (const over of spoiled) {
+    agreed(over, null);
+    agreed(over, '40.00', { currency: 'USD' });
+    const book = build(over);
+    const lines = [{ company_code: 'S001', ...book.line({ company_code: 'S001', source: gbp('80'), rateDate: DATE }) }];
+    assert.deepEqual(book.gaps().filter((gap) => gap.rate_type === 'EURX').map((gap) => [gap.reason, gap.lines]),
+      [['unreadable', 1]], 'listed for the administrator');
+    assert.deepEqual(checkGaps(lines, book.gaps()), []);
+  }
+});
+
+test('E4 reads the rate rows once, however many sums it checks', () => {
+  let reads = 0;
+  const counted = Array.from({ length: 2000 }, (_, i) => {
+    const day = new Date(Date.UTC(2020, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+    const row = rate('EURX', 'GBP', '1.25', day);
+    return Object.defineProperty(row, 'KURST', { get: () => { reads += 1; return 'EURX'; } });
+  });
+  const sum = { company_code: 'S001', currency: 'GBP', rateDate: DATE, source: '80', lines: 1,
+    eur: { EURX: { amount: '100.00', lines: 1 }, M: { amount: '0', lines: 0 }, P: { amount: '0', lines: 0 } } };
+  assert.deepEqual(checkRecalculation(Array.from({ length: 500 }, () => sum), tablesOf(counted)), []);
+  assert.ok(reads <= counted.length, `${reads} reads of ${counted.length} rows`);
+});

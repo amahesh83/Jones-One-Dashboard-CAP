@@ -27,6 +27,7 @@ import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
 import { datedText } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
@@ -485,7 +486,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           state="error"
           reason={isVersionChanged(error)
             ? 'The data version changed before this breakdown loaded. Previous values are withheld.'
-            : `Spend by supplier class could not be loaded: ${error.message}.`}
+            : `Spend by supplier class could not be loaded: ${noStop(error.message)}.`}
           source={summarySource}
           onRetry={refresh}
           retryLabel="Refresh report"
@@ -530,7 +531,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {!tooManyRows && spendError && spendErrorInfo?.kind !== 'unpublished' && (
             <ReportStatePanel
               state="error"
-              reason={`Supplier-class breakdown could not be loaded: ${spendErrorInfo?.message ?? spendError.message}. The company scope and data version shown above are unchanged.`}
+              reason={`Supplier-class breakdown could not be loaded: ${noStop(spendErrorInfo?.message ?? spendError.message)}. The company scope and data version shown above are unchanged.`}
               source={summarySource}
               onRetry={refresh}
               retryLabel="Refresh report"

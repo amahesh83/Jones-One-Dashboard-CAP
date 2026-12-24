@@ -1640,6 +1640,7 @@ function App({ pages }) {
             onShowAll={() => applyScope({ companies: 'all', from: '', to: '', currency: 'company' })}
             onOpenScope={openFilterDialog}
             onNavigate={navigateFromHome}
+            onSelectCompany={selectCompanyScope}
             amountMode={amountMode}
             numberPreferences={numberPreferences} />}
 

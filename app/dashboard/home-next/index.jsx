@@ -2,23 +2,19 @@
 import { useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { CoverageDialog } from '../compare-dialogs.jsx';
-import { formatMoneyResult } from '../compare-model.js';
 import { originText, useDataOrigin } from '../data-origin.js';
 import { DataDates } from '../data-dates.jsx';
 import { datedText } from '../date-format.js';
 import homeStyles from '../home-styles.js';
 import { notesFor } from '../report-notes.js';
+import { Companies } from './companies.jsx';
 import { useMeasure } from './data.js';
+import { moneyText } from './money.js';
 import { HOME_FIGURES, chosenCodes, figureView } from './model.js';
 import styles from './styles.js';
 
 const MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment'];
 const SHOWN_CURRENCIES = 3;
-
-function moneyText(row, preferences, display, currencyDisplay = 'iso-before') {
-  const result = formatMoneyResult(row.total, { currency: row.currency, preferences, display, currencyDisplay });
-  return result.ok ? result.text : '—';
-}
 
 // One currency: the short amount large and the exact one below, or the other way round when the user chose exact.
 function Amount({ row, label, exactFirst, preferences, onOpen }) {
@@ -94,19 +90,9 @@ function FigureBody({ figure, result, retry, ...amountProps }) {
     : <CurrencyRows amounts={result.amounts} {...amountProps} />;
 }
 
-function Figures({ view, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope }) {
-  const invoiced = useMeasure(HOME_FIGURES[0], view);
-  const paid = useMeasure(HOME_FIGURES[1], view);
-  const committed = useMeasure(HOME_FIGURES[2], view);
-  const open = useMeasure(HOME_FIGURES[3], view);
-  const reads = { invoiced, paid, committed, open };
+function Figures({ figures, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope }) {
   const [about, setAbout] = useState(null);
   const [coverage, setCoverage] = useState(false);
-  const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
-  const figures = HOME_FIGURES.map((figure) => {
-    const [state, retry] = reads[figure.key];
-    return { figure, state, retry, result: figureView(state, chosen), when: figure.periodic ? period : figure.dates };
-  });
   const aboutFigure = figures.find((entry) => entry.figure.key === about);
   return (
     <section className="hn-panel" aria-label="Main figures" style={{ padding: 0 }}>
@@ -151,8 +137,32 @@ function Figures({ view, companies, chosen, amountMode, numberPreferences, onNav
   );
 }
 
+// The parts that show figures. They share one read per measure, so a figure and its column can never differ.
+function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope, onSelectCompany }) {
+  const invoiced = useMeasure(HOME_FIGURES[0], view);
+  const paid = useMeasure(HOME_FIGURES[1], view);
+  const committed = useMeasure(HOME_FIGURES[2], view);
+  const open = useMeasure(HOME_FIGURES[3], view);
+  const reads = { invoiced, paid, committed, open };
+  const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
+  const figures = HOME_FIGURES.map((figure) => {
+    const [state, retry] = reads[figure.key];
+    return { figure, state, retry, result: figureView(state, chosen), when: figure.periodic ? period : figure.dates };
+  });
+  return (
+    <>
+      <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
+        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
+      {chosen.length > 1 && (
+        <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
+          exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={onSelectCompany} />
+      )}
+    </>
+  );
+}
+
 export function HomeNextPage({
-  view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate,
+  view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onSelectCompany,
   amountMode, numberPreferences,
 }) {
   const origin = useDataOrigin(...MEASURES);
@@ -187,8 +197,9 @@ export function HomeNextPage({
     );
   } else {
     body = (
-      <Figures view={view} companies={companies} chosen={chosen} amountMode={amountMode}
-        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
+      <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode}
+        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
+        onSelectCompany={onSelectCompany} />
     );
   }
   return (

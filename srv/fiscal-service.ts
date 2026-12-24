@@ -1,4 +1,6 @@
 import cds from '@sap/cds';
+import { asText, eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
+import { checkRateType, eurAsked, eurState, rateType } from './eur-read.ts';
 import { exportRows } from './export.ts';
 import { recordQuery } from './audit.ts';
 import { chosenCompanies, refuse } from './scope.ts';
@@ -96,11 +98,49 @@ async function compare(db: any, user: any, data: any) {
   return { version: live.version, not_published: live.missing, groups };
 }
 
+// The same history in group currency EUR (decision 37): one row for each period and origin over the chosen companies,
+// because in EUR they may be added. A row with lines without a rate is not a total.
+async function trendEur(db: any, live: any, expected_rate_type: unknown) {
+  const { SELECT } = (cds as any).ql;
+  const rate_type = await rateType(db);
+  checkRateType(expected_rate_type, rate_type);
+  await eurState(db, 'fiscal-periods', live.version, rate_type);
+  const keys = ['fiscal_year', 'fiscal_period', 'origin'];
+  const added = (name: string) => ({ func: 'sum', args: [{ ref: [name] }], as: name });
+  const sums = await db.run(SELECT.from('jod.mart.FiscalPeriodTotalsEur')
+    .where({ version: live.version, company_code: { in: live.published }, rate_type })
+    .columns('company_code', ...keys, { func: 'sum', args: [{ ref: ['amount_eur'] }], as: 'total', cast: money },
+      added('lines'), added('lines_without_rate'))
+    .groupBy('company_code', ...keys)
+    .orderBy(...keys, 'company_code'));
+  const found: EurRow[] = sums.map((row: any) => ({
+    ...row, total: asText(row.total), lines: Number(row.lines), converted: Number(row.lines) - Number(row.lines_without_rate),
+  }));
+  const { note } = await eurFigures(db, {
+    view: 'jod.core.InvoiceLines', stored: true, measure: 'invoiced', load_id: live.load_id, rate_type,
+    where: { load_id: live.load_id, company_code: { in: live.published } },
+  });
+  const rows = [...eurGroups(found, (row) => `${row.fiscal_year} ${row.fiscal_period} ${row.origin}`).values()]
+    .map((group) => ({
+      fiscal_year: group[0].fiscal_year, fiscal_period: group[0].fiscal_period, basis: 'EUR', currency: 'EUR',
+      origin: group[0].origin, ...eurCell(group),
+    }));
+  const companies = [...eurGroups([...found].sort((a, b) => a.company_code.localeCompare(b.company_code)),
+    (row) => row.company_code)].map(([company_code, group]) => ({ company_code, ...eurCell(group) }));
+  const eur = { ...note, date_rule: 'translation date', ...eurCell(found), companies };
+  return { version: live.version, not_published: live.missing, no_activity: live.noActivity, rows, eur };
+}
+
 async function trend(db: any, user: any, data: any) {
   const { SELECT } = (cds as any).ql;
   const companies = await chosenCompanies(db, user.id, data.companies);
   const live = await liveVersion(db, companies, 'fiscal-periods');
   checkVersion(live, data.expected_version);
+  if (eurAsked(data.currency_view)) {
+    const answer = await trendEur(db, live, data.expected_rate_type);
+    await recordQuery(db, user.id, 'FiscalPeriodService.trend', JSON.stringify(data));
+    return answer;
+  }
   // Added up in the database. The answer grows with periods, currencies and origins, not with lines or companies.
   const keys = ['fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
   const sums = await db.run(SELECT.from('jod.mart.FiscalPeriodTotals')
@@ -125,6 +165,8 @@ export default class FiscalPeriodService extends (cds as any).ApplicationService
     (this as any).on('compare', (req: any) => compare((cds as any).db, req.user, req.data));
     (this as any).on('trend', (req: any) => trend((cds as any).db, req.user, req.data));
     (this as any).on('exportPeriods', (req: any) => exportRows((cds as any).db, req.user, req.data, 'FiscalPeriodService.Periods', this as any));
+    (this as any).on('exportPeriodsEur', (req: any) => exportRows((cds as any).db, req.user, req.data,
+      'FiscalPeriodService.PeriodsEur', this as any));
     return super.init();
   }
 }

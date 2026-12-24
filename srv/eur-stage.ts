@@ -15,6 +15,10 @@ export interface StoredLines {
   table: string;
   /** Its amount columns in company and document currency. */
   local: string; document: string;
+  /** For a measure built from another measure's lines: whose gap records count the lines without a rate. */
+  gapsOf?: string;
+  /** Checks of what the measure stores beside those lines. */
+  also?: (lines: CheckedLine[]) => Promise<EurFailure[]>;
 }
 
 // A database sum as plain decimal text. HANA answers with text; SQLite, in tests, with a number that may have drifted
@@ -49,7 +53,7 @@ async function checkedStates(db: any, at: StoredLines) {
     company_code: row.company_code, local: text(row[at.local]), currency_local: row.currency_local,
     eur_eurx: valueOf(row.eur_eurx), eur_m: valueOf(row.eur_m), eur_p: valueOf(row.eur_p),
   }));
-  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ ...where, measure: at.measure }));
+  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ ...where, measure: at.gapsOf ?? at.measure }));
 
   const sums = RATE_TYPES.flatMap((type) => [
     { func: 'sum', args: [{ ref: [COLUMN[type]] }], as: `sum_${type}`, cast: money },
@@ -94,6 +98,7 @@ async function checkedStates(db: any, at: StoredLines) {
     ...checkRecalculation(recalculate, rates),
     ...RATE_TYPES.flatMap((type) => checkTotal(type, text(all?.[`sum_${type}`]),
       new Map(companies.map((row: any) => [row.company_code, text(row[`sum_${type}`])])))),
+    ...await at.also?.(lines) ?? [],
   ];
   if (failed.length) {
     // Which check, rate type and company; no amounts.

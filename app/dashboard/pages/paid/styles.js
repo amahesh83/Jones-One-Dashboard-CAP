@@ -11,6 +11,11 @@
 .paid-figure .eyebrow { margin: 0; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .paid-figure .paid-figure-big { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.15; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .paid-figure p { margin: 0; font-size: 11px; line-height: 1.5; }
+.paid-figure-totals { display: grid; gap: 4px; max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.paid-figure-totals li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 12px; }
+.paid-figure-totals b { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.paid-figure-totals.one li { display: block; }
+.paid-figure-totals.one b { display: block; font-size: 26px; font-weight: 700; line-height: 1.15; letter-spacing: -.025em; }
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
 .paid-headline-note { max-width: 420px; }
 .paid-rows-table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 11px; }

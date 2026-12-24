@@ -14,6 +14,7 @@ import {
   monthLabel,
   monthWithinRange,
 } from './home-drill.js';
+import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { parseSlice, serializeSlice, sliceMonthRange } from './report-slice.js';
 import {
   savedNumberFormat,
@@ -670,6 +671,25 @@ export function figureOfRows(rows, exact = false, options = {}) {
 }
 
 // Coverage for one measure over a group of companies (usually one currency).
+// AUD-18: `not_published` also lists companies the load read and found no invoices
+// for. The server names those, and they are said so instead of "not published".
+export function splitNotPublished(data, codes) {
+  const listed = codes ?? canonicalCodes(data?.not_published);
+  const quiet = quietCodes(data, listed);
+  return {
+    missing: listed.filter((code) => !quiet.includes(code)),
+    quiet,
+    quietText: noInvoicesText([data?.covered_from, data?.covered_to]),
+  };
+}
+
+export function coverageGapText({ missing, quiet, quietText } = {}) {
+  return [
+    missing?.length ? `Not published: ${missing.join(', ')}` : null,
+    quiet?.length ? `${quietText}: ${quiet.join(', ')}` : null,
+  ].filter(Boolean).join(' · ');
+}
+
 // `not_published` from the service is the only source of missing companies; a
 // published company with no rows is no activity, not missing.
 export function measureCoverage(state, groupCodes) {
@@ -681,8 +701,17 @@ export function measureCoverage(state, groupCodes) {
   }
   if (state.error) {
     if (isUnpublishedError(state.error)) {
+      // A refusal carries the list too, without any dates.
+      const quiet = quietCodes(state.error, codes);
+      const missing = codes.filter((code) => !quiet.includes(code));
+      if (!missing.length) {
+        return {
+          status: 'empty', total, reported: 0, missing, quiet, quietText: noInvoicesText(), partial: false,
+          label: noInvoicesText(),
+        };
+      }
       return {
-        status: 'unpublished', total, reported: 0, missing: [...codes], partial: true,
+        status: 'unpublished', total, reported: 0, missing, quiet, quietText: noInvoicesText(), partial: true,
         label: `0 of ${total} reporting · Not published`,
       };
     }
@@ -716,15 +745,18 @@ export function measureCoverage(state, groupCodes) {
     };
   }
   const notPublished = canonicalCodes(data.not_published);
-  const missing = codes.filter((code) => notPublished.includes(code)).sort();
-  const reported = total - missing.length;
+  const listed = codes.filter((code) => notPublished.includes(code)).sort();
+  const reported = total - listed.length;
   const noActivity = data.readiness === 'no-data' || !(Array.isArray(data.totals) && data.totals.length > 0);
-  const partial = missing.length > 0 || data.readiness === 'partial';
+  const partial = listed.length > 0 || data.readiness === 'partial';
+  const { missing, quiet, quietText } = splitNotPublished(data, listed);
   return {
-    status: reported === 0 ? 'unpublished' : 'ready',
+    status: reported > 0 ? 'ready' : missing.length ? 'unpublished' : 'empty',
     total,
     reported,
     missing,
+    quiet,
+    quietText,
     partial,
     noActivity,
     readiness: data.readiness ?? null,
@@ -826,7 +858,7 @@ function summaryChipPresentation(key, measure, coverage, state, dateBasis) {
     dateBasis,
     versionText,
     covered,
-    coverage.missing?.length ? `Not published: ${coverage.missing.join(', ')}` : null,
+    coverageGapText(coverage) || null,
   ].filter(Boolean).join(' · ');
   return {
     key,
@@ -916,7 +948,9 @@ export function publicationSourceLabel(key) {
 // while the new arrays let the screen say explicitly that checks are still
 // running or unavailable. Only an all-settled, fully published, gap-free set
 // returns allClear true.
-export function publicationGaps(states = {}) {
+// `chosen` is the list of chosen company codes: with it, a refusal that names every one of them as having no
+// invoices is no gap (AUD-18). A refusal alone does not say which companies were asked for.
+export function publicationGaps(states = {}, chosen = []) {
   const sourceStates = states && typeof states === 'object' && !Array.isArray(states) ? states : {};
   const keys = Object.keys(sourceStates).filter((key) => Object.hasOwn(PUBLICATION_SOURCE_LABELS, key));
   const missing = new Set();
@@ -941,7 +975,11 @@ export function publicationGaps(states = {}) {
       status = 'checking';
       detail = 'Still checking.';
     } else if (state.error) {
-      if (isUnpublishedError(state.error)) {
+      if (isUnpublishedError(state.error) && chosen.length
+        && quietCodes(state.error, chosen).length === chosen.length) {
+        status = 'empty';
+        detail = `${noInvoicesText()} for this selection.`;
+      } else if (isUnpublishedError(state.error)) {
         status = 'unpublished';
         detail = 'Not published for this selection.';
       } else if (isVersionError(state.error)) {
@@ -958,7 +996,9 @@ export function publicationGaps(states = {}) {
       const data = state.data;
       const summaryLike = Array.isArray(data.not_published) || Array.isArray(data.totals) || typeof data.readiness === 'string';
       if (summaryLike) {
-        codes = canonicalCodes(data.not_published);
+        // AUD-18: a company read with no invoices is no publication gap.
+        const split = splitNotPublished(data);
+        codes = split.missing;
         for (const code of codes) missing.add(code);
         partialReadiness = data.readiness === 'partial';
         if (partialReadiness || codes.length > 0) {
@@ -977,6 +1017,7 @@ export function publicationGaps(states = {}) {
           status = 'published';
           detail = 'Published.';
         }
+        if (split.quiet.length) detail = `${detail} ${split.quietText}: ${split.quiet.join(', ')}.`;
       } else if (Array.isArray(data.rows)) {
         if (data.version === null || data.version === undefined) {
           status = 'unknown';
@@ -1190,6 +1231,9 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
   const invoiceMissing = new Set(canonicalCodes(invoicedData?.not_published));
   const invoiceUnavailable = Boolean(invoicedState?.error)
     && !isUnpublishedError(invoicedState.error);
+  // AUD-18: read by the load with no invoices is not a missing publication.
+  const quietSet = new Set(quietCodes(invoicedData ?? invoicedState?.error, list.map((company) => company.code)));
+  const quietWords = noInvoicesText([invoicedData?.covered_from, invoicedData?.covered_to]);
   const invoiceNotPublished = Boolean(invoicedState?.error && isUnpublishedError(invoicedState.error));
   const poRows = Array.isArray(poCompaniesState?.data?.rows) ? poCompaniesState.data.rows : [];
   const poByCode = new Map(poRows.filter((row) => row?.company_code).map((row) => [row.company_code, row]));
@@ -1211,8 +1255,9 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
     const poRow = poByCode.get(code);
     const poCount = poRow ? countOf(poRow.po_headers) : null;
     const poLines = poRow ? countOf(poRow.po_lines) : null;
-    const invoicesMissing = invoiceNotPublished || invoiceMissing.has(code)
-      || (Boolean(invoicedData) && invoicedData.readiness === 'wrong-period');
+    const quiet = quietSet.has(code);
+    const invoicesMissing = !quiet && (invoiceNotPublished || invoiceMissing.has(code)
+      || (Boolean(invoicedData) && invoicedData.readiness === 'wrong-period'));
     const basisText = invoiceBasis ? ` on the ${basisLabel(invoiceBasis)} invoice basis` : '';
     let status = 'PO + Invoiced';
     let statusDetail = `PO counts and the Invoiced summary are published${basisText}. This column checks PO counts and Invoiced only; Paid, Committed and Open commitment have separate coverage.`;
@@ -1224,11 +1269,15 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
       statusDetail = 'Neither PO counts nor Invoiced summary could be read for this company.';
     } else if (poError || !poRow) {
       status = invoicesMissing ? 'Missing' : 'Partial';
-      statusDetail = invoicesMissing ? 'No PO counts or Invoiced summary for this company.'
-        : 'PO counts are not published for this company; the Invoiced summary is available.';
+      if (invoicesMissing) statusDetail = 'No PO counts or Invoiced summary for this company.';
+      else if (quiet) statusDetail = `PO counts are not published for this company. ${quietWords} for this company.`;
+      else statusDetail = 'PO counts are not published for this company; the Invoiced summary is available.';
     } else if (invoicesMissing) {
       status = 'Partial';
       statusDetail = 'Invoices are not published for this company; PO counts are available.';
+    } else if (quiet) {
+      status = 'No invoices';
+      statusDetail = `${quietWords} for this company; PO counts are available.`;
     } else if (!invoicedData) {
       status = 'Partial';
       statusDetail = 'Invoiced summary is unavailable; PO counts are available.';
@@ -1269,7 +1318,7 @@ export function performanceRows({ companies, invoicedState, poCompaniesState }) 
     rows,
     basis: counts.basis,
     mixedBasis: counts.mixed,
-    invoicePartial: invoiceMissing.size > 0 || counts.invalid,
+    invoicePartial: [...invoiceMissing].some((code) => !quietSet.has(code)) || counts.invalid,
   };
 }
 

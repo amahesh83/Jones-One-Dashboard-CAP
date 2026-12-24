@@ -27,6 +27,7 @@ async function serve(page) {
   }));
 }
 
+const main = (page) => page.locator('#main-content');
 const byMonth = (page) => page.getByRole('region', { name: 'Month by month' });
 const heading = (page) => page.getByRole('heading', { level: 1 });
 const companyTable = (page) => page.getByRole('region', { name: 'Companies', exact: true });
@@ -36,6 +37,8 @@ async function openTwo(page) {
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await companyTable(page).getByRole('button', { name: /Test Company Two/ }).click();
   await expect(heading(page)).toHaveText('Test Company Two');
+  // The button that was used is gone, so keyboard and screen reader users continue from the page.
+  await expect(main(page)).toBeFocused();
 }
 
 test('one company has its months and the server’s total, and the way back', async ({ page }) => {
@@ -53,6 +56,7 @@ test('one company has its months and the server’s total, and the way back', as
   await byMonth(page).getByRole('button', { name: 'Back to all companies' }).click();
   await expect(heading(page)).toHaveText('Home');
   await expect(companyTable(page).locator('tbody tr')).toHaveCount(3);
+  await expect(main(page)).toBeFocused();
 });
 
 test('the browser’s Back and Forward do the same, also for a choice of two companies', async ({ page }) => {
@@ -72,6 +76,7 @@ test('the browser’s Back and Forward do the same, also for a choice of two com
   await expect(heading(page)).toHaveText('Test Company Two');
   await page.goBack();
   await expect(heading(page)).toHaveText('Home');
+  await expect(main(page)).toBeFocused();
   await expect(companyTable(page).locator('tbody tr')).toHaveCount(2);
   await page.goForward();
   await expect(heading(page)).toHaveText('Test Company Two');

@@ -79,6 +79,7 @@ ${eurPartStyles}
 .hn-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .hn-plot polyline { fill: none; stroke: var(--jo-blue); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .hn-dot { position: absolute; width: 8px; height: 8px; margin: 0 0 -4px -4px; border-radius: 50%; background: var(--jo-blue); }
+.hn-bar { position: absolute; border-radius: 4px 4px 0 0; background: var(--jo-blue); }
 .hn-month { position: absolute; top: 0; bottom: -30px; padding: 0; border: 0; background: none; color: var(--jo-sub); font: inherit; font-size: .76rem; cursor: pointer; }
 .hn-month > span { position: absolute; left: 0; right: 0; bottom: 4px; overflow: hidden; }
 .hn-month:hover, .hn-month:focus-visible { background: color-mix(in srgb, var(--jo-blue) 8%, transparent); }

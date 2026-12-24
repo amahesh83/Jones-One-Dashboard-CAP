@@ -6,9 +6,8 @@ import type { RateType } from './group-currency.ts';
 import { asText, eurCell } from './eur-figures.ts';
 import { COLUMN } from './eur.ts';
 import { formatAmount } from './invoiced.ts';
+import { MIGRATION_DOCUMENT_TYPES } from './migration-types.ts';
 import { money } from './summary.ts';
-
-export const MIGRATION_DOCUMENT_TYPES = ['ZZ'];
 
 // The migration lines of the chosen stored lines that are in the totals (lines of unknown origin are in none).
 const migrated = (lines: object) => ({

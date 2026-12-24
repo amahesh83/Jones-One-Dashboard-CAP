@@ -24,7 +24,8 @@ const RATES = [
   ['EURX', 'BHD', '20260101', '2.4'], ['EURX', 'BHD', '20260102', '2.5'], ['EURX', 'BHD', '20260103', '2.6'],
   ['EURX', 'JPY', '20260101', '-160'], ['M', 'BHD', '20260101', '3'],
 ];
-// Supplier invoice 5100000001 became accounting document 5000000001, which SAP translated a day later.
+// Supplier invoice 5100000001 became accounting document 5000000001, which SAP translated a day later. Invoice
+// 5100000002 has no accounting document: it stays in Invoiced, converted at its posting date and marked so.
 const TRANSLATED = { '5000000001': '20260102', '1900000001': '20260101' };
 
 async function publish({ rates = true, damage } = {}) {

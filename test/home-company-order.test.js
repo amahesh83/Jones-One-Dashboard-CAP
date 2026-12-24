@@ -1,25 +1,17 @@
-// AUD-66: on Home the companies that have figures are listed first.
+// AUD-66: the company table lists companies with figures first until the reader sorts a column.
+// The rendered order on Home is checked in e2e/home-company-order.spec.js.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildCompanyRows } from '../app/dashboard/home-company-first.js';
+import { figuresFirst, filterCompanies } from '../app/dashboard/company-first/model.js';
 
-const summary = (codes) => ({
-  loading: false,
-  error: null,
-  data: {
-    readiness: 'ready', version: 1, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [],
-    totals: codes.map((company_code) => ({ company_code, basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '1.00', lines: 1 })),
-  },
-});
-const companies = ['S001', 'S002', 'S003', 'S004'].map((code) => ({ code, name: `Synthetic ${code}`, currency: 'EUR' }));
-const order = (states) => buildCompanyRows({ companies, states, view: { companies: 'all' } }).map((row) => row.code);
+const row = (code, state) => ({ code, permittedName: `Synthetic ${code}`, cells: { invoiced: { state }, paid: { state: 'unpublished' } } });
+const order = (rows) => figuresFirst(filterCompanies(rows, '')).map((entry) => entry.code);
 
-test('companies with figures come first, each group keeping its order', () => {
-  const states = { invoiced: summary(['S002', 'S004']), paid: summary([]), committed: summary([]), open: summary([]) };
-  assert.deepEqual(order(states), ['S002', 'S004', 'S001', 'S003']);
+test('companies with figures come first, each group keeping its name order', () => {
+  assert.deepEqual(order([row('S004', 'ready'), row('S001', 'unpublished'), row('S002', 'partial'), row('S003', 'empty')]),
+    ['S002', 'S004', 'S001', 'S003']);
 });
 
 test('the order stays while a figure is still being read', () => {
-  const states = { invoiced: summary(['S002']), paid: { loading: true }, committed: summary([]), open: summary([]) };
-  assert.deepEqual(order(states), ['S001', 'S002', 'S003', 'S004']);
+  assert.deepEqual(order([row('S002', 'ready'), row('S001', 'loading')]), ['S001', 'S002']);
 });

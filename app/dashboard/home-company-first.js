@@ -729,20 +729,9 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
 
 // --- Company rows for CompanyHierarchy -------------------------------------
 
-// AUD-66: companies with figures come first. The order is left alone while a
-// figure is still being read, so rows do not move under the reader.
-const FIGURE_STATES = new Set(['ready', 'partial', 'stale']);
-
-function figuresFirst(rows) {
-  const states = rows.map((row) => Object.values(row.cells).map((cell) => cell?.state));
-  if (states.some((list) => list.includes('loading'))) return rows;
-  const has = states.map((list) => list.some((state) => FIGURE_STATES.has(state)));
-  return [...rows.filter((_, index) => has[index]), ...rows.filter((_, index) => !has[index])];
-}
-
 export function buildCompanyRows({ companies = [], states = {}, view = {}, fiscalState = null } = {}) {
   const list = Array.isArray(companies) ? companies : [];
-  return figuresFirst(list.map((company) => {
+  return list.map((company) => {
     const invoicedCell = buildMeasureCell({ state: states.invoiced, company, measureKey: 'invoiced' });
     const paidCell = buildMeasureCell({ state: states.paid, company, measureKey: 'paid' });
     const committedCell = buildMeasureCell({ state: states.committed, company, measureKey: 'committed' });
@@ -827,7 +816,7 @@ export function buildCompanyRows({ companies = [], states = {}, view = {}, fisca
       detail,
       drill: { report: 'invoiced', company: company.code },
     };
-  }));
+  });
 }
 
 function stripMeasureInfo(cell) {

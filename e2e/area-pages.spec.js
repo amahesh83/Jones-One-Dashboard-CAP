@@ -813,7 +813,7 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await expect(allocation).toContainText('Synthetic calculation, not reconciled to SAP');
   await expect(allocation.getByRole('region', { name: 'Allocation summary totals' })).toContainText('BHD 2.00');
   await expect(allocation).toContainText('Data version 5');
-  await expect(allocation).toContainText('Source: published allocation');
+  await expect(allocation).toContainText('Source: published allocation ·');
   await expect(allocation.getByRole('region', { name: 'Allocation coverage' })).toContainText('S001');
   await expect(allocation).toContainText('Source: published allocation coverage');
   await expect(allocation.getByRole('region', { name: 'Allocation coverage' })).toContainText('9');

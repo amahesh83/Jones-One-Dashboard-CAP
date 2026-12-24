@@ -143,7 +143,7 @@ test('Group finance Live Allocation reads summary and Coverage, handles unavaila
   await expect(totals).toContainText('LOCAL');
   await expect(totals).toContainText('EUR 160.00');
   await expect(allocation).toContainText('Data version 8');
-  await expect(allocation).toContainText('Source: published allocation');
+  await expect(allocation).toContainText('Source: published allocation ·');
   const coverage = allocation.getByRole('region', { name: 'Allocation coverage' });
   await expect(coverage).toContainText('IE01');
   await expect(allocation).toContainText('Source: published allocation coverage');

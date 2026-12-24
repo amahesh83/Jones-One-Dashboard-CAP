@@ -12,8 +12,7 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
 import { datedText, searchable } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
-import { isExportBusy } from '../../export-limits.js';
-import { EXPORT_LIMIT_TEXT } from '../../export-limits.js';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');

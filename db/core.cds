@@ -52,3 +52,34 @@ entity InvoiceNotes {
   key reason       : String(200);
       items        : Integer not null;
 }
+
+// Group currency EUR (decision 37, docs/measures/group-currency.md): the rates a measure used on a load, for the line
+// detail and the label, and what it could not convert. A missing amount is never zero; it is counted here.
+entity EurRatesUsed {
+  key load_id        : String(36);
+  key measure        : String(32);
+  key rate_type      : String(4);  // the chosen type
+  key currency       : String(5);
+  key rate_date      : Date;
+      used_type      : String(4);  // another one where SAP points the pair to it
+      direction      : String(8);  // wanted | opposite
+      valid_from     : Date not null;
+      rate           : Decimal(9, 5) not null;
+      factor_from    : Decimal(9, 0) not null;
+      factor_to      : Decimal(9, 0) not null;
+      old            : Boolean not null;
+      factors_differ : Boolean not null;
+}
+
+entity EurGaps {
+  key load_id      : String(36);
+  key measure      : String(32);
+  key rate_type    : String(4);
+  key company_code : String(4);
+  key month        : String(7); // of the rate date
+  key currency     : String(5);
+  key reason       : String(20);
+      first_rate   : Date;
+      lines        : Integer not null;
+      amount       : String(40) not null; // of the lines, in their own currency, as exact text
+}

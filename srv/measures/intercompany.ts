@@ -129,8 +129,17 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
   const companies = new Map(input.companies.map((row) => [row.company, row]));
   const partners = new Map(input.partners.map((row) => [partnerKey(row.side, row.number), row]));
   const headers = new Map(input.headers.map((row) => [documentKey(row), row]));
-  // A reversal of a payment is named by its number and month.
-  const byMonth = new Map(input.headers.map((row) => [`${row.company}/${row.document}/${row.posting_date.slice(0, 7)}`, row]));
+  // A payment, or its reversal, is found by company and number; the month only chooses between years.
+  const payments = new Map<string, Header[]>();
+  for (const row of input.headers) addTo(payments, `${row.company}/${row.document}`, row);
+  const paymentOf = (company: string, document: string, month: string): Header | undefined => {
+    const found = payments.get(`${company}/${document}`) ?? [];
+    if (found.length < 2) return found[0];
+    const posted = (row: Header) => row.posting_date.slice(0, 7);
+    // Paid can count a payment in a later month than its posting: then the latest one not after that month.
+    return found.find((row) => posted(row) === month) ??
+      found.filter((row) => posted(row) < month).sort((a, b) => (a.posting_date < b.posting_date ? 1 : -1))[0];
+  };
   const ledger = new Map<string, LedgerLine[]>();
   for (const row of input.ledger) addTo(ledger, documentKey(row), row);
   const orderAccounts = new Map<string, Set<string>>();
@@ -264,9 +273,9 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
       const nature = paymentNatureOf(item);
       for (const event of paid) {
         // Paid lines are dated by the payment document, or by its reversal; its translation date gives the EUR rate.
-        // The month of a Paid line is that of its event, which can be later than the payment was posted.
-        const payment = event.event_document === item.document ? header : byMonth.get(`${item.company}/${event.event_document}/${event.month}`) ??
-          { posting_date: header.posting_date, rate_date: '' };
+        // A payment that is not in the load gives no date: never the date of the invoice.
+        const payment = event.event_document === item.document ? header
+          : paymentOf(item.company, event.event_document, event.month) ?? { posting_date: '', rate_date: '' };
         add('PAID', toFixedDecimal(parseDecimal(event.amount), places(event.currency)),
           toFixedDecimal(parseDecimal(event.local_amount), places(company.currency)), event.month, event.event_document, nature, payment);
       }

@@ -66,3 +66,13 @@ view InvoiceLines as
         line.reversal_document,
         line.reversal_line
   };
+
+// Whether a version's EUR figures may be shown, for each rate type: ready, incomplete (lines without a rate) or failed
+// (a check did not hold; EUR is held back, the other views are not). A version with no row here was built without EUR.
+entity EurStatus {
+  key measure   : String(20);
+  key version   : Integer;
+  key rate_type : String(4);
+      state     : String(10) not null;
+      reason    : String(200) not null;
+}

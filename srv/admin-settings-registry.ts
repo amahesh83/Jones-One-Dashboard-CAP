@@ -4,6 +4,7 @@
 // Each default is the value the measure uses today, so a deployment that never changes a setting behaves as before.
 // A check accepts exactly what the measure accepts: a stored value the measure would refuse must never get in.
 import { ROLES } from './access.ts';
+import { RATE_TYPES } from './group-currency.ts';
 export interface SettingDef {
   name: string;
   group: string;
@@ -84,6 +85,15 @@ export const REGISTRY: SettingDef[] = [
     help: 'When off, creator IDs are hidden from the People service and published report; classification counts stay available. When on, each People group shows its creator ID. Personal-data privacy approval remains an owner step.',
     default: false,
     check: (value) => (typeof value === 'boolean' ? value : bad('The creator display setting must be true or false')),
+  },
+  {
+    // Decision 37. No report reads it yet; the first one that shows EUR takes `noConsumer` away.
+    name: 'currency.eur_rate_type', group: 'Currency', label: 'Rate type for group currency EUR',
+    help: 'Applies to all reports at once. No new import is needed. Figures in document and company currency do not change.',
+    default: 'EURX',
+    noConsumer: true,
+    check: (value) => ((RATE_TYPES as readonly unknown[]).includes(value)
+      ? value : bad(`The rate type must be one of ${RATE_TYPES.join(', ')}`)),
   },
 ];
 

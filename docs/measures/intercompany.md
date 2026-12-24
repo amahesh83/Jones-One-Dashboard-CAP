@@ -100,6 +100,8 @@ One record for each supplier or customer number. Evidence, in order:
 - **Paid is the Paid measure, not a second rule**: the same lines, signs, months and reversals (a KA
   reversal of a KZ payment included), so the two reports cannot disagree. The specification first
   described its own rule; Finance confirms this choice later.
+- For its group currency amount a paid line is dated by its payment document. When that document is not in
+  the load, the line has no date and no EUR amount, and says so.
 - "Paid on account, not yet cleared" is shown as its own line in the detail and is never added to Paid.
 - Special G/L lines are shown in the detail and added to nothing.
 - A line without its header is left out and counted.

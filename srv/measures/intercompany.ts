@@ -1,10 +1,11 @@
-// The intercompany lines of both books with their route, accounts and nature, for both books
+// The intercompany lines of both books with their route, accounts and nature, and each pair of companies
 // (docs/measures/intercompany.md). Amounts arrive as unsigned decimal text in their currency's units: the caller shifts
 // partner lines and the other lines of the document alike (TCURX), or the accounts cannot add up to the line.
 import { addTo } from '../group.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
 import { accountParts, type AccountKind, type LedgerLine } from './intercompany-accounts.ts';
 import { bookingRoute, documentNature, migrationNature, paymentNature, type LineNature, type ListedAccount, type Route } from './intercompany-nature.ts';
+import { pairsOf, type Pair } from './intercompany-pairs.ts';
 import { partnerKey, sapNumber, type Partner, type PartnerState, type Side } from './intercompany-partners.ts';
 
 // SPECIAL_GL lines are shown in the detail and added to nothing.
@@ -88,6 +89,7 @@ export interface LineAccount { line: number; kind: AccountKind; account: string;
 export interface IntercompanyResult {
   lines: Line[];
   accounts: LineAccount[];
+  pairs: Pair[];
   points: { code: LinePointCode; line: number }[]; // the own partner point names an excluded item instead
   unconfirmed_accounts: { chart: string; account: string }[]; // accounts that gave a nature before Finance confirmed them
   excluded: { company: string; document: string; year: string; item: string; reason: Exclusion }[];
@@ -270,7 +272,7 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     }
   }
   return {
-    lines, accounts, points, excluded,
+    lines, accounts, pairs: pairsOf(lines, companies), points, excluded,
     unconfirmed_accounts: [...unconfirmed.keys()].sort(compare).map((key) => unconfirmed.get(key)!),
   };
 }

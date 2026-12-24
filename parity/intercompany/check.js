@@ -85,7 +85,7 @@ export default async function check() {
   assert.deepEqual([...labelled].sort(), [...paired].sort(), 'every line of a pair has exactly one match label');
 }
 
-// Figures, accounts, exclusions and the points about lines and accounts, as the code works them out.
+// Figures, accounts, pairs, exclusions and the points about lines, pairs and accounts, as the code works them out.
 function compareCalculation(input, expected) {
   const actual = shaped(calculate(input));
   const sorted = (rows) => rows.map((row) => JSON.stringify(row, Object.keys(row).sort())).sort();
@@ -96,9 +96,10 @@ function compareCalculation(input, expected) {
     assert.deepEqual(sorted(actual.accounts.get(head) ?? []), sorted(account.groups), `calculated accounts ${head}`);
   }
   assert.deepEqual(sorted(actual.excluded), sorted(expected.excluded), 'calculated exclusions');
+  assert.deepEqual(sorted(actual.pairs), sorted(expected.pairs), 'calculated pairs');
   // Partner points are compared with the recognition, and the months of linked documents with the matching.
   const codes = new Set(['OWN_PARTNER', 'TEXT_SAYS', 'NO_ORDER_LARGE_ROUND', 'CHAIN_WITHOUT_ORDER', 'BOOKED_NOT_PURCHASE',
-    'NATURE_NOT_KNOWN', 'MIGRATION_ENTRY', 'ACCOUNT_NOT_CONFIRMED']);
+    'NATURE_NOT_KNOWN', 'MIGRATION_ENTRY', 'ACCOUNT_NOT_CONFIRMED', 'BOOKS_DIFFER']);
   assert.deepEqual(actual.points.sort(),
     expected.points.filter((point) => codes.has(point.code)).map((point) => `${point.code} ${point.key}`).sort(),
     'calculated points');

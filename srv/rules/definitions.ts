@@ -30,6 +30,7 @@ const TIMING = new Map<string, string>([
   ['committed.categories', UNUSED],
   ['committed.included_states', UNUSED],
   ['timing.overdue_tolerance_days', UNUSED],
+  ['currency.eur_rate_type', UNUSED],
 ]);
 
 // Each text field of a row and the longest it may be; the lengths match the service's types.

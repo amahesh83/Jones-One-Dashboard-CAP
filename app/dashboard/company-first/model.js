@@ -879,7 +879,7 @@ export function currencySummaryLabel({ currency = 'company', iso = '', currencyC
 export function reportingSummaryLabel({ count, total = null, measure = '', currencyCount = null } = {}) {
   if (!Number.isInteger(count) || count < 0) return '';
   const head = Number.isInteger(total)
-    ? `${count} of ${total} companies reporting`
+    ? `${count} of ${total} ${total === 1 ? 'company' : 'companies'} reporting`
     : `${count} ${count === 1 ? 'company' : 'companies'} reporting`;
   const parts = [head];
   if (measure) parts.push(measure);

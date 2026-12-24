@@ -489,7 +489,7 @@ test('Rows quick chips and currency filter apply on the server, clear, and offer
   await page.getByRole('button', { name: 'Show' }).click();
 
   const rows = page.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/Search loaded rows only: the service has no text-search contract for these rows/)).toBeVisible();
+  await expect(rows.locator('.report-rows-search-hint')).toHaveText('Searches the one row.');
   await expect(rows.getByLabel('Search loaded rows')).toBeVisible();
   await expect(rows.getByRole('searchbox')).toHaveCount(1);
   await expect.poll(() => requests.length).toBe(1);

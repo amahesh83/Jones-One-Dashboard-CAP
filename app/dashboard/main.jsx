@@ -604,6 +604,11 @@ function App({ pages }) {
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
+  // AUD-56: a tab is told apart from the others by the page it shows.
+  useEffect(() => {
+    document.title = `${crumbTitle} · Jones One Dashboard`;
+  }, [crumbTitle]);
+
   // Only confirmed authentication failures (401 or an HTML login redirect
   // page) prompt sign-in. Non-auth errors stay with their panel retry.
   useEffect(() => subscribeAuthRequired((event) => {
@@ -1542,7 +1547,7 @@ function App({ pages }) {
               {route.name !== 'home' && route.name !== 'compare' && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
                   aria-controls="scope-popover" onClick={() => (scopeOpen ? closeScopePopover() : openScopePopover())}>
-                  <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<span aria-hidden="true">⌄</span>
+                  <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<Icon name="down" />
                 </button>
               )}
               {scopeOpen && <div ref={scopePopoverRef} className="scope-popover panel" id="scope-popover" role="dialog" aria-label="Report scope" tabIndex={-1}>
@@ -1590,7 +1595,7 @@ function App({ pages }) {
               data-correlation-id={sessionExpired.correlationId ?? undefined}>
               <span className="banner-icon" aria-hidden="true">!</span>
               <p>
-                <strong>Session expired</strong>
+                <strong>Session expired</strong>{' '}
                 <span>Your session has expired. Sign in again to reload this data.</span>
               </p>
               <button type="button" className="button button-primary" onClick={signInAgain}>

@@ -19,6 +19,7 @@ import { companyAmount, companyCount, groupByCompany } from './present.js';
 import styles from './styles.js';
 import { isSignInFailure } from '../../service-state.js';
 import { datedText } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PREFIX = 'invoiced-by-company';
@@ -379,7 +380,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           : error ? (
             <ReportStatePanel
               state="error"
-              reason={`Invoiced by company could not be loaded: ${error.message}.`}
+              reason={`Invoiced by company could not be loaded: ${noStop(error.message)}.`}
               source={sourceFacts}
               onRetry={refresh}
               retryLabel="Refresh report"

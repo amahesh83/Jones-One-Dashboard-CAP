@@ -173,7 +173,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   const reads = mock.requests.filter(({ path }) => path.endsWith('/Coverage') || path.endsWith('/Groups'));
   expect(reads[0].query.get('companies')).toBe('S001,S002'); expect(reads[0].query.get('expected_version')).toBeNull();
   expect(reads[1].query.get('companies')).toBe('S001,S002'); expect(reads[1].query.get('expected_version')).toBe('12');
-  expect(reads[1].query.get('$orderby')).toBe('company_code,basis,currency,category,bucket');
+  expect(reads[1].query.get('$orderby')).toBe('basis desc,company_code,currency,category,bucket');
   for (const read of reads.slice(0, 2)) { expect(read.query.get('$select')).not.toContain('company_name'); expect(read.query.has('$filter')).toBe(false); }
 
   await page.addScriptTag({ content: axe.source }); expect(await violations(panel)).toEqual([]);
@@ -246,7 +246,9 @@ test('both collections page on demand using the same displayed version', async (
   await openAgeing(page, [], false); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
   const chart = panel.getByRole('region', { name: 'Age bucket chart preview' });
   await expect(chart.getByText(/final loaded series is omitted while more Groups may exist/)).toBeVisible();
-  await expect(chart.getByRole('figure')).toHaveCount(6);
+  // Every company-currency series is drawn, even beyond six (AUD-76).
+  await expect(chart.getByRole('figure')).toHaveCount(65);
+  await expect(chart.getByRole('figure', { name: / · DOCUMENT · / })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(chart.getByRole('figure', { name: /SYNTHETIC_199/ })).toHaveCount(0);
   const coverageRows = panel.getByRole('region', { name: 'Commitment Ageing coverage rows', exact: true });
@@ -442,7 +444,7 @@ test('Coverage and Groups sort on the server with allow-listed tie-breaks, aria-
   await expect(groups.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
   await expect(groups.getByRole('columnheader', { name: 'Company' })).toHaveAttribute('aria-sort', 'none');
   await expect(coverage.getByText(/Sorted by Business date, descending; ties by Company\./)).toBeVisible();
-  await expect(groups.getByText(/Sorted by Open commitment, descending; ties by Company, Basis, Currency, Category, Age bucket\./)).toBeVisible();
+  await expect(groups.getByText(/Company currency first\. Sorted by Open commitment, descending; ties by Company, Currency, Category, Age bucket\./)).toBeVisible();
   await expect(coverage.getByText(/Showing 1.2 of 2 rows/)).toBeVisible();
   await expect(groups.getByText(/Showing 1.4 of 4 rows/)).toBeVisible();
 
@@ -464,7 +466,7 @@ test('Coverage and Groups sort on the server with allow-listed tie-breaks, aria-
 
   const sortedReads = mock.requests.filter(({ path, query }) => (path.endsWith('/Coverage') || path.endsWith('/Groups')) && query.get('$count') === 'true');
   expect(sortedReads.some(({ path, query }) => path.endsWith('/Coverage') && query.get('$orderby') === 'business_date desc,company_code')).toBe(true);
-  expect(sortedReads.some(({ path, query }) => path.endsWith('/Groups') && query.get('$orderby') === 'open_commitment desc,company_code,basis,currency,category,bucket')).toBe(true);
+  expect(sortedReads.some(({ path, query }) => path.endsWith('/Groups') && query.get('$orderby') === 'basis desc,open_commitment desc,company_code,currency,category,bucket')).toBe(true);
   expect(sortedReads.some(({ path, query }) => path.endsWith('/Coverage') && query.get('$orderby') === 'business_date,company_code')).toBe(true);
   expect(sortedReads.some(({ path, query }) => path.endsWith('/Groups') && query.get('$orderby') === 'open_commitment,company_code,basis,currency,category,bucket')).toBe(true);
   for (const { query } of sortedReads) {
@@ -477,7 +479,7 @@ test('Coverage and Groups sort on the server with allow-listed tie-breaks, aria-
   // Flipping back to the default descending order is served from the cached read.
   await groups.getByRole('button', { name: 'Open commitment' }).click();
   await expect(groups.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
-  await expect(groups.getByText(/Sorted by Open commitment, descending; ties by Company, Basis, Currency, Category, Age bucket\./)).toBeVisible();
+  await expect(groups.getByText(/Company currency first\. Sorted by Open commitment, descending; ties by Company, Currency, Category, Age bucket\./)).toBeVisible();
 });
 
 test('Commitment Ageing report shell: back link, star, definition, question, coverage, basis and filters, figure, export and Continue exploring', async ({ page }) => {

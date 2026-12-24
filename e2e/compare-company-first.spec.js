@@ -416,7 +416,7 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   const homeApplied = page.getByRole('region', { name: 'Applied scope and filters' });
   await expect(homeApplied).toContainText('S001 · Synthetic Euro One');
   await expect(homeApplied).toContainText('Company currency · EUR');
-  await expect(homeApplied).toContainText('1 of 1 companies reporting');
+  await expect(homeApplied).toContainText('1 of 1 company reporting');
   await openCompare(page);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();

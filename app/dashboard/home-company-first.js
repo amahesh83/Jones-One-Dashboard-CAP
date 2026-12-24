@@ -848,12 +848,14 @@ export function appliedSummary({ companies = [], view = {}, invoicedState = null
   const iso = isos.length === 1 ? isos[0] : '';
   const knownCurrencyCount = Number.isInteger(currencyCount) && currencyCount > 0 ? currencyCount : isos.length;
   let reportingLabel = '';
+  // "1 of 1 companies" for a single company (AUD-55).
+  const noun = list.length === 1 ? 'company' : 'companies';
   let partial = false;
   let missingCount = 0;
   if (invoicedState && !invoicedState.loading) {
     if (invoicedState.error) {
-      if (codes.length && quietCodes(invoicedState.error, codes).length === codes.length) reportingLabel = `0 of ${list.length} companies reporting · Invoiced · No invoices`;
-      else if (isUnpublishedError(invoicedState.error)) reportingLabel = `0 of ${list.length} companies reporting · Invoiced · Not published`;
+      if (codes.length && quietCodes(invoicedState.error, codes).length === codes.length) reportingLabel = `0 of ${list.length} ${noun} reporting · Invoiced · No invoices`;
+      else if (isUnpublishedError(invoicedState.error)) reportingLabel = `0 of ${list.length} ${noun} reporting · Invoiced · Not published`;
       else if (isVersionError(invoicedState.error)) reportingLabel = 'Reporting check unavailable · version changed';
       else reportingLabel = 'Reporting unavailable';
     } else if (invoicedState.data) {
@@ -864,13 +866,13 @@ export function appliedSummary({ companies = [], view = {}, invoicedState = null
       const missingSelected = withoutRows.filter((code) => !quiet.includes(code));
       missingCount = missingSelected.length;
       const reported = Math.max(0, list.length - withoutRows.length);
-      const parts = [`${reported} of ${list.length} companies reporting`, 'Invoiced'];
+      const parts = [`${reported} of ${list.length} ${noun} reporting`, 'Invoiced'];
       if (quiet.length) parts.push(`${quiet.length} with no invoices`);
       if (knownCurrencyCount > 0) parts.push(`${knownCurrencyCount} ${knownCurrencyCount === 1 ? 'currency' : 'currencies'}`);
       reportingLabel = parts.join(' · ');
       partial = data.readiness === 'partial' || missingSelected.length > 0;
       if (data.readiness === 'wrong-period') {
-        reportingLabel = `0 of ${list.length} companies reporting · Invoiced · Outside selected period`;
+        reportingLabel = `0 of ${list.length} ${noun} reporting · Invoiced · Outside selected period`;
         partial = false;
       }
     } else {

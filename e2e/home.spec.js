@@ -187,7 +187,7 @@ for (const theme of ['light', 'dark']) {
     const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
     await expect(appliedScope).toContainText('S001 · Synthetic Company 01');
     await expect(appliedScope).toContainText('Company currency · JPY');
-    await expect(appliedScope).toContainText('1 of 1 companies reporting');
+    await expect(appliedScope).toContainText('1 of 1 company reporting');
     await expect(appliedScope).toContainText('Group EUR unavailable');
     await expect(appliedScope).toContainText(/no approved server-side conversion contract/i);
     await expect(appliedScope).toContainText(/never converted or combined/i);

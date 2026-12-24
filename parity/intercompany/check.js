@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal } from '../../srv/measures/decimal.ts';
+import { recognise } from './calculate.js';
 import { readCase } from './read.js';
 
 const sum = (amounts) => amounts.reduce((total, amount) => addDecimal(total, amount), parseDecimal('0'));
@@ -77,7 +78,20 @@ export default async function check() {
     ...expected.unlinked.SEVERAL, ...expected.unlinked.NONE, ...expected.unlinked.MIGRATION];
   const migrated = expected.figures.filter((figure) => figure.nature === 'MIGRATION').flatMap((figure) => figure.rows);
   assert.deepEqual([...expected.unlinked.MIGRATION].sort(), [...migrated].sort(), 'no migration entry is matched');
+  compareRecognition(input, expected);
   const paired = expected.figures.filter((figure) => ['BOUGHT', 'SOLD'].includes(figure.figure) && figure.partner)
     .flatMap((figure) => figure.rows);
   assert.deepEqual([...labelled].sort(), [...paired].sort(), 'every line of a pair has exactly one match label');
+}
+
+// Who is a group company, and the points about partners, as the code works them out.
+function compareRecognition(input, expected) {
+  const { partners, points } = recognise(input);
+  const sorted = (rows) => rows.map((row) => JSON.stringify(row)).sort();
+  assert.deepEqual(sorted(partners), sorted(expected.partners), 'partners');
+  const codes = new Set(['NOT_CONFIRMED', 'TRADING_PARTNER_ONLY', 'MISSED_BY_CLASS', 'TRADING_PARTNER_CONFLICT',
+    'FLAG_NOT_SET', 'UNKNOWN_FLAG_VALUE', 'UNKNOWN_IC_NUMBER', 'UNKNOWN_FINANCE_COMPANY']);
+  assert.deepEqual(points.map((point) => `${point.code} ${point.side}/${point.number}`).sort(),
+    expected.points.filter((point) => codes.has(point.code)).map((point) => `${point.code} ${point.key}`).sort(),
+    'partner points');
 }

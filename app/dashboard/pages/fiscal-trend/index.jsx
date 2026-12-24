@@ -16,6 +16,7 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
 const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
@@ -485,7 +486,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           state="error"
           reason={versionChanged
             ? 'The fiscal-period version changed while this report was open. Previous rows are withheld.'
-            : `Fiscal periods could not be loaded: ${error.message}.`}
+            : `Fiscal periods could not be loaded: ${noStop(error.message)}.`}
           source={sourceFacts}
           onRetry={() => setReload((value) => value + 1)}
           retryLabel={versionChanged ? 'Refresh report' : 'Retry report'}

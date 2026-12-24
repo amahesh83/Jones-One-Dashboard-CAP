@@ -1,0 +1,88 @@
+// The report built from a load's copied rows: two made-up companies that trade with each other, one pound invoice and
+// one yen invoice, a payment, and a supplier that is not of the group. All values are made up.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import cds from '@sap/cds';
+import { buildIntercompany } from '../srv/intercompany-build.ts';
+
+const model = await cds.load('db');
+const { SELECT, INSERT } = cds.ql;
+const load_id = 'made-up-load';
+const M = '300';
+
+async function database(paidBuilt = true) {
+  const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
+  const raw = (table, ...rows) => db.run(INSERT.into(`jod.raw.${table}`)
+    .entries(rows.map((row) => ({ load_id, source: 'synthetic', ...(table === 'TCURX' ? {} : { MANDT: M }), ...row }))));
+  await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: M, loaded_at: new Date().toISOString() }));
+  await db.run(INSERT.into('jod.load.LoadLog').entries({
+    load_id, table_name: 'TCURX', started_at: new Date().toISOString(), finished_at: new Date().toISOString(), seconds: 0, slices: 1,
+    source_rows: 1, loaded_rows: 1, status: 'ok',
+  }));
+  await raw('TCURX', { CURRKEY: 'JPY', CURRDEC: 0 });
+  await raw('TBSL', { BSCHL: '25', XZAHL: 'X' }, { BSCHL: '31', XZAHL: '' });
+  await raw('T001', { BUKRS: 'BB01', WAERS: 'EUR', RCOMP: 'BB0001', KTOPL: 'CHRT' }, { BUKRS: 'SS01', WAERS: 'EUR', RCOMP: 'SS0001', KTOPL: 'CHRT' });
+  await raw('LFA1', { LIFNR: 'ICSS01', NAME1: 'made up', VBUND: 'SS0001' }, { LIFNR: 'OTHER1', NAME1: 'made up' });
+  await raw('KNA1', { KUNNR: 'ICBB01', NAME1: 'made up', VBUND: 'BB0001' });
+  const head = (BUKRS, BELNR, BUDAT, more = {}) => ({ BUKRS, BELNR, GJAHR: '2025', BLART: 'KR', BUDAT, WAERS: 'GBP', AWTYP: 'BKPF', WWERT: BUDAT, ...more });
+  await raw('BKPF', head('BB01', '1900000001', '20250110', { XBLNR: '1800000001' }), head('SS01', '1800000001', '20250109', { BLART: 'DR' }),
+    head('BB01', '1900000002', '20250111', { WAERS: 'JPY' }), head('BB01', '2000000001', '20250301', { BLART: 'KZ', WWERT: '20250228' }),
+    head('BB01', '1900000003', '20250112'));
+  const line = (BUKRS, BELNR, BUZEI, KOART, SHKZG, WRBTR, DMBTR, more = {}) =>
+    ({ BUKRS, BELNR, GJAHR: '2025', BUZEI, KOART, SHKZG, WRBTR, DMBTR, ...more });
+  await raw('BSEG', line('BB01', '1900000001', '001', 'K', 'H', '100.00', '120.00'),
+    line('BB01', '1900000001', '002', 'S', 'S', '100.00', '120.00', { HKONT: '0000400000' }),
+    line('SS01', '1800000001', '001', 'D', 'S', '100.00', '120.00'),
+    line('SS01', '1800000001', '002', 'S', 'H', '100.00', '120.00', { HKONT: '0000600000' }),
+    // Yen are stored a hundredth of their value.
+    line('BB01', '1900000002', '001', 'K', 'H', '50.00', '30.00'), line('BB01', '1900000002', '002', 'S', 'S', '50.00', '30.00', { HKONT: '0000400000' }));
+  const item = (BUKRS, BELNR, BSCHL, SHKZG, WRBTR, DMBTR, more = {}) =>
+    ({ BUKRS, BELNR, GJAHR: '2025', BUZEI: '001', BSCHL, SHKZG, WRBTR, DMBTR, WAERS: 'GBP', ...more });
+  await raw('BSAK', item('BB01', '1900000001', '31', 'H', '100.00', '120.00', { LIFNR: 'ICSS01', AUGBL: '2000000001' }),
+    item('BB01', '2000000001', '25', 'S', '100.00', '120.00', { LIFNR: 'ICSS01', AUGBL: '2000000001' }));
+  await raw('BSIK', item('BB01', '1900000002', '31', 'H', '50.00', '30.00', { LIFNR: 'ICSS01', WAERS: 'JPY' }),
+    item('BB01', '1900000003', '31', 'H', '7.00', '8.00', { LIFNR: 'OTHER1' }));
+  await raw('BSID', item('SS01', '1800000001', '01', 'S', '100.00', '120.00', { KUNNR: 'ICBB01' }));
+  await raw('TCURR', { KURST: 'EURX', FCURR: 'GBP', TCURR: 'EUR', GDATU: String(99999999 - 20250101), UKURS: 1.2, FFACT: 1, TFACT: 1 });
+  if (paidBuilt) {
+    const paid = (basis, currency, amount, more = {}) => ({
+      load_id, company_code: 'BB01', basis, currency, month: '2025-03', entry_class: 'VENDOR_PAYMENT', source_year: '2025',
+      payment_key: '2000000001', line_key: '001', event_key: '2000000001', amount, ...more,
+    });
+    // The Paid measure also lists the cleared invoice, as not classified: that is no payment.
+    const cleared = { entry_class: 'UNCLASSIFIED', payment_key: '1900000001' };
+    await db.run(INSERT.into('jod.core.PaidLines').entries([
+      paid('DOCUMENT', 'GBP', '100.00'), paid('LOCAL', 'EUR', '120.00'),
+      paid('DOCUMENT', 'GBP', '100.00', cleared), paid('LOCAL', 'EUR', '120.00', cleared),
+    ]));
+  }
+  return db;
+}
+
+test('the report is built from the copied rows, with shifted amounts, accounts, links, payments and EUR', async () => {
+  const db = await database();
+  await buildIntercompany(db, load_id);
+  const of = (entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
+  const lines = (await of('IntercompanyLines')).sort((a, b) => (`${a.figure}${a.document_number}` < `${b.figure}${b.document_number}` ? -1 : 1));
+  assert.deepEqual(lines.map((row) => [row.figure, row.company_code, row.document_number, row.currency_code, Number(row.amount),
+    row.match_label, row.eur_eurx === null ? null : Number(row.eur_eurx), row.eur_date]), [
+    ['BOUGHT', 'BB01', '1900000001', 'GBP', 100, 'REFERENCE', 120, '2025-01-10'],
+    ['BOUGHT', 'BB01', '1900000002', 'JPY', 5000, 'NONE', null, '2025-01-11'],
+    ['PAID', 'BB01', '2000000001', 'GBP', 100, null, 120, '2025-02-28'],
+    ['SOLD', 'SS01', '1800000001', 'GBP', 100, 'REFERENCE', 120, '2025-01-09'],
+  ]);
+  const accounts = (await of('IntercompanyAccounts')).map((row) => `${row.kind} ${row.account} ${Number(row.amount)}`).sort();
+  assert.deepEqual(accounts, ['NET 0000400000 100', 'NET 0000400000 5000', 'NET 0000600000 100']);
+  assert.deepEqual((await of('IntercompanyPartners')).map((row) => `${row.side} ${row.partner_number} ${row.partner_company}`).sort(),
+    ['CUSTOMER ICBB01 BB01', 'SUPPLIER ICSS01 SS01']);
+  const [pounds] = (await of('IntercompanyPairs')).filter((row) => row.currency_code === 'GBP');
+  // The app holds no account list yet: the accounts are not on it, so bought and sold are not known.
+  assert.deepEqual([pounds.seller, pounds.buyer, Number(pounds.bought), Number(pounds.not_known_bought), Number(pounds.not_known_sold),
+    Number(pounds.paid), pounds.outcome], ['SS01', 'BB01', 0, 100, 100, 100, 'SMALL']);
+});
+
+test('without the Paid measure nothing is built', async () => {
+  const db = await database(false);
+  await assert.rejects(buildIntercompany(db, load_id), /needs the Paid measure/);
+  assert.equal((await db.run(SELECT.from('jod.core.IntercompanyLines'))).length, 0);
+});

@@ -88,6 +88,18 @@ entity IntercompanyPoints {
       line_no : Integer;     // null: the point is about an account
       chart   : String(4);
       account : String(10);
+      side           : String(8);  // with partner_number: the point is about a partner
+      partner_number : String(10);
+}
+
+// Which supplier and customer numbers are group companies, and on what evidence.
+entity IntercompanyPartners {
+  key load_id         : String(36);
+  key side            : String(8);
+  key partner_number  : String(10);
+      partner_company : String(4); // empty: no single company is known
+      state           : String(16) not null;
+      evidence        : String(255);
 }
 
 // Vendor and customer items of a group company that are in no figure, and why.

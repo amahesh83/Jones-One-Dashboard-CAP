@@ -61,6 +61,7 @@ import {
   fieldTypeFor,
   normalizePageSize,
   normalizeSort,
+  leadFor,
   orderByClause,
   pageInfo,
   parseCount,
@@ -376,11 +377,12 @@ export function ReportRows({
   const labelFor = (key) => sortSpec.labels?.[key]
     ?? columns.find((column) => column.key === key)?.label
     ?? key;
+  const lead = leadFor(activeSort, sortSpec);
   const tieLabels = [...new Set((Array.isArray(sortSpec.tieBreakers) ? sortSpec.tieBreakers : [])
-    .filter((field) => field !== activeSort.field && isAllowedField(field, sortSpec.allowed)))]
+    .filter((field) => field !== activeSort.field && field !== lead?.field && isAllowedField(field, sortSpec.allowed)))]
     .map(labelFor);
   const sortText = activeSort.field
-    ? `Sorted by ${labelFor(activeSort.field)}, ${activeSort.direction === 'desc' ? 'descending' : 'ascending'}`
+    ? `${lead ? `${lead.text}. ` : ''}Sorted by ${labelFor(activeSort.field)}, ${activeSort.direction === 'desc' ? 'descending' : 'ascending'}`
       + `${tieLabels.length ? `; ties by ${tieLabels.join(', ')}` : ''}.`
     : 'Default order.';
   const appliedText = filterSummary(cleanFilters, filterFields) || 'none';

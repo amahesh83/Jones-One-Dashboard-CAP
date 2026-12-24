@@ -4,6 +4,7 @@
 
 import { isSignInFailure } from '../../service-state.js';
 import { datedText } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 export function basisLabel(basis) {
   if (basis === 'LOCAL') return 'Local';
@@ -109,7 +110,7 @@ export function paidFailureInfo(error) {
   return {
     state: 'error',
     title: 'Could not load',
-    reason: error.message ? `Paid rows could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page.` : 'Paid rows could not be loaded. Change the scope and choose Show again, or refresh the page.',
+    reason: error.message ? `Paid rows could not be loaded: ${noStop(error.message)}. Change the scope and choose Show again, or refresh the page.` : 'Paid rows could not be loaded. Change the scope and choose Show again, or refresh the page.',
     hint: 'Change the scope and choose Show again, or refresh the page.',
   };
 }

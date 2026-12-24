@@ -1,7 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
-import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
+import { currencyFirst, normalizeSort, odataLiteral, previewSeries, sanitizeFilters } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { panelStateForFailure, typedCount, typedMoney } from '../po-overview/procurement-cf.js';
@@ -28,7 +28,9 @@ import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 const SERVICE = 'odata/v4/open-commitment/';
 const OPEN_COMMITMENT_NOTES = notesFor('open-commitment');
 const SNAPSHOT_PAGE_SIZE = 200;
-const SNAPSHOT_ORDER = ['company_code', 'basis', 'currency', 'category'];
+// The first page holds the company-currency groups of every company when that currency is chosen (AUD-76).
+const snapshotOrder = (currency) => (currency === 'document'
+  ? ['company_code', 'basis', 'currency', 'category'] : ['basis desc', 'company_code', 'currency', 'category']);
 const SELECT_FIELDS = ['version', 'company_code', 'category', 'basis', 'currency', 'open_commitment', 'line_count'];
 const SLICE_KEYS = ['company_code', 'basis', 'currency', 'category'];
 
@@ -56,14 +58,14 @@ const GROUPS_FILTER_HINT = 'Company, basis, currency and category are the only G
   + 'and each applies to all published groups, not only the rows loaded. '
   + 'Open Commitment has no date dimension, so no date filter applies.';
 
-function snapshotUrl(companies) {
+function snapshotUrl(companies, currency) {
   return `${SERVICE}Groups?companies=${encodeURIComponent(companies)}`
-    + `&$select=${SELECT_FIELDS.join(',')}&$orderby=${SNAPSHOT_ORDER.join(',')}`
+    + `&$select=${SELECT_FIELDS.join(',')}&$orderby=${snapshotOrder(currency).join(',')}`
     + `&$top=${SNAPSHOT_PAGE_SIZE}&$skip=0`;
 }
 
-async function readSnapshot(companies, signal) {
-  const response = await fetch(snapshotUrl(companies), { signal });
+async function readSnapshot(companies, currency, signal) {
+  const response = await fetch(snapshotUrl(companies, currency), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -166,7 +168,7 @@ function companySeries(rows) {
   return grouped;
 }
 
-function CompanyChart({ groups, more, version, onSlice }) {
+function CompanyChart({ groups, more, version, currency, onSlice }) {
   if (version === null) return null;
   if (!groups.length) {
     return <section className="open-commitment-chart" aria-label="Open commitment chart">
@@ -177,7 +179,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
 
   const allSeries = companySeries(groups);
   const incomplete = more ? allSeries.pop() : null;
-  const preview = allSeries.slice(0, 6);
+  const preview = previewSeries(allSeries, currency, 6);
   const beyondPreview = allSeries.length > preview.length;
   return <section className="open-commitment-chart" aria-label="Open commitment chart">
     <h2 className="open-commitment-chart-title">Open commitment by company</h2>
@@ -185,7 +187,7 @@ function CompanyChart({ groups, more, version, onSlice }) {
       <div><span className="dot" aria-hidden="true" />Open commitment</div>
       <div><span className="dot" aria-hidden="true" />Negative amount</div>
     </div>
-    <p className="open-commitment-chart-note">Version {version}. Current position, not a dated as-of position: the service returns no as-of date and the dashboard date range is not applied. Showing up to six complete company, basis and currency series from the currently loaded Groups rows. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented. Order lines are listed from View items beside a PO group in the table.</p>
+    <p className="open-commitment-chart-note">Version {version}. Current position, not a dated as-of position: the service returns no as-of date and the dashboard date range is not applied. Showing up to six complete company, basis and currency series from the currently loaded Groups rows; {currency === 'document' ? 'document currencies come first, and every company-currency series is drawn as well' : 'company-currency series come first and are all drawn, even beyond six'}. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented. Order lines are listed from View items beside a PO group in the table.</p>
     {incomplete && <p className="open-commitment-chart-note">The final loaded series is omitted while more Groups may exist, because it could continue on the next page.</p>}
     {beyondPreview && <p className="open-commitment-chart-note">Additional complete loaded series are omitted from this compact preview and remain in the exact table.</p>}
     {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
@@ -401,7 +403,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     json(`${SERVICE}summary(companies=${text(view.companies)})`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setSummary(result); })
       .catch(() => {});
-    readSnapshot(view.companies, controller.signal).then((result) => {
+    readSnapshot(view.companies, view.currency, controller.signal).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) setError(failure);
@@ -513,7 +515,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         onClearFilters={clearRowFilters}
         filterHint={GROUPS_FILTER_HINT}
         showFilters={paged}
-        sortSpec={GROUPS_SORT}
+        sortSpec={{ ...GROUPS_SORT, lead: currencyFirst(view.currency) }}
         sort={rowsSort}
         onSortChange={setRowsSort}
         paged={paged}
@@ -570,7 +572,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {status}
       {loadingStatus}
       {data && <>
-        <CompanyChart groups={data.groups} more={data.more} version={data.version}
+        <CompanyChart groups={data.groups} more={data.more} version={data.version} currency={view.currency}
           onSlice={(partial) => applySlice(partial)} />
         {tableVersion === null ? noGroupsStatus : <>
           <p className="open-commitment-table-hint">Showing the first loaded page of groups; the Rows tab shows the full paged table.</p>

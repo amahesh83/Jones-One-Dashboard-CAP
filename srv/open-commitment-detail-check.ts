@@ -148,7 +148,7 @@ export async function proofFor(db: any, pair: PublishedPair & { ageing: { versio
       if (old.outcome !== 'RUNNING') runs.delete(other);
     }
     const started = run;
-    const turn = queue.then(() => finish(db, pair, started, options));
+    const turn = queue.then(() => finish(db, pair, started, { ...options, keyed: { load, coverage } }));
     queue = turn;
     started.done = turn;
   }
@@ -232,6 +232,8 @@ export interface ProofOptions {
   historyLimit?: number;
   /** Asked before each batch: true ends the work, which is then unfinished. */
   stopped?: () => boolean;
+  /** The load and coverage rows the caller made its key from: proven on these. Read here when not given. */
+  keyed?: { load: any; coverage: any };
 }
 export interface ProofResult { failed: 'P2' | 'P6' | 'P7' | 'P8' | null; lines: number }
 
@@ -247,9 +249,9 @@ export async function proveLines(db: any, pair: PublishedPair, options: ProofOpt
   const read = (query: any): Promise<any[]> => db.tx((tx: any) => tx.run(query));
   if (!ageing || ageing.load_id !== open.load_id) return { failed: 'P2', lines: 0 };
   const load_id = ageing.load_id;
-  const [coverage] = await read(SELECT.from('jod.mart.CommitmentAgeingCoverage')
+  const [coverage] = options.keyed ? [options.keyed.coverage] : await read(SELECT.from('jod.mart.CommitmentAgeingCoverage')
     .where({ version: ageing.version, company_code }));
-  const [load] = await read(SELECT.from('jod.raw.Loads').where({ load_id }));
+  const [load] = options.keyed ? [options.keyed.load] : await read(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!coverage || !load) return { failed: 'P2', lines: 0 };
   const rawKey = { load_id, source: load.source, MANDT: load.client };
   const sooner = await db.tx((tx: any) => datesAndOrders(tx, rawKey, load_id, company_code, coverage));

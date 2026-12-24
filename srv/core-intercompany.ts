@@ -1,6 +1,8 @@
 // Keeps one load's intercompany report, after checking that its totals tie to its own lines
 // (docs/measures/intercompany.md). Nothing is kept when they do not.
 import cds from '@sap/cds';
+import type { RateBook } from './group-currency.ts';
+import { eurColumns } from './measures/intercompany-eur.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, type Decimal } from './measures/decimal.ts';
 import type { IntercompanyResult, Line } from './measures/intercompany.ts';
 
@@ -58,7 +60,8 @@ export function tieProblems(result: IntercompanyResult): string[] {
   return problems;
 }
 
-export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult): Promise<void> {
+/** `book` is the load's SAP rates; with none, the EUR columns stay empty. */
+export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null): Promise<void> {
   const problems = tieProblems(result);
   if (problems.length) throw new Error(`Intercompany totals do not tie: ${problems.slice(0, 5).join('; ')}`.slice(0, 500));
 
@@ -80,6 +83,7 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       order_number: line.order, reference_text: line.reference, cross_company_number: line.cross_company_number,
       header_text: line.header_text, clearing_document: line.clearing_document,
       match_label: linkOf.get(line_no)?.match_label ?? null, link_no: linkOf.get(line_no)?.link_no ?? null,
+      ...(book ? eurColumns(line, book) : {}),
     })),
     IntercompanyAccounts: result.accounts.map((part) => {
       const part_no = partNumbers.get(part.line) ?? 0;

@@ -71,3 +71,12 @@ test('input that cannot be right stops the calculation', () => {
   assert.throws(one({ currency: 'GBP' }), /no decimal places/);
   assert.throws(one({}, { items: [item('5100000001'), item('5100000001')] }), /listed twice/);
 });
+
+test('a paid line is dated by its payment document, and says so when that document is not there', () => {
+  const dates = (payment) => calculateIntercompany(input({
+    headers: [header('5100000001', '2025-01-10'), ...payment], items: [item('5100000001', { clearing_document: 'C1' })],
+    ledger: lines('5100000001', '400000'), paid: [paid('5100000001', '1500000001')],
+  })).lines.filter((line) => line.figure === 'PAID').map((line) => [line.posting_date, line.rate_date]);
+  assert.deepEqual(dates([header('1500000001', '2025-03-01', { type: 'KZ', rate_date: '2025-02-27' })]), [['2025-03-01', '2025-02-27']]);
+  assert.deepEqual(dates([]), [['2025-01-10', '']]);
+});

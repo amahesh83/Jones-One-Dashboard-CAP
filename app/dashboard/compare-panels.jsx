@@ -779,7 +779,7 @@ function SupplierClassDetails({
         invoicedState.spendError.code === 'TooManyRows' ? (
           <>
             <p role="note" className="jo-state">
-              The supplier-class breakdown exceeds the service row limit: {invoicedState.spendError.message}.
+              The supplier-class breakdown is too large for these dates.
               Narrow the supported Invoiced posting-date range and retry.
             </p>
             {narrowSuggestion && (!narrow || narrow.month !== narrowSuggestion.month) && (

@@ -395,7 +395,7 @@ test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier
   await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
   await expect(finance(page).getByRole('cell', { name: /JPY \(125\.25\)/ }).first()).toBeVisible();
   const details = await openExactDetails(page);
-  await expect(details).toContainText(/supplier-class breakdown exceeds the service row limit/i);
+  await expect(details).toContainText(/supplier-class breakdown is too large/i);
   await expect(details).toContainText(/Narrow the supported Invoiced posting-date range and retry/i);
   await expect(details.getByRole('button', { name: /Narrow supplier classes to/ })).toBeVisible();
   await expect(details.locator('svg.jo-donut')).toHaveCount(0);

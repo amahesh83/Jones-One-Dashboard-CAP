@@ -470,7 +470,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
           <section className="allocation-section" aria-label="Allocation groups rows">
             <h2>Groups by company, basis, currency and category</h2>
             <p className="allocation-section-note">
-              Server-paged exact groups returned by AllocationService.Groups. Filters and sorting are sent to the server; no amount is summed in the browser.
+              Exact published groups, a page at a time. Filters and sorting apply to all of them; no amount is summed in the browser.
             </p>
             <p className="allocation-scroll-cue">
               Wide rows table: focus the table region and use the Left and Right arrow keys to scroll sideways.
@@ -486,7 +486,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
               entity="Groups"
               params={groupParams}
               filterFields={filterFields}
-              filterHint="Filter options come from every published group in your selection, not only the rows loaded here. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; no date dimension applies and saved scope documents are not applied."
+              filterHint="Filter options come from every published group in your selection, not only the rows loaded here. Filtering by company, basis, currency or category applies to all groups; no date dimension applies and saved scope documents are not applied."
               showFilters
               sortSpec={GROUP_SORT}
               paged
@@ -519,7 +519,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
               entity="Lines"
               params={lineParams}
               filterFields={filterFields}
-              filterHint="Filter options come from every scoped published group, not from the loaded share rows. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; loaded-row search narrows only the current page and saved scope documents are not applied."
+              filterHint="Filter options come from every scoped published group, not from the loaded share rows. Filtering by company, basis, currency or category applies to all share rows; loaded-row search narrows only the current page and saved scope documents are not applied."
               showFilters
               sortSpec={LINE_SORT}
               paged

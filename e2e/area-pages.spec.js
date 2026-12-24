@@ -290,9 +290,9 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
 
   await openArea(page, 'procurement');
   const coverage = page.getByRole('region', { name: 'Procurement coverage' });
-  await expect(coverage).toContainText('Committed summary (committed/summary)');
+  await expect(coverage).toContainText('Committed summary');
   await expect(coverage).toContainText('Data version 31');
-  await expect(coverage).toContainText('PO counts by company (po-counts/Companies)');
+  await expect(coverage).toContainText('PO counts by company');
   await expect(coverage).toContainText('Business date 2026-12-10');
   expect(record.committedUrl).toContain("companies='S001'");
   expect(record.openCommitmentUrl).toContain("companies='S001'");
@@ -637,7 +637,7 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(poButtons.nth(0)).not.toContainText('BHD');
   await expect(poButtons.nth(1)).not.toContainText('BHD');
   const poNote = poChart.locator('.area-chart-note');
-  await expect(poNote).toContainText('Top returned supplier groups ranked by PO count descending (service top rows)');
+  await expect(poNote).toContainText('Top returned supplier groups ranked by PO count descending (top rows)');
   await expect(poNote).toContainText('first 200 returned rows');
   await expect(poNote).toContainText('Purchase order counts are not spend');
   await expect(poNote).toContainText('other currencies are in the report if multiple');
@@ -762,7 +762,7 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
 
   const documentChart = page.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
   await expect(documentChart.getByText(/Document basis · amount in BHD/)).toBeVisible();
-  await expect(documentChart.getByText(/Service: invoiced\/summary/)).toBeVisible();
+  await expect(documentChart.getByText(/Source: published invoices/)).toBeVisible();
   await expect(documentChart.getByRole('button', { name: 'S001 · PO: BHD 1,200.00. Open the Invoiced by company report.' })).toBeVisible();
   await expect(documentChart.getByRole('button', { name: 'S001 · No PO: BHD 250.00. Open the Invoiced by company report.' })).toBeVisible();
   const localChart = page.getByRole('region', { name: 'Invoiced by company · Local', exact: true });
@@ -775,7 +775,7 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await expect(fiscal.getByText(/periods 1–12 follow the company fiscal calendar/)).toBeVisible();
   await expect(fiscal.getByRole('button', { name: '2026 / 01: BHD 1,000.00. Open the Fiscal Trend report.' })).toBeVisible();
   await expect(fiscal.getByRole('button', { name: '2026 / 02: BHD 200.00. Open the Fiscal Trend report.' })).toBeVisible();
-  await expect(fiscal.getByText(/Service: fiscal-periods\/Periods/)).toBeVisible();
+  await expect(fiscal.getByText(/Source: published fiscal periods/)).toBeVisible();
   await expect(fiscal.getByText(/Data version 7/)).toBeVisible();
   await expect(fiscal.getByText('How this is calculated')).toBeVisible();
   await fiscal.locator('details.area-how summary').click();
@@ -806,9 +806,9 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await expect(allocation).toContainText('Synthetic calculation, not reconciled to SAP');
   await expect(allocation.getByRole('region', { name: 'Allocation summary totals' })).toContainText('BHD 2.00');
   await expect(allocation).toContainText('Data version 5');
-  await expect(allocation).toContainText('Service: allocation/summary');
+  await expect(allocation).toContainText('Source: published allocation');
   await expect(allocation.getByRole('region', { name: 'Allocation coverage' })).toContainText('S001');
-  await expect(allocation).toContainText('Service: allocation/Coverage');
+  await expect(allocation).toContainText('Source: published allocation coverage');
   await expect(allocation.getByRole('region', { name: 'Allocation coverage' })).toContainText('9');
   await expect(allocation.getByRole('button', { name: 'Open report — the Allocation report' })).toBeVisible();
   expect(record.allocationSummaryUrl).toContain("companies='S001'");

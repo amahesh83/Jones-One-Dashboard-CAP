@@ -50,7 +50,7 @@ const GROUPS_SORT = {
 };
 
 const GROUPS_FILTER_HINT = 'Company, basis, currency and category are the only Groups dimensions filtered here, '
-  + 'and every value is sent to the server as an allow-listed $filter predicate. '
+  + 'and each applies to all published groups, not only the rows loaded. '
   + 'Open Commitment has no date dimension, so no date filter applies.';
 
 function snapshotUrl(companies) {

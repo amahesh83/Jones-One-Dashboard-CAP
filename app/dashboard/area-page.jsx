@@ -227,11 +227,11 @@ const FETCHERS = {
   },
   'po-counts-companies': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Companies?companies=${encodeURIComponent(view.companies)}&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Service coverage dates shown · first 200 returned rows only',
+    'Coverage dates as published · first 200 rows only',
   ),
   'po-counts-vendors': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Vendors?companies=${encodeURIComponent(view.companies)}&$orderby=${encodeURIComponent('po_count desc,company_code,vendor_code,currency')}&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Vendor names are not shown · top returned supplier groups ranked by PO count descending (service top rows) · first 200 returned rows only',
+    'Vendor names are not shown · top returned supplier groups ranked by PO count descending (top rows) · first 200 rows only',
   ),
   'timing-coverage': async (view, signal) => entityPayload(
     await readRows(`odata/v4/invoice-timing/Coverage?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,loaded_at,source_invoice_count,pair_rows,ambiguous_invoices&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
@@ -545,10 +545,10 @@ function barsForChart(descriptor, payload, chartOptions = {}, format = DEFAULT_A
       notes.push('Only the first currency is charted here; the other currencies are in the report.');
     }
     if (poCount && sourceRows.some((row) => row.vendor_code)) {
-      notes.push('Top returned supplier groups ranked by PO count descending (service top rows), capped at the first 200 returned rows; chart order follows the selected sort. Purchase order counts are not spend; other currencies are in the report if multiple.');
+      notes.push('Top returned supplier groups ranked by PO count descending (top rows), capped at the first 200 returned rows; chart order follows the selected sort. Purchase order counts are not spend; other currencies are in the report if multiple.');
     }
     if (countChart && !sourceRows.some((row) => row.vendor_code)) {
-      notes.push('Date-free PO count by company from the service publication (no monthly PO history is published); service coverage dates are in the table and report.');
+      notes.push('Date-free PO count by company as published (no monthly PO history is published); coverage dates are in the table and report.');
     }
     return { bars, unit, extraNote: notes.join(' ') };
   }
@@ -728,10 +728,10 @@ function StatePanel({ state, label, error, meta, onRetry }) {
     return <p className="area-state"><strong>— Not published yet.</strong> Missing publication is not an empty result and does not mean zero. Open the report, or try another scope.</p>;
   }
   if (state === 'limit') {
-    return <p className="area-state"><strong>— Supplier-class limit reached.</strong> The supplier-class breakdown exceeds the server&apos;s 100,000-row limit for these dates. Invoiced totals are unchanged. Open Spend by supplier class to narrow the supplier-class dates; the dashboard scope is not changed.</p>;
+    return <p className="area-state"><strong>— Supplier-class limit reached.</strong> The supplier-class breakdown is too large for these dates. Invoiced totals are unchanged. Open Spend by supplier class to narrow the supplier-class dates; the dashboard scope is not changed.</p>;
   }
   if (state === 'unavailable') {
-    return <p className="area-state"><strong>— Not available yet.</strong> This figure needs a summary the service does not publish yet. The report rows may still be available.</p>;
+    return <p className="area-state"><strong>— Not available yet.</strong> This figure needs a summary that is not published yet. The report rows may still be available.</p>;
   }
   if (state === 'version-changed') {
     return <p role="alert" className="area-state area-state-error">The data version changed while this panel was loading, so its previous values are withheld.
@@ -1131,9 +1131,9 @@ function coverageRow(read, result, hasScope) {
   if (result.status === 'error') {
     const kind = classifyError(result.error);
     if (kind === 'not-published') return { status: 'Not published', detail: 'Missing publication is not an empty result and does not mean zero.', tone: 'warn' };
-    if (kind === 'limit') return { status: 'Limit reached', detail: 'Supplier-class breakdown exceeds the 100,000-row source limit; open Spend by supplier class to narrow dates.', tone: 'warn' };
+    if (kind === 'limit') return { status: 'Limit reached', detail: 'Supplier-class breakdown is too large for these dates; open Spend by supplier class to narrow dates.', tone: 'warn' };
     if (kind === 'version-changed') return { status: 'Version changed', detail: 'Previous values withheld; refresh to recover.', tone: 'warn' };
-    if (kind === 'unavailable') return { status: 'Unavailable', detail: 'The service does not publish this summary yet.', tone: 'warn' };
+    if (kind === 'unavailable') return { status: 'Unavailable', detail: 'This summary is not published yet.', tone: 'warn' };
     return { status: 'Error', detail: `${safeServiceMessage(result.error, 'The service could not be loaded')}.`, tone: 'warn' };
   }
   const meta = result.payload?.meta ?? {};
@@ -1164,7 +1164,7 @@ function CoveragePanel({ area, title, results, hasScope }) {
   return (
     <section id="area-coverage" className="area-panel area-coverage" aria-label={`${title} coverage`} tabIndex={-1}>
       <div className="area-panel-head"><h2>Coverage</h2></div>
-      <p className="area-panel-desc">Each source keeps its own version, coverage window and publication state; there is no shared cross-service snapshot.</p>
+      <p className="area-panel-desc">Each source keeps its own version, coverage window and publication state; there is no single snapshot across them.</p>
       <ul className="area-coverage-list">
         {reads.map((read) => {
           const row = coverageRow(read, results[read.call], hasScope);
@@ -1265,7 +1265,7 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
         <MetricCard label="Orders placed" icon="orders" primary state={countState} items={countItems}
           result={counts} hasScope={hasScope} reportId="po-counts"
           reportTitle={titleFor('po-counts', 'PO counts')} onNavigate={onNavigate} onRetry={onRetry}
-          extraNote="Counts only, no amounts · service coverage dates shown; dashboard dates do not filter this read." />
+          extraNote="Counts only, no amounts · published coverage dates shown; dashboard dates do not filter this read." />
         <MetricCard label="Still open" icon="clock"
           customUnavailable="Open-order counts are not published. Outstanding value is published as Open commitment in the report and in the totals above."
           reportId="open-commitment" reportTitle={titleFor('open-commitment', 'Open Commitment')}
@@ -1287,17 +1287,17 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
         mode="procurement"
         title="Purchase commitments"
         subtitle="PO counts use their own publication coverage dates; Committed applies the dashboard dates; Open commitment is a separate snapshot. Amounts stay in company currency."
-        periodLabel={view?.from && view?.to ? `${view.from} to ${view.to}` : 'Service coverage dates shown per read'}
+        periodLabel={view?.from && view?.to ? `${view.from} to ${view.to}` : 'Coverage dates shown with each figure'}
         rows={companyRows}
         state={companyTableState}
         reason={companyTableState === 'error' ? 'The procurement summary reads could not be loaded. Retry or open the report.' : companyTableState === 'unpublished' ? 'No procurement publication is available for this selection.' : undefined}
         hint="No cross-currency total or ranking; each company keeps its own ISO currency."
-        source={{ id: 'po-counts/Companies · committed/summary · open-commitment/summary' }}
+        source={{ id: 'published purchase orders, commitments and open commitment' }}
         onRetry={onRetry}
         formatValue={format.formatValue}
         formatExact={format.formatExact}
         onDrill={(payload) => onNavigate(payload?.reportId ?? 'po-counts')}
-        footnote="PO counts, Committed and Open commitment keep their own service versions and dates. Open commitment is an as-of snapshot and is never added to Committed. No cross-currency total or ranking; each company keeps its own ISO currency."
+        footnote="PO counts, Committed and Open commitment keep their own versions and dates. Open commitment is an as-of snapshot and is never added to Committed. No cross-currency total or ranking; each company keeps its own ISO currency."
       />
 
       <div className="area-charts">
@@ -1373,7 +1373,7 @@ function ProcurementDashboard({ area, results, hasScope, view, reports, onNaviga
                 </tbody>
               </table>
             </div>
-            <p className="area-footnote">{footnoteText(ageingMeta, 'Business date', 'Service: commitment-ageing/Coverage and Groups')}</p>
+            <p className="area-footnote">{footnoteText(ageingMeta, 'Business date', 'Source: published commitment ageing')}</p>
             <HowCalculated descriptor={{ definitionId: 'commitment-ageing' }} />
           </>
         ) : (
@@ -1553,7 +1553,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
                 data.coverage?.lines_outside_window !== undefined ? `Outside window ${data.coverage.lines_outside_window}` : null,
                 data.coverage?.lines_truncated ? 'Published line list capped' : null,
               ),
-            }, 'Business date', 'Service: po-ageing/detail')}</p>
+            }, 'Business date', 'Source: published PO ageing')}</p>
           </>
         )}
       </div>
@@ -1593,7 +1593,7 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
   const rows = invoiced?.status === 'ready' ? summaryRowsFor(invoiced.payload, {}) : [];
   const groups = groupSummaryRows(rows);
   const originState = panelState({ hasScope, result: invoiced, count: rows.length });
-  const invoicedDescriptor = { definitionId: 'invoiced', source: 'Service: invoiced/summary' };
+  const invoicedDescriptor = { definitionId: 'invoiced', source: 'Source: published invoices' };
 
   function openSlice(id, slice, fallback) {
     const serialized = serializeSlice(slice);
@@ -1729,12 +1729,12 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
       <div className="area-charts-grid two">
         <AgeingBucketsPanel descriptor={{
           label: 'Invoice ageing by bucket', reportId: 'payables-ageing', call: 'ageing-buckets',
-          kind: 'ageingBuckets', definitionId: 'payables-ageing', source: 'Service: payables-ageing/Groups',
+          kind: 'ageingBuckets', definitionId: 'payables-ageing', source: 'Source: published payables ageing',
         }} result={resultFor('ageing-buckets')} hasScope={hasScope}
           reportTitle={titleFor('payables-ageing', 'Payables Ageing')} onNavigate={onNavigate} onRetry={onRetry} />
         <SupportingPanel descriptor={{
           label: 'Invoice timing coverage', reportId: 'invoice-timing', call: 'timing-coverage',
-          definitionId: 'invoice-timing', asOfLabel: 'As of', source: 'Service: invoice-timing/Coverage',
+          definitionId: 'invoice-timing', asOfLabel: 'As of', source: 'Source: published invoice timing',
           metrics: [
             { label: 'Source invoices', field: 'source_invoice_count' },
             { label: 'Date-pair rows', field: 'pair_rows' },
@@ -1973,7 +1973,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
                 Open report <AreaIcon name="right" />
               </button>
             </div>
-            <p className="area-footnote">{trendFootnote(result.payload.meta, periods, 'Service: fiscal-periods/Periods')}</p>
+            <p className="area-footnote">{trendFootnote(result.payload.meta, periods, 'Source: published fiscal periods')}</p>
             <HowCalculated descriptor={{ definitionId: 'fiscal-trend', how: 'Only PO-linked origins are charted in this trend; all origins are in the Invoiced origin panel. Missing fiscal periods inside the returned range are shown as gaps, never zeros, and special periods 13–16 are never drawn as calendar months.' }} />
           </>
         )
@@ -2103,7 +2103,7 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
   const poResult = resultFor('po-counts-vendors');
   const topReason = area.unavailable?.find((item) => item.title === 'Top three suppliers and concentration');
   const profileReason = area.unavailable?.find((item) => item.title === 'Supplier profile');
-  const spendDescriptor = { label: 'Invoiced by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierSpend', definitionId: 'supplier-classes', source: 'Service: invoiced/supplierSpend' };
+  const spendDescriptor = { label: 'Invoiced by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierSpend', definitionId: 'supplier-classes', source: 'Source: published invoices by supplier class' };
   const classChart = { title: 'Spend by supplier class', reportId: 'supplier-classes', call: 'supplier-spend', kind: 'supplierClasses', definitionId: 'supplier-classes' };
   const poChart = { title: 'PO count by supplier', reportId: 'supplier-po-counts', reportTitle: 'Suppliers by PO count', call: 'po-counts-vendors', kind: 'entityCurrency', field: 'po_count', valueKind: 'count', definitionId: 'supplier-po-counts' };
   const poPayload = poResult?.status === 'ready' ? poResult.payload : null;
@@ -2226,7 +2226,7 @@ function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasSc
                 </tbody>
               </table>
             </div>
-            <p className="area-footnote">{footnoteText(summaryMeta, 'Loaded', 'Service: allocation/summary')}</p>
+            <p className="area-footnote">{footnoteText(summaryMeta, 'Loaded', 'Source: published allocation')}</p>
           </>
         ) : (
           <StatePanel state={summaryState} label="Allocation summary totals" error={summaryResult?.error}
@@ -2256,7 +2256,7 @@ function LiveAllocationPanel({ summaryResult, coverageResult, reportTitle, hasSc
                 </tbody>
               </table>
             </div>
-            <p className="area-footnote">{footnoteText(coverageMeta, 'Loaded', 'Service: allocation/Coverage')}</p>
+            <p className="area-footnote">{footnoteText(coverageMeta, 'Loaded', 'Source: published allocation coverage')}</p>
           </>
         ) : (
           <StatePanel state={coverageState} label="Allocation coverage" error={coverageResult?.error}
@@ -2329,7 +2329,7 @@ function InvoicedByMonth({ result, hasScope, currency, onRetry }) {
               unknown={unknownFor(group)} widths={widths} open={index === 0} />
           ))}
           {data.not_published?.length > 0 && <p className="area-chart-note">Not published: {data.not_published.join(', ')}.</p>}
-          <p className="area-footnote">{panelFootnote({ source: 'Service: invoiced/monthly' }, result.payload)}</p>
+          <p className="area-footnote">{panelFootnote({ source: 'Source: published invoices by month' }, result.payload)}</p>
           <HowCalculated descriptor={{ how: 'Signed invoice amounts net of tax, with and without a purchase order, added by the server for each calendar month of the posting date. Currencies and bases are never added together.' }} />
         </>
       ) : state === 'empty' ? (
@@ -2359,11 +2359,11 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
   const basisOrder = [...new Set(currencyRows.map((row) => row.basis).filter(Boolean))];
   const invoicedState = panelState({ hasScope, result: invoiced, count: summaryRows.length });
   const fiscalState = panelState({ hasScope, result: fiscal, count: fiscalRows.length });
-  const invoicedDescriptor = { definitionId: 'invoiced-by-company', source: 'Service: invoiced/summary' };
-  const fiscalDescriptor = { definitionId: 'fiscal-trend', source: 'Service: fiscal-periods/Periods' };
+  const invoicedDescriptor = { definitionId: 'invoiced-by-company', source: 'Source: published invoices' };
+  const fiscalDescriptor = { definitionId: 'fiscal-trend', source: 'Source: published fiscal periods' };
 
-  const currencyDocument = { title: 'Invoiced by company · Document', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'DOCUMENT', currency: chosenCurrency, definitionId: 'invoiced-by-company', source: 'Service: invoiced/summary' };
-  const currencyLocal = { title: 'Invoiced by company · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL', currency: chosenCurrency, definitionId: 'invoiced-by-company', source: 'Service: invoiced/summary' };
+  const currencyDocument = { title: 'Invoiced by company · Document', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'DOCUMENT', currency: chosenCurrency, definitionId: 'invoiced-by-company', source: 'Source: published invoices' };
+  const currencyLocal = { title: 'Invoiced by company · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL', currency: chosenCurrency, definitionId: 'invoiced-by-company', source: 'Source: published invoices' };
 
   const fiscalForCurrency = fiscalRows.filter((row) => row.currency === chosenCurrency);
   const fiscalCompany = fiscalForCurrency[0]?.company_code;
@@ -2529,8 +2529,8 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
                   </table>
                 </div>
                 {[...fiscalForCurrency, ...periodsForCurrency].some((row) => !sameFiscalGroup(row)) && <p className="area-chart-note">Only the first company, basis, origin and fiscal-year group for {chosenCurrency} is charted; other groups are in the Fiscal Trend report.</p>}
-                <p className="area-footnote">{trendFootnote(fiscal.payload.meta, periods, 'Service: fiscal-periods/Periods')}</p>
-                <HowCalculated descriptor={{ ...fiscalDescriptor, how: 'Fiscal Trend reads its own service version and amount basis; its fiscal-period totals are never added to Invoiced by company figures.' }} />
+                <p className="area-footnote">{trendFootnote(fiscal.payload.meta, periods, 'Source: published fiscal periods')}</p>
+                <HowCalculated descriptor={{ ...fiscalDescriptor, how: 'Fiscal Trend has its own data version and amount basis; its fiscal-period totals are never added to Invoiced by company figures.' }} />
               </>
             )
           ) : (
@@ -2594,7 +2594,7 @@ function ScopeBand({ area, view, hasScope, results }) {
   const companies = view?.companies === 'all'
     ? 'All accessible companies'
     : parsed.codes.join(', ');
-  const dates = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates (service coverage shown per panel)';
+  const dates = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates (coverage shown per panel)';
   const currencies = collectAreaCurrencies(results);
   const primaryCalls = (area.reads ?? []).map((read) => read.call);
   const reported = reportedCompanyCount(results, primaryCalls);
@@ -2739,7 +2739,7 @@ export function AreaPage({
             </div>
           )}
           {dateNote && (
-            <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show the service coverage or publication dates returned.</p>
+            <p className="area-page-note">Dashboard dates are not applied to some panels on this page; those panels show their coverage or publication dates.</p>
           )}
           {hasScope && dashboard}
           <NeedsYouPanel needsYou={needsYou} onNavigate={go} />

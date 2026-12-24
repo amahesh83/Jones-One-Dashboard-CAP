@@ -246,7 +246,7 @@ test('Spend by supplier class explains narrowing the range when the request exce
   });
   const panel = await openSupplierClasses(page);
   await expect(panel.getByText(/supplier-class request pinned to this version/)).toBeVisible();
-  await expect(panel.getByText(/supplier-class request exceeds the service row limit/i)).toBeVisible();
+  await expect(panel.getByText(/supplier-class breakdown is too large/i)).toBeVisible();
   await expect(panel.getByText(/Narrow the supported posting-date range and retry/)).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('region', { name: 'Supplier class amounts table' })).toHaveCount(0);

@@ -471,7 +471,7 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
         <ReportStatePanel
           state="truncated"
           title="Supplier-class breakdown truncated"
-          reason="The supplier-class breakdown exceeds the server's 100,000-row limit for these dates. Invoiced totals and rows are unchanged."
+          reason="The supplier-class breakdown is too large for these dates. Invoiced totals and rows are unchanged."
           nextStep={activeLocal ? 'Narrow the supplier-class dates further to load this breakdown.' : 'Narrow the supplier-class dates to load this breakdown.'}
           hint="Only the supplier-class panel is affected; the dashboard scope is not changed."
         />

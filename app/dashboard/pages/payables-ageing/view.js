@@ -2,6 +2,7 @@
 // only: never sums, converts, infers a due date or labels posting age overdue.
 
 import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 export const AGEING_CONTRACT_FACTS = Object.freeze({
   invoiceAge: 'Invoice age — open since posting date. Age is whole calendar days from invoice posting date to the published as-of date and is never presented as a due date or overdue.',
@@ -23,7 +24,7 @@ export function ageBasisText(value) {
 }
 
 export function asOfText(value) {
-  return valueText(value);
+  return valueText(datedText(value));
 }
 
 export function ageingFailureInfo(error, safeMessage) {

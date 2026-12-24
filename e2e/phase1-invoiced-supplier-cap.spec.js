@@ -177,7 +177,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
 
   // Summary totals, applied scope, rows and navigation stay usable.
   await expect(scope).toContainText('Applied company scope: IE01');
-  await expect(scope).toContainText('Applied invoice posting-date range: 2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(page.getByRole('heading', { name: 'Invoiced', level: 1 })).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'IE01-FY25-A', exact: true })).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'IE01-DEC-B', exact: true })).toBeVisible();
@@ -220,10 +220,10 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
   await panel.getByLabel('Supplier-class dates from').fill('2024-01-01');
   await panel.getByLabel('Supplier-class dates to').fill('2024-12-31');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(form.getByRole('alert')).toContainText('outside the selected posting-date range 2025-01-01 to 2025-12-31');
+  await expect(form.getByRole('alert')).toContainText('outside the selected posting-date range 1 Jan 2025 to 31 Dec 2025');
   await expect(form.getByRole('alert')).toContainText('The dashboard date scope is not widened.');
   expect(requests.supplier).toHaveLength(1);
-  await expect(scope).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(scope).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   expect(await axeViolations(panel)).toEqual([]);
 
   // A local range reaching past the global range is clamped, never widened.
@@ -233,12 +233,12 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
     && decodeURIComponent(response.url()).includes('date_from=2025-06-01'));
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await clampedResponse;
-  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '66.00', '2025-06-01', '2025-12-31') })).toBeVisible();
-  await expect(panel.getByText(/Supplier classes show 2025-06-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '66.00', '1 Jun 2025', '31 Dec 2025') })).toBeVisible();
+  await expect(panel.getByText(/Supplier classes show 1 Jun 2025 to 31 Dec 2025 \(panel only\)/)).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-06-01', date_to: '2025-12-31', expected_version: String(VERSION),
   });
-  await expect(scope).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(scope).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   expect(requests.summary).toHaveLength(1);
   expect(requests.lines).toHaveLength(1);
 
@@ -252,8 +252,8 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await decemberResponse;
   await expect(panel.getByRole('heading', { name: /IE01.*Document.*EUR/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '2025-12-01', '2025-12-31') })).toBeVisible();
-  await expect(panel.getByText(/Supplier classes show 2025-12-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '1 Dec 2025', '31 Dec 2025') })).toBeVisible();
+  await expect(panel.getByText(/Supplier classes show 1 Dec 2025 to 31 Dec 2025 \(panel only\)/)).toBeVisible();
   await expect(panel.getByText(/Invoiced totals, rows, exports and the dashboard scope still cover the full selected range/)).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-12-01', date_to: '2025-12-31', expected_version: String(VERSION),
@@ -261,7 +261,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
 
   // Global scope, summary and rows are unchanged, and there are no extra reads.
   await expect(scope).toContainText('Applied company scope: IE01');
-  await expect(scope).toContainText('Applied invoice posting-date range: 2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(rows.getByRole('cell', { name: 'IE01-FY25-A', exact: true })).toBeVisible();
   await expect(rows.getByRole('cell', { name: 'IE01-DEC-B', exact: true })).toBeVisible();
   expect(requests.summary).toHaveLength(1);
@@ -281,7 +281,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
   await page.getByRole('button', { name: 'Export CSV' }).click();
   const exportDialog = page.getByRole('dialog', { name: 'Export Invoiced' });
   await expect(exportDialog).toBeVisible();
-  await expect(exportDialog).toContainText('2025-01-01 to 2025-12-31');
+  await expect(exportDialog).toContainText('1 Jan 2025 to 31 Dec 2025');
   await page.keyboard.press('Escape');
   await expect(exportDialog).toHaveCount(0);
   expect(requests.exports).toHaveLength(0);
@@ -292,7 +292,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
     && decodeURIComponent(response.url()).includes('date_from=2025-12-01'));
   await page.getByRole('tab', { name: 'Overview' }).click();
   await remountedDecember;
-  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '2025-12-01', '2025-12-31') })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '1 Dec 2025', '31 Dec 2025') })).toBeVisible();
   const restoreResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/supplierSpend(')
     && decodeURIComponent(response.url()).includes('date_from=2025-01-01'));
   await panel.getByRole('button', { name: 'Restore full range' }).click();
@@ -311,7 +311,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
     expect(new URL(url).searchParams.get('$filter')).toBe('posting_date ge 2025-01-01 and posting_date le 2025-12-31');
   }
   expect(requests.exports).toHaveLength(0);
-  await expect(scope).toContainText('Applied invoice posting-date range: 2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(rows.getByRole('cell', { name: 'IE01-FY25-A', exact: true })).toBeVisible();
 });
 
@@ -353,18 +353,18 @@ test('a stale supplier-class response is cancelled and cannot overwrite the newe
   await panel.getByLabel('Supplier-class dates from').fill('2025-11-01');
   await panel.getByLabel('Supplier-class dates to').fill('2025-11-30');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '77.00', '2025-11-01', '2025-11-30') })).toBeVisible();
-  await expect(panel.getByText(/Supplier classes show 2025-11-01 to 2025-11-30 \(panel only\)/)).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '77.00', '1 Nov 2025', '30 Nov 2025') })).toBeVisible();
+  await expect(panel.getByText(/Supplier classes show 1 Nov 2025 to 30 Nov 2025 \(panel only\)/)).toBeVisible();
   await expect.poll(() => requests.failedSupplier.some((url) => decodeURIComponent(url).includes('date_from=2025-12-01'))).toBe(true);
 
   releaseDecember();
   await decemberHandlerFinished;
   await expect(panel.getByRole('row', { name: /^Creditor Creditor: EUR 40\.00;/ })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '77.00', '2025-11-01', '2025-11-30') })).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '77.00', '1 Nov 2025', '30 Nov 2025') })).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-11-01', date_to: '2025-11-30', expected_version: String(VERSION),
   });
-  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toContainText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
 });
 
 test('a global posting-date change resets the panel-only narrowing and uses the new global range', async ({ page }) => {
@@ -381,8 +381,8 @@ test('a global posting-date change resets the panel-only narrowing and uses the 
     && decodeURIComponent(response.url()).includes('date_from=2025-12-01'));
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await decemberResponse;
-  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '2025-12-01', '2025-12-31') })).toBeVisible();
-  await expect(panel.getByText(/Supplier classes show 2025-12-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
+  await expect(panel.getByRole('row', { name: supplierRowName('Creditor', '40.00', '1 Dec 2025', '31 Dec 2025') })).toBeVisible();
+  await expect(panel.getByText(/Supplier classes show 1 Dec 2025 to 31 Dec 2025 \(panel only\)/)).toBeVisible();
 
   // Apply a narrower global posting-date range: October to December 2025.
   const summaryResponse = page.waitForResponse((response) => response.url().includes('/odata/v4/invoiced/summary(')
@@ -394,14 +394,14 @@ test('a global posting-date change resets the panel-only narrowing and uses the 
   await supplierResponse;
 
   const reloadedPanel = page.getByRole('region', { name: 'Supplier classes' });
-  await expect(reloadedPanel.getByRole('row', { name: supplierRowName('Creditor', '88.00', '2025-10-01', '2025-12-31') })).toBeVisible();
+  await expect(reloadedPanel.getByRole('row', { name: supplierRowName('Creditor', '88.00', '1 Oct 2025', '31 Dec 2025') })).toBeVisible();
   await expect(reloadedPanel.getByText(/panel only/)).toHaveCount(0);
   await expect(reloadedPanel.getByRole('button', { name: 'Restore full range' })).toHaveCount(0);
   await expect(reloadedPanel.getByRole('button', { name: 'Narrow supplier-class dates' })).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-10-01', date_to: '2025-12-31', expected_version: String(VERSION),
   });
-  await expect(scope).toContainText('Applied invoice posting-date range: 2025-10-01 to 2025-12-31 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Oct 2025 to 31 Dec 2025 (inclusive)');
 });
 
 test('standalone Spend by supplier class uses the same limitation and panel-only narrowing with restore', async ({ page }) => {
@@ -432,7 +432,7 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await decemberResponse;
 
-  await expect(panel.getByText(/Supplier classes show 2025-12-01 to 2025-12-31 \(panel only\)/)).toBeVisible();
+  await expect(panel.getByText(/Supplier classes show 1 Dec 2025 to 31 Dec 2025 \(panel only\)/)).toBeVisible();
   await expect(panel.getByRole('row', { name: /^IE01 DOCUMENT EUR Creditor Creditor: EUR 40\.00;.*exact source 40\.00 Invoiced group total: EUR 40\.00;/ })).toBeVisible();
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-12-01', date_to: '2025-12-31', expected_version: String(VERSION),
@@ -444,7 +444,7 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
     expect(url).toContain('date_from=2025-01-01');
     expect(url).toContain('date_to=2025-12-31');
   }
-  await expect(scope).toContainText('Posting dates: 2025-01-01 to 2025-12-31');
+  await expect(scope).toContainText('Posting dates: 1 Jan 2025 to 31 Dec 2025');
 
   await page.addScriptTag({ content: axe.source });
   expect(await axeViolations(panel)).toEqual([]);

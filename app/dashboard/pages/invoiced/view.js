@@ -3,6 +3,7 @@
 // are formatted only through the shared report-values/number-format modules.
 
 import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -113,8 +114,8 @@ export function cardValueState(card) {
 }
 
 export function cardEffectiveDates(card, view) {
-  if (view?.from && view?.to) return `${view.from} to ${view.to}`;
-  if (card?.covered_from && card?.covered_to) return `${card.covered_from} to ${card.covered_to}`;
+  if (view?.from && view?.to) return `${datedText(view.from)} to ${datedText(view.to)}`;
+  if (card?.covered_from && card?.covered_to) return `${datedText(card.covered_from)} to ${datedText(card.covered_to)}`;
   if (card?.covered_from) return `from ${card.covered_from}`;
   if (card?.covered_to) return `to ${card.covered_to}`;
   return undefined;
@@ -126,13 +127,13 @@ export function readinessInfo(card, view) {
   if (!card) return null;
   const missing = [...new Set((Array.isArray(card.not_published) ? card.not_published : []).filter(Boolean))];
   const covered = card.covered_from && card.covered_to
-    ? `${card.covered_from} to ${card.covered_to}`
+    ? `${datedText(card.covered_from)} to ${datedText(card.covered_to)}`
     : null;
   const partial = card.readiness === 'partial' || missing.length > 0;
   if (partial) {
     const reasons = [];
     if (card.readiness === 'partial') {
-      const asked = view?.from && view?.to ? `, and you asked for ${view.from} to ${view.to}` : '';
+      const asked = view?.from && view?.to ? `, and you asked for ${datedText(view.from)} to ${datedText(view.to)}` : '';
       reasons.push(`Data covers ${covered ?? 'the covered dates'}${asked}.`);
     }
     if (missing.length > 0) reasons.push(`Not published: ${missing.join(', ')}.`);

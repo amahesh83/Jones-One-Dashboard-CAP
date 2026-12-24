@@ -8,13 +8,13 @@ function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function countAria(label, value, company, asOf = '2026-06-30') {
+function countAria(label, value, company, asOf = '30 Jun 2026') {
   const source = String(value);
   const status = source === '0' ? 'Published zero' : 'Published';
   return `${label}: ${source}; company ${company}; effective as of ${asOf}; status ${status}; exact source ${source}`;
 }
 
-function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', asOf = '2026-06-30', source, open, cleared, eligible, zero }) {
+function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', asOf = '30 Jun 2026', source, open, cleared, eligible, zero }) {
   return new RegExp('^' + [
     company, basis, currency, ageBasis, asOf,
     countAria('Source rows', source, company, asOf),
@@ -26,7 +26,7 @@ function coverageRowName({ company, basis, currency, ageBasis = 'posting_date', 
 }
 
 function groupRowName({
-  company, basis, currency, bucket, ageBasis = 'posting_date', asOf = '2026-06-30',
+  company, basis, currency, bucket, ageBasis = 'posting_date', asOf = '30 Jun 2026',
   totalText, display, lineCount,
 }) {
   const amountAria = display ?? `${currency} ${totalText}`;
@@ -165,7 +165,7 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   await expect(panel.getByRole('heading', { name: 'Open amount by age bucket' })).toBeVisible();
   const figure = panel.locator('.payables-ageing-figure');
   await expect(figure).toContainText('posting_date');
-  await expect(figure).toContainText('2026-06-30');
+  await expect(figure).toContainText('30 Jun 2026');
   await expect(figure).toContainText(/Aggregate groups only; no due-date implication/);
   await expect(panel.getByRole('heading', { name: 'Continue exploring' })).toBeVisible();
   await expect(panel.getByRole('link', { name: 'Invoice Timing' })).toHaveAttribute('href', '#/report/invoice-timing');

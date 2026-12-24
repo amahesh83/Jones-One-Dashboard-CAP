@@ -136,7 +136,7 @@ test('View only S002 from the Home company drawer narrows scope, keeps period an
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar.locator('.filter-segment-button').nth(0).locator('.filter-segment-value')).toHaveText('S002');
   await expect(bar.locator('.filter-segment-button').nth(1).locator('.filter-segment-value'))
-    .toHaveText('2026-01-01 to 2026-01-31 (inclusive)');
+    .toHaveText('1 Jan 2026 to 31 Jan 2026 (inclusive)');
   await expect(bar.locator('.filter-segment-button').nth(2).locator('.filter-segment-value')).toHaveText('Company currency');
   await expect(page.getByRole('region', { name: 'Applied scope and filters' }))
     .toContainText('S002');

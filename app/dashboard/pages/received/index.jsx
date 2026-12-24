@@ -27,6 +27,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/received/';
 const RECEIVED_NOTES = notesFor('received');
@@ -102,7 +103,7 @@ async function readVersion(view, signal) {
 
 function scopeDescription(view) {
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'all posting dates';
   return `${companies} · posting date ${dates}`;
 }
 
@@ -229,7 +230,7 @@ function RowDrawer({ row, onClose, onSlice }) {
     : '—');
   const facts = [
     ['Company', row.company_code ?? '—'],
-    ['Posting date', row.posting_date ?? '—'],
+    ['Posting date', datedText(row.posting_date ?? '—')],
     ['Event type', kind.label],
     ['PO document', row.document_key ?? '—'],
     ['PO line', row.line_key ?? '—'],

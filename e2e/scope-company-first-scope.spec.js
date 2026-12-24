@@ -265,12 +265,12 @@ test('filter dialog blocks empty and invalid dates, discards on Escape and Cance
   await expect(dialog).toBeVisible();
   await dialog.getByRole('checkbox', { name: /S001/ }).check();
   await dialog.getByLabel('Period').selectOption('FY2025');
-  await expect(dialog.getByText('2025-01-01 to 2025-12-31 (inclusive)')).toBeVisible();
+  await expect(dialog.getByText('1 Jan 2025 to 31 Dec 2025 (inclusive)')).toBeVisible();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(edit).toBeFocused();
   await expect(segmentValue(bar, 0)).toHaveText('S001');
-  await expect(segmentValue(bar, 1)).toHaveText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(segmentValue(bar, 1)).toHaveText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(segmentValue(bar, 2)).toHaveText('Company currency');
   await expect(bar).not.toContainText('Not applied');
   await expect(bar).not.toContainText('no approved server-side conversion contract');
@@ -292,7 +292,7 @@ test('applied summary keeps working company currencies separate and the currency
   await expect(dialog).toHaveCount(0);
 
   await expect(segmentValue(bar, 0)).toHaveText('S001, S002');
-  await expect(segmentValue(bar, 1)).toHaveText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(segmentValue(bar, 1)).toHaveText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(segmentValue(bar, 2)).toHaveText('Company currencies · 2 currencies kept separate');
   await expect(bar).not.toContainText('Not applied');
   await expect(bar.locator('.filter-segment-button').nth(2))

@@ -304,7 +304,7 @@ test('Periods: invalid/reversed dates cannot apply; as-of reports say Not applie
   await expect(page.getByRole('heading', { name: 'Commitment Ageing', exact: true, level: 1 })).toBeVisible();
   const ageingText = await mainText(page);
   expect(ageingText).toMatch(/Not applied/i);
-  expect(ageingText).toMatch(/2026-02-28|business date|as of/i);
+  expect(ageingText).toMatch(/28 Feb 2026|business date|as of/i);
 
   // Fiscal report: special period 13 is shown without an invented calendar date; the missing March period is unknown, not zero.
   await page.evaluate(() => { globalThis.location.hash = '#/report/fiscal-trend'; });

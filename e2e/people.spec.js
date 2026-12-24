@@ -147,8 +147,8 @@ test('published coverage and groups keep exact amount text, scope and no combine
   await expect(calculation).not.toContainText('creation date');
 
   const coverageTable = panel.getByRole('region', { name: 'People coverage table' });
-  await expect(coverageTable.getByRole('row', { name: /S001.*2026-01-01.*2026-01-31.*available.*3.*1/ })).toBeVisible();
-  await expect(coverageTable.getByRole('row', { name: /S002.*2026-01-01.*2026-01-31.*available.*1.*0/ })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: /S001.*1 Jan 2026.*31 Jan 2026.*available.*3.*1/ })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: /S002.*1 Jan 2026.*31 Jan 2026.*available.*1.*0/ })).toBeVisible();
   await expect(panel.getByText('Showing 1–2 of 2 rows')).toBeVisible();
   await expect(panel.getByText('Hidden Company Name')).toHaveCount(0);
 

@@ -25,6 +25,7 @@ import { classLabel, postingDates, supplierAmount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
@@ -288,7 +289,7 @@ function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table
 function AppliedScope({ view, summary, coverage }) {
   const origin = useDataOrigin('invoiced');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dateLabel = view.from && view.to ? `${view.from} to ${view.to}` : 'All posting dates';
+  const dateLabel = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All posting dates';
   return (
     <section className="supplier-classes-scope scopeband panel" aria-label="Applied scope">
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
@@ -443,7 +444,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const spendErrorInfo = spendError ? classifySupplierSpendError(spendError) : null;
   const tooManyRows = spendErrorInfo?.kind === 'too-many-rows';
   const coverage = summary?.covered_from && summary?.covered_to
-    ? `${summary.covered_from} to ${summary.covered_to}` : 'unavailable';
+    ? `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}` : 'unavailable';
   const rowCount = visibleGroups.reduce((count, group) => count + (group.buckets?.length ?? 0), 0);
   const allRowCount = groups.reduce((count, group) => count + (group.buckets?.length ?? 0), 0);
 
@@ -499,7 +500,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {summary.readiness === 'partial' && (
             <ReportStatePanel
               state="partial"
-              reason={`Partial: the data covers ${coverage}, and you asked for ${view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}. The amounts below are for the covered dates only.`}
+              reason={`Partial: the data covers ${coverage}, and you asked for ${view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'all posting dates'}. The amounts below are for the covered dates only.`}
               source={summarySource}
             />
           )}
@@ -676,7 +677,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: summary.readiness === 'partial' ? 'partial' : 'ready',
         stateLabel: summary.readiness === 'partial' ? 'Partial coverage' : 'Published',
-        detail: summary.covered_from && summary.covered_to ? `${summary.covered_from} to ${summary.covered_to}` : 'Coverage unavailable',
+        detail: summary.covered_from && summary.covered_to ? `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}` : 'Coverage unavailable',
       });
     }
     for (const code of selectedCodes ?? []) {
@@ -685,7 +686,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: summary.readiness === 'no-data' ? 'no-data' : 'ready',
         stateLabel: summary.readiness === 'no-data' ? 'No activity' : 'Published',
-        detail: summary.covered_from && summary.covered_to ? `${summary.covered_from} to ${summary.covered_to}` : 'Coverage unavailable',
+        detail: summary.covered_from && summary.covered_to ? `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}` : 'Coverage unavailable',
       });
     }
   }
@@ -700,8 +701,8 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const periodControl = (
     <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
-      title={view.from && view.to ? `${view.from} to ${view.to} inclusive` : 'All posting dates'}>
-      Posting dates: {view.from && view.to ? `${view.from} to ${view.to}` : 'All dates'}
+      title={view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} inclusive` : 'All posting dates'}>
+      Posting dates: {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}
     </button>
   );
 

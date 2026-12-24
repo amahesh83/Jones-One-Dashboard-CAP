@@ -91,7 +91,7 @@ test('Invoiced shows exact typed values, unresolved origins, partial limitation,
   await expect(page.getByRole('heading', { name: 'Invoiced', level: 1 })).toBeVisible();
 
   const partial = panel.locator('.report-state-panel[data-state="partial"]');
-  await expect(partial).toContainText('Data covers 2026-01-01 to 2026-01-15, and you asked for 2026-01-01 to 2026-01-31.');
+  await expect(partial).toContainText('Data covers 1 Jan 2026 to 15 Jan 2026, and you asked for 1 Jan 2026 to 31 Jan 2026.');
   await expect(partial).toContainText('Not published: S002.');
   await expect(panel.getByText('3 published total groups')).toBeVisible();
 
@@ -100,7 +100,7 @@ test('Invoiced shows exact typed values, unresolved origins, partial limitation,
   const bars = chart.locator('button.company-bar-row');
   await expect(bars).toHaveCount(3);
   const poBar = bars.nth(0);
-  await expect(poBar).toHaveAttribute('aria-label', /^S001 · PO EUR \(155,245\.80\), Document basis, PO source, 3 lines\..*status Partial data:.*effective 2026-01-01 to 2026-01-31; exact source -155245\.800000/);
+  await expect(poBar).toHaveAttribute('aria-label', /^S001 · PO EUR \(155,245\.80\), Document basis, PO source, 3 lines\..*status Partial data:.*effective 1 Jan 2026 to 31 Jan 2026; exact source -155245\.800000/);
   const zeroBar = bars.nth(1);
   await expect(zeroBar).toHaveAttribute('aria-label', /^S001 · No PO EUR 0\.00, Document basis, No PO source, 1 lines\..*status Partial data:.*exact source 0\.00/);
   const unresolvedBar = bars.nth(2);
@@ -121,7 +121,7 @@ test('Invoiced shows exact typed values, unresolved origins, partial limitation,
   expect(linesSliced).toBe(true);
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   const rows = panel.getByRole('region', { name: 'Rows' });
-  const row = rows.getByRole('row', { name: /^S001 2026-01-10 00010 001 Amount: EUR \(155,245\.80\); currency EUR; company S001; basis DOCUMENT; status Partial data: Coverage is partial for this figure\.; effective 2026-01-10; exact source -155245\.800000/ });
+  const row = rows.getByRole('row', { name: /^S001 10 Jan 2026 00010 001 Amount: EUR \(155,245\.80\); currency EUR; company S001; basis DOCUMENT; status Partial data: Coverage is partial for this figure\.; effective 10 Jan 2026; exact source -155245\.800000/ });
   await expect(row).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => decodeURIComponent(globalThis.location.hash))).toContain('slice=company=S001');
@@ -366,11 +366,11 @@ test('Payables Ageing uses invoice age wording, exact typed totals, chart drill,
   await expect(panel.locator('.payables-ageing-figure')).toContainText('Aggregate groups only; no due-date implication.');
 
   const coverageTable = panel.getByRole('region', { name: 'Payables Ageing coverage table' });
-  await expect(coverageTable.getByRole('row', { name: /^S001 DOCUMENT EUR posting_date 2026-06-30 Source rows: 1,000; company S001; effective as of 2026-06-30; status Published; exact source 1000 Open rows: 3; .* exact source 3 Cleared rows: 997; .* exact source 997 Eligible rows: 3; .* exact source 3 Zero open rows: 0; .* status Published zero; exact source 0$/ })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: /^S001 DOCUMENT EUR posting_date 30 Jun 2026 Source rows: 1,000; company S001; effective as of 30 Jun 2026; status Published; exact source 1000 Open rows: 3; .* exact source 3 Cleared rows: 997; .* exact source 997 Eligible rows: 3; .* exact source 3 Zero open rows: 0; .* status Published zero; exact source 0$/ })).toBeVisible();
 
   const chart = panel.getByRole('region', { name: 'Open amount by age bucket chart' });
   const firstBar = chart.locator('.report-chart-bar').first();
-  await expect(firstBar).toHaveAttribute('aria-label', /Open amount: EUR 12,345,678,901,234,567,890\.12 \(exact EUR 12,345,678,901,234,567,890\.123456\); currency EUR; company S001; basis DOCUMENT; effective as of 2026-06-30; status Published; exact source 12345678901234567890\.123456/);
+  await expect(firstBar).toHaveAttribute('aria-label', /Open amount: EUR 12,345,678,901,234,567,890\.12 \(exact EUR 12,345,678,901,234,567,890\.123456\); currency EUR; company S001; basis DOCUMENT; effective as of 30 Jun 2026; status Published; exact source 12345678901234567890\.123456/);
   const barNames = await chart.locator('.report-chart-bar .report-number-display').allTextContents();
   expect(barNames).toEqual([
     'EUR 12,345,678,901,234,567,890.12',
@@ -385,7 +385,7 @@ test('Payables Ageing uses invoice age wording, exact typed totals, chart drill,
   await filtered;
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   const groupsTable = panel.getByRole('region', { name: 'Payables Ageing groups table' });
-  await expect(groupsTable.getByRole('row', { name: /^S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 Open amount: EUR 12,345,678,901,234,567,890\.12 \(exact EUR 12,345,678,901,234,567,890\.123456\); currency EUR; company S001; basis DOCUMENT; effective as of 2026-06-30; status Published; exact source 12345678901234567890\.123456 Lines: 2; company S001; effective as of 2026-06-30; status Published; exact source 2$/ })).toBeVisible();
+  await expect(groupsTable.getByRole('row', { name: /^S001 DOCUMENT EUR 0-30 posting_date 30 Jun 2026 Open amount: EUR 12,345,678,901,234,567,890\.12 \(exact EUR 12,345,678,901,234,567,890\.123456\); currency EUR; company S001; basis DOCUMENT; effective as of 30 Jun 2026; status Published; exact source 12345678901234567890\.123456 Lines: 2; company S001; effective as of 30 Jun 2026; status Published; exact source 2$/ })).toBeVisible();
   await expect(panel.getByText('Age bucket: 0-30')).toBeVisible();
   await expect(panel.getByText('Basis: Document')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Clear filters' })).toBeVisible();

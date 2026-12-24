@@ -197,7 +197,7 @@ test('a direct month slice link shows the month chip, filters rows and Clear mon
   await expect(monthChip.getByRole('button', { name: 'Clear month' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(scope).toContainText('Applied company scope: S001');
-  await expect(scope).toContainText('Applied invoice posting-date range: 2026-01-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Jan 2026 to 28 Feb 2026 (inclusive)');
   await expect(scope).toContainText('Currency basis: Document and local, shown separately per currency.');
 
   const rows = page.getByRole('region', { name: 'Rows' });
@@ -227,7 +227,7 @@ test('a direct month slice link shows the month chip, filters rows and Clear mon
   await expect(page.locator('.invoiced-month-chip')).toHaveCount(0);
   // Company scope, global posting period and currency basis are untouched.
   await expect(scope).toContainText('Applied company scope: S001');
-  await expect(scope).toContainText('Applied invoice posting-date range: 2026-01-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Jan 2026 to 28 Feb 2026 (inclusive)');
   await expect(scope).toContainText('Currency basis: Document and local, shown separately per currency.');
   await expect.poll(() => summaryUrls.length).toBe(1);
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toBe('#/report/invoiced/rows');
@@ -302,7 +302,7 @@ test('a month slice outside the global posting-date range shows an honest no-mat
 
   await expect(page.locator('.invoiced-month-chip')).toContainText('January 2026');
   const rows = page.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText('No invoice lines: January 2026 is outside the selected posting-date range 2026-02-01 to 2026-02-28. The scope is not widened.')).toBeVisible();
+  await expect(rows.getByText('No invoice lines: January 2026 is outside the selected posting-date range 1 Feb 2026 to 28 Feb 2026. The scope is not widened.')).toBeVisible();
   await expect.poll(() => summaryUrls.length).toBe(1);
   expect(summaryUrls[0]).toContain('date_from=2026-02-01');
   expect(summaryUrls[0]).toContain('date_to=2026-02-28');
@@ -592,7 +592,7 @@ test('Invoiced target report shell: back link, question, date semantics, coverag
   await expect(panel.getByRole('button', { name: 'Pin Invoiced' })).toBeVisible();
   await expect(panel.getByRole('button', { name: /Definition/ })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Which invoices came through without a PO?' })).toBeVisible();
-  await expect(panel.getByText('Posting date · 2026-01-01 to 2026-01-31 inclusive')).toBeVisible();
+  await expect(panel.getByText('Posting date · 1 Jan 2026 to 31 Jan 2026 inclusive')).toBeVisible();
   await expect(panel.getByRole('button', { name: '1 / 1 reporting' })).toBeVisible();
   await expect(panel.getByText('2 published total groups')).toBeVisible();
   await expect(panel.getByText('2 invoice lines in this selection')).toBeVisible();

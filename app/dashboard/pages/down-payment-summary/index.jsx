@@ -17,6 +17,7 @@ import {
 } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
@@ -230,8 +231,8 @@ function CoverageTable({ rows }) {
         {COVERAGE_COUNTS.map(([, label]) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.company_code}>
         <th scope="row"><IdValue value={row.company_code} /></th>
-        <td><TextValue value={row.period_from} /></td><td><TextValue value={row.period_through} /></td>
-        <td><TextValue value={row.running_from} /></td><td><TextValue value={row.running_through} /></td>
+        <td><TextValue value={datedText(row.period_from)} /></td><td><TextValue value={datedText(row.period_through)} /></td>
+        <td><TextValue value={datedText(row.running_from)} /></td><td><TextValue value={datedText(row.running_through)} /></td>
         {COVERAGE_COUNTS.map(([key, label]) => <td className="dpc-number" key={key}>
           <CountValue value={row[key]} label={label} />
         </td>)}
@@ -506,7 +507,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const unpublished = isUnpublishedFailure(error);
   const failureKind = error ? classifyServiceFailure(error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionLine = data ? <p className="dpc-version">{data.version === null
     ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
     : `Data version ${data.version}`}</p> : null;
@@ -530,7 +531,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     version: data?.version ?? undefined,
     dateBasis: DPC_ACTIVITY_LABEL,
     coverage: data && data.coverage.length
-      ? `${data.coverage[0]?.period_from ?? '?'} to ${data.coverage[0]?.period_through ?? '?'}`
+      ? `${datedText(data.coverage[0]?.period_from ?? '?')} to ${datedText(data.coverage[0]?.period_through ?? '?')}`
       : undefined,
   };
   const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
@@ -696,7 +697,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         state: row ? 'ready' : 'partial',
         stateLabel: row ? 'Published' : 'Coverage row not returned',
         detail: row
-          ? `Period ${row.period_from} to ${row.period_through} · Running ${row.running_from} to ${row.running_through}`
+          ? `Period ${datedText(row.period_from)} to ${datedText(row.period_through)} · Running ${datedText(row.running_from)} to ${datedText(row.running_through)}`
           : 'Measures returned; coverage windows unknown',
       };
     }),

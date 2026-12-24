@@ -133,7 +133,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(page.getByRole('heading', { name: 'PO Overview', level: 1, exact: true })).toHaveCount(1);
   await expect(panel.getByText('Synthetic service outputs')).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/dashboard date range is not applied.*2026-01-01 to 2026-03-31.*Each service has its own independent version/)).toBeVisible();
+  await expect(panel.getByText(/dashboard date range is not applied.*1 Jan 2026 to 31 Mar 2026.*Each service has its own independent version/)).toBeVisible();
   // The front door leads with ordered value and remaining PO value, before technical coverage counts.
   await expect(panel.getByRole('region', { name: 'Ordered value', exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Remaining PO value', exact: true })).toBeVisible();
@@ -147,9 +147,9 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/published per-company line list/).first()).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: /View those POs for S001 DOCUMENT EUR PO 0-30/ })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByRole('button', { name: /View those POs/ })).toHaveCount(3);
-  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/As of 2026-12-10/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/As of 10 Dec 2026/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText(/As of: latest published snapshot/)).toBeVisible();
-  await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText(/Service coverage: 2026-01-01 to 2026-03-31 \(publication coverage dates, not an as-of date\)/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'PO count coverage' }).getByText(/Service coverage: 1 Jan 2026 to 31 Mar 2026 \(publication coverage dates, not an as-of date\)/)).toBeVisible();
   expect(await panel.innerText()).not.toMatch(/overdue/i);
   for (const cardName of ['Ordered value', 'PO count coverage', 'Open Commitment', 'Age of open POs', 'Receipt activity', 'Lifecycle statuses']) {
     const region = panel.getByRole('region', { name: cardName });
@@ -165,7 +165,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText('2 commitment groups currently loaded; not a total.')).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Age of open POs' }).getByText(/Coverage: 1 company row currently loaded.*Groups: 3 age groups currently loaded/)).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Lifecycle statuses' }).getByText('2 status groups currently loaded; not a total.')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2026-01-01.*2026-03-31.*exact source 2.*exact source 5/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*1 Jan 2026.*31 Mar 2026.*exact source 2.*exact source 5/ })).toBeVisible();
   const countsChart = panel.getByRole('figure', { name: /PO Counts company comparison/ });
   await expect(countsChart).toContainText('Applied company scope: S001 · service version 7');
   await expect(countsChart).toContainText('Dashboard dates are not applied');
@@ -270,8 +270,8 @@ test('PO Counts chart keeps zero distinct from a small positive value and matche
   const lines = chart.getByRole('region', { name: 'Eligible PO lines chart' });
   await expect(documents.getByText('1 document', { exact: true })).toBeVisible();
   await expect(lines.getByText('0 lines', { exact: true })).toBeVisible();
-  await expect(card.getByRole('row', { name: /S001.*2026-01-01.*2026-03-31.*2,000,000.*exact source 0$/ })).toBeVisible();
-  await expect(card.getByRole('row', { name: /S002.*2026-01-01.*2026-03-31.*exact source 1.*exact source 20000000$/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S001.*1 Jan 2026.*31 Mar 2026.*2,000,000.*exact source 0$/ })).toBeVisible();
+  await expect(card.getByRole('row', { name: /S002.*1 Jan 2026.*31 Mar 2026.*exact source 1.*exact source 20000000$/ })).toBeVisible();
   const smallPositive = documents.locator('li').filter({ hasText: 'S002' }).locator('.po-count-chart-track span');
   expect(await smallPositive.evaluate((el) => globalThis.getComputedStyle(el).minWidth)).toBe('1px');
   const zero = lines.locator('li').filter({ hasText: 'S001' }).locator('.po-count-chart-track span');
@@ -673,8 +673,8 @@ test('ageing group journey: View those POs opens the detail route and Back resto
   await expect(detail).toBeVisible();
   await expect(detail.getByRole('heading', { name: 'Ageing lines for S001 · DOCUMENT · EUR · PO · B25' })).toBeVisible();
   await expect(detail.getByRole('region', { name: 'Group facts' })).toContainText('12');
-  await expect(detail.getByRole('region', { name: 'Group facts' })).toContainText('2026-12-10');
-  await expect(detail.getByRole('region', { name: 'Snapshot coverage' })).toContainText('2026-12-10');
+  await expect(detail.getByRole('region', { name: 'Group facts' })).toContainText('10 Dec 2026');
+  await expect(detail.getByRole('region', { name: 'Snapshot coverage' })).toContainText('10 Dec 2026');
   await expect(detail.getByRole('region', { name: 'Snapshot coverage' })).toContainText('open-ageing-v1');
   const lines = detail.getByRole('region', { name: 'Ageing line list' });
   await expect(lines.getByRole('cell', { name: '4500000099', exact: true })).toBeVisible();

@@ -183,7 +183,7 @@ for (const theme of ['light', 'dark']) {
     await openHome(page);
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
 
-    await expect(page.getByText(/Period 2026-01-01 to 2026-03-31/).first()).toBeVisible();
+    await expect(page.getByText(/Period 1 Jan 2026 to 31 Mar 2026/).first()).toBeVisible();
     const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
     await expect(appliedScope).toContainText('S001 · Synthetic Company 01');
     await expect(appliedScope).toContainText('Company currency · JPY');
@@ -360,10 +360,10 @@ test('partial Invoiced coverage shows selected and published intervals', async (
   await routes(page, { summary: { ...invoice, readiness: 'partial', covered_from: '2026-03-01', covered_to: '2026-03-31' } });
   await openHome(page, { to: '2026-03-15' });
   await expect(finance(page)).toContainText('Partial coverage');
-  await expect(finance(page)).toContainText('Coverage 2026-03-01 to 2026-03-31');
+  await expect(finance(page)).toContainText('Coverage 1 Mar 2026 to 31 Mar 2026');
   const details = await openExactDetails(page);
   await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('Version 21');
-  await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('Coverage 2026-03-01 to 2026-03-31');
+  await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('Coverage 1 Mar 2026 to 31 Mar 2026');
 });
 
 test('wrong-period Invoiced shows no figure for the selected dates', async ({ page }) => {

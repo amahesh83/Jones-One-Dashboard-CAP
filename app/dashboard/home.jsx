@@ -35,6 +35,7 @@ import {
 import { JoDialog } from './compare-common.jsx';
 import styles from './home-styles.js';
 import { originText, useDataOrigin } from './data-origin.js';
+import { datedText } from './date-format.js';
 
 const SECTION_LABELS = {
   indicators: 'Business indicators',
@@ -64,7 +65,7 @@ function browserStorage() {
 }
 
 function periodText(view) {
-  return view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  return view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
 }
 
 // --- Home data with per-source refresh --------------------------------------

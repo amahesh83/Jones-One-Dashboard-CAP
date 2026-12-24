@@ -130,7 +130,7 @@ test('PO Overview shows four independent versions, settled n/4 beside companies 
     await expect(panel.getByRole('region', { name: card, exact: true })).toContainText(`Service version ${version}`);
   }
   const countsCard = panel.getByRole('region', { name: 'PO count coverage', exact: true });
-  await expect(countsCard.getByRole('row', { name: /S001.*2026-01-01.*2026-03-31.*exact source 2.*exact source 5/ })).toBeVisible();
+  await expect(countsCard.getByRole('row', { name: /S001.*1 Jan 2026.*31 Mar 2026.*exact source 2.*exact source 5/ })).toBeVisible();
   await expect(panel.getByRole('figure', { name: /PO Counts company comparison/ }).getByText(/match the PO counts report/)).toBeVisible();
   await expect(panel.locator('[aria-label="PO Overview answer"]').getByText('EUR 9,007,199,254,740,993.13', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Open Commitment' }).getByText(/Line-level open commitment detail is not published/i)).toBeVisible();
@@ -215,7 +215,7 @@ test('PO counts keeps distinct headers beside lines, ISO-separated vendor counts
   await openReport(page, '#/report/po-counts', { dates: ['2026-01-01', '2026-01-31'] });
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
   await expect(panel).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-01.*2025-01-31.*2,000,000.*20,000,000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*1 Jan 2025.*31 Jan 2025.*2,000,000.*20,000,000/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001.*V100.*EUR.*4$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001.*V100.*USD.*2$/ })).toBeVisible();
   await expect(panel.getByRole('columnheader', { name: 'PO headers' })).toBeVisible();
@@ -238,8 +238,8 @@ test('PO counts keeps distinct headers beside lines, ISO-separated vendor counts
   await expect(committed).toBeVisible();
   await expect(committed.getByText(/PO document-date basis only/)).toBeVisible();
   await expect(committed.getByText(/no local\+document total|never added together/i).first()).toBeVisible();
-  await expect(committed.getByRole('row', { name: /S001.*2026-01-15.*4500000010.*00010.*PO.*BHD \(155,245\.80\).*BHD.*JOD \(200,000\.12\).*JOD$/ })).toBeVisible();
-  await expect(committed.getByRole('row', { name: /S001.*2026-01-20.*4500000011.*00020.*SA.*EUR 25\.13.*EUR.*USD 30\.00.*USD$/ })).toBeVisible();
+  await expect(committed.getByRole('row', { name: /S001.*15 Jan 2026.*4500000010.*00010.*PO.*BHD \(155,245\.80\).*BHD.*JOD \(200,000\.12\).*JOD$/ })).toBeVisible();
+  await expect(committed.getByRole('row', { name: /S001.*20 Jan 2026.*4500000011.*00020.*SA.*EUR 25\.13.*EUR.*USD 30\.00.*USD$/ })).toBeVisible();
   const rows = committed.getByRole('region', { name: 'Committed rows', exact: true });
   const dateHeader = rows.getByRole('columnheader', { name: 'PO document date' });
   await expect(dateHeader).toHaveAttribute('aria-sort', 'descending');
@@ -299,7 +299,7 @@ test('Commitment Ageing keeps ordered buckets with an unknown bucket, reference 
   const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
   await expect(panel).toBeVisible();
   const chart = panel.getByRole('region', { name: 'Age bucket chart preview' });
-  await expect(chart).toContainText('reference date (workspace business date): 2026-12-10');
+  await expect(chart).toContainText('reference date (workspace business date): 10 Dec 2026');
   await expect(chart).toContainText('current basis: All bases (DOCUMENT and LOCAL kept separate)');
   await expect(chart).toContainText('Buckets are ordered 0-30, 31-60, 61-90, 91+, UNKNOWN.');
   await expect(chart).toContainText('unknown or other bucket is shown last');
@@ -379,8 +379,8 @@ test('Received labels movements and reversals, drawer Escape restores focus; Peo
   await expect(received.getByText(/Posting basis: receipt events by effective posting date/)).toBeVisible();
   await expect(received.getByText(/Received is never relabelled as Paid/)).toBeVisible();
   await expect(received.getByRole('columnheader', { name: /paid/i })).toHaveCount(0);
-  await expect(received.getByRole('row', { name: /S001.*2025-01-15.*Receipt movement.*4500000000.*00010.*2025.*5100000000.*000001.*00.*EUR 125\.00.*EUR.*USD 137\.50.*USD$/ })).toBeVisible();
-  await expect(received.getByRole('row', { name: /S001.*2025-01-16.*Reversal \/ credit.*4500000001.*00010.*2025.*5100000001.*000001.*00.*EUR \(10\.00\).*EUR.*USD \(11\.00\).*USD$/ })).toBeVisible();
+  await expect(received.getByRole('row', { name: /S001.*15 Jan 2025.*Receipt movement.*4500000000.*00010.*2025.*5100000000.*000001.*00.*EUR 125\.00.*EUR.*USD 137\.50.*USD$/ })).toBeVisible();
+  await expect(received.getByRole('row', { name: /S001.*16 Jan 2025.*Reversal \/ credit.*4500000001.*00010.*2025.*5100000001.*000001.*00.*EUR \(10\.00\).*EUR.*USD \(11\.00\).*USD$/ })).toBeVisible();
   const opener = received.getByRole('button', { name: '4500000000', exact: true });
   await opener.focus();
   await page.keyboard.press('Enter');

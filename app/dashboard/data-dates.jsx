@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { json, text } from './api.js';
 import { PAGE_MEASURES } from './data-dates-pages.js';
 import { subscribeODataReads } from './request-guard.js';
+import { datedText } from './date-format.js';
 
 const MEASURE_NAMES = {
   invoiced: 'Invoiced', paid: 'Paid', committed: 'Committed', received: 'Received', people: 'People',
@@ -20,15 +21,15 @@ const day = (value) => (typeof value === 'string' ? value.slice(0, 10) : '');
 
 export function describeDating(row) {
   let dates = 'no date stored';
-  if (row.effective_date) dates = `as of ${row.effective_date}`;
-  else if (row.covered_from && row.covered_to) dates = `${row.covered_from} to ${row.covered_to}`;
+  if (row.effective_date) dates = `as of ${datedText(row.effective_date)}`;
+  else if (row.covered_from && row.covered_to) dates = `${datedText(row.covered_from)} to ${datedText(row.covered_to)}`;
   return {
     measure: MEASURE_NAMES[row.measure] ?? row.measure,
     // A snapshot already reads "as of"; repeating "as-of date" says nothing more.
     basis: !row.effective_date && row.covered_from ? row.date_basis : '',
     dates,
-    published: day(row.published_at) || 'not available',
-    loaded: day(row.loaded_at) || 'not available',
+    published: datedText(day(row.published_at)) || 'not available',
+    loaded: datedText(day(row.loaded_at)) || 'not available',
     source: row.source === 'synthetic' ? 'synthetic practice data' : row.source || 'not available',
   };
 }

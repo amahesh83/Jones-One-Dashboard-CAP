@@ -63,7 +63,7 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
   await openInvoiced(page, 'S001', { from: '2026-02-01', to: '2026-02-28' });
   const scope = page.getByRole('region', { name: 'Applied scope' });
   await expect(scope).toContainText('Applied company scope: S001');
-  await expect(scope).toContainText('Applied invoice posting-date range: 2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('Applied invoice posting-date range: 1 Feb 2026 to 28 Feb 2026 (inclusive)');
   await expect(scope).toContainText('The date range applies to invoice posting date.');
   await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'DATE-ROW', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Supplier classes' }).getByRole('heading', { name: /S001.*Document.*BHD/ })).toBeVisible();
@@ -106,7 +106,7 @@ test('selected posting dates stay aligned across summary, rows, supplier classes
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(scope).toBeVisible();
-      await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+      await expect(scope).toContainText('1 Feb 2026 to 28 Feb 2026 (inclusive)');
       const dimensions = await scope.evaluate((element) => ({
         left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right,
         width: element.clientWidth, scrollWidth: element.scrollWidth,
@@ -297,7 +297,7 @@ test('an export from the old date scope is aborted and cannot download after the
   // the remounted report's summary card and rows under the new scope.
   await page.getByRole('tab', { name: 'Overview' }).click();
   const scope = page.getByRole('region', { name: 'Applied scope' });
-  await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
+  await expect(scope).toContainText('1 Feb 2026 to 28 Feb 2026 (inclusive)');
   await expect(panel.getByRole('region', { name: 'Exact company totals table' }).getByRole('row', { name: /S001/ })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Rows' }).getByRole('cell', { name: 'CURRENT-ROW', exact: true })).toBeVisible();
   await expect.poll(() => summaryUrls.length).toBe(2);
@@ -312,8 +312,8 @@ test('an export from the old date scope is aborted and cannot download after the
   expect(oldRequestFailed).toBe(true);
   expect(downloaded).toBe(false);
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(scope).toContainText('2026-02-01 to 2026-02-28 (inclusive)');
-  await expect(panel.getByText('stale,2026-01-01,2026-01-31')).toHaveCount(0);
+  await expect(scope).toContainText('1 Feb 2026 to 28 Feb 2026 (inclusive)');
+  await expect(panel.getByText('stale,1 Jan 2026,31 Jan 2026')).toHaveCount(0);
 });
 
 test('company search filters by code and name and keeps a filtered selection on Apply', async ({ page }) => {

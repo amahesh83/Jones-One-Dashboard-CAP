@@ -61,7 +61,7 @@ test('typed values format exact canonical decimals with explicit role, ISO, basi
   assert.match(invoiceValue.ariaLabel, /currency BHD/);
   assert.match(invoiceValue.ariaLabel, /company S001/);
   assert.match(invoiceValue.ariaLabel, /basis DOCUMENT/);
-  assert.match(invoiceValue.ariaLabel, /effective 2026-01-10/);
+  assert.match(invoiceValue.ariaLabel, /effective 10 Jan 2026/);
   assert.match(invoiceValue.ariaLabel, /status Published/);
   assert.match(invoiceValue.ariaLabel, /exact source -155245\.800000/);
   // Leading-zero identifiers stay text and are never grouped.
@@ -97,7 +97,7 @@ test('typed values format exact canonical decimals with explicit role, ISO, basi
   }));
   assert.equal(ageing.display, 'EUR 12,345,678,901,234,567,890.12');
   assert.match(ageing.ariaLabel, /exact source 12345678901234567890\.123456/);
-  assert.match(ageing.ariaLabel, /effective as of 2026-06-30/);
+  assert.match(ageing.ariaLabel, /effective as of 30 Jun 2026/);
   const zeroCount = resolveReportValue(countProps(0, { label: 'Lines', company: 'S001', asOf: '2026-06-30' }));
   assert.equal(zeroCount.display, '0');
   assert.equal(zeroCount.state, 'zero');
@@ -153,12 +153,12 @@ test('Invoiced and Paid view helpers keep origins, partial months and distinct s
   const view = { from: '2026-01-01', to: '2026-01-31' };
   assert.equal(cardValueState(card), 'partial');
   assert.equal(cardValueState({ readiness: 'ready', not_published: [] }), 'ready');
-  assert.equal(cardEffectiveDates(card, view), '2026-01-01 to 2026-01-31');
+  assert.equal(cardEffectiveDates(card, view), '1 Jan 2026 to 31 Jan 2026');
   const partial = readinessInfo(card, view);
   assert.equal(partial.state, 'partial');
-  assert.match(partial.reason, /2026-01-01 to 2026-01-04/);
+  assert.match(partial.reason, /1 Jan 2026 to 4 Jan 2026/);
   assert.match(partial.reason, /Not published: S002/);
-  assert.match(partial.effectiveDates, /2026-01-01 to 2026-01-04/);
+  assert.match(partial.effectiveDates, /1 Jan 2026 to 4 Jan 2026/);
   assert.equal(readinessInfo({ ...card, readiness: 'wrong-period', not_published: [] }, view).state, 'empty');
   assert.equal(readinessInfo({ ...card, readiness: 'no-data', not_published: [] }, view).state, 'no-activity');
   assert.equal(summaryErrorInfo({ code: 'SourceNotPublished', status: 424 }).state, 'unpublished');
@@ -174,7 +174,7 @@ test('Invoiced and Paid view helpers keep origins, partial months and distinct s
     { from: '2026-01', to: '2026-02' },
   );
   assert.match(partialNotice, /partial month cannot be represented/);
-  assert.match(partialNotice, /2026-01-15 to 2026-02-20/);
+  assert.match(partialNotice, /15 Jan 2026 to 20 Feb 2026/);
   assert.equal(partialMonthNotice(
     { from: '2026-01-01', to: '2026-02-28' },
     { from: '2026-01', to: '2026-02' },

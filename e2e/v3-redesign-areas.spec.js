@@ -83,7 +83,7 @@ test('Procurement: order cards with denominators, origin/status visuals, aged pa
   await expect(page.getByText(/Loading Commitment Ageing snapshot/i)).toHaveCount(0);
   const ageingText = await mainText(page);
   expect(ageingText).toMatch(/91\+|91\s*[-–]\s*180|181\+/);
-  expect(ageingText).toMatch(/2026-02-28|business date/i);
+  expect(ageingText).toMatch(/28 Feb 2026|business date/i);
   // Where line-level evidence is not published, the page states the limitation instead of inventing lines.
   expect(ageingText).toMatch(/line|limitation|not exposed|cannot|unavailable/i);
   expect(state.conversionRequests).toEqual([]);

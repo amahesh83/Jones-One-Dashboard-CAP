@@ -675,7 +675,7 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
   await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
   await expect(panel.getByRole('heading', { name: 'Which payments were released?' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Vendor payment lines by company' })).toBeVisible();
-  await expect(panel.getByText('Event month · 2026-01-15 to 2026-02-20 inclusive')).toBeVisible();
+  await expect(panel.getByText('Event month · 15 Jan 2026 to 20 Feb 2026 inclusive')).toBeVisible();
   await expect(panel.getByRole('button', { name: '1 / 1 reporting' })).toBeVisible();
   await expect(panel.getByText('3 payment event rows in this selection')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();

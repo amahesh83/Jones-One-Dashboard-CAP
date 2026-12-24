@@ -123,15 +123,15 @@ test('Coverage and Groups preserve exact windows, measures, diagnostics and vers
   await expect(panel.getByRole('table')).toHaveCount(0);
   mock.loadingCoverage.release();
   await expect(panel.getByText('Synthetic summary · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
-  await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
+  await expect(panel.getByText(/Dashboard dates \(1 Jan 2026 to 31 Mar 2026\) are not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   // ReportFrame tabs: Overview is active first, and exports live only on the Exports tab.
   await expect(panel.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(panel.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'false');
   await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
   await expect(panel.getByText(/focus each table and use the arrow keys to reach every column/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: /^S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 Chains: 4;.*Documents: 7;.*Segments: 13;/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /^S002 2026-04-01 2026-06-30 2026-01-01 2026-06-30 Chains: 4;.*Documents: 7;.*Segments: 13;/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 1 Jan 2026 31 Mar 2026 1 Jan 2026 31 Mar 2026 Chains: 4;.*Documents: 7;.*Segments: 13;/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S002 1 Apr 2026 30 Jun 2026 1 Jan 2026 30 Jun 2026 Chains: 4;.*Documents: 7;.*Segments: 13;/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /^S001 EUR .*Certified this period: EUR 100\.00;.*exact source 100\.000000.*Certified running total: EUR 165\.00;.*exact source 165\.000000.*Awaiting release: EUR 15\.25;.*exact source 15\.250000.*Released: EUR 90\.00;.*exact source 90\.000000.*Payable: EUR 80\.00;.*exact source 80\.000000.*Retention held: EUR 10\.00;.*exact source 10\.000000.*Paid: EUR 40\.00;.*exact source 40\.000000.*Still to pay: EUR 40\.00;.*exact source 40\.000000/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /^S001 USD .*Certified this period: USD 0\.00;.*status Published zero;.*exact source 0\.000000.*Certified running total: USD 125\.00;.*exact source 125\.000000/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /^S002 JPY .*Certified this period: JPY \(2\.00\);.*exact source -2\.000000.*Certified running total: JPY 5\.00;.*exact source 5\.000000/ })).toBeVisible();
@@ -389,7 +389,7 @@ test('Down Payment Chains target report shell: back link, question, document cur
   await panel.getByRole('button', { name: '2 / 2 reporting' }).click();
   const coverageDialog = page.getByRole('dialog');
   await expect(coverageDialog.getByText('Report coverage')).toBeVisible();
-  await expect(coverageDialog.getByText(/Period 2026-01-01 to 2026-03-31/).first()).toBeVisible();
+  await expect(coverageDialog.getByText(/Period 1 Jan 2026 to 31 Mar 2026/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Close report coverage' }).click();
 
   const search = panel.getByLabel('Search loaded rows');

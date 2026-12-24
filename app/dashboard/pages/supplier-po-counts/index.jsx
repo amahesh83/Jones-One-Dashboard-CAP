@@ -10,6 +10,7 @@ import { poCount, serviceCoverage } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -569,7 +570,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     note: 'Service publication coverage date_from to date_to is shown per row. Currency does not apply to vendor PO counts.',
     items: returnedCompanies.map((code) => {
       const companyRows = rows.filter((row) => row.company_code === code);
-      const pairs = [...new Set(companyRows.map((row) => `${row.date_from} to ${row.date_to}`))];
+      const pairs = [...new Set(companyRows.map((row) => `${datedText(row.date_from)} to ${datedText(row.date_to)}`))];
       return {
         code,
         state: 'ready',

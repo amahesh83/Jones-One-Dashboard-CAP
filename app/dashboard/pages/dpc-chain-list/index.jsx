@@ -19,6 +19,7 @@ import { IDENTITY, identityProblems } from './identity.js';
 import { CHAIN_MEASURES, chainAmount, chainCount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, listText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
@@ -210,7 +211,7 @@ function ChainTable({ rows }) {
         {MEASURES.map(([key, label]) => <td className={`dpcl-number${key === 'certified_running_total' ? ' dpcl-running-cell' : ''}`} key={key}>
           <AmountValue value={row[key]} iso={row.currency} company={row.company_code} label={label} />
         </td>)}
-        <td><details><summary>Show flags</summary><code><TextValue value={row.flags} /></code></details></td>
+        <td><details><summary>Show flags</summary><code>{row.flags === null || row.flags === undefined ? <TextValue value={row.flags} /> : listText(row.flags)}</code></details></td>
         <td><details><summary>Show row keys</summary><code><TextValue value={row.contributing_row_keys} /></code></details></td>
       </tr>)}</tbody>
     </table>
@@ -437,7 +438,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const versionChanged = isVersionConflict(failure?.error);
   const failureKind = failure ? classifyServiceFailure(failure.error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionLine = data ? <p className="dpcl-version">{data.version === null
     ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
     : `Data version ${data.version} · first page bounded to ${PAGE_SIZE} rows`}</p> : null;

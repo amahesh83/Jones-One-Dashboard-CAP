@@ -35,7 +35,7 @@ export function isAllowedField(field, allowed = []) {
 
 const DESCENDING_FIELD_TYPES = new Set(['date', 'numeric', 'number', 'count', 'amount']);
 
-function fieldTypeFor(field, spec = {}) {
+export function fieldTypeFor(field, spec = {}) {
   if (typeof field !== 'string' || !field) return null;
   const types = spec?.fieldTypes;
   if (types && typeof types === 'object' && Object.hasOwn(types, field)) {

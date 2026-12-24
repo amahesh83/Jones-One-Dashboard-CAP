@@ -9,6 +9,7 @@
 // source string verbatim.
 
 import { parseExactDecimal } from '../contracts.js';
+import { datedText } from '../date-format.js';
 
 export const COMPANY_FIRST_STATES = Object.freeze([
   'loading', 'empty', 'unpublished', 'error', 'denied', 'unsupported',
@@ -657,7 +658,7 @@ export function amountAriaLabel({
   const amount = [iso, exactValue || display].filter(Boolean).join(' ');
   if (amount) parts.push(amount);
   if (status) parts.push(status);
-  if (effectiveDates) parts.push(`effective ${effectiveDates}`);
+  if (effectiveDates) parts.push(`effective ${datedText(effectiveDates)}`);
   if (country) parts.push(country);
   if (hint) parts.push(hint);
   return parts.join(', ') || 'No value';

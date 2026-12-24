@@ -32,6 +32,7 @@ import { decodeGroupKey, encodeGroupKey } from '../../po-ageing-key.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, listText } from '../../date-format.js';
 
 const PAGE_SIZE = 200;
 const CHART_PREVIEW_SIZE = 8;
@@ -414,6 +415,11 @@ function textColumn(key, label, extra = {}) {
   return { key, label, render: (row) => valueText(row[key]), ...extra };
 }
 
+const dateColumn = (key, label) => textColumn(key, label, { render: (row) => valueText(datedText(row[key])) });
+// A list the server sends as text, such as ["PO"], is written as a list (AUD-53).
+const listValue = (value) => (value === null || value === undefined ? valueText(value) : listText(value));
+const listColumn = (key, label) => textColumn(key, label, { render: (row) => listValue(row[key]) });
+
 const ROW_TABLES = {
   counts: {
     service: 'odata/v4/po-counts/',
@@ -429,8 +435,8 @@ const ROW_TABLES = {
     rowKey: (row) => `${row.company_code}|${row.date_from}|${row.date_to}`,
     columns: [
       textColumn('company_code', 'Company',),
-      textColumn('date_from', 'Service coverage from'),
-      textColumn('date_to', 'Service coverage through'),
+      dateColumn('date_from', 'Service coverage from'),
+      dateColumn('date_to', 'Service coverage through'),
       textColumn('po_headers', 'Distinct eligible PO documents', { amount: true, render: (row) => <ReportNumber value={row.po_headers === null || row.po_headers === undefined ? null : String(row.po_headers)} role="count" company={row.company_code} label="Distinct eligible PO documents" /> }),
       textColumn('po_lines', 'Eligible PO lines', { amount: true, render: (row) => <ReportNumber value={row.po_lines === null || row.po_lines === undefined ? null : String(row.po_lines)} role="count" company={row.company_code} label="Eligible PO lines" /> }),
     ],
@@ -475,12 +481,12 @@ const ROW_TABLES = {
     rowKey: (row) => row.company_code,
     columns: [
       textColumn('company_code', 'Company',),
-      textColumn('business_date', 'Business date'),
+      dateColumn('business_date', 'Business date'),
       textColumn('time_zone', 'Time zone'),
       textColumn('metric_revision', 'Revision'),
       textColumn('max_lookback_days', 'Look-back days', { amount: true, render: (row) => <ReportNumber value={row.max_lookback_days === null || row.max_lookback_days === undefined ? null : String(row.max_lookback_days)} role="count" company={row.company_code} label="Look-back days" /> }),
-      textColumn('categories', 'Categories'),
-      textColumn('included_states', 'Included states'),
+      listColumn('categories', 'Categories'),
+      listColumn('included_states', 'Included states'),
       textColumn('included_lines', 'Included lines', { amount: true, render: (row) => <ReportNumber value={row.included_lines === null || row.included_lines === undefined ? null : String(row.included_lines)} role="count" company={row.company_code} label="Included lines" /> }),
       textColumn('lines_outside_window', 'Outside-window lines', { amount: true, render: (row) => <ReportNumber value={row.lines_outside_window === null || row.lines_outside_window === undefined ? null : String(row.lines_outside_window)} role="count" company={row.company_code} label="Outside-window lines" /> }),
       textColumn('lines_truncated', 'Line list truncated'),
@@ -723,7 +729,7 @@ function AgeingLinesTable({ rows, total, truncated, page, pageSize, disabled, on
           <th scope="col">Open document</th><th scope="col">Document currency</th><th scope="col">Open local</th><th scope="col">Local currency</th>
         </tr></thead>
         <tbody>{rows.map((row) => <tr key={`${row.document_key}|${row.line_key}`}>
-          <td>{valueText(row.document_key)}</td><td>{valueText(row.line_key)}</td><td>{valueText(row.document_date)}</td>
+          <td>{valueText(row.document_key)}</td><td>{valueText(row.line_key)}</td><td>{valueText(datedText(row.document_date))}</td>
           <td className="po-overview-number">{valueText(row.age_days)}</td>
           <td className="po-overview-number"><ReportNumber value={row.open_document === null || row.open_document === undefined ? null : String(row.open_document)} role="amount" iso={row.currency_document} company={company ?? undefined} basis="DOCUMENT" label="Open document" /></td><td>{valueText(row.currency_document)}</td>
           <td className="po-overview-number"><ReportNumber value={row.open_local === null || row.open_local === undefined ? null : String(row.open_local)} role="amount" iso={row.currency_local} company={company ?? undefined} basis="LOCAL" label="Open local" /></td><td>{valueText(row.currency_local)}</td>
@@ -930,7 +936,7 @@ function ageingAsOf(state) {
   if (state.error || !state.data) return 'As of: —';
   const dates = [...new Set((state.data.coverage?.rows ?? []).map((row) => row.business_date).filter(Boolean))];
   if (!dates.length) return 'As of: no business date returned';
-  return `As of ${dates.join(', ')} (workspace business date${dates.length > 1 ? 's' : ''})`;
+  return `As of ${datedText(dates.join(', '))} (workspace business date${dates.length > 1 ? 's' : ''})`;
 }
 
 function countsCoverage(state) {
@@ -939,7 +945,7 @@ function countsCoverage(state) {
   const rows = state.data.rows ?? [];
   const ranges = [...new Set(rows
     .filter((row) => row.date_from || row.date_to)
-    .map((row) => `${row.date_from ?? 'not returned'} to ${row.date_to ?? 'not returned'}`))];
+    .map((row) => `${datedText(row.date_from ?? 'not returned')} to ${datedText(row.date_to ?? 'not returned')}`))];
   if (!ranges.length) return 'Service coverage: no coverage dates returned (no as-of date is returned)';
   const shown = ranges.slice(0, 3).join('; ');
   const extra = ranges.length > 3 ? `; plus ${ranges.length - 3} more coverage ranges in the table` : '';
@@ -1022,7 +1028,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const lastRouteRef = useRef({ tab: initialTab, company: initialRoute.company, ageGroup: initialRoute.ageGroup });
   const pendingRestoreRef = useRef(null);
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const setOne = (key, change) => setStates((current) => ({ ...current, [key]: typeof change === 'function' ? change(current[key]) : { ...current[key], ...change } }));
 
   function applySavedListState(saved) {
@@ -1527,7 +1533,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
               <div><dt>Open commitment</dt><dd>{valueText(data.open_commitment)} {valueText(data.currency)}</dd></div>
               <div><dt>Lines in group</dt><dd>{valueText(data.lines)}</dd></div>
               <div><dt>Version</dt><dd>{valueText(data.version)}</dd></div>
-              <div><dt>As of</dt><dd>{valueText(data.as_of)}</dd></div>
+              <div><dt>As of</dt><dd>{valueText(datedText(data.as_of))}</dd></div>
             </dl>
             <button type="button" className="po-overview-more" onClick={() => setDetailReload((value) => value + 1)}
               disabled={detail.loading}>Refresh lines</button>
@@ -1535,12 +1541,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           <section className="po-overview-card" aria-label="Snapshot coverage">
             <div className="po-overview-card-head"><h3>Snapshot coverage</h3></div>
             {coverage ? <dl className="po-overview-detail-facts">
-              <div><dt>Business date</dt><dd>{valueText(coverage.business_date)}</dd></div>
+              <div><dt>Business date</dt><dd>{valueText(datedText(coverage.business_date))}</dd></div>
               <div><dt>Time zone</dt><dd>{valueText(coverage.time_zone)}</dd></div>
               <div><dt>Metric revision</dt><dd>{valueText(coverage.metric_revision)}</dd></div>
               <div><dt>Look-back days</dt><dd>{valueText(coverage.max_lookback_days)}</dd></div>
-              <div><dt>Categories</dt><dd>{valueText(coverage.categories)}</dd></div>
-              <div><dt>Included states</dt><dd>{valueText(coverage.included_states)}</dd></div>
+              <div><dt>Categories</dt><dd>{listValue(coverage.categories)}</dd></div>
+              <div><dt>Included states</dt><dd>{listValue(coverage.included_states)}</dd></div>
               <div><dt>Included lines</dt><dd>{valueText(coverage.included_lines)}</dd></div>
               <div><dt>Outside-window lines</dt><dd>{valueText(coverage.lines_outside_window)}</dd></div>
               <div><dt>Line list truncated</dt><dd>{coverage.lines_truncated ? 'Yes' : 'No'}</dd></div>

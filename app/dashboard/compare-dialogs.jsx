@@ -11,6 +11,7 @@ import {
   rowsForCompany,
 } from './compare-model.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { datedText } from './date-format.js';
 
 export function ThresholdsDialog({ onClose }) {
   const explain = (label, value) => (
@@ -204,7 +205,7 @@ function coverageTextFor(data, noDates) {
   const version = data.version ?? 'unknown';
   if (noDates) return `Version ${version} · no date range applies`;
   const coverage = data.covered_from && data.covered_to
-    ? `${data.covered_from} to ${data.covered_to}` : 'coverage unavailable';
+    ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'coverage unavailable';
   return `Version ${version} · Coverage ${coverage}`;
 }
 
@@ -358,7 +359,7 @@ export function CompanyDrawer({
       </div>
       <div className="jo-field jo-between">
         <span>PO counts service coverage</span>
-        <b>{poRow?.date_from && poRow?.date_to ? `${poRow.date_from} to ${poRow.date_to}` : '—'}</b>
+        <b>{poRow?.date_from && poRow?.date_to ? `${datedText(poRow.date_from)} to ${datedText(poRow.date_to)}` : '—'}</b>
       </div>
       <div className="jo-field jo-between">
         <span>Invoice lines without PO</span>

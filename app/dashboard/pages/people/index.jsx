@@ -29,6 +29,7 @@ import {
 import { canonicalDecimalText, panelStateForFailure } from '../po-overview/procurement-cf.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/people/';
 const PEOPLE_NOTES = notesFor('people');
@@ -105,7 +106,7 @@ function valueText(value) {
 }
 
 function periodText(row) {
-  return row.date_from && row.date_to ? `${row.date_from} – ${row.date_to}` : valueText(row.date_from ?? row.date_to);
+  return datedText(row.date_from && row.date_to ? `${row.date_from} – ${row.date_to}` : valueText(row.date_from ?? row.date_to));
 }
 
 function stateText(row) {
@@ -322,7 +323,7 @@ function groupColumns(onVersion) {
 
 function AppliedScope({ view, version, loaded }) {
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   return (
     <section className="people-scope panel" aria-label="Applied scope">
       <p>Applied company scope: <strong>{companies}</strong></p>

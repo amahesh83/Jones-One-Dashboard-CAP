@@ -23,6 +23,7 @@ import {
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
 import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { datedText } from './date-format.js';
 
 function companySelectionText(companies, view, companyList = null) {
   return scopeSummary({ companies, view, companyList }).selectionText;
@@ -80,7 +81,7 @@ function OrderVolumeSection({
                 </div>
                 <div className="jo-field jo-between">
                   <span>Service coverage dates</span>
-                  <b>{row?.dateFrom && row?.dateTo ? `${row.dateFrom} to ${row.dateTo}` : '—'}</b>
+                  <b>{row?.dateFrom && row?.dateTo ? `${datedText(row.dateFrom)} to ${datedText(row.dateTo)}` : '—'}</b>
                 </div>
                 <div className="jo-field jo-between">
                   <span>Overdue orders</span>
@@ -284,7 +285,7 @@ export default function CompareCompaniesPage({
             <h1>Compare companies</h1>
             <p className="jo-muted">
               Compare operational rates, volumes or company amounts. Period{' '}
-              {view.from && view.to ? `${view.from} to ${view.to}` : 'All dates'} · Project forecast as-of not published.
+              {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'} · Project forecast as-of not published.
             </p>
           </div>
           <div className="jo-actions">

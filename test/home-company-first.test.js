@@ -402,7 +402,7 @@ test('appliedSummary reports applied scope, currency count, reporting count and 
     invoicedState: { loading: true }, currencyCount: 2,
   });
   assert.equal(loading.companiesLabel, '2 companies selected · S001, S002');
-  assert.equal(loading.periodLabel, '2026-01-01 to 2026-03-31');
+  assert.equal(loading.periodLabel, '1 Jan 2026 to 31 Mar 2026');
   assert.equal(loading.currencyCount, 2);
   assert.equal(loading.reportingLabel, 'Checking reporting coverage…');
   const partial = appliedSummary({

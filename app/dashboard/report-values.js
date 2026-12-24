@@ -32,6 +32,7 @@
 // limitation and effective dates. Null, blank, invalid and withheld states
 // never render as zero. Published zero renders through the formatter.
 import { NUMBER_FORMAT_DEFAULTS, formatNumber } from './number-format.js';
+import { datedText } from './date-format.js';
 
 export const REPORT_VALUE_STATES = Object.freeze([
   'ready', 'zero', 'partial', 'stale', 'loading', 'empty', 'no-match',
@@ -109,7 +110,9 @@ function splitInput(input, options) {
   return mergeDefined(options, { value: input });
 }
 
-function effectiveDatesText(opts) {
+const effectiveDatesText = (opts) => datedText(writtenDates(opts));
+
+function writtenDates(opts) {
   const explicit = opts.effectiveDates;
   if (typeof explicit === 'string' && explicit.trim()) return explicit.trim();
   if (explicit && typeof explicit === 'object' && !Array.isArray(explicit)) {

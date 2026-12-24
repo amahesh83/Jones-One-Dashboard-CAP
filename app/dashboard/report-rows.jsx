@@ -44,6 +44,7 @@ import {
   filterSummary,
   isAllowedField,
   normalizePage,
+  fieldTypeFor,
   normalizePageSize,
   normalizeSort,
   orderByClause,
@@ -55,6 +56,7 @@ import {
 } from './report-rows.js';
 import { REPORT_NUMBER_STYLES, ReportNumber, useReportNumberPreferences } from './report-values.jsx';
 import { resolveTypedColumn } from './report-values.js';
+import { datedText } from './date-format.js';
 
 const ROWS_STYLES = `
 .report-rows-summary, .report-rows-note, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
@@ -377,7 +379,8 @@ export function ReportRows({
   }
 
   function renderLegacyCell(row, column) {
-    return column.render ? column.render(row) : row[column.key];
+    if (column.render) return column.render(row);
+    return fieldTypeFor(column.key, sortSpec) === 'date' ? datedText(row[column.key]) : row[column.key];
   }
 
   return (

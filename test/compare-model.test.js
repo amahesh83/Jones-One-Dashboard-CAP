@@ -341,7 +341,7 @@ test('Order volume ranks PO counts with zero-based BigInt bars, stable ties and 
   };
   const model = orderVolumeModel({ companies, poState });
   assert.equal(model.status, 'ready');
-  assert.equal(model.coverageText, '2026-01-01 to 2026-02-28');
+  assert.equal(model.coverageText, '1 Jan 2026 to 28 Feb 2026');
   const ranked = rankedOrderVolume(model.rows, 'po');
   assert.equal(ranked.unavailable, false);
   assert.deepEqual(ranked.ranked.map((row) => row.code), ['AE01', 'IE01', 'GB01']);

@@ -23,6 +23,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const PO_COUNTS_NOTES = notesFor('po-counts');
@@ -73,7 +74,7 @@ async function readDataset(companies, slice = null) {
 }
 
 function Coverage({ row }) {
-  const dateText = (value) => (value === null || value === undefined ? 'Not available' : String(value));
+  const dateText = (value) => (value === null || value === undefined ? 'Not available' : datedText(String(value)));
   return <>{dateText(row.date_from)} – {dateText(row.date_to)}</>;
 }
 
@@ -295,9 +296,9 @@ function Headline({ data, error, slice }) {
           key={`${row.company_code}|${row.date_from}|${row.date_to}`}
         >
           <span className="big"><ReportNumber value={row.po_headers === null || row.po_headers === undefined ? null : String(row.po_headers)} role="count" company={row.company_code} label="PO headers" /></span>
-          <span className="cap">{row.company_code} · PO headers · coverage {row.date_from ?? 'not returned'} – {row.date_to ?? 'not returned'}</span>
+          <span className="cap">{row.company_code} · PO headers · coverage {datedText(row.date_from ?? 'not returned')} – {datedText(row.date_to ?? 'not returned')}</span>
           <span className="big"><ReportNumber value={row.po_lines === null || row.po_lines === undefined ? null : String(row.po_lines)} role="count" company={row.company_code} label="Eligible PO lines" /></span>
-          <span className="cap">{row.company_code} · eligible PO lines · coverage {row.date_from ?? 'not returned'} – {row.date_to ?? 'not returned'}</span>
+          <span className="cap">{row.company_code} · eligible PO lines · coverage {datedText(row.date_from ?? 'not returned')} – {datedText(row.date_to ?? 'not returned')}</span>
         </span>
       ))}
     </>

@@ -97,7 +97,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText('Synthetic list · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
-  await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
+  await expect(panel.getByText(/Dashboard dates \(1 Jan 2026 to 31 Mar 2026\) are not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Data version 11 · first page bounded to 200 rows')).toBeVisible();
   await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
@@ -107,7 +107,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   await expect(panel.getByText('Restricted synthetic name')).toHaveCount(0);
   const firstRow = panel.getByRole('row', { name: /S001 EUR C100/ });
   await firstRow.locator('details').nth(0).locator('summary').click();
-  await expect(firstRow.locator('code').nth(0)).toHaveText('["end-of-job","retention"]');
+  await expect(firstRow.locator('code').nth(0)).toHaveText('end-of-job, retention');
   await firstRow.locator('details').nth(1).locator('summary').click();
   await expect(firstRow.locator('code').nth(1)).toHaveText('["D1/1","D1/2"]');
 

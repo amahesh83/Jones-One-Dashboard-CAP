@@ -35,6 +35,7 @@ import {
 import { initialsFrom } from './initials.js';
 import { signInAgain } from './sign-in.js';
 import { identityFrom } from './identity.js';
+import { datedText } from './date-format.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -1374,7 +1375,7 @@ function App({ pages }) {
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .map(({ item }) => item);
 
-  const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
+  const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${datedText(view.from)} to ${datedText(view.to)}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
   const filterBar = showInlineFilter ? (
     <FilterBar
@@ -1683,7 +1684,7 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <div className="report-title-line">
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
-              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
+              {asOfPageId && <span className="report-asof" role="status">{datedText(reportAsOf) ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
             </div>
             <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p>
               <DataDates key={selectedPage.id} pageId={selectedPage.id} companies={view?.companies} /></div></div>

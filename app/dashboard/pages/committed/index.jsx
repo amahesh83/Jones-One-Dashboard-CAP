@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
 // version, the company/currency filter options and the document-date scope;
@@ -256,7 +257,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const appliedDates = period?.invalid ? 'Invalid range'
-    : period ? `${period.from} to ${period.to} inclusive`
+    : period ? `${datedText(period.from)} to ${datedText(period.to)} inclusive`
       : 'All available PO document dates (no dashboard date range selected)';
   const companyOptions = view.companies === 'all'
     ? (probe?.companies ?? [])

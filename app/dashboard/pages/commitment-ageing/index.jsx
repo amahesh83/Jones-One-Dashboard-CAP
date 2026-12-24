@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, listed, listText } from '../../date-format.js';
 
 // Commitment Ageing inside ReportFrame: snapshot coverage, the age-bucket
 // chart and the first preview of groups on Overview; the full coverage and
@@ -83,18 +84,6 @@ function openScopePicker() {
 function uniqueValues(values) {
   return [...new Set(values.filter((value) => typeof value === 'string' && value !== ''))].sort();
 }
-
-// The server sends the included categories and states as a list written as text, for example ["PO"] (AUD-53).
-function listed(value) {
-  const text = String(value ?? '');
-  try {
-    const list = JSON.parse(text);
-    if (Array.isArray(list)) return list.map(String);
-  } catch { /* plain text, such as PO,SCHEDULING_AGREEMENT */ }
-  return text.split(',').map((item) => item.trim()).filter(Boolean);
-}
-
-const listText = (value) => listed(value).join(', ') || 'Not returned';
 
 function withCurrent(values, current) {
   const list = [...values];
@@ -451,7 +440,7 @@ function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], bas
   const incomplete = more ? allSeries.pop() : null;
   const preview = allSeries.slice(0, 6);
   const beyondPreview = allSeries.length > preview.length;
-  const referenceText = referenceDates.length ? referenceDates.join(', ') : 'not returned';
+  const referenceText = referenceDates.length ? datedText(referenceDates.join(', ')) : 'not returned';
   const basisText = basisValue === 'DOCUMENT' ? 'Document' : basisValue === 'LOCAL' ? 'Company local' : 'All bases (DOCUMENT and LOCAL kept separate)';
   const bucketLabels = orderBuckets([...rows.map((row) => row.bucket), '0-30', '31-60', '61-90', '91+']);
   const hasUnknown = rows.some((row) => typeof row.bucket === 'string' && !['0-30', '31-60', '61-90', '91+'].includes(row.bucket));
@@ -704,7 +693,7 @@ function Page({ view }) {
   }
 
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const coverageRows = snapshot?.coverage ?? [];
   const groupRows = snapshot?.groups ?? [];
   const coverageCompanies = uniqueValues(coverageRows.map((row) => row.company_code));
@@ -714,7 +703,7 @@ function Page({ view }) {
   const businessDates = uniqueValues(coverageRows.map((row) => row.business_date));
   const asOfText = businessDates.length === 0
     ? undefined
-    : businessDates.length === 1 ? businessDates[0] : `${businessDates.length} dates (${businessDates.join(', ')})`;
+    : datedText(businessDates.length === 1 ? businessDates[0] : `${businessDates.length} dates (${businessDates.join(', ')})`);
   const versionChanged = isVersionConflict(error);
   const unpublished = error?.code === 'SourceNotPublished';
   const snapshotState = error
@@ -737,7 +726,7 @@ function Page({ view }) {
         code: row.company_code,
         state: 'ready',
         stateLabel: 'Published snapshot',
-        detail: `As of ${row.business_date ?? 'not returned'} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${listText(row.categories)}, states ${listText(row.included_states)}.`,
+        detail: `As of ${datedText(row.business_date ?? 'not returned')} · ${row.time_zone ?? 'time zone not returned'} · look-back ${row.max_lookback_days ?? 'not returned'} days · ${row.included_lines ?? 'not returned'} included lines · metric ${row.metric_revision ?? 'not returned'}${row.lines_truncated ? ' · line list truncated' : ''}${row.lines_outside_window ? ` · ${row.lines_outside_window} outside-window lines` : ''}; categories ${listText(row.categories)}, states ${listText(row.included_states)}.`,
       });
     }
     if (selectedCompanies && !snapshot.coverageMore) {
@@ -892,7 +881,7 @@ function Page({ view }) {
       <p>Signed open commitment by whole-day age bucket. Amounts and line counts stay separate by company, basis, currency, category and bucket; no total is added across currencies or bases.</p>
       <dl className="commitment-ageing-figure-facts">
         <div><dt>Snapshot version</dt><dd>{snapshot.version}</dd></div>
-        <div><dt>Business date</dt><dd>{businessDates.length ? businessDates.join(', ') : 'Not returned'}</dd></div>
+        <div><dt>Business date</dt><dd>{businessDates.length ? datedText(businessDates.join(', ')) : 'Not returned'}</dd></div>
         <div><dt>Coverage rows</dt><dd>{snapshot.coverage.length} loaded{snapshot.coverageMore ? ' (more may exist)' : ''}</dd></div>
         <div><dt>Age buckets</dt><dd>{uniqueValues(snapshot.groups.map((row) => row.bucket)).join(', ') || 'None loaded'}</dd></div>
       </dl>

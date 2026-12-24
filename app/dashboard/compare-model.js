@@ -21,6 +21,7 @@ import {
   parseExactDecimal,
 } from './number-format.js';
 import { normalizeNumberPreferences } from './preferences.js';
+import { datedText } from './date-format.js';
 
 export const THRESHOLDS = Object.freeze({
   overduePct: 8,
@@ -777,7 +778,7 @@ export function poCountsCoverage(state, groupCodes) {
     ? `No PO counts returned · 0 of ${total}`
     : `${covered.length} of ${total} with published PO counts${partial ? ' · Partial coverage' : ''}`;
   const detail = [
-    ranges.length ? `Service coverage ${ranges.join(' · ')}` : 'Service coverage dates unavailable',
+    ranges.length ? datedText(`Service coverage ${ranges.join(' · ')}`) : 'Service coverage dates unavailable',
     `Version ${data.version}`,
     zero.length ? `Published zero PO counts: ${zero.join(', ')}` : null,
     missing.length ? `No PO counts returned for: ${missing.join(', ')}` : null,
@@ -803,7 +804,7 @@ function summaryChipPresentation(key, measure, coverage, state, dateBasis) {
   const versionText = state?.data?.version !== null && state?.data?.version !== undefined
     ? `Version ${state.data.version}` : null;
   const covered = state?.data?.covered_from && state?.data?.covered_to
-    ? `Coverage ${state.data.covered_from} to ${state.data.covered_to}` : null;
+    ? `Coverage ${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : null;
   let statusKey = coverage.status === 'ready' && coverage.noActivity ? 'empty'
     : coverage.status === 'ready' && coverage.partial ? 'partial'
       : coverage.status;
@@ -1301,7 +1302,7 @@ export function orderVolumeModel({ companies, poState }) {
   const ranges = new Set();
   const rows = list.map((company) => {
     const row = byCode.get(company.code);
-    if (row?.date_from && row?.date_to) ranges.add(`${row.date_from} to ${row.date_to}`);
+    if (row?.date_from && row?.date_to) ranges.add(`${datedText(row.date_from)} to ${datedText(row.date_to)}`);
     return {
       code: company.code,
       name: company.name,
@@ -1541,7 +1542,7 @@ export function buildActivityDrill({
   const from = typeof view?.from === 'string' ? view.from : '';
   const to = typeof view?.to === 'string' ? view.to : '';
   if ((from || to) && !monthWithinRange(month, from, to)) {
-    const range = from && to ? `${from} to ${to}` : from ? `from ${from}` : `to ${to}`;
+    const range = from && to ? `${datedText(from)} to ${datedText(to)}` : from ? `from ${datedText(from)}` : `to ${datedText(to)}`;
     return { ok: false, reason: `${monthLabel(month)} is outside the applied posting-date range ${range}, so Invoiced rows are not opened.` };
   }
   const slice = {};

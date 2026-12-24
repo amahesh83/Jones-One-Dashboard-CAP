@@ -17,6 +17,7 @@ import {
 } from './logic.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
@@ -329,7 +330,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   }
 
   const companies = companyScopeText(view.companies);
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionChanged = isVersionChangedFailure(error);
   const failureKind = error ? classifyServiceFailure(error) : null;
   const status = isUnpublishedFailure(error) ? (

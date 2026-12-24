@@ -581,12 +581,12 @@ test('Payables Ageing distinguishes 424 unpublished, empty, real zero, 500 outag
   await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' })
     .getByRole('row', {
-      name: /S001 DOCUMENT EUR posting_date 2026-06-30 Source rows: 0;.*Open rows: 0;.*Cleared rows: 0;.*Eligible rows: 0;.*Zero open rows: 0;/,
+      name: /S001 DOCUMENT EUR posting_date 30 Jun 2026 Source rows: 0;.*Open rows: 0;.*Cleared rows: 0;.*Eligible rows: 0;.*Zero open rows: 0;/,
     })).toBeVisible();
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByRole('region', { name: 'Payables Ageing groups table' })
     .getByRole('row', {
-      name: /S001 DOCUMENT EUR 0-30 posting_date 2026-06-30 Open amount: EUR 0\.00;.*exact source 0\.00 Lines: 0;.*exact source 0$/,
+      name: /S001 DOCUMENT EUR 0-30 posting_date 30 Jun 2026 Open amount: EUR 0\.00;.*exact source 0\.00 Lines: 0;.*exact source 0$/,
     })).toBeVisible();
   await expect(panel.getByText(/Empty rows do not establish/)).toHaveCount(0);
 
@@ -655,7 +655,7 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })
     .getByRole('row', {
-      name: /S001 2026-01-01 2026-03-31 2026-01-01 2026-03-31 Chains: 0;.*exact source 0 Documents: 0;.*exact source 0 Segments: 0;.*exact source 0$/,
+      name: /S001 1 Jan 2026 31 Mar 2026 1 Jan 2026 31 Mar 2026 Chains: 0;.*exact source 0 Documents: 0;.*exact source 0 Segments: 0;.*exact source 0$/,
     })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains amounts table' })
     .getByRole('row', {

@@ -94,7 +94,7 @@ test('Spend by supplier class pins supplierSpend to the summary version and swit
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(panel.getByText(/supplier-class request pinned to this version/)).toBeVisible();
-  await expect(panel.getByText('Published coverage: 2026-03-01 to 2026-03-31')).toBeVisible();
+  await expect(panel.getByText('Published coverage: 1 Mar 2026 to 31 Mar 2026')).toBeVisible();
   await expect(panel.locator('.supplier-classes-figure')).toContainText('BHD 1,200.00');
   await expect(panel.locator('.supplier-classes-figure')).toContainText('1200.000000');
   await expect(panel.getByRole('list', { name: 'Supplier class legend' })).toContainText('BHD 777.12');
@@ -345,7 +345,7 @@ test('Spend by supplier class target report shell: back link, question, date sem
   await page.getByRole('button', { name: 'Close definition' }).click();
 
   await expect(panel.getByRole('heading', { name: 'Which supplier groups account for spend?' })).toBeVisible();
-  await expect(panel.getByText(/Posting date . 2026-01-01 to 2026-03-31 inclusive/)).toBeVisible();
+  await expect(panel.getByText(/Posting date . 1 Jan 2026 to 31 Mar 2026 inclusive/)).toBeVisible();
   await expect(panel.getByText(/Published data . version 21/)).toBeVisible();
   await expect(panel.getByRole('button', { name: 'On-screen only' })).toHaveCount(0);
   await expect(panel.getByText('On-screen only')).toBeVisible();

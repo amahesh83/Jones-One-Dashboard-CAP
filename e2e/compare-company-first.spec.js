@@ -127,7 +127,7 @@ test('Compare opens with per-measure coverage chips, mixed-basis rows and never 
   await expect(invoicedChip).toContainText('Invoiced');
   await expect(invoicedChip).toContainText('Partial · 2 of 3 reporting');
   await expect(invoicedChip).toContainText('Version 21');
-  await expect(invoicedChip).toContainText('Coverage 2026-01-01 to 2026-03-31');
+  await expect(invoicedChip).toContainText('Coverage 1 Jan 2026 to 31 Mar 2026');
   await expect(invoicedChip).toContainText('Not published: EU04');
 
   const paidChip = coverage.locator('[data-measure="paid"]');
@@ -144,7 +144,7 @@ test('Compare opens with per-measure coverage chips, mixed-basis rows and never 
   const poChip = coverage.locator('[data-measure="po"]');
   await expect(poChip).toContainText('PO counts');
   await expect(poChip).toContainText('Partial · 2 of 3 with published PO counts');
-  await expect(poChip).toContainText('Service coverage 2026-01-01 to 2026-03-31');
+  await expect(poChip).toContainText('Service coverage 1 Jan 2026 to 31 Mar 2026');
   await expect(poChip).toContainText('Version 8');
 
   // No overall Complete badge/status anywhere on Compare.

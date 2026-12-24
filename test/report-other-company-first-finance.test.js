@@ -65,7 +65,7 @@ test('invoiced by company values stay signed per origin and group one company pa
   assert.equal(ready.residualNonZero, true);
   assert.match(ready.ariaLabel, /company S001/);
   assert.match(ready.ariaLabel, /basis DOCUMENT/);
-  assert.match(ready.ariaLabel, /effective 2026-01-01 to 2026-01-31/);
+  assert.match(ready.ariaLabel, /effective 1 Jan 2026 to 31 Jan 2026/);
   assert.match(ready.ariaLabel, /exact source -9007199254740993\.125/);
 
   const zero = companyAmount('0', meta);

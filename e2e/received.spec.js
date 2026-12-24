@@ -98,15 +98,15 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   const requests = await mockReceived(page, { rows: createEvents(201) });
   await openReceived(page);
   const panel = page.getByRole('region', { name: 'Received report' });
-  await expect(panel.getByText('Applied scope: S001 · posting date 2025-01-01 to 2025-01-31')).toBeVisible();
+  await expect(panel.getByText('Applied scope: S001 · posting date 1 Jan 2025 to 31 Jan 2025')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
   await expect(panel.getByText(/valued at the current purchase order price/)).toBeVisible();
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
   await expect(panel.getByText(/not the SAP-posted receipt value/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-15.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-15.*4500000200.*00010.*2025.*5100000200.*000001.*00.*-0\.010000.*EUR.*-0\.011000.*USD$/ })).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /S001.*15 Jan 2025.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*15 Jan 2025.*4500000200.*00010.*2025.*5100000200.*000001.*00.*-0\.010000.*EUR.*-0\.011000.*USD$/ })).toHaveCount(0);
   await expect(panel.getByText('Showing 1–50 of 201 rows')).toBeVisible();
   // Overview shows the first loaded events; paging lives on the Rows tab and
   // exports live only on the Exports tab.
@@ -153,7 +153,7 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
     && new URL(response.url()).searchParams.get('$skip') === '200');
   await rows.getByRole('button', { name: 'Next page' }).click();
   await page3;
-  await expect(rows.getByRole('row', { name: /S001.*2025-01-15.*4500000200.*00010.*2025.*5100000200.*000001.*00.*-0\.010000.*EUR.*-0\.011000.*USD$/ })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*15 Jan 2025.*4500000200.*00010.*2025.*5100000200.*000001.*00.*-0\.010000.*EUR.*-0\.011000.*USD$/ })).toBeVisible();
   const pageReads = requests.filter(({ path, search }) => path.endsWith('/Events') && search.get('$count') === 'true');
   const laterPages = pageReads.filter(({ search }) => search.get('$skip') !== '0');
   expect(laterPages).toHaveLength(2);
@@ -219,7 +219,7 @@ test('Received works without a date range and keeps the export dates paired', as
   await openReceived(page, { dates: false });
   const panel = page.getByRole('region', { name: 'Received report' });
   await expect(panel.getByText('Applied scope: S001 · posting date all posting dates')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-15.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*15 Jan 2025.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
   const read = requests.find(({ path }) => path.endsWith('/Events'));
   expect(read.search.has('$filter')).toBe(false);
   const reads = requests.filter(({ path }) => path.endsWith('/Events'));
@@ -242,7 +242,7 @@ test('a version change during pagination or export withholds the prior Received 
   await expect(panel.getByText('Data version 7')).toBeVisible();
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByRole('row', { name: /S001.*2025-01-15.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*15 Jan 2025.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
   await rows.getByRole('button', { name: 'Next page' }).click();
   const alert = rows.getByRole('alert');
   await expect(alert).toContainText('The data has changed since this view was loaded. Refresh to load the latest version.');
@@ -268,7 +268,7 @@ test('a rows version conflict withholds the stale export on the Exports tab', as
   const panel = page.getByRole('region', { name: 'Received report' });
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByRole('row', { name: /S001.*2025-01-15.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
+  await expect(rows.getByRole('row', { name: /S001.*15 Jan 2025.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
   await rows.getByRole('button', { name: 'Next page' }).click();
   await expect(rows.getByRole('alert')).toContainText('The data has changed since this view was loaded.');
   await page.getByRole('tab', { name: 'Exports' }).click();
@@ -324,7 +324,7 @@ test('Rows quick chips filter company and document currency on the server with e
   const requests = await mockReceived(page, { rows });
   await openReceived(page);
   const panel = page.getByRole('region', { name: 'Received report' });
-  await expect(panel.getByRole('row', { name: /S001.*2025-01-15.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S001.*15 Jan 2025.*4500000000.*00010.*2025.*5100000000.*000001.*00.*125\.000000.*EUR.*137\.500000.*USD$/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Rows' }).click();
   const rowsRegion = panel.getByRole('region', { name: 'Rows' });
   await expect(rowsRegion.getByText('Showing 1–2 of 2 rows')).toBeVisible();

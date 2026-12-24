@@ -25,6 +25,7 @@ import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
 } from './home-chart.js';
 import { MonthDetailDialog } from './compare-dialogs.jsx';
+import { datedText } from './date-format.js';
 
 const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
 
@@ -178,7 +179,7 @@ export function BusinessActivityPanel({
           <p className="jo-meta jo-space">
             Basis {basisLabel(model.basis)} · Currency view {model.currency && model.currency !== 'UNSPECIFIED' ? model.currency : 'all selected'}
             {model.version !== null && model.version !== undefined ? ` · Fiscal periods version ${model.version}` : ''}
-            {view?.from && view?.to ? ` · Months overlapping ${view.from} to ${view.to}` : ''}
+            {view?.from && view?.to ? ` · Months overlapping ${datedText(view.from)} to ${datedText(view.to)}` : ''}
           </p>
           {model.specialExcluded > 0 && (
             <p className="jo-note" role="note">
@@ -796,7 +797,7 @@ function SupplierClassDetails({
       )}
       {narrow && (
         <p role="note" className="jo-state">
-          Supplier classes narrowed to {narrow.label} ({narrow.from} to {narrow.to}).{' '}
+          Supplier classes narrowed to {narrow.label} ({datedText(narrow.from)} to {datedText(narrow.to)}).{' '}
           <button type="button" className="jo-linkish" onClick={onClearNarrow}>Show full selected range</button>
         </p>
       )}
@@ -898,7 +899,7 @@ function ExactMeasuresDetails({
               <p className="jo-meta">
                 {data ? `Version ${data.version ?? 'unknown'} · ` : ''}
                 {noDates ? 'No date range applies' : data?.covered_from && data?.covered_to
-                  ? `Coverage ${data.covered_from} to ${data.covered_to}` : 'Coverage unavailable'}
+                  ? `Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'Coverage unavailable'}
                 {notPublished.length > 0 ? ` · Not published: ${notPublished.join(', ')}` : ''}
                 {data?.readiness ? ` · Readiness ${data.readiness}` : ''}
               </p>
@@ -1077,7 +1078,7 @@ export function FinancialsPanel({
     }
     const version = state?.data?.version;
     const covered = state?.data?.covered_from && state?.data?.covered_to
-      ? `${state.data.covered_from} to ${state.data.covered_to}` : null;
+      ? `${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : null;
     return {
       ...metric,
       index, coverage, value, small, exactTitle, spoken, singleGroupCompany, version, covered,
@@ -1495,7 +1496,7 @@ export function SingleCompanyDetail({
       </div>
       <div className="jo-field jo-between">
         <span>PO counts coverage dates</span>
-        <b>{poRow?.date_from && poRow?.date_to ? `${poRow.date_from} to ${poRow.date_to}` : '—'}</b>
+        <b>{poRow?.date_from && poRow?.date_to ? `${datedText(poRow.date_from)} to ${datedText(poRow.date_to)}` : '—'}</b>
       </div>
       {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open balance', states.open, true]].map(([label, state, noDates]) => {
         const rows = rowsFor(state);
@@ -1508,7 +1509,7 @@ export function SingleCompanyDetail({
               <span className="jo-muted">
                 {state?.data?.version !== undefined && state?.data?.version !== null ? `Version ${state.data.version}` : ''}
                 {state?.data?.covered_from && state?.data?.covered_to && !noDates
-                  ? ` · Coverage ${state.data.covered_from} to ${state.data.covered_to}` : noDates ? ' · No date range applies' : ''}
+                  ? ` · Coverage ${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : noDates ? ' · No date range applies' : ''}
               </span>
             </div>
             {figures && figures.length > 0 ? (
@@ -1565,7 +1566,7 @@ export function SelectionScopeBand({
 }) {
   const summary = scopeSummary({ companies, groups, view, companyList });
   const desc = summary.desc;
-  const period = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  const period = view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   return (
     <div className="jo-scopeband scopeband" role="note" aria-label="Scope and currency">
       <div className="jo-scopeband-main">
@@ -1659,7 +1660,7 @@ export function PublicationCoveragePanel({
               <span>
                 <strong>{label}</strong> · {basisText}
                 {data?.version !== undefined && data?.version !== null ? ` · Version ${data.version}` : ''}
-                {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${data.covered_from} to ${data.covered_to}` : ''}
+                {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : ''}
                 {missingCodes.length > 0 ? ` · Not published: ${missingCodes.join(', ')}` : ''}
               </span>
               <span className={`jo-tag ${status === 'Published' ? 'good' : status === 'Loading…' || status === 'Unknown' ? '' : 'warn'}`}>{status}</span>

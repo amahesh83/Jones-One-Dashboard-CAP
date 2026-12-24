@@ -116,7 +116,7 @@ test('single company shows role-safe identity, ISO currency, exact returned amou
   await expect(invoiced.locator('b')).toHaveText('JPY 0.00 (No PO) · JPY 800.00 (PO)');
   await expect(invoiced.locator('b')).toHaveAttribute('title', 'Exact amounts as returned: 0 JPY · 800 JPY');
   await expect(invoiced).toContainText('Local · JPY · posting dates');
-  await expect(finance).toContainText('Invoiced 1 of 1 reporting · Version 1 · Coverage 2026-01-01 to 2026-01-04');
+  await expect(finance).toContainText('Invoiced 1 of 1 reporting · Version 1 · Coverage 1 Jan 2026 to 4 Jan 2026');
 
   const table = finance.getByRole('region', { name: 'Company amounts by currency' });
   await expect(table).toContainText('Name withheld for your role');
@@ -163,14 +163,14 @@ test('named single company shows a concise summary and exact compact/normal figu
 
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toContainText('S001');
-  await expect(bar).toContainText('2026-01-01 to 2026-01-31 (inclusive)');
+  await expect(bar).toContainText('1 Jan 2026 to 31 Jan 2026 (inclusive)');
   await expect(bar.locator('.filter-segment-button').nth(2)).toContainText('Company currency');
   await expect(page.getByRole('region', { name: 'Business overview' }))
-    .toContainText('Period 2026-01-01 to 2026-01-31 · Project forecast as-of: not published · Company code currency only');
+    .toContainText('Period 1 Jan 2026 to 31 Jan 2026 · Project forecast as-of: not published · Company code currency only');
   const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
   await expect(appliedScope).toContainText('S001');
   await expect(appliedScope).toContainText('Company currency · EUR');
-  await expect(appliedScope).toContainText('2026-01-01 to 2026-01-31');
+  await expect(appliedScope).toContainText('1 Jan 2026 to 31 Jan 2026');
 
   const finance = financeRegion(page);
   await expect(finance).toContainText('Synthetic Euro Co · S001 · EUR — Invoiced across all origins');
@@ -222,7 +222,7 @@ test('same-currency companies show common currency, coverage n/N, comparisons an
   await expect(finance.getByRole('heading', { name: 'Financials', exact: true })).toBeVisible();
   await expect(finance).toContainText('Selected companies · EUR · same currency · separate reported amounts');
   await expect(finance).toContainText('2 of 3 reporting · Partial coverage · Not published: EU04');
-  await expect(finance).toContainText('Invoiced 2 of 3 reporting · Partial coverage · Not published: EU04 · Version 21 · Coverage 2026-01-01 to 2026-02-28');
+  await expect(finance).toContainText('Invoiced 2 of 3 reporting · Partial coverage · Not published: EU04 · Version 21 · Coverage 1 Jan 2026 to 28 Feb 2026');
 
   const bars = finance.locator('.jo-rank');
   await expect(bars).toHaveCount(2);
@@ -387,7 +387,7 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   await expect(chips.nth(0)).toHaveAttribute('aria-pressed', 'true');
   const cards = finance.locator('.jo-moneycard');
   await expect(cards.filter({ hasText: 'Invoiced' })).toContainText('3 of 3 reporting · Partial coverage');
-  await expect(finance).toContainText('Invoiced 3 of 3 reporting · Partial coverage · Version 23 · Coverage 2026-04-01 to 2026-04-30');
+  await expect(finance).toContainText('Invoiced 3 of 3 reporting · Partial coverage · Version 23 · Coverage 1 Apr 2026 to 30 Apr 2026');
   let bars = finance.locator('.jo-rank');
   await expect(bars.first()).toContainText('C007 · Synthetic Eta · PO');
   await expect(bars.first()).toContainText('EUR 7.00K');

@@ -149,8 +149,8 @@ test('Company First skeleton: Back restores Home scope after opening Allocation'
   await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
   const scope = page.getByRole('region', { name: 'Report filters' }).or(page.locator('.jo-scopeband, .scopeband')).first();
   await expect(scope).toContainText('IE01');
-  await expect(scope).toContainText('2026-01-01');
-  await expect(scope).toContainText('2026-02-28');
+  await expect(scope).toContainText('1 Jan 2026');
+  await expect(scope).toContainText('28 Feb 2026');
 });
 
 test('Company First skeleton: keyboard opens/closes filters with focus return and 320/1440 avoid page overflow', async ({ page }) => {

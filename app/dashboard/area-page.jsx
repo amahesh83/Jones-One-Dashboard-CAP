@@ -2322,7 +2322,9 @@ function InvoicedByMonth({ result, hasScope, currency, onRetry }) {
   const state = panelState({ hasScope, result, count: rows.length });
   const scaled = barWidths(rows.map((row) => ({ value: row.total })));
   const widths = new Map(rows.map((row, index) => [row, [scaled[index]]]));
-  const groups = [...new Set(rows.map((row) => `${row.basis}|${row.company_code}`))].sort()
+  // Company-currency groups come first, so the group that opens is one of them (AUD-69).
+  const groups = [...new Set(rows.map((row) => `${row.basis}|${row.company_code}`))]
+    .sort((left, right) => Number(right.startsWith('LOCAL|')) - Number(left.startsWith('LOCAL|')) || left.localeCompare(right))
     .map((key) => rows.filter((row) => `${row.basis}|${row.company_code}` === key));
   const unknownFor = ([first]) => (data?.notes ?? [])
     .filter((note) => note.company_code === first.company_code && note.basis === first.basis && note.currency === currency)

@@ -22,7 +22,7 @@ async function mockPeople(page, options = {}) {
     const path = decodeURIComponent(url.pathname);
     const query = url.searchParams;
     requests.push({ path, query });
-    if (!path.endsWith('/Coverage') && !path.endsWith('/Groups')) return route.continue();
+    if (!path.endsWith('/Coverage') && !path.endsWith('/Groups') && !path.endsWith('/Creators')) return route.continue();
     if (options.unpublished) {
       return route.fulfill({ status: 424, contentType: 'application/json',
         body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }) });
@@ -36,7 +36,7 @@ async function mockPeople(page, options = {}) {
       return route.fulfill({ status: 409, contentType: 'application/json',
         body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published snapshot changed' } }) });
     }
-    const entity = path.endsWith('/Coverage') ? options.coverage : options.groups;
+    const entity = { Coverage: options.coverage, Groups: options.groups, Creators: options.creators }[path.split('/').at(-1)];
     const selected = query.get('companies');
     const scoped = selected === 'all' || !selected ? entity : entity.filter((row) => selected.split(',').includes(row.company_code));
     const skip = Number(query.get('$skip') ?? 0);
@@ -357,4 +357,68 @@ test('without @odata.count the rows table shows only the returned page count, no
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByText(/Showing 2 rows on page 1/)).toBeVisible();
   await expect(panel.getByText(/of 2 rows/)).toHaveCount(0);
+});
+
+test('with creator display on, the creators are listed with their IDs, counted and paged row by row', async ({ page }) => {
+  const coverage = [coverageRow('S001', { documents: 60, unclassified_documents: 60, ids_shown: true })];
+  const groups = [groupRow('S001', 'PO', 'UNCLASSIFIED', 'EUR', '600.00', 60)];
+  // Sixty creators of one group: the same company, kind, class and currency, told apart only by the ID.
+  const creators = Array.from({ length: 60 }, (_, index) => groupRow(
+    'S001', 'PO', 'UNCLASSIFIED', 'EUR', '10.00', 1, { creator_id: `USER${String(index + 1).padStart(3, '0')}` },
+  ));
+  const mock = await mockPeople(page, { coverage, groups, creators });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  await expect(panel.getByText(/creator IDs are shown because an administrator has switched creator display on/)).toBeVisible();
+  await expect(panel.getByText(/no creator IDs or names are requested or shown/)).toHaveCount(0);
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+
+  const table = panel.getByRole('region', { name: 'People creators table' });
+  await expect(table.locator('tbody tr')).toHaveCount(50);
+  await expect(table.getByRole('columnheader', { name: 'Creator ID' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: /to be confirmed/ })).toBeVisible();
+  await expect(table.getByRole('row', { name: /S001.*USER001.*PO.*UNCLASSIFIED.*EUR.*10\.00.*1$/ })).toBeVisible();
+  await expect(table.getByRole('button', { name: /Documents|Amount/ })).toHaveCount(0);
+  await expect(panel.getByText('Showing 1–50 of 60 rows')).toBeVisible();
+  await expect(panel.getByText('Hidden Creator Name')).toHaveCount(0);
+  await expect(panel.getByText(/creator IDs and names are not requested or displayed/)).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'People groups table' }).locator('tbody tr')).toHaveCount(1);
+
+  const creatorReads = () => mock.requests.filter(({ path }) => path.endsWith('/Creators'));
+  expect(creatorReads()).toHaveLength(1);
+  expect(creatorReads()[0].query.get('$select')).toContain('creator_id');
+  expect(creatorReads()[0].query.get('$select')).not.toMatch(/name/i);
+  expect(creatorReads()[0].query.get('expected_version')).toBe(String(VERSION));
+  expect(creatorReads()[0].query.get('$orderby')).toBe('company_code,creator_id,document_kind,currency_code,classification');
+  // Totals by class still never ask for an ID.
+  for (const { query } of mock.requests.filter(({ path }) => path.endsWith('/Groups'))) {
+    expect(query.get('$select')).not.toMatch(/name|creator/i);
+  }
+
+  await panel.getByRole('region', { name: 'People creators rows' }).getByRole('button', { name: 'Next page' }).click();
+  await expect(table.locator('tbody tr')).toHaveCount(10);
+  await expect(table.getByRole('row', { name: /USER060/ })).toBeVisible();
+  await expect(panel.getByText('Showing 51–60 of 60 rows')).toBeVisible();
+  expect(creatorReads().at(-1).query.get('$skip')).toBe('50');
+
+  await page.addScriptTag({ content: axe.source });
+  expect(await panel.evaluate(async (el) => (await el.ownerDocument.defaultView.axe.run(el))
+    .violations.map(({ id, help }) => ({ id, help })))).toEqual([]);
+});
+
+test('with creator display off, no creator row is asked for and the page says IDs are not displayed', async ({ page }) => {
+  const coverage = [coverageRow('S001', { documents: 1, unclassified_documents: 0, ids_shown: false })];
+  const groups = [groupRow('S001', 'PO', 'BUSINESS', 'EUR', '10.00', 1)];
+  const creators = [groupRow('S001', 'PO', 'BUSINESS', 'EUR', '10.00', 1, { creator_id: 'USER001' })];
+  const mock = await mockPeople(page, { coverage, groups, creators });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  await expect(panel.getByText(/no creator IDs or names are requested or shown/)).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByText(/creator IDs and names are not requested or displayed/)).toBeVisible();
+  await expect(panel.getByRole('region', { name: 'People groups table' }).locator('tbody tr')).toHaveCount(1);
+  await expect(panel.getByRole('region', { name: 'People creators table' })).toHaveCount(0);
+  await expect(panel.getByRole('heading', { name: 'Creators by company' })).toHaveCount(0);
+  await expect(panel.getByText('USER001')).toHaveCount(0);
+  expect(mock.requests.filter(({ path }) => path.endsWith('/Creators'))).toHaveLength(0);
 });

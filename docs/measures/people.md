@@ -128,7 +128,15 @@ stage PO and PR counts side by side.
 Keep the supplied sign and exact decimal precision; do not invert, round, convert, or add across
 currencies. Amounts use document currency. SAP stores amounts with two decimals, so the source build
 shifts each by the currency's own places (`TCURX`) before adding; a currency whose places cannot be
-told stops the build. The amounts have no outside control yet: only the order counts do.
+told stops the build. **The amounts are to be confirmed**: they have no outside control yet (only the order
+counts do), and the page says so.
+
+## Creator rows
+
+While `people.show_creator` is on, the service serves one row per creator and group (`People/Creators`), with its
+own counts and paging, and the page lists them by company and creator ID; no sort by count or amount is offered.
+While it is off the entity is refused and the page neither asks for nor shows creator IDs. `People/Groups` carries
+totals by class and never a creator ID.
 
 ## Parity and reconciliation
 

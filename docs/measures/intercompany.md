@@ -129,6 +129,11 @@ The **account list** is an app table, changed without code: chart of accounts, a
 confirms each account. No account number is written in the program or in Git. A change takes effect at
 the next build, and the report names the list version it used.
 
+An administrator replaces the whole list with a CSV file whose first line is
+`chart,account,nature,direction,state`: nature `GOODS_SERVICES`, `DIVIDEND`, `LOAN`, `OTHER` or `CLEARING`;
+direction `PAYABLE` or `RECEIVABLE` for a dividend or a loan and empty otherwise; state `PROPOSED` or
+`CONFIRMED`. A file with one wrong line changes nothing.
+
 The first row that fits gives a line its nature. Rows N2 to N4 read a document whose accounts could be
 worked out (see below: one partner line, no special G/L line, net plus VAT equal to it).
 

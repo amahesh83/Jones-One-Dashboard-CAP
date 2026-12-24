@@ -71,13 +71,20 @@ test('A65 without technical evidence returns document count and reason only', ()
   assert.deepEqual(result, { state: 'not_available', documents: 1, reason: CREATOR_CLASSIFICATION_UNAVAILABLE, ruleset: 'creator-classification-v1' });
 });
 
-test('B11 validates bounded source rows and refuses output ID collisions', () => {
+test('B11 validates bounded source rows', () => {
   const options = { identities, creatorList: parseCreatorList('BATCH01,technical').list, ...scope };
   assert.throws(() => creatorSplit([row(), row()], options), /duplicate document/);
   assert.throws(() => creatorSplit([row({ created_on: '2026-02-30' })], options), /Creation date/);
   assert.throws(() => creatorSplit([row({ document_key: ' R1' })], options), /duplicate document/);
   assert.throws(() => creatorSplit([row({ amount: '1_000' })], options), /exact decimal/);
-  assert.throws(() => creatorSplit([row({ company_code: 'C001', creator_id: 'C001' })], { ...options, companies: new Set(['C001']) }), /must never carry a creator ID/);
+  // A user ID that reads like a code is counted like any other and is in no aggregate field.
+  const likeCodes = ['C001', 'PO', 'ASS', 'EUR'];
+  const counted = creatorSplit(likeCodes.map((creator_id, index) => row({ company_code: 'C001', document_key: `R${index}`, creator_id })),
+    { ...options, companies: new Set(['C001']) });
+  assert.equal(counted.documents, likeCodes.length);
+  for (const group of counted.groups) {
+    assert.deepEqual(Object.keys(group).sort(), ['amount', 'basis', 'classification', 'company', 'currency', 'documents', 'kind', 'label', 'ruleset']);
+  }
   const caseSensitive = creatorSplit([row({ company_code: 'c-1', document_key: 'r1' }), row({ company_code: 'c-1', document_key: 'R1' })], { ...options, companies: new Set(['c-1']) });
   assert.equal(caseSensitive.documents, 2);
   assert.equal(caseSensitive.groups[0].company, 'c-1');

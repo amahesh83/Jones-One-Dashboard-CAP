@@ -360,7 +360,7 @@ test('without @odata.count the rows table shows only the returned page count, no
 });
 
 test('with creator display on, the creators are listed with their IDs, counted and paged row by row', async ({ page }) => {
-  const coverage = [coverageRow('S001', { documents: 60, unclassified_documents: 60, ids_shown: true })];
+  const coverage = [coverageRow('S001', { documents: 60, unclassified_documents: 60, unvalued_documents: 2, ids_shown: true })];
   const groups = [groupRow('S001', 'PO', 'UNCLASSIFIED', 'EUR', '600.00', 60)];
   // Sixty creators of one group: the same company, kind, class and currency, told apart only by the ID.
   const creators = Array.from({ length: 60 }, (_, index) => groupRow(
@@ -371,6 +371,12 @@ test('with creator display on, the creators are listed with their IDs, counted a
   const panel = page.getByRole('region', { name: 'People report' });
   await expect(panel.getByText(/creator IDs are shown because an administrator has switched creator display on/)).toBeVisible();
   await expect(panel.getByText(/no creator IDs or names are requested or shown/)).toHaveCount(0);
+  // The orders with no currency are numbered per company and said to be left out.
+  const coverageTable = panel.getByRole('region', { name: 'People coverage table' });
+  await expect(coverageTable.getByRole('columnheader', { name: 'Orders with no currency' })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: /S001.*available.*60.*60.*2/ })).toBeVisible();
+  await expect(panel.getByText(/An order with no currency is left out of the counts and amounts/)).toBeVisible();
+  expect(mock.requests.find(({ path }) => path.endsWith('/Coverage')).query.get('$select')).toContain('unvalued_documents');
   await panel.getByRole('tab', { name: 'Rows' }).click();
 
   const table = panel.getByRole('region', { name: 'People creators table' });

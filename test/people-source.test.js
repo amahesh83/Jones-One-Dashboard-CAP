@@ -7,6 +7,8 @@ import {
 } from '../srv/core-people.ts';
 import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
 import { setSetting } from '../srv/admin-settings.ts';
+import { configuredControls } from '../load/controls.ts';
+import { JOBS } from '../load/run-now.ts';
 import {
   PEOPLE_REQUIRED_SOURCE_FIELDS, PEOPLE_RULESET, missingSourceFields,
 } from '../srv/measures/people.ts';
@@ -170,7 +172,7 @@ test('no creator-like value from RAW or document keys appears in any CORE People
   }
   assert.deepEqual(Object.keys(coverage[0]).sort(), [
     'company_code', 'date_from', 'date_to', 'documents', 'load_id', 'reason',
-    'ruleset', 'state', 'unclassified_documents',
+    'ruleset', 'state', 'unclassified_documents', 'unvalued_documents',
   ].sort());
 });
 
@@ -356,6 +358,95 @@ test('with creator display on and no creator list, every creator is listed as un
     ...scope(['C1']), identities: { technicalUsers: new Set(), requesterAliases: new Map([['REQ1', 'USER_A']]) },
   });
   assert.deepEqual(still.groups.map((group) => [group.classification, group.documents]), [['UNCLASSIFIED', 3]]);
+});
+
+test('People amounts are compared with the source order lines per company and currency', async () => {
+  const db = await database();
+  await setSetting(db, 'root', 'people.show_creator', 'true');
+  const built = async () => {
+    const load_id = await sourceLoad(db);
+    const orders = [['4500000001', 'EUR', '10.00', 'PO'], ['4500000002', 'EUR', '5.50', 'ASS'], ['4500000003', 'JPY', '100.00', 'C1']];
+    for (const [EBELN, WAERS, NETWR, ERNAM] of orders) {
+      await header(db, load_id, { EBELN, WAERS, ERNAM, EKGRP: '001' });
+      await item(db, load_id, { EBELN, NETWR });
+    }
+    // User IDs that read like codes do not stop the build.
+    await buildPeopleFromLoad(db, load_id, scope(['C1']));
+    return load_id;
+  };
+  // The source's stored values, two decimals also for JPY, one row per company and currency.
+  const source = (jpy = '100.00') => [
+    { company_code: 'C1', po_headers: 2, currency: 'EUR', amount: '15.50' },
+    { company_code: 'C1', po_headers: 1, currency: 'JPY', amount: jpy },
+  ];
+
+  const good = await stagePeopleFromSource(db, await built(), source());
+  assert.equal(good.status, 'checked', good.problem);
+  const differs = await stagePeopleFromSource(db, await built(), source('101.00'));
+  assert.equal(differs.status, 'failed');
+  assert.match(differs.problem, /Control totals differ/);
+  await assert.rejects(stagePeopleFromSource(db, await built(), [{ company_code: 'C1', po_headers: 3, currency: 'EUR' }]),
+    /currency and a total/);
+});
+
+test('an order with no currency is left out, listed, and its number matched against the control', async () => {
+  const db = await database();
+  const built = async () => {
+    const load_id = await sourceLoad(db);
+    await header(db, load_id, { EBELN: '4500000001', ERNAM: 'USER_A', EKGRP: '001' });
+    await item(db, load_id, { EBELN: '4500000001' });
+    await header(db, load_id, { EBELN: '4500000002', ERNAM: 'USER_B', EKGRP: '001', WAERS: '', BSART: 'ZB' });
+    await item(db, load_id, { EBELN: '4500000002', NETWR: '99.00' });
+    return load_id;
+  };
+  const source = (left = 1) => [
+    { company_code: 'C1', po_headers: 1, currency: 'EUR', amount: '10.00' },
+    { company_code: 'C1', po_headers: left, currency: '', amount: '99.00' },
+  ];
+  // With creator display off only the counts are published; the order is left out there too.
+  const hidden = await buildPeopleFromLoad(db, await built(), scope(['C1']));
+  assert.deepEqual(hidden.coverage.map((row) => [row.documents, row.unvalued_documents]), [[1, 1]]);
+
+  await setSetting(db, 'root', 'people.show_creator', 'true');
+  const load_id = await built();
+  const listed = await buildPeopleFromLoad(db, load_id, scope(['C1']));
+  assert.deepEqual(listed.coverage.map((row) => [row.documents, row.unvalued_documents]), [[1, 1]]);
+  assert.deepEqual(listed.groups.map((row) => [row.currency_code, row.documents, row.amount_text]), [['EUR', 1, '10.00']]);
+  assert.deepEqual(byCreator(await rows(db, 'PeopleCreatorGroups', load_id)).map((row) => row[0]), ['USER_A']);
+  assert.deepEqual(listed.excluded.map((record) => [record.company_code, record.document, record.field_name]),
+    [['C1', '4500000002', 'WAERS']]);
+  const notes = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, measure: 'people' }));
+  assert.deepEqual(notes.map((row) => [row.company_code, row.reason, row.outcome, row.items]), [['C1', 'blank_po_currency', 'LIST', 1]]);
+  const good = await stagePeopleFromSource(db, load_id, source());
+  assert.equal(good.status, 'checked', good.problem);
+
+  const other = await built();
+  await buildPeopleFromLoad(db, other, scope(['C1']));
+  const differs = await stagePeopleFromSource(db, other, source(2));
+  assert.equal(differs.status, 'failed', 'the number left out has to match exactly');
+});
+
+test('the People run lists the orders it leaves out in the exception report', async () => {
+  const db = await database();
+  const load_id = await sourceLoad(db);
+  await header(db, load_id, { EBELN: '4500000001' });
+  await header(db, load_id, { EBELN: '4500000002', WAERS: '' });
+  const run_id = randomUUID();
+  const control = { read: async () => [
+    { company_code: 'C1', po_headers: 1, currency: 'EUR', total: '0' },
+    { company_code: 'C1', po_headers: 1, currency: '', total: '0' },
+  ] };
+  const staged = await JOBS.find((job) => job.measure === 'people').run(db, load_id, control, { db, load_id, year: '2025', client: '300', run_id });
+  assert.equal(staged.status, 'checked', staged.problem);
+  const problems = await db.run(SELECT.from('jod.load.RunProblems').where({ run_id }));
+  assert.deepEqual(problems.map((row) => [row.measure, row.code, row.outcome, row.company_code, row.document]),
+    [['people', 'blank_po_currency', 'LIST', 'C1', '4500000002']]);
+});
+
+test('the People control has to name a currency and a total column', async () => {
+  const control = configuredControls({ people_orders: { relation: 'CTL_PEOPLE', columns: { company_code: 'BUKRS', po_headers: 'H' } } });
+  await assert.rejects(control.read('people_orders', { db: await database(), load_id: 'x', year: '2025', client: '300' }),
+    /Control columns missing: currency, total/);
 });
 
 test('People amounts are shifted by the currency places, and a currency table that cannot tell stops the build', async () => {

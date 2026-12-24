@@ -129,8 +129,12 @@ test('unavailable classification retains only coverage counts, and exact amount 
   const collisionInput = {
     ...unavailableInput, rows: [{ ...rows[0], company_code: '12', creator_id: '12' }], companies: new Set(['12']),
   };
-  await assert.rejects(buildPeople(db, collisionLoad, collisionInput), /cannot expose a creator identifier/);
-  assert.equal((await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id: collisionLoad }))).length, 0);
+  // A user called like the company is a real user: built and counted, with no field that could carry the ID.
+  const built = await buildPeople(db, collisionLoad, collisionInput);
+  assert.deepEqual(built.coverage.map((row) => [row.company_code, row.documents]), [['12', 1]]);
+  const kept = await db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id: collisionLoad }));
+  assert.equal(kept.length, 1);
+  assert.equal('creator_id' in kept[0], false);
 
   const preciseDb = await database();
   const preciseLoad = await syntheticLoad(preciseDb);

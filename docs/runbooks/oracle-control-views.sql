@@ -61,9 +61,12 @@ CREATE VIEW <REF>.CTL_PO_COUNTS AS (
   FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS);
 -- map: company_code=BUKRS, po_headers=H, po_lines=L
 
--- people_orders: order headers (standard POs) per company and month, straight from the source's headers. Not from
--- TR_LINE_EXP: People counts every order created (B11), also one whose lines are all held, blocked, unreleased,
--- left out by the ledger, or absent. The run keeps the months of the load's year.
+-- people_orders: order headers (standard POs) per company, month and document currency, and the stored value of their
+-- lines not marked for deletion, straight from the source. Not from TR_LINE_EXP: People counts every order created
+-- (B11), also one whose lines are all held, blocked, unreleased, left out by the ledger, or absent. The run keeps the
+-- months of the load's year, adds the currencies for the order count and shifts the value by the currency's places.
+-- Orders with no currency come through as their own row (blank CURRENCY). The build leaves them out (owner decision D4,
+-- docs/blank-source-values.md) and the run checks their number against that row; their value is not used.
 -- A table, not a view: the source copy is dropped later. It keeps the day of the copy and the day it was made apart.
 -- Scope rule: an order with a blank company code is left out. The load reads orders company by company (T001), so it can
 -- never hold one. In the FY2025 copy this leaves out 1 order (found 2026-12-23); every company is still matched exactly.
@@ -71,11 +74,13 @@ CREATE VIEW <REF>.CTL_PO_COUNTS AS (
 --   SELECT COUNT(DISTINCT EBELN) FROM <SRC>.EKKO
 --   WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' AND BEDAT LIKE '<YEAR>%' AND LENGTH(TRIM(BUKRS)) = 0;
 CREATE COLUMN TABLE <REF>.CTL_PEOPLE_ORDERS AS (
-  SELECT BUKRS, SUBSTRING(BEDAT,1,6) AS PERIOD, COUNT(DISTINCT EBELN) AS H,
+  SELECT k.BUKRS, SUBSTRING(k.BEDAT,1,6) AS PERIOD, COALESCE(k.WAERS,'') AS CURRENCY, COUNT(DISTINCT k.EBELN) AS H,
+         COALESCE(SUM(CASE WHEN LENGTH(TRIM(COALESCE(p.LOEKZ,''))) = 0 THEN p.NETWR ELSE 0 END),0) AS AMOUNT,
          TO_DATE('<COPIED>') AS COPIED_FROM_SAP_ON, CURRENT_DATE AS CREATED_ON
-  FROM <SRC>.EKKO WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' AND LENGTH(TRIM(BUKRS)) > 0
-  GROUP BY BUKRS, SUBSTRING(BEDAT,1,6));
--- map people_orders: company_code=BUKRS, period=PERIOD, po_headers=H
+  FROM <SRC>.EKKO k LEFT JOIN <SRC>.EKPO p ON p.MANDT = k.MANDT AND p.EBELN = k.EBELN
+  WHERE k.MANDT = '<CLIENT>' AND k.BSTYP = 'F' AND LENGTH(TRIM(k.BUKRS)) > 0
+  GROUP BY k.BUKRS, SUBSTRING(k.BEDAT,1,6), COALESCE(k.WAERS,''));
+-- map people_orders: company_code=BUKRS, period=PERIOD, currency=CURRENCY, po_headers=H, total=AMOUNT
 
 -- allocation_accounts: per company, the EKKN account rows of the selected PO lines and how many of those lines have any
 -- (TR_ALLOC, 80-allocation-fiscal-payables.sql: one row per account line; lines with none are the 'UNASSIGNED' rows).

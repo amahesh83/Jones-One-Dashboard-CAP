@@ -95,9 +95,11 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
 ## Reconciliation
 
 The control (`people_orders`) is the source's own count of standard-PO headers (`EKKO`, `BSTYP = 'F'`, `BEDAT` in the
-load year) per company, read from a table of counts kept with the reference copy (`CTL_PEOPLE_ORDERS` in
-`docs/runbooks/oracle-control-views.sql`). It is compared with CORE `PeopleCoverage.documents`: an exact match stages
-`checked`; any difference, including a company the control leaves out, stages `failed`, and a failed version can never
+load year) and the value of their lines not marked for deletion (`EKPO-NETWR`), per company and document currency, read
+from a table of totals kept with the reference copy (`CTL_PEOPLE_ORDERS` in `docs/runbooks/oracle-control-views.sql`).
+The counts are compared with CORE `PeopleCoverage.documents` and, where creators are classified or listed, the counts and
+amounts with CORE `PeopleGroups` per company and currency. An exact match stages `checked`; any difference,
+including a company the control leaves out, stages `failed`, and a failed version can never
 move `jod.mart.Active`. It is not the PO-count control: PO counts shows orders with an eligible line (`ACTIVE` or
 `DELETED`), People every order created, so the two screens can differ by the held, blocked, unreleased, unvaluable and
 empty orders. No SAP reconciliation is claimed.
@@ -105,6 +107,12 @@ empty orders. No SAP reconciliation is claimed.
 Scope rule: an order with a blank company code is left out of the control. The load reads orders company by company
 (`T001`), so it can never hold one. In the FY2025 copy this leaves out **1 order** (found 2026-12-23); every company is
 still matched exactly. It is a scope rule, not a tolerance.
+
+An order with no currency (`EKKO-WAERS` blank) is **not counted and has no amount**: owner decision D4
+(`docs/blank-source-values.md`, section 12: they are test documents). Each is listed in the exception report
+(`blank_po_currency`), the page shows their number per company, and the control has to match that number exactly. In the
+FY2025 copy these are 3 orders (IE01 2, IE02 1; type `ZB`, category `F`). D4 names 4: the fourth also has a blank
+company code, is in the reference copy only (2025, category `F`), and is already outside by the scope rule above.
 
 There is no independent PR control yet; `EBAN` is now loaded, but no per-company requisition
 control is built yet. An independent PR control would need `EBAN` loaded (company, `BANFN`/`BNFPO`,
@@ -128,8 +136,8 @@ stage PO and PR counts side by side.
 Keep the supplied sign and exact decimal precision; do not invert, round, convert, or add across
 currencies. Amounts use document currency. SAP stores amounts with two decimals, so the source build
 shifts each by the currency's own places (`TCURX`) before adding; a currency whose places cannot be
-told stops the build. **The amounts are to be confirmed**: they have no outside control yet (only the order
-counts do), and the page says so.
+told stops the build. **The amounts are to be confirmed**: the build compares them with the source
+order lines, but Finance has not agreed the definition, and the page says so.
 
 ## Creator rows
 

@@ -48,7 +48,7 @@ const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.la
     text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
   }
   : line));
-const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'reason', 'ids_shown'];
+const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ids_shown'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
 // The creator rows: read only while an administrator has creator display switched on (Coverage says so).
 const CREATOR_SELECT = ['version', 'company_code', 'creator_id', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
@@ -59,6 +59,7 @@ const COVERAGE_FIELDS = [
   { key: 'state', label: 'State' },
   { key: 'documents', label: 'Documents', amount: true },
   { key: 'unclassified_documents', label: 'Unclassified documents', amount: true },
+  { key: 'unvalued_documents', label: 'Orders with no currency', amount: true },
   { key: 'reason', label: 'Reason' },
 ];
 
@@ -84,7 +85,7 @@ const COVERAGE_SORT = {
   tieBreakers: ['company_code'],
   defaultField: 'documents',
   defaultDirection: 'desc',
-  fieldTypes: { documents: 'count', unclassified_documents: 'count', date_from: 'date' },
+  fieldTypes: { documents: 'count', unclassified_documents: 'count', unvalued_documents: 'count', date_from: 'date' },
   labels: Object.fromEntries(COVERAGE_FIELDS.map(({ key, label }) => [key, label])),
 };
 
@@ -157,6 +158,8 @@ function coverageCell(row, key) {
       return row.unclassified_documents === null || row.unclassified_documents === undefined
         ? <ReportNumber value={null} role="count" company={row.company_code} label="Unclassified documents" />
         : <ReportNumber value={String(row.unclassified_documents)} role="count" company={row.company_code} label="Unclassified documents" />;
+    case 'unvalued_documents':
+      return <ReportNumber value={row.unvalued_documents === null || row.unvalued_documents === undefined ? null : String(row.unvalued_documents)} role="count" company={row.company_code} label="Orders with no currency" />;
     case 'reason': return row.reason ? String(row.reason) : '—';
     default: return valueText(row[key]);
   }
@@ -528,6 +531,7 @@ function Page({ view }) {
       {loaded && (
         <section className="people-section report-rows people-coverage-rows" aria-labelledby="people-coverage-heading">
           <h2 id="people-coverage-heading">Coverage by company</h2>
+          <p className="people-legend">An order with no currency is left out of the counts and amounts. The table shows how many there are for each company, and each one is listed in the run&apos;s exception report.</p>
           <CoverageRows
             state={activeCoverage}
             sort={coverageSort}
@@ -553,7 +557,7 @@ function Page({ view }) {
     <section className="people-section" aria-label="Rows">
       {loaded && idsShown && <>
         <h2>Creators by company</h2>
-        <p className="people-legend">One row for each creator, company, document kind, classification and currency. Amounts are still to be confirmed: only the document counts are checked against the source. Rows are listed by company and creator ID; no ranking of people is offered.</p>
+        <p className="people-legend">One row for each creator, company, document kind, classification and currency. Counts and amounts are checked against the source when the data is built; what the amounts include is still to be confirmed. Rows are listed by company and creator ID; no ranking of people is offered.</p>
         <ReportRows
           ariaLabel="People creators rows"
           heading={null}

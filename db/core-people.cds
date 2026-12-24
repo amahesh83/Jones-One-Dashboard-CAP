@@ -37,6 +37,8 @@ entity PeopleCoverage {
       state                    : String(12) not null;
       documents                : Integer not null;
       unclassified_documents   : Integer;
+      // Orders of the source left out because they have no currency (docs/blank-source-values.md, D4).
+      unvalued_documents       : Integer;
       reason                   : String(120) not null;
       ruleset                  : String(40) not null;
 }

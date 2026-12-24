@@ -40,9 +40,9 @@ const REQUIRED: Record<ControlName, string[]> = {
   open_progress: ['company_code', 'basis', 'currency', 'received', 'invoiced'],
   // PO counts: the source's PO headers and PO lines per company for the selected population.
   po_counts: ['company_code', 'po_headers', 'po_lines'],
-  // People: per company, every order header of the year, with or without a line any other measure counts. A `period`
-  // column limits it to the load's year.
-  people_orders: ['company_code', 'po_headers'],
+  // People: per company and document currency, every order header of the year, with or without a line any other measure
+  // counts, and the stored value of their lines not marked for deletion. A `period` column limits it to the load's year.
+  people_orders: ['company_code', 'po_headers', 'currency', 'total'],
   // Allocation: per company, the EKKN account rows of the selected PO lines and how many of those lines have any (the rest are unassigned).
   allocation_accounts: ['company_code', 'account_rows', 'assigned_lines'],
   // Timing: per company, the invoice receipts (debit) posted in the year and how many of those belong to an item with several goods receipts.

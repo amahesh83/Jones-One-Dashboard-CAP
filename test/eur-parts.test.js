@@ -29,7 +29,9 @@ test('Group EUR cannot be chosen until the server has it, and says why', () => {
   const off = render('EurSwitch', { value: 'company' });
   assert.match(button(off, 'Group EUR'), /disabled=""/);
   assert.match(button(off, 'Company currency'), /aria-pressed="true"/);
-  assert.match(off, /EUR is available after the next load/);
+  // Seen as well as read out: the reason is a line below the switch, not a tooltip or hidden text.
+  assert.match(off, /<p id="[^"]+" class="eur-reason">EUR is available after the next load<\/p>/);
+  assert.doesNotMatch(off, /visually-hidden|title=/);
   assert.doesNotMatch(off, /Document currency/);
   const on = render('EurSwitch', { value: 'eur', available: true, allowDocument: true });
   assert.doesNotMatch(button(on, 'Group EUR'), /disabled/);
@@ -41,6 +43,16 @@ test('Group EUR cannot be chosen until the server has it, and says why', () => {
 test('the label line shows rate type and date rule, or nothing', () => {
   assert.match(render('EurLabelLine', { reportId: 'committed', rateType: 'EURX' }), />EUR, rate type EURX, order date</);
   assert.equal(render('EurLabelLine', { reportId: 'committed' }), '');
+});
+
+test('what is missing is shown under an incomplete or unrated amount', () => {
+  const detail = 'EUR 12.00 converted. Not converted: USD 5.00 (1 line), no EURX rate for this date';
+  const incomplete = render('EurAmount', { state: 'incomplete', amount: 'EUR 12.00', detail });
+  assert.ok(incomplete.includes(`<span class="eur-detail">${detail}</span>`));
+  const unrated = render('EurAmount', { state: 'no-rate', detail: 'USD 5.00' });
+  assert.match(unrated, />No EUR rate</);
+  assert.match(unrated, /class="eur-detail">USD 5\.00</);
+  assert.doesNotMatch(render('EurAmount', { amount: 'EUR 12.00', detail }), /eur-detail/);
 });
 
 test('an incomplete amount says so, and a missing or unknown one is never a figure', () => {

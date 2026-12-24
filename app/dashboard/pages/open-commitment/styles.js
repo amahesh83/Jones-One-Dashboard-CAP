@@ -3,7 +3,7 @@ export default `
 .open-commitment-items { min-width: 0; margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .open-commitment-items h2 { margin: 0 0 6px; color: var(--text); font-family: inherit; font-size: 15px; letter-spacing: normal; }
 .open-commitment-items-totals { margin: 8px 0; color: var(--text); font-size: 12px; line-height: 1.6; }
-.open-commitment-items-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px; align-items: end; margin: 8px 0 12px; }
+.open-commitment-items-filters { min-width: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 8px; align-items: end; margin: 8px 0 12px; }
 .open-commitment-items-filters label { display: grid; gap: 3px; min-width: 0; color: var(--text-muted-strong); font-size: 11px; }
 .open-commitment-items-filters input, .open-commitment-items-filters select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 34px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; }
 .open-commitment-items-filters p { grid-column: 1 / -1; margin: 0; color: var(--bad, var(--danger, #b42318)); font-size: 12px; }

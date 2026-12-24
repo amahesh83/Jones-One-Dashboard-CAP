@@ -62,6 +62,11 @@ export function exploreRequest({ companies, group, version, detailVersion, ageGr
   };
 }
 
+// An expired session, lost access or a changed version: what was typed and shown goes with the answer (section 7).
+export function endsView(error) {
+  return [401, 403, 409].includes(error?.status) || Boolean(error?.requiresSignIn) || error?.code === 'VersionChanged';
+}
+
 export function errorWords(error) {
   const status = error?.status;
   if (status === 401 || error?.requiresSignIn) return 'Sign in again.';

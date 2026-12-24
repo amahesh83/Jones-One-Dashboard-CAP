@@ -5,7 +5,7 @@ import { actionWithCsrf } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { typedMoney } from '../po-overview/procurement-cf.js';
-import { AGE_BANDS, FILTER_FIELDS, ITEM_SORT, errorWords, exploreRequest, readFilters } from './items-request.js';
+import { AGE_BANDS, FILTER_FIELDS, ITEM_SORT, endsView, errorWords, exploreRequest, readFilters } from './items-request.js';
 
 const SERVICE = 'odata/v4/open-commitment-detail/';
 const EMPTY = { search: '', supplier_code: '', purchasing_group: '', date_from: '', date_to: '', open_min: '', open_max: '' };
@@ -62,22 +62,12 @@ export default function OrderItems({ companies, group, version, ageGroup, onAgeG
   const [problem, setProblem] = useState('');
   const [answer, setAnswer] = useState(null);
   const [attempt, setAttempt] = useState(0);
+  const [ended, setEnded] = useState(null);
   const detailVersion = useRef(null);
   const heading = useRef(null);
   const title = `${group.company_code} · ${group.basis === 'LOCAL' ? 'Local' : 'Document'} · ${group.currency}`;
 
   useEffect(() => { if (focusOnOpen) heading.current?.focus(); }, [focusOnOpen]);
-
-  // After a change of access nothing that was typed or shown is kept.
-  useEffect(() => {
-    const forget = () => {
-      setDraft(EMPTY);
-      setApplied({});
-      setAttempt((value) => value + 1);
-    };
-    globalThis.addEventListener('jod:access-changed', forget);
-    return () => globalThis.removeEventListener('jod:access-changed', forget);
-  }, []);
 
   function clear() {
     setDraft(EMPTY);
@@ -91,10 +81,22 @@ export default function OrderItems({ companies, group, version, ageGroup, onAgeG
     errorText: errorWords,
     async load({ marker, pageSize, sort, filters, signal }) {
       setAnswer(null);
-      const response = await actionWithCsrf(SERVICE, `${SERVICE}explore`, exploreRequest({
-        companies, group, version, detailVersion: detailVersion.current, ageGroup, filters, sort, pageSize, marker,
-      }), { signal });
-      const data = await response.json();
+      let data;
+      try {
+        const response = await actionWithCsrf(SERVICE, `${SERVICE}explore`, exploreRequest({
+          companies, group, version, detailVersion: detailVersion.current, ageGroup, filters, sort, pageSize, marker,
+        }), { signal });
+        data = await response.json();
+      } catch (error) {
+        if (!signal.aborted && endsView(error)) {
+          setDraft(EMPTY);
+          setApplied({});
+          setProblem('');
+          detailVersion.current = null;
+          setEnded(error);
+        }
+        throw error;
+      }
       // A late answer changes nothing: the table drops its rows, and its totals are dropped here.
       if (signal.aborted) return { rows: [] };
       // Every later request stays on the version the first answer was read from.
@@ -137,27 +139,33 @@ export default function OrderItems({ companies, group, version, ageGroup, onAgeG
       <h2 ref={heading} tabIndex={-1}>Order lines · {title}</h2>
       <button type="button" className="linkish" onClick={onBack}>Back to totals</button>
       {answer && <Totals answer={answer} group={group} />}
-      <form className="open-commitment-items-filters" onSubmit={apply} aria-label="Find order lines">
-        {field('search', 'Order or supplier code starts with')}
-        <label>Age band
-          <select value={ageGroup ?? ''} onChange={(event) => onAgeGroup(event.target.value || undefined)}>
-            <option value="">All ages</option>
-            {AGE_BANDS.map((band) => <option key={band.value} value={band.value}>{band.label}</option>)}
-          </select>
-        </label>
-        {field('supplier_code', 'Supplier code')}
-        {field('purchasing_group', 'Purchasing group')}
-        {field('date_from', 'Ordered from', 'date')}
-        {field('date_to', 'Ordered to', 'date')}
-        {field('open_min', 'Open from')}
-        {field('open_max', 'Open to')}
-        <span className="open-commitment-items-actions">
-          <button type="submit" className="btn sm">Apply</button>
-          <button type="button" className="btn ghost sm" onClick={clear}>Clear</button>
-        </span>
-        {problem && <p role="alert">{problem}</p>}
+      <form onSubmit={apply} aria-label="Find order lines">
+        <fieldset className="open-commitment-items-filters" disabled={ended !== null}>
+          {field('search', 'Order or supplier code starts with')}
+          <label>Age band
+            <select value={ageGroup ?? ''} onChange={(event) => onAgeGroup(event.target.value || undefined)}>
+              <option value="">All ages</option>
+              {AGE_BANDS.map((band) => <option key={band.value} value={band.value}>{band.label}</option>)}
+            </select>
+          </label>
+          {field('supplier_code', 'Supplier code')}
+          {field('purchasing_group', 'Purchasing group')}
+          {field('date_from', 'Ordered from', 'date')}
+          {field('date_to', 'Ordered to', 'date')}
+          {field('open_min', 'Open from')}
+          {field('open_max', 'Open to')}
+          <span className="open-commitment-items-actions">
+            <button type="submit" className="btn sm">Apply</button>
+            <button type="button" className="btn ghost sm" onClick={clear}>Clear</button>
+          </span>
+          {problem && <p role="alert">{problem}</p>}
+        </fieldset>
       </form>
-      <ReportRows
+      {ended ? (
+        <p role="alert">{errorWords(ended)}{' '}
+          {ended.status === 409 || ended.code === 'VersionChanged'
+            ? <button type="button" className="linkish" onClick={onRefresh}>Refresh</button> : null}</p>
+      ) : <ReportRows
         ariaLabel="Order line rows"
         heading=""
         tableLabel={`Order lines ${title}`}
@@ -172,7 +180,7 @@ export default function OrderItems({ companies, group, version, ageGroup, onAgeG
         emptyMessage="Nothing open here."
         loadingMessage="Loading order lines…"
         onRefresh={onRefresh}
-      />
+      />}
       <p className="open-commitment-table-hint">Export of these rows is not available yet.</p>
     </section>
   );

@@ -151,11 +151,9 @@ test('each answer is said in its own words, never as an empty or zero list', asy
 
   for (const [status, code, words] of [
     [400, 'Bad', 'Could not show this. Start again from the total.'],
-    [403, 'Forbidden', 'You do not have access.'],
     [404, 'NotFound', 'This item is not available.'],
     [424, 'SourceNotPublished', 'Not published.'],
     [503, 'Unavailable', 'Could not load. Try again.'],
-    [409, 'VersionChanged', 'The data has changed. Refresh.'],
   ]) {
     next = () => [status, code];
     await search(`S${status}`);
@@ -163,11 +161,46 @@ test('each answer is said in its own words, never as an empty or zero list', asy
     await expect(list(page)).not.toContainText('SYNTHETIC SERVER TEXT');
     await expect(list(page).getByRole('cell')).toHaveCount(0);
   }
-  // A changed version: Refresh goes back to the totals.
-  await list(page).getByRole('button', { name: 'Refresh' }).click();
-  await expect(list(page)).toHaveCount(0);
-  await expect(viewItems(page)).toBeVisible();
 });
+
+for (const [status, code, words] of [
+  [401, 'Unauthenticated', 'Sign in again.'],
+  [403, 'Forbidden', 'You do not have access.'],
+  [409, 'VersionChanged', 'The data has changed. Refresh.'],
+]) {
+  test(`after a ${status} what was typed and shown is cleared`, async ({ page }) => {
+    let refuse = false;
+    const asked = await open(page, (body) => (refuse ? [status, code] : answer(body)));
+    await viewItems(page).click();
+    await expect(list(page).getByRole('cell', { name: 'SYNORDER1', exact: true })).toBeVisible();
+    const fields = ['Order or supplier code starts with', 'Supplier code', 'Purchasing group', 'Ordered from', 'Ordered to',
+      'Open from', 'Open to'].map((label) => list(page).getByLabel(label, { exact: true }));
+    const typed = ['SECRETSEARCH', 'SECRETSUP', 'G01', '2026-01-01', '2026-01-31', '1', '2'];
+    for (const [i, field] of fields.entries()) await field.fill(typed[i]);
+    refuse = true;
+    await list(page).getByRole('button', { name: 'Apply' }).click();
+    await expect(list(page).getByRole('alert')).toContainText(words);
+    for (const field of fields) {
+      await expect(field).toHaveValue('');
+      await expect(field).toBeDisabled();
+    }
+    await expect(list(page)).not.toContainText(/SECRET|SYNORDER|Published total/);
+    // Nothing is asked again by itself.
+    const count = asked.length;
+    await page.waitForTimeout(500);
+    expect(asked).toHaveLength(count);
+    if (status === 409) {
+      // Refresh goes back to the totals.
+      refuse = false;
+      await list(page).getByRole('button', { name: 'Refresh' }).click();
+      await expect(list(page)).toHaveCount(0);
+      await viewItems(page).click();
+      await expect(list(page).getByLabel('Supplier code', { exact: true })).toHaveValue('');
+      await expect(list(page).getByRole('cell', { name: 'SYNORDER1', exact: true })).toBeVisible();
+      expect(asked.at(-1).expected_detail_version).toBeUndefined();
+    }
+  });
+}
 
 test('a line with too much history shows its open amount and says why the others are missing', async ({ page }) => {
   await open(page, (body) => answer(body, {

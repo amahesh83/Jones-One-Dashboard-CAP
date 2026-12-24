@@ -129,7 +129,7 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
   const companies = new Map(input.companies.map((row) => [row.company, row]));
   const partners = new Map(input.partners.map((row) => [partnerKey(row.side, row.number), row]));
   const headers = new Map(input.headers.map((row) => [documentKey(row), row]));
-  // A payment is named by its number and month.
+  // A reversal of a payment is named by its number and month.
   const byMonth = new Map(input.headers.map((row) => [`${row.company}/${row.document}/${row.posting_date.slice(0, 7)}`, row]));
   const ledger = new Map<string, LedgerLine[]>();
   for (const row of input.ledger) addTo(ledger, documentKey(row), row);
@@ -263,8 +263,9 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     if (paid) {
       const nature = paymentNatureOf(item);
       for (const event of paid) {
-        // Paid lines are dated by the payment document; its translation date gives the EUR rate.
-        const payment = byMonth.get(`${item.company}/${event.event_document}/${event.month}`) ??
+        // Paid lines are dated by the payment document, or by its reversal; its translation date gives the EUR rate.
+        // The month of a Paid line is that of its event, which can be later than the payment was posted.
+        const payment = event.event_document === item.document ? header : byMonth.get(`${item.company}/${event.event_document}/${event.month}`) ??
           { posting_date: header.posting_date, rate_date: '' };
         add('PAID', toFixedDecimal(parseDecimal(event.amount), places(event.currency)),
           toFixedDecimal(parseDecimal(event.local_amount), places(company.currency)), event.month, event.event_document, nature, payment);

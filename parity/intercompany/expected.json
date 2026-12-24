@@ -61,7 +61,9 @@
   ],
   "accounts": [
     {"figure":"BOUGHT","company":"ZA01","partner":"ZB01","state":"CONFIRMED","currency":"EUR","groups":[{"kind":"NET","account":"0000400000","amount":"1261.50"},{"kind":"NET","account":"0000700000","amount":"100030.00"},{"kind":"NET","account":"0000799999","amount":"45.00"},{"kind":"ON_ORDER","account":"0000500000 0000500100","amount":"900.00"},{"kind":"SEVERAL_PARTIES","account":"","amount":"60.00"},{"kind":"NOT_WORKED_OUT","account":"","amount":"75.00"},{"kind":"VAT","account":"0000154000","amount":"93.50"}]},
-    {"figure":"SOLD","company":"ZB01","partner":"ZA01","state":"CONFIRMED","currency":"EUR","groups":[{"kind":"NET","account":"0000600000","amount":"2172.00"}]}
+    {"figure":"SOLD","company":"ZB01","partner":"ZA01","state":"CONFIRMED","currency":"EUR","groups":[{"kind":"NET","account":"0000600000","amount":"2172.00"}]},
+    {"figure":"BOUGHT","company":"ZA01","partner":"ZB01","state":"CONFIRMED","currency":"BHD","groups":[{"kind":"NET","account":"0000400000","amount":"12.345"}]},
+    {"figure":"SOLD","company":"ZB01","partner":"ZA01","state":"CONFIRMED","currency":"JPY","groups":[{"kind":"NET","account":"0000600000","amount":"5000"}]}
   ],
   "links": [
     {"buyer":["ZA01/1900000001/001"],"seller":["ZB01/1800000001/001"],"rule":"CROSS_COMPANY_NUMBER","difference":"0.00"},
@@ -113,6 +115,10 @@
     {"code":"NATURE_NOT_KNOWN","key":"ZA01/1900000034/001"},
     {"code":"MIGRATION_ENTRY","key":"ZB01/1800000012/001"},
     {"code":"MIGRATION_ENTRY","key":"ZB01/1800000013/001"},
-    {"code":"DIFFERENT_MONTHS","key":"ZA01/1900000003/001"}
+    {"code":"DIFFERENT_MONTHS","key":"ZA01/1900000003/001"},
+    {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000400000"},
+    {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000600000"},
+    {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000700000"},
+    {"code":"ACCOUNT_NOT_CONFIRMED","key":"0000710000"}
   ]
 }

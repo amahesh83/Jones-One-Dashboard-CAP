@@ -194,6 +194,26 @@ test('P6: equal lines with their age bands swapped, or their band and age, keep 
   assert.equal(await rules.check(), 'P6', 'bands made by rules this server does not have');
 });
 
+test('P4 and P6: a published line count or a stored age that is wrong on its own is seen', async () => {
+  const counted = await published();
+  const band = { company_code: 'S001', basis: 'DOCUMENT', currency: 'USD', bucket: '0-30' };
+  await counted.change('jod.core.CommitmentAgeingGroups', { lines: 5 }, band);
+  assert.equal(await counted.check(), 'P4', 'the sum of the band is right and its number of lines is not');
+
+  const aged = await published();
+  await aged.line('A', { age_days: 12 });
+  assert.equal(await aged.check(), 'P6', 'the date and the band are right and the age is not');
+});
+
+test('P7: a wrong sign on the company-currency amount alone is seen, for an order and for a return', async () => {
+  for (const [document_key, open_local] of [['A', '-200'], ['C', '80']]) {
+    const load = await published();
+    // The figure asked for is on the document basis, so no count or sum of it moves.
+    await load.line(document_key, { open_local });
+    assert.equal(await load.check(), 'P7', document_key);
+  }
+});
+
 test('P7: equal lines in each other\'s date, company, currency or sign keep every count and sum and are seen', async () => {
   const dated = await published();
   await swap(dated, 'A', 'B', ['bucket', 'age_days', 'document_date']);

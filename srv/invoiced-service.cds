@@ -64,6 +64,39 @@ service InvoicedService {
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
   }
 
+  // Calendar months by posting date. `date_from` to `date_to` are the days that open the row's Invoiced rows.
+  type MonthTotal {
+    month        : String(7); // YYYY-MM
+    date_from    : Date;
+    date_to      : Date;
+    company_code : String(4);
+    basis        : String(8); // DOCUMENT or LOCAL currency
+    currency     : String(3);
+    total        : String;    // exact decimal text in the currency's own places
+    lines        : Integer;
+  }
+
+  type MonthNote {
+    month        : String(7);
+    company_code : String(4);
+    basis        : String(8);
+    currency     : String(3);
+    origin       : String(6);
+    lines        : Integer;
+  }
+
+  type Monthly {
+    readiness     : String; // ready, partial, no-data or wrong-period
+    version       : Integer;
+    covered_from  : Date;
+    covered_to    : Date;
+    company_dates : many CompanyDates;
+    not_published : many String;
+    no_activity   : many String;
+    months        : many MonthTotal; // a month with no rows for a company and currency is absent, not zero
+    notes         : many MonthNote;
+  }
+
   type SupplierBucket {
     bucket : String(24);
     amount : String;
@@ -87,6 +120,8 @@ service InvoicedService {
   function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
   // One row per company, basis and currency: PO and non-PO summed on the server in exact decimals.
   function headline(companies : String, date_from : Date, date_to : Date) returns Headline;
+  // One row per calendar month, company, basis and currency; currencies are never added together.
+  function monthly(companies : String, date_from : Date, date_to : Date, expected_version : Integer) returns Monthly;
   function supplierSpend(
     companies : String, date_from : Date, date_to : Date, expected_version : Integer
   ) returns SupplierSpend;

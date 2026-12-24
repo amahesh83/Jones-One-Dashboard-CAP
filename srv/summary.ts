@@ -91,7 +91,8 @@ export async function companyDates(db: any, entity: string, column: string, scop
     .where(scope).groupBy('company_code').orderBy('company_code'));
 }
 
-export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string) {
+// `byMonth` splits every total by the calendar month of the posting date (`month`, YYYY-MM).
+export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string, byMonth = false) {
   const { SELECT } = (cds as any).ql;
   checkDates(date_from, date_to);
   const live = await liveVersion(db, companies);
@@ -108,6 +109,8 @@ export async function summarise(db: any, companies: string[], date_from?: string
   const where = date_from ? { ...scope, posting_date: { between: date_from, and: date_to } } : scope;
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
+  const posted = (part: 'year' | 'month') => ({ func: part, args: [{ ref: ['posting_date'] }] });
+  const parts = byMonth ? (['year', 'month'] as const) : [];
   const totals = [];
   for (const [basis, currency, amount] of [
     ['DOCUMENT', 'currency_document', 'net_document'],
@@ -116,13 +119,15 @@ export async function summarise(db: any, companies: string[], date_from?: string
     const groups = await db.run(SELECT.from(LINES).where(where)
       .columns('company_code', 'origin', { ref: [currency], as: 'currency' },
         { func: 'sum', args: [{ ref: [amount] }], as: 'total', cast: money },
-        { func: 'count', args: [{ val: 1 }], as: 'lines' })
-      .groupBy('company_code', 'origin', currency)
+        { func: 'count', args: [{ val: 1 }], as: 'lines' },
+        ...parts.map((part) => ({ ...posted(part), as: `posted_${part}` })))
+      .groupBy('company_code', 'origin', currency, ...parts.map((part) => `${part}(posting_date)`))
       .orderBy('company_code', currency, 'origin'));
     for (const g of groups) {
       totals.push({
         company_code: g.company_code, basis, currency: g.currency, origin: g.origin,
         total: formatAmount(String(g.total), g.currency, decimals), lines: g.lines,
+        ...(byMonth ? { month: `${g.posted_year}-${String(g.posted_month).padStart(2, '0')}` } : {}),
       });
     }
   }

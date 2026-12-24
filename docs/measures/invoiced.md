@@ -38,6 +38,14 @@ currencies are shown separately. This is not cash paid or clearing."
 Before building, re-read each reference line; if the code and this table disagree, the code
 and its tests win and this table is corrected in the same PR.
 
+## By calendar month
+
+`invoiced/monthly` gives the same totals split by the calendar month of the posting date: one row per month, company,
+basis and currency, PO and non-PO added on the server in exact decimals, currencies never combined. It is summed at read
+time from the published Invoiced rows, so it has no published result or control of its own and needs no rebuild. Each row
+carries `date_from` and `date_to`, the days (the month, cut to the dates asked for) whose Invoiced rows add up to it. A
+month with no rows is absent, not zero (I11). A monthly average is **not** given: Finance has not defined it.
+
 ## Parity cases
 
 1. `tests/fixtures/canonical-invoice-ledger-v1.csv` and `canonical-invoice-controls.json`.

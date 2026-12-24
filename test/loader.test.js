@@ -21,6 +21,7 @@ for (const table of rawTables) {
   await db.run(`DROP TABLE IF EXISTS SRC_${table}`);
   await db.run(`CREATE TABLE SRC_${table} (${cols(table).join(', ')})`);
 }
+await db.run('ALTER TABLE SRC_BSEG ADD COLUMN SGTXT'); // BSEG_TEXT reads it from BSEG
 const put = async (table, ...rows) => {
   for (const row of rows) {
     const names = Object.keys(row);
@@ -28,9 +29,11 @@ const put = async (table, ...rows) => {
   }
 };
 const M = '300';
-await put('T001', { MANDT: M, BUKRS: 'C1', WAERS: 'EUR' }, { MANDT: M, BUKRS: 'C2', WAERS: 'EUR' }, { MANDT: '100', BUKRS: 'C9', WAERS: 'EUR' });
+await put('T001', { MANDT: M, BUKRS: 'C1', WAERS: 'EUR', KTOPL: 'P1' }, { MANDT: M, BUKRS: 'C2', WAERS: 'EUR', KTOPL: 'P1' }, { MANDT: '100', BUKRS: 'C9', WAERS: 'EUR' });
 await put('TCURX', { CURRKEY: 'EUR', CURRDEC: '2' }, { CURRKEY: 'JPY', CURRDEC: '0' });
+await put('TCURR', { MANDT: M, KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' });
 await put('TCURF', { MANDT: M, KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' }, { MANDT: '100', KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999' });
+await put('CABN', { MANDT: M, ATINN: '0000000001', ADZHL: '0000', ATNAM: 'Z_INTERNAL_VENDOR' });
 await put('TBSL', { MANDT: M, BSCHL: '31' }, { MANDT: '100', BSCHL: '31' });
 await put('T074T', { MANDT: M, SPRAS: 'E', KOART: 'K', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic vendor down payment request' },
   { MANDT: M, SPRAS: 'E', KOART: 'D', SHBKZ: 'F', KTEXT: 'Request F', LTEXT: 'Synthetic customer down payment request' },
@@ -77,7 +80,7 @@ const hist = (n, gjahr, belnr, budat) => ({ MANDT: M, EBELN: n, EBELP: '00010', 
 await put('EKBE', hist('4500000001', '2025', '5000000001', '20250401'), hist('4500000001', '2025', '5000000002', '20250105'),
   hist('4500000002', '2025', '5000000003', '20250201'), hist('4500000001', '2026', '5000000004', '20260105'), hist('4500000003', '2024', '5000000005', '20240301'),
   hist('4500000004', '2025', '5000000006', '20241231'), hist('4500000004', '2025', '5000000007', '20260105'), hist('4500000004', '2025', '5000000008', '20251231'));
-await put('LFA1', ...['V1', 'V2', 'V3', 'V4', 'V5', 'V6'].map((v) => ({ MANDT: M, LIFNR: v, NAME1: v })), { MANDT: '100', LIFNR: 'V1', NAME1: 'other client' });
+await put('LFA1', ...['V1', 'V2', 'V3', 'V4', 'V5', 'V6'].map((v) => ({ MANDT: M, LIFNR: v, NAME1: v, VBUND: v === 'V1' ? 'R1' : '' })), { MANDT: '100', LIFNR: 'V1', NAME1: 'other client' });
 
 const read = (table, load_id) => db.run(SELECT.from(`jod.raw.${table}`).where({ load_id }));
 const keys = async (table, load_id, ...names) => (await read(table, load_id)).map((r) => names.map((n) => r[n]).join('/')).sort();

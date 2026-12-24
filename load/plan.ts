@@ -21,6 +21,8 @@ export interface Plan {
   /** A table that cannot be empty when this parent table (loaded earlier in the same load) has rows: the load fails if it ends up empty.
    *  It stops a keyed child from passing the count check with 0 = 0 after slicing on nothing. */
   needs?: string;
+  /** A table no report can do without: the load fails if it ends up empty. */
+  nonEmpty?: true;
 }
 
 export interface Ctx {
@@ -49,8 +51,12 @@ export function lit(value: unknown): string {
  *  load-plan signature, so a load cut off by an older planner (for example the first HANA run, whose key slices were all 'undefined') can
  *  never be resumed. Bumped to 3 for the SAPPCE_TDPC21 AMT_DOCCUR_GROSS RAW column, and to 4 for the EKKN
  *  account-assignment RAW columns: planSignature hashes only the table list, so the bump stops a load
- *  without those columns from being resumed or reused. */
-export const PLANNER_VERSION = 4;
+ *  without those columns from being resumed or reused; to 5 for the intercompany and group-currency columns and tables. */
+export const PLANNER_VERSION = 5;
+/** A RAW table that holds only some columns or rows of an SAP table with another name. */
+export const SOURCE_TABLE: Record<string, string> = { BSEG_TEXT: 'BSEG' };
+/** The SAP classification characteristic that marks a supplier as internal. A constant: it is never built from data. */
+const FLAG_CHARACTERISTIC = 'Z_INTERNAL_VENDOR';
 export const rawTable = (table: string): string => `jod_raw_${table}`;
 
 /** A key value read back from RAW. A missing one (a column the read did not return) must stop the load: `String(undefined)` is the text
@@ -165,6 +171,26 @@ export function byWindows(col: string, base: (c: Ctx) => string, sides = true) {
   };
 }
 
+// Which documents' line text is copied: those with a supplier or customer line whose partner SAP itself marks as a group
+// company (an IC number, a trading partner, or the internal-vendor flag), judged on the rows this load has just copied.
+// Partners known only by their account group or by a list kept in the app get no line text.
+const icNumber = (col: string): string => `UPPER(LTRIM(${col}, '0')) LIKE 'IC%'`;
+const groupSuppliers = (c: Ctx): string =>
+  `SELECT LIFNR FROM ${rawTable('LFA1')} WHERE ${mine(c)} AND (VBUND <> '' OR ${icNumber('LIFNR')}) ` +
+  `UNION SELECT OBJEK FROM ${rawTable('AUSP')} WHERE ${mine(c)} AND ATWRT = 'Y' AND (LKENZ IS NULL OR LKENZ = '')`;
+const groupCustomers = (c: Ctx): string =>
+  `SELECT KUNNR FROM ${rawTable('KNA1')} WHERE ${mine(c)} AND (VBUND <> '' OR ${icNumber('KUNNR')} OR LIFNR IN (${groupSuppliers(c)}))`;
+// Time-sheet and controlling documents are never invoices or payments.
+const businessDocument = (items: string) => (c: Ctx): string =>
+  `NOT EXISTS (SELECT 1 FROM ${rawTable('BKPF')} h WHERE h.load_id = '${c.load_id}' AND h.BUKRS = ${items}.BUKRS ` +
+  `AND h.BELNR = ${items}.BELNR AND h.GJAHR = ${items}.GJAHR AND h.AWTYP IN ('CATS', 'COBK'))`;
+const groupDocuments = [
+  ...['BSIK', 'BSAK'].map((table) => ({ table,
+    where: (c: Ctx): string => `LIFNR IN (${groupSuppliers(c)}) AND ${businessDocument(rawTable(table))(c)}` })),
+  ...['BSID', 'BSAD'].map((table) => ({ table,
+    where: (c: Ctx): string => `KUNNR IN (${groupCustomers(c)}) AND ${businessDocument(rawTable(table))(c)}` })),
+];
+
 const companies = { table: 'T001', where: (c: Ctx): string => (c.company ? `BUKRS = ${lit(c.company)}` : '1 = 1') };
 const yearPos = (c: Ctx): string => dateRange('BEDAT', c);
 const eachCompany = (base: (c: Ctx) => string) => byKeys(companies, [{ col: 'BUKRS' }], base);
@@ -174,6 +200,8 @@ export const PLANS: Plan[] = [
   { table: 'T001', slices: whole(mandt) },
   { table: 'TCURX', slices: whole(() => '1 = 1') }, // client-independent: SAP's TCURX has no MANDT
   { table: 'TCURF', slices: whole(mandt) },
+  { table: 'TCURR', nonEmpty: true, slices: whole(mandt) },
+  { table: 'TCURV', slices: whole(mandt) },
   { table: 'TBSL', slices: whole(mandt) },
   { table: 'T074T', slices: whole(mandt) },
   // Purchasing groups: configuration, about 70 rows in QAS; whole table filtered by client.
@@ -213,4 +241,11 @@ export const PLANS: Plan[] = [
   { table: 'EBAN', slices: byWindows('ERDAT', (c) => `${mandt(c)} AND ${dateRange('ERDAT', c)}`, false) },
   // Only suppliers that appear in the loaded year (names are admin-visible only).
   { table: 'LFA1', slices: byList({ col: 'LIFNR', sources: ['EKKO', 'RBKP', 'BSIK', 'BSAK'].map((table) => ({ table })) }, mandt) },
+  { table: 'CABN', slices: whole((c) => `${mandt(c)} AND ATNAM = '${FLAG_CHARACTERISTIC}'`) },
+  // No `needs`: the characteristic can exist while no supplier has a value yet.
+  { table: 'AUSP', slices: byList({ col: 'ATINN', sources: [{ table: 'CABN' }] }, (c) => `${mandt(c)} AND KLART = '010' AND MAFID = 'O'`) },
+  { table: 'KNA1', slices: byList({ col: 'KUNNR', sources: [{ table: 'BSID' }, { table: 'BSAD' }] }, mandt) },
+  { table: 'SKAT', slices: byList({ col: 'KTOPL', sources: [{ table: 'T001' }] }, (c) => `${mandt(c)} AND SPRAS = 'E'`) },
+  // Last: it chooses its documents from the rows of the tables above.
+  { table: 'BSEG_TEXT', slices: byList({ col: 'BELNR', by: 'BUKRS', sources: groupDocuments }, mandtYear) },
 ];

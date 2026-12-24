@@ -11,7 +11,7 @@ import { logEvent, memoryMb, runContext } from './events.ts';
 import { createHash } from 'node:crypto';
 import { Fenced } from './lock.ts';
 import { execSql, selectCount, selectRows, sourceColumns } from './sql.ts';
-import { lit, PLANNER_VERSION, PLANS, rawTable, type Ctx, type Plan, type Slice } from './plan.ts';
+import { lit, PLANNER_VERSION, PLANS, rawTable, SOURCE_TABLE, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
   year?: string;
@@ -63,7 +63,8 @@ export function plainRelation(name: string): string {
 
 export function relationFor(table: string, relations: Record<string, string> = {}, schema?: string): string {
   if (schema !== undefined && !/^[A-Za-z_][A-Za-z0-9_$]*$/.test(schema)) throw new Error('Source schema is not a plain name');
-  const name = relations[table] ?? (schema ? `"${schema}"."${table}"` : `SRC_${table}`);
+  const sap = SOURCE_TABLE[table] ?? table;
+  const name = relations[table] ?? (schema ? `"${schema}"."${sap}"` : `SRC_${sap}`);
   if (!RELATION.test(name)) throw new Error(`Source relation for ${table} is not a plain name`);
   return name;
 }
@@ -243,6 +244,10 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
       if (!problem && needs && lastPlan.get(plan.table) === index && t.loaded_rows === 0
         && await selectCount(db, `SELECT COUNT(*) AS n FROM ${rawTable(needs)} WHERE load_id = '${load_id}'`) > 0) {
         problem = `${plan.table}: loaded no rows although ${needs} has rows (the slices matched nothing)`;
+        t.status = 'failed'; t.note = problem;
+      }
+      if (!problem && plan.nonEmpty && lastPlan.get(plan.table) === index && t.loaded_rows === 0) {
+        problem = `${plan.table}: loaded no rows, and no report can do without this table`;
         t.status = 'failed'; t.note = problem;
       }
       await logTable(t, !problem && lastPlan.get(plan.table) === index);

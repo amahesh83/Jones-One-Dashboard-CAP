@@ -38,6 +38,7 @@ import styles from './home-styles.js';
 import { originText, useDataOrigin } from './data-origin.js';
 import { datedText } from './date-format.js';
 import { useCompleteTrend } from './home-trend.js';
+import { noStop } from './sentence.js';
 
 const SECTION_LABELS = {
   indicators: 'Business indicators',
@@ -420,7 +421,7 @@ function SourceErrorNotices({ sources, onRetry }) {
               ? `${label}: ${failure.message}`
               : signIn
                 ? `${label}: Sign-in required. Sign in again, then retry.`
-                : `${label} could not be loaded: ${failure.message}.`;
+                : `${label} could not be loaded: ${noStop(failure.message)}.`;
         return (
           <div className="jo-source-error" key={key} role="alert" data-home-error={key}>
             <span>{message}</span>

@@ -3,6 +3,7 @@
 // totalled across companies here.
 
 import { isSignInFailure } from '../../service-state.js';
+import { noStop } from '../../sentence.js';
 
 export const TIMING_EXPORT_DISCLOSURE = 'Exports cover the company scope shown above and are pinned to the shown publication version; '
   + 'the dashboard date range is not applied. Coverage and Results are exported separately with exact values as published '
@@ -35,7 +36,7 @@ export function timingFailureInfo(error) {
     state: 'error',
     title: 'Could not load',
     reason: error.message
-      ? `Invoice Timing could not be loaded or exported: ${error.message}.`
+      ? `Invoice Timing could not be loaded or exported: ${noStop(error.message)}.`
       : 'Invoice Timing could not be loaded or exported.',
     hint: 'Change the scope and choose Show again, or retry.',
   };

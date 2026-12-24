@@ -35,7 +35,7 @@ export function UnpublishedState({
     <div className="report-unpublished" role="status" data-report-state="unpublished"
       aria-label={`${service} not published for this selection`}>
       <style>{STYLES}</style>
-      <strong>Not published for this selection</strong>
+      <strong>Not published for this selection</strong>{' '}
       <p>
         {detail ?? `${service} has no active publication${scope}. Missing publication is not an empty result and does not mean zero.`}
         {detail && scope ? ` Applied company scope:${scope}.` : ''}

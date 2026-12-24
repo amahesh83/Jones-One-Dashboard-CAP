@@ -158,7 +158,7 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   // Open January from the Business activity chart, once Home has finished loading. The figure cards name their period
   // ("1 Jan 2026 to 28 Feb 2026") and are drawn before the chart, so the month is matched by the chart's own label.
-  await expect(page.getByText('1 of 1 companies reporting')).toBeVisible();
+  await expect(page.getByText('1 of 1 company reporting')).toBeVisible();
   await expect(page.locator('#main-content').getByText(/Checking publication|Loading [a-z]/)).toHaveCount(0);
   const january = page.getByRole('button', { name: /^Jan 2026:/ }).first();
   await expect(january).toBeVisible();

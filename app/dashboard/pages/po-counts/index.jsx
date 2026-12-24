@@ -26,6 +26,8 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { noStop } from '../../sentence.js';
+import { usePinned } from '../../use-pinned.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const PO_COUNTS_NOTES = notesFor('po-counts');
@@ -311,6 +313,7 @@ function Headline({ data, error, slice }) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const [pinned, togglePinned] = usePinned('po-counts');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -402,7 +405,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     ? panelStateForFailure(error, {
       subject: 'Purchase order counts',
       versionMessage: 'The data version changed while this report was loading or exporting. The previous values are withheld.',
-      fallback: `Purchase order counts could not be loaded: ${error.message}. Change the scope and choose Show again, or refresh the page.`,
+      fallback: `Purchase order counts could not be loaded: ${noStop(error.message)}. Change the scope and choose Show again, or refresh the page.`,
       retryLabel: 'Refresh counts',
     })
     : null;
@@ -560,6 +563,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Purchase order counts"
+        reportTitle="PO counts"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Procurement"
+        backHref="#/area/procurement"
         eyebrow="Procurement / report"
         definition={PO_COUNTS_NOTES.definition}
         question="How many orders and lines were placed?"

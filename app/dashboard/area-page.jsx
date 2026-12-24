@@ -33,7 +33,7 @@ import { resolveTabTarget } from './focus-trap.js';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
 import { originText, useDataOrigin } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
-import { companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
+import { companyBasisFirst, companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { datedText } from './date-format.js';
 import { DataDates } from './data-dates.jsx';
@@ -1469,6 +1469,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
   const currentPage = Math.min(Math.max(0, state.loadedPage ?? page), pageCount - 1);
   const start = total === 0 ? 0 : currentPage * AGE_LINE_PAGE + 1;
   const end = Math.min(total, (currentPage + 1) * AGE_LINE_PAGE);
+  const format = useAreaFormat();
 
   return (
     <dialog ref={dialogRef} className="area-drawer" aria-labelledby="area-ageing-title"
@@ -1517,7 +1518,7 @@ function AgedLinesDrawer({ group, companies, onClose, onRetry }) {
             <div className="area-pager" role="group" aria-label="Ageing line pages">
               <button type="button" className="area-mini-btn" disabled={state.loading || currentPage === 0}
                 onClick={() => setPage(currentPage - 1)}>Previous page</button>
-              <span>Page {currentPage + 1} of {pageCount} · lines {start}–{end} of {total}</span>
+              <span>Page {currentPage + 1} of {pageCount} · lines {countLabel(format, start)}–{countLabel(format, end)} of {countLabel(format, total)}</span>
               <button type="button" className="area-mini-btn" disabled={state.loading || currentPage >= pageCount - 1}
                 onClick={() => setPage(currentPage + 1)}>Next page</button>
             </div>
@@ -1802,7 +1803,7 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
   const { companies: known } = useContext(CompanyCurrencyContext);
   const own = companyCurrency(known, chosenCompany);
   const ownRows = companyRows.filter((row) => row.currency === own);
-  const first = newestYearFirst(ownRows.length ? ownRows : companyRows)[0] ?? null;
+  const first = newestYearFirst(companyBasisFirst(ownRows.length ? ownRows : companyRows))[0] ?? null;
   const sameGroup = (row) => first && row.basis === first.basis && row.currency === first.currency
     && row.fiscal_year === first.fiscal_year;
   const groupRows = first ? companyRows.filter(sameGroup) : [];
@@ -2379,10 +2380,10 @@ function GroupFinanceDashboard({ area, results, reports, hasScope, onNavigate, o
   const currencyLocal = { title: 'Invoiced by company · Local', reportId: 'invoiced-by-company', call: 'invoiced-summary', kind: 'summaryCurrency', basis: 'LOCAL', currency: chosenCurrency, definitionId: 'invoiced-by-company', source: 'Source: published invoices' };
 
   const fiscalForCurrency = fiscalRows.filter((row) => row.currency === chosenCurrency);
-  const fiscalCompany = fiscalForCurrency[0]?.company_code;
+  const fiscalCompany = companyBasisFirst(fiscalForCurrency)[0]?.company_code;
   const periods = useCompanyPeriods(fiscalRows, PAGE_TOP, fiscalCompany);
   const periodsForCurrency = periods.rows.filter((row) => row.currency === chosenCurrency && row.company_code === fiscalCompany);
-  const firstFiscal = newestYearFirst(periodsForCurrency)[0] ?? null;
+  const firstFiscal = newestYearFirst(companyBasisFirst(periodsForCurrency))[0] ?? null;
   const sameFiscalGroup = (row) => firstFiscal && row.company_code === firstFiscal.company_code
     && row.basis === firstFiscal.basis && row.origin === firstFiscal.origin
     && row.fiscal_year === firstFiscal.fiscal_year && row.currency === firstFiscal.currency;

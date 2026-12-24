@@ -351,7 +351,9 @@ function Page({ view, routeTab = null, onRouteState }) {
   const filteredTotals = needle ? allTotals.filter((item) => totalMatchesSearch(item, needle)) : allTotals;
   const totals = sortRows(filteredTotals, sort, SORT_FIELD_TYPES, SORT_TIE_BREAKERS);
   const combos = combosOf(totals);
-  const combo = combos.find((entry) => entry.key === selection) ?? combos[0] ?? null;
+  // AUD-69: opens on company currency, as the filter says.
+  const combo = combos.find((entry) => entry.key === selection)
+    ?? combos.find((entry) => entry.basis === 'LOCAL') ?? combos[0] ?? null;
   const currencies = [...new Set(allTotals.map((item) => item.currency))];
   const chosen = combo ? combo.rows.find((item) => keyOf(item) === chosenKey) ?? null : null;
   const covered = data?.covered_from && data?.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'unavailable';

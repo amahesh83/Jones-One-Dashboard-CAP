@@ -114,22 +114,24 @@ for (const theme of ['light', 'dark']) {
     const combos = [...new Map(summary.totals.map((item) => [`${item.basis}|${item.currency}`, item])).values()]
       .sort((left, right) => (basisRank(left.basis) - basisRank(right.basis))
         || left.currency.localeCompare(right.currency));
+    // AUD-69: the report opens on the company-currency figures when there are any.
+    const opened = combos.find((entry) => entry.basis === 'LOCAL') ?? combos[0];
     const active = summary.totals.filter(
-      (item) => item.basis === combos[0].basis && item.currency === combos[0].currency,
+      (item) => item.basis === opened.basis && item.currency === opened.currency,
     ).sort(defaultSummaryOrder);
     expect(active.length).toBeGreaterThan(0);
     await expect(panel.getByLabel('Sort summary rows by')).toHaveValue('total:desc');
 
     const chips = panel.getByRole('group', { name: 'Basis and currency' });
-    for (const [index, combo] of combos.entries()) {
+    for (const combo of combos) {
       const chip = chips.getByRole('button', {
         name: chipLabel(combo.basis, combo.currency),
       });
       await expect(chip).toBeVisible();
-      await expect(chip).toHaveAttribute('aria-pressed', index === 0 ? 'true' : 'false');
+      await expect(chip).toHaveAttribute('aria-pressed', combo === opened ? 'true' : 'false');
     }
     await expect(panel.locator('.invoiced-by-company-figure'))
-      .toContainText(`${basisLabel(combos[0].basis)} · ${combos[0].currency}`);
+      .toContainText(`${basisLabel(opened.basis)} · ${opened.currency}`);
 
     const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
     await expect(bars.getByRole('button')).toHaveCount(active.length);
@@ -151,7 +153,7 @@ for (const theme of ['light', 'dark']) {
     }
     if (combos.length > 1) {
       const other = summary.totals.find(
-        (item) => !(item.basis === combos[0].basis && item.currency === combos[0].currency),
+        (item) => !(item.basis === opened.basis && item.currency === opened.currency),
       );
       await expect(table.getByRole('row', { name: new RegExp(escapeRegExp(other.total)) })).toHaveCount(0);
     }
@@ -199,6 +201,9 @@ test('currency chips isolate each basis and currency, with no combined total', a
   for (const [index, name] of chipNames.entries()) {
     await expect(chips.getByRole('button').nth(index)).toHaveAccessibleName(name);
   }
+  // AUD-69: opens on company currency; the document figures follow on choosing it.
+  await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Local · EUR');
+  await chips.getByRole('button', { name: 'Document · BHD: Show Document basis in BHD' }).click();
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
   await expect(bars.getByRole('button')).toHaveCount(3);
   await expect(table.getByRole('row')).toHaveCount(7);
@@ -531,7 +536,8 @@ test('Invoiced by company target report shell: back link, question, date semanti
   await page.getByRole('button', { name: 'Close report coverage' }).click();
 
   const basis = panel.getByRole('group', { name: 'Currency basis' });
-  await expect(basis.getByRole('button', { name: 'Document' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
+  await basis.getByRole('button', { name: 'Document' }).click();
   await basis.getByRole('button', { name: 'Company' }).click();
   await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Local · EUR');

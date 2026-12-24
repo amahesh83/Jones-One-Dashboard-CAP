@@ -43,6 +43,7 @@
 import { useEffect, useState } from 'react';
 import { entryFor, pageReadiness } from './registry.js';
 import styles from './needs-styles.js';
+import { noStop } from './sentence.js';
 
 const SERVICE = 'odata/v4/incomplete-origin/';
 const PAGE_SIZE = 200;
@@ -519,7 +520,7 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles, density: den
     </div>}
 
     {chosen && error && <div className="needs-error" role="alert">
-      <p>Action centre could not be loaded: {error.message}. </p>
+      <p>Action centre could not be loaded: {noStop(error.message)}. </p>
       <button type="button" className="btn" onClick={refresh}>Retry check</button>
     </div>}
 

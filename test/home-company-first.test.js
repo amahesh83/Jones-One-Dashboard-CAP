@@ -421,7 +421,7 @@ test('appliedSummary reports applied scope, currency count, reporting count and 
     currencyCount: 1,
   });
   assert.equal(single.companiesLabel, 'S001 · Synthetic S001');
-  assert.equal(single.reportingLabel, '1 of 1 companies reporting · Invoiced · 1 currency');
+  assert.equal(single.reportingLabel, '1 of 1 company reporting · Invoiced · 1 currency');
   const all = appliedSummary({
     companies, view: { companies: 'all' }, invoicedState: readyState(summaryData([measure()])), currencyCount: 2,
   });

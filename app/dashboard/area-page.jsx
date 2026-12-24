@@ -2620,7 +2620,7 @@ function ScopeBand({ area, view, hasScope, results }) {
   const reported = reportedCompanyCount(results, primaryCalls);
   const totalCompanies = parsed.all ? null : parsed.codes.length;
   const reporting = reported > 0
-    ? (totalCompanies ? `${reported} of ${totalCompanies} companies` : `${reported} ${reported === 1 ? 'company' : 'companies'}`)
+    ? (totalCompanies ? `${reported} of ${totalCompanies} ${totalCompanies === 1 ? 'company' : 'companies'}` : `${reported} ${reported === 1 ? 'company' : 'companies'}`)
     : 'No returned rows yet';
   return (
     <div className="area-scope-band" role="note" aria-label="Applied scope and date basis">

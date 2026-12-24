@@ -276,7 +276,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: transparent; color: #c4d2e9; cursor: pointer; font-size: .82rem;
   font-weight: 500; line-height: 1.35; text-align: left;
 }
-.report-link > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* AUD-56: a long report name takes a second line instead of being cut off. */
+.report-link > span:first-child { min-width: 0; overflow-wrap: break-word; }
 .subnav button:hover, .report-link:hover { background: #ffffff10; color: #fff; }
 .subnav button.on, .subnav button[aria-current='page'], .report-link.on, .report-link[aria-current='page'] {
   background: #28477a; color: #fff;
@@ -329,7 +330,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .icbtn .ico { width: 19px; height: 19px; }
 .scope-control { min-width: 0; }
 .scope-summary { max-width: min(34vw, 360px, 100%); justify-content: flex-start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.scope-summary > span:nth-last-child(1) { margin-left: 6px; color: var(--sub); }
+.scope-summary > .ico { flex: 0 0 auto; width: 14px; height: 14px; margin-left: 6px; color: var(--sub); }
 .search-button { height: 37px; min-height: 37px; flex: none; gap: 10px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--mist); box-shadow: none; color: var(--sub); font-weight: 450; }
 .search-button:hover { background: var(--mist); color: var(--blue); }
 .search-button kbd { margin-left: 24px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); color: var(--sub); font: inherit; font-size: .72rem; }

@@ -1,5 +1,9 @@
 # Currency contract: existing support and additive Group EUR proposal
 
+**Superseded for Group EUR by decision 37 (2026-12-24)** and `docs/measures/group-currency.md`: where this page
+says that Group EUR stays off, or proposes its rates, those two now apply. The description of what exists in document
+and company currency still holds until each report is changed.
+
 Slice: `opencode/v2-currency-contract`, from `origin/main` at `01e6fe5`.
 Documentation and analysis only: no code, service, deployment or SAP change is included.
 

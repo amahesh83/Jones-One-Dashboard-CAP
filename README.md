@@ -72,8 +72,9 @@ Each HANA Cloud instance has its own DP Agent and Cloud Connector location (conf
    trail (decision 26), and the super admins listed in `jod.super_admins` hold every company in the live data
    (decision 29).
 6. **Unknown is never shown as zero.**
-7. **No total across currencies.** Document and local currency first; reporting currency stays
-   off until rate types, direction and factors are verified.
+7. **No total across currencies** in the document and company currency views. In the group currency
+   EUR view every amount is EUR, so totals are allowed there (decision 37,
+   `docs/measures/group-currency.md`).
 8. **No SAP field enters code without evidence** in `docs/field-evidence.md`.
 9. **No business data in the repository**, including fixtures, logs, screenshots and PR text.
 

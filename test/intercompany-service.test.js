@@ -151,7 +151,7 @@ test('the lines of a book a person does not hold are refused, and one book alone
 
 test('a document opens only from a figure that holds its line, with the partner side beside it', async () => {
   const { rows } = await linesOf('both');
-  const matched = rows.find((row) => row.match_label && !row.match_label.startsWith('NO_'));
+  const matched = rows.find((row) => ['CROSS_COMPANY_NUMBER', 'REFERENCE', 'SAME_AMOUNT'].includes(row.match_label));
   const body = (await act('both', 'document', { ...figure, line_no: matched.line_no })).body;
   assert.equal(body.partner_book, true);
   assert.ok(body.lines.some((row) => row.line_no === matched.line_no));

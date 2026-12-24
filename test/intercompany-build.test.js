@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { buildIntercompany } from '../srv/intercompany-build.ts';
+import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.ts';
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 
 const model = await cds.load('db');
@@ -106,6 +106,21 @@ test('the account list in the app names the natures, its version is kept, and on
     ({ chart: 'CHRT', account: account.padStart(10, '0'), nature: 'GOODS_SERVICES', direction: '', state: 'CONFIRMED' }))));
 });
 
+test('every supplier and customer line reaches the calculation with its number, group company or not', async () => {
+  const db = await database();
+  // An ordinary supplier has a line in the group supplier's invoice.
+  await db.run(INSERT.into('jod.raw.BSEG').entries({
+    load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000001', GJAHR: '2025', BUZEI: '003', KOART: 'K', SHKZG: 'H', WRBTR: '5.00', DMBTR: '6.00',
+  }));
+  await db.run(INSERT.into('jod.raw.BSIK').entries({
+    load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000001', GJAHR: '2025', BUZEI: '003', BSCHL: '31', SHKZG: 'H', WRBTR: '5.00', DMBTR: '6.00', WAERS: 'GBP', LIFNR: 'OTHER1',
+  }));
+  const { input } = await intercompanyInput(db, load_id);
+  const partnerLines = input.ledger.filter((line) => line.account_type === 'K' || line.account_type === 'D');
+  assert.deepEqual(partnerLines.map((line) => `${line.document} ${line.account_type} ${line.party}`).sort(), [
+    '1800000001 D ICBB01', '1900000001 K ICSS01', '1900000001 K OTHER1', '1900000002 K ICSS01',
+  ]);
+});
 test('without the Paid measure nothing is built', async () => {
   const db = await database(false);
   await assert.rejects(buildIntercompany(db, load_id), /needs the Paid measure/);

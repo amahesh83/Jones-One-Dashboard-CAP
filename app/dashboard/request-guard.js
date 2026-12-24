@@ -357,6 +357,16 @@ function notifyRead(input, response) {
   }
 }
 
+// AUD-75: the App Router starts a sign-in for any request without a session, and each start replaces the
+// sign-in cookie, so a data read made while a sign-in page was open made that sign-in fail. This header
+// marks a read as a background request: the router answers 401 and starts nothing.
+function asBackground(headers) {
+  if (!headers || Object.getPrototypeOf(headers) === Object.prototype) return { ...headers, 'X-Requested-With': 'XMLHttpRequest' };
+  const copy = new globalThis.Headers(headers);
+  copy.set('X-Requested-With', 'XMLHttpRequest');
+  return copy;
+}
+
 // Guard one same-origin OData fetch. Non-OData requests are passed to the base
 // fetch untouched (options, signal, streaming response). Caller AbortSignal
 // cancellations are rethrown as AbortError; only an optional numeric `timeout`
@@ -374,6 +384,7 @@ export async function odataFetch(input, init, baseFetch = globalThis.fetch, loca
     const number = Number(rawTimeout);
     if (Number.isFinite(number) && number > 0) timeout = number;
   }
+  fetchInit = { ...fetchInit, headers: asBackground(fetchInit?.headers ?? input?.headers) };
   const callerSignal = fetchInit?.signal
     ?? (typeof globalThis.Request !== 'undefined' && input instanceof globalThis.Request ? input.signal : undefined);
 

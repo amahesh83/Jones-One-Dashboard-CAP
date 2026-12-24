@@ -20,13 +20,15 @@ async function openGroupFinance(page) {
 test('a month lists one currency at a time and leaves out months without invoices', async ({ page }) => {
   const { panel } = await openGroupFinance(page);
   await page.getByRole('button', { name: /^AED$/ }).click();
+  // Local basis, the company currency, is open first (AUD-69). It holds both invoices of January in AED.
+  await expect(panel.locator('summary').first()).toContainText('AE01 · Local basis · AED');
+  await expect(panel.getByRole('link', { name: /January 2026.*AE01, Local basis/ })).toContainText('AED 402.00');
+  await expect(panel.getByRole('link', { name: /AE01, Document basis/ })).toHaveCount(0);
+  await panel.getByText(/AE01 · Document basis/).click();
   await expect(panel.getByRole('link', { name: /January 2026.*AE01, Document basis/ })).toContainText('AED 200.00');
   await expect(panel.getByRole('link', { name: /March 2026.*AE01, Document basis/ })).toContainText('AED 40.00');
   await expect(panel).not.toContainText('February 2026');
   await expect(panel).not.toContainText('USD');
-  // Local basis holds both invoices of January in AED: 200.00 and 202.00.
-  await panel.getByText(/AE01 · Local basis/).click();
-  await expect(panel.getByRole('link', { name: /January 2026.*AE01, Local basis/ })).toContainText('AED 402.00');
 });
 
 test('opening a month asks for its company, dates and currency', async ({ page }) => {

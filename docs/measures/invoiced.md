@@ -77,5 +77,9 @@ The rules are in [group-currency.md](group-currency.md). How Invoiced applies th
   `AWKEY` is still to be checked with a count on a load. Without a date the posting date is used and the line says
   `posting` in `eur_date_source`.
 - A load without rates gives no EUR amount: the reader is told that EUR is available after the next load.
+- `summary`, `headline` and `monthly` answer in EUR when `currency_view` is `EUR`, with basis `EUR` and an `eur` block:
+  the figure over the chosen companies, each company's (and in `monthly` each month's) state, what could not be
+  converted by original currency, and the rates really used. A figure with no converted line has no amount; one with
+  some lines missing is `incomplete` and is not a total.
 - `LinesEur` and its export hold the rows of the administrator's rate type only. A check that fails at staging holds
   back EUR for that rate type; company and document currency are still published.

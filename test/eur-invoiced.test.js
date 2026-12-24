@@ -139,3 +139,65 @@ test('a failed check holds EUR back for that rate type only, and company currenc
     [424, 'EurHeldBack', 'EUR is held back: a check failed']);
   assert.equal((await call('bob', 'invoiced/Lines?companies=all')).status, 200);
 });
+
+// ----- Totals: summary, headline and months -----
+
+const total = async (user, name, more = '') => call(user, `invoiced/${name}(companies='all'${more})`);
+const inEur = (user, name, more = '') => total(user, name, `,currency_view='EUR'${more}`);
+const cells = (rows, ...keys) => rows.map((row) => [...keys.map((key) => row[key]), row.state, row.total, row.lines, row.lines_without_rate]);
+
+test('the summary, headline and months give the same EUR figures, per company and over all of them', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  version = await publish();
+  const summary = (await inEur('bob', 'summary')).body;
+  assert.deepEqual(cells(summary.totals, 'company_code', 'basis', 'currency', 'origin'), [
+    ['S001', 'EUR', 'EUR', 'NON_PO', 'ready', '-10.00', 2, 0],
+    ['S001', 'EUR', 'EUR', 'PO', 'ready', '197.98', 2, 0],
+    ['S002', 'EUR', 'EUR', 'NON_PO', 'ready', '0.63', 1, 0],
+  ]);
+  const { eur } = summary;
+  assert.deepEqual([eur.rate_type, eur.date_rule, eur.state, eur.total, eur.lines, eur.lines_without_rate],
+    ['EURX', 'translation date', 'ready', '188.61', 5, 0]);
+  assert.deepEqual([eur.posting_date_lines, eur.oldest_rate, eur.used_types, eur.from_eur, eur.not_converted],
+    [3, '2026-01-01', [], [], []]);
+  const headline = (await inEur('bob', 'headline')).body;
+  assert.deepEqual(cells(headline.totals, 'company_code'), [['S001', 'ready', '187.98', 4, 0], ['S002', 'ready', '0.63', 1, 0]]);
+  assert.deepEqual(cells(eur.companies, 'company_code'), cells(headline.totals, 'company_code'));
+  assert.equal(headline.eur.total, '188.61');
+  const monthly = (await inEur('bob', 'monthly', `,expected_version=${version}`)).body;
+  assert.deepEqual(cells(monthly.months, 'month', 'company_code', 'date_from', 'date_to'), [
+    ['2026-01', 'S001', '2026-01-01', '2026-01-31', 'ready', '187.98', 4, 0],
+    ['2026-01', 'S002', '2026-01-01', '2026-01-31', 'ready', '0.63', 1, 0],
+  ]);
+  assert.deepEqual(cells(monthly.eur.months, 'month'), [['2026-01', 'ready', '188.61', 5, 0]]);
+});
+
+test('dates cut the EUR figures as they cut the others, and a range outside the data has no amount', async () => {
+  const cut = (await inEur('bob', 'headline', ',date_from=2026-01-02,date_to=2026-01-03')).body;
+  assert.deepEqual([cells(cut.totals, 'company_code'), cut.eur.total], [[['S001', 'ready', '67.67', 2, 0]], '67.67']);
+  const outside = (await inEur('bob', 'summary', ',date_from=2027-01-01,date_to=2027-01-31')).body;
+  assert.deepEqual([outside.readiness, outside.totals, outside.eur.total ?? null, outside.eur.lines], ['wrong-period', [], null, 0]);
+});
+
+test('a figure with lines without a rate is incomplete, has no amount when none converts, and lists what is left', async () => {
+  assert.equal((await set('M')).status, 204);
+  const { eur, totals } = (await inEur('bob', 'headline')).body;
+  assert.deepEqual(cells(totals, 'company_code'), [['S001', 'ready', '240.00', 4, 0], ['S002', 'none', null, 1, 1]]);
+  assert.deepEqual([eur.state, eur.total, eur.lines, eur.lines_without_rate], ['incomplete', '240.00', 5, 1]);
+  assert.deepEqual(eur.not_converted.map((row) => [row.company_code, row.currency, row.amount, row.lines, row.reason]),
+    [['S002', 'JPY', '100', 1, 'no_rate'], ['', 'JPY', '100', 1, 'no_rate']]);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('EUR totals keep the company access, the set rate type, and leave the other answers as they were', async () => {
+  const own = (await inEur('alice', 'summary')).body;
+  assert.deepEqual([own.eur.companies.map((row) => row.company_code), own.eur.total], [['S001'], '187.98']);
+  for (const name of ['summary', 'headline', 'monthly']) {
+    const stale = await inEur('bob', name, ",expected_rate_type='M'");
+    assert.deepEqual([stale.status, stale.body.error.code], [409, 'RateTypeChanged'], name);
+    assert.equal((await total('bob', name, ",currency_view='USD'")).status, 400, name);
+    const plain = (await total('bob', name)).body;
+    assert.equal(plain.eur, undefined, name);
+    assert.deepEqual([...new Set((plain.totals ?? plain.months).map((row) => row.basis))].sort(), ['DOCUMENT', 'LOCAL'], name);
+  }
+});

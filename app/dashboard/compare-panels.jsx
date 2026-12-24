@@ -19,7 +19,7 @@ import {
   noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
   scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
-import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { savedNumberFormat } from './number-format.js';
 import { GROUP_DATES_NOTE, companyPeriod, countPeriod, figurePeriod } from './figure-period.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
@@ -245,7 +245,7 @@ export function BusinessActivityPanel({
 // --- Indicators ------------------------------------------------------------
 export function IndicatorCards({
   invoicedState, vendorState, poCompaniesState, selectedCodes, onOpen, onOpenSupplier,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS,
+  numberPreferences = savedNumberFormat(),
 }) {
   const prefs = compareNumberPreferences(numberPreferences);
   const noPo = noPoIndicator(invoicedState, selectedCodes);
@@ -641,7 +641,7 @@ export function TopBusinessExceptions({
             <li key={row.code} className="jo-between">
               <span>
                 <strong>{row.code}</strong> · {String(row.name || '').trim() || 'Name withheld for your role'} ·{' '}
-                {row.nonPo} of {row.total} invoice lines without PO · basis {basisLabel(row.basis)}
+                {formatCountDisplay(row.nonPo) ?? row.nonPo} of {formatCountDisplay(row.total) ?? row.total} invoice lines without PO · basis {basisLabel(row.basis)}
               </span>
               <button type="button" className="jo-textbtn"
                 onClick={() => goHash(sliceHashForInvoiced({ company: row.code, origin: 'NON_PO' }))}>
@@ -921,7 +921,7 @@ function ExactMeasuresDetails({
                           <td>{row.currency}</td>
                           {origin && <td>{originLabel(row.origin)}</td>}
                           <td className="jo-right">{row.total}</td>
-                          <td className="jo-right">{row.lines ?? '—'}</td>
+                          <td className="jo-right">{formatCountDisplay(String(row.lines ?? '')) ?? row.lines ?? '—'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -960,7 +960,7 @@ export function FinancialsPanel({
   exact, onExactChange, onOpen, onOpenCompany, onOpenScope, onOpenCoverage,
   onOpenCurrencyHelp, onRefresh, invoicedState, narrow, narrowSuggestion,
   onNarrow, onClearNarrow, variant = 'home', singleCompany = false, heading: headingProp = null,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, display: displayProp = null, view,
+  numberPreferences = savedNumberFormat(), display: displayProp = null, view,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
   const prefs = compareNumberPreferences(numberPreferences);
@@ -1293,7 +1293,7 @@ export function PerformancePanel({
   showCompareAll = false, compareAllExpanded = false, onCompareAllToggle,
   onOpen, onOpenCompany, onOpenCoverage, onOpenThresholds,
   singleCompany = false, examineAll = false,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, showColumnControls = false,
+  numberPreferences = savedNumberFormat(), showColumnControls = false,
 }) {
   const prefs = compareNumberPreferences(numberPreferences);
   const [showOverdueColumn, setShowOverdueColumn] = useState(false);
@@ -1452,7 +1452,7 @@ export function PerformancePanel({
 export function SingleCompanyDetail({
   company, states, poState, exact = true, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
   sectionLabel = 'Company detail', panelId = 'company-detail',
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, display: displayProp = null,
+  numberPreferences = savedNumberFormat(), display: displayProp = null,
 }) {
   if (!company) return null;
   const prefs = compareNumberPreferences(numberPreferences);

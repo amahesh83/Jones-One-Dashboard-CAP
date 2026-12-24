@@ -15,9 +15,7 @@ import {
   CompanyFirstSurface, CompanyHierarchy, CompositionChart, FilterBar, TrendChart,
 } from './company-first/index.js';
 import { formatterResult } from './company-first/model.js';
-import {
-  NUMBER_FORMAT_DEFAULTS,
-} from './number-format.js';
+import { savedNumberFormat } from './number-format.js';
 import { subscribeNumberPreferences } from './preferences.js';
 import { missingCompanies, useCompleteTrend, withheldFor } from './home-trend.js';
 import {
@@ -139,7 +137,7 @@ export function useHomeNumberPreferences(provided) {
     return subscribeNumberPreferences((next) => setNotified(next));
   }, [hasProvided]);
   return useMemo(
-    () => resolveNumberPreferences(hasProvided ? provided : (notified ?? NUMBER_FORMAT_DEFAULTS)),
+    () => resolveNumberPreferences(hasProvided ? provided : (notified ?? savedNumberFormat())),
     [hasProvided, provided, notified],
   );
 }

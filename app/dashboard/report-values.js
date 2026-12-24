@@ -15,7 +15,7 @@
 //              'companyKey' | 'ratio' | 'percentage' | 'percentagePoints' |
 //              'rate' | 'quantity'), iso, basis, company, state, label,
 //              effectiveDates (string or { from, to, asOf }), preferences
-//              (defaults NUMBER_FORMAT_DEFAULTS), mixed, reason, hint,
+//              (defaults to the saved format), mixed, reason, hint,
 //              nextStep, alternative.
 //   typedColumnConfig(column) / resolveTypedColumn(row, column, preferences)
 //     Column opts in with `typed: true` or `typed: { role, valueField, isoField,
@@ -31,7 +31,7 @@
 // dates or source). Partial and stale keep the exact value and add the
 // limitation and effective dates. Null, blank, invalid and withheld states
 // never render as zero. Published zero renders through the formatter.
-import { NUMBER_FORMAT_DEFAULTS, formatNumber } from './number-format.js';
+import { formatNumber, savedNumberFormat } from './number-format.js';
 
 export const REPORT_VALUE_STATES = Object.freeze([
   'ready', 'zero', 'partial', 'stale', 'loading', 'empty', 'no-match',
@@ -265,7 +265,7 @@ export function resolveReportValue(input, options = {}) {
 
   const preferences = opts.preferences && typeof opts.preferences === 'object'
     ? opts.preferences
-    : NUMBER_FORMAT_DEFAULTS;
+    : savedNumberFormat();
   const formatOptions = {
     ...preferences,
     role,

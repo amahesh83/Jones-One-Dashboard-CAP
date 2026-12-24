@@ -55,6 +55,7 @@ import {
 } from './report-rows.js';
 import { REPORT_NUMBER_STYLES, ReportNumber, useReportNumberPreferences } from './report-values.jsx';
 import { resolveTypedColumn } from './report-values.js';
+import { formatCount } from './number-format.js';
 
 const ROWS_STYLES = `
 .report-rows-summary, .report-rows-note, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
@@ -116,15 +117,16 @@ function scrollTableWithKeyboard(event) {
     : -Math.round(event.currentTarget.clientWidth * 0.8);
 }
 
-function countTextFor(info, paged) {
+function countTextFor(info, paged, format) {
+  const n = (value) => formatCount(String(value), format).text ?? String(value);
   if (info.totalKnown) {
     if (info.total === 0) return '0 rows in this selection.';
-    return `Showing ${info.rangeStart}–${info.rangeEnd} of ${info.total} rows`;
+    return `Showing ${n(info.rangeStart)}–${n(info.rangeEnd)} of ${n(info.total)} rows`;
   }
   const rows = info.rowCount;
   const base = rows === 0
     ? `No rows on page ${info.page + 1}`
-    : `Showing ${rows} row${rows === 1 ? '' : 's'} on page ${info.page + 1}`;
+    : `Showing ${n(rows)} row${rows === 1 ? '' : 's'} on page ${info.page + 1}`;
   if (!paged) return base;
   return `${base} · ${info.hasNext ? 'more rows may be available' : 'end of rows on this page'}`;
 }
@@ -558,8 +560,8 @@ export function ReportRows({
       {!blocked && active.status === 'ready' && (
         <p className="report-rows-count" role="status">
           {searchActive
-            ? `${indexedRows.length} of ${active.rows.length} loaded rows on page ${info.page + 1} match "${search.trim()}" — search loaded rows only${info.totalKnown ? `; selection total ${info.total} rows` : ''}`
-            : countTextFor(info, paged)}
+            ? `${indexedRows.length} of ${active.rows.length} loaded rows on page ${info.page + 1} match "${search.trim()}" — search loaded rows only${info.totalKnown ? `; selection total ${formatCount(String(info.total), contextPreferences).text ?? info.total} rows` : ''}`
+            : countTextFor(info, paged, contextPreferences)}
         </p>
       )}
       {!blocked && active.status === 'ready' && indexedRows.length === 0 && (

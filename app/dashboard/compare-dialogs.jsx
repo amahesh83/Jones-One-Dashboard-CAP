@@ -10,7 +10,7 @@ import {
   isUnpublishedError, isVersionError, measureCoverage, originLabel, ratioPercent,
   rowsForCompany,
 } from './compare-model.js';
-import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { savedNumberFormat } from './number-format.js';
 
 export function ThresholdsDialog({ onClose }) {
   const explain = (label, value) => (
@@ -304,7 +304,7 @@ export function CoverageDialog({
 
 export function CompanyDrawer({
   company, states, poCompanies, onClose, onSelectCompany, onOpenScope,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS,
+  numberPreferences = savedNumberFormat(),
 }) {
   if (!company) return null;
   const prefs = compareNumberPreferences(numberPreferences);

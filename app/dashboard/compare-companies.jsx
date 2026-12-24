@@ -22,7 +22,7 @@ import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import styles from './home-styles.js';
-import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { savedNumberFormat } from './number-format.js';
 
 function companySelectionText(companies, view, companyList = null) {
   return scopeSummary({ companies, view, companyList }).selectionText;
@@ -174,7 +174,7 @@ function OrderVolumeSection({
 
 export default function CompareCompaniesPage({
   view, onNavigate, filterBar, onOpenScope, onSelectCompany, onBack,
-  amountMode, onAmountModeChange, numberPreferences = NUMBER_FORMAT_DEFAULTS,
+  amountMode, onAmountModeChange, numberPreferences = savedNumberFormat(),
 }) {
   const data = useOverviewData(view);
   const prefs = useMemo(() => compareNumberPreferences(numberPreferences), [numberPreferences]);

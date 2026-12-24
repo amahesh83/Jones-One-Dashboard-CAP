@@ -75,7 +75,10 @@ function decimal(value: unknown): Decimal | null {
   }
 }
 
-/** The rows of one type and pair, newest first. `unreadable` when a date cannot be read: an older row must not win. */
+/**
+ * The rows of one type and pair, newest first. `unreadable` when a date cannot be read (an older row must not win), or
+ * when two rows have the same date (rows of two loads or clients: neither may be picked).
+ */
 interface Series<Row> { rows: Array<{ from: string; row: Row }>; unreadable: boolean }
 
 function index<Row extends { KURST: string; FCURR: string; TCURR: string; GDATU: string }>(rows: readonly Row[]) {
@@ -88,7 +91,10 @@ function index<Row extends { KURST: string; FCURR: string; TCURR: string; GDATU:
     if (from === null) held.unreadable = true;
     else held.rows.push({ from, row });
   }
-  for (const held of series.values()) held.rows.sort((a, b) => (a.from < b.from ? 1 : a.from > b.from ? -1 : 0));
+  for (const held of series.values()) {
+    held.rows.sort((a, b) => (a.from < b.from ? 1 : a.from > b.from ? -1 : 0));
+    if (held.rows.some((entry, at) => at > 0 && entry.from === held.rows[at - 1].from)) held.unreadable = true;
+  }
   return (type: string, from: string, to: string): Series<Row> =>
     series.get(`${type}\0${from}\0${to}`) ?? { rows: [], unreadable: false };
 }
@@ -110,7 +116,9 @@ export function rateBook(tables: {
     if (series.unreadable) return null;
     const other = String(setting?.row.ABWCT ?? '').trim();
     if (!setting || !other || other === type) return type;
-    const since = blank(setting.row.ABWGA) || setting.row.ABWGA === '00000000' ? setting.from : validFrom(setting.row.ABWGA);
+    // Empty, or SAP's empty date as stored (also inverted): from the date of the TCURF row.
+    const stored = String(setting.row.ABWGA ?? '').trim();
+    const since = ['', '00000000', '99999999'].includes(stored) ? setting.from : validFrom(stored);
     if (since === null) return null;
     return date >= since ? other : type;
   }
@@ -126,6 +134,8 @@ export function rateBook(tables: {
 
   return {
     find(type, currency, date) {
+      // A wrong date is a fault of the caller, not a missing rate: saying "too old" would name a false reason.
+      if (typeof date !== 'string' || isoOf(date.replaceAll('-', '')) !== date) throw new Error(`Not a date (YYYY-MM-DD): ${date}`);
       if (currency === EUR) return { state: 'eur' };
       const usedType = typeUsed(type, currency, date);
       if (usedType === null) return { state: 'missing', usedType: type, reason: 'unreadable' };

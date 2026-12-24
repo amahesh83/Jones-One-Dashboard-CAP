@@ -110,3 +110,62 @@ test('one exact fraction is rounded once, half away from zero', () => {
   assert.equal(eur('0.039', tables), '0.00');
   assert.equal(eur('123456789012.345', { rates: [rate('2025-06-01', '1.00001')] }), '123458023580.24');
 });
+
+test('two rows for one type, pair and date are refused, never one of them picked', () => {
+  const twice = [rate('2025-06-01', '2'), rate('2025-06-01', '3')];
+  assert.equal(find({ rates: twice }).reason, 'unreadable');
+  assert.equal(find({ rates: [rate('2025-06-01', '2')], factors: [factor('2025-01-01'), factor('2025-01-01', 10, 1)] }).reason,
+    'unreadable');
+});
+
+test('a date that is empty, compact or impossible is refused as such, also for EUR', () => {
+  const tables = { rates: [rate('2025-06-01', '2')] };
+  for (const date of ['', '20250630', '2025-02-30', '2025-6-30', null]) {
+    assert.throws(() => find(tables, { date }), /Not a date/, String(date));
+    assert.throws(() => find(tables, { date, currency: 'EUR' }), /Not a date/, String(date));
+  }
+});
+
+test('in the opposite direction the factors are those of that pair, the other way round', () => {
+  const factors = [factor('2025-01-01'), factor('2025-01-01', 10, 1, { FCURR: 'EUR', TCURR: 'GBP' })];
+  // 10 EUR are worth 8 GBP.
+  const rates = [rate('2025-06-01', '8', { FCURR: 'EUR', TCURR: 'GBP' })];
+  assert.equal(eur('100', { factors, rates, inverted: ['EURX'] }), '125.00');
+});
+
+test('the factors are those of the type used, not of the type chosen', () => {
+  const factors = [factor('2025-01-01', 1, 1, { type: 'M', ABWCT: 'EURX' }), factor('2025-01-01', 10, 1)];
+  assert.equal(eur('100', { factors, rates: [rate('2025-06-01', '2')] }, { type: 'M' }), '20.00');
+});
+
+test('the alternative starts on its first day; an empty date means from the TCURF row on', () => {
+  const rates = [rate('2024-12-01', '2', { type: 'M' }), rate('2024-12-01', '3')];
+  const points = (ABWGA) => [factor('2025-01-01', 1, 1, { type: 'M', ABWCT: 'EURX', ABWGA }), factor('2024-01-01')];
+  const asked = (date) => ({ type: 'M', date });
+  assert.equal(eur('1', { rates, factors: points(gdatu(DATE)) }, asked(DATE)), '3.00');
+  for (const empty of ['', '00000000', '99999999']) {
+    assert.equal(eur('1', { rates, factors: points(empty) }, asked('2025-01-01')), '3.00', empty);
+  }
+  // Before its TCURF row there is no setting at all.
+  const before = [factor('2024-01-01', 1, 1, { type: 'M' }), ...points('')];
+  assert.equal(eur('1', { rates, factors: before }, asked('2024-12-31')), '2.00');
+});
+
+test('a factor below zero is no factor', () => {
+  assert.equal(find({ factors: [factor('2025-01-01', -1, 1)], rates: [rate('2025-06-01', '2')] }).reason, 'no_factors');
+});
+
+test('a date that cannot be read is refused in the setting, in the factors and in the opposite rates', () => {
+  const bad = (row) => ({ ...row, GDATU: 'today' });
+  const rates = [rate('2025-06-01', '2')];
+  assert.equal(find({ rates, factors: [factor('2025-01-01'), bad(factor('2025-02-01'))] }).reason, 'unreadable');
+  // The factors of the type used, where SAP points the pair to another type.
+  const pointed = [factor('2025-01-01', 1, 1, { type: 'M', ABWCT: 'EURX' }), bad(factor('2025-01-01'))];
+  assert.equal(find({ rates, factors: pointed }, { type: 'M' }).reason, 'unreadable');
+  // The setting that would point the pair elsewhere.
+  const setting = [factor('2025-01-01', 1, 1, { type: 'M', ABWCT: 'EURX' }), bad(factor('2025-02-01', 1, 1, { type: 'M' })),
+    factor('2025-01-01')];
+  assert.equal(find({ rates, factors: setting }, { type: 'M' }).reason, 'unreadable');
+  const back = rate('2025-06-01', '0.8', { FCURR: 'EUR', TCURR: 'GBP' });
+  assert.equal(find({ rates: [back, bad(back)], inverted: ['EURX'] }).reason, 'unreadable');
+});

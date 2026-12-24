@@ -46,10 +46,67 @@ service OpenCommitmentDetailService {
     next_marker      : String; // to ask for the page after; empty on the last one
   }
 
+  // `document`: one order line of the group, on both bases.
+  type LineAmounts {
+    basis     : String(8);
+    currency  : String(3);
+    open      : String;
+    ordered   : String;
+    received  : String;
+    invoiced  : String;
+    row_check : Boolean;
+  }
+  type DeliveryDate {
+    schedule_line : String(4);
+    delivery_date : Date; // null when SAP holds none
+  }
+  // A field that the load did not copy is null; an empty one means SAP holds none.
+  type Assignment {
+    sequence        : String(2);
+    cost_centre     : String(10);
+    gl_account      : String(10);
+    wbs             : String(24);
+    internal_order  : String(12);
+    network         : String(12);
+    asset           : String(12);
+    asset_subnumber : String(4);
+    project         : String(24);
+    profit_centre   : String(10);
+  }
+  // A WAITING answer carries the state and the versions only.
+  type Document {
+    state               : String; // READY or WAITING
+    version             : Integer;
+    detail_version      : Integer;
+    published_at        : Timestamp;
+    row_key             : String;
+    document_key        : String(10);
+    line_key            : String(5);
+    document_date       : Date;
+    age_days            : Integer;
+    bucket              : String(8);
+    supplier_code       : String(10);
+    supplier_name       : String @jod.name: true; // only for the roles that may see names; absent for others
+    purchasing_group    : String(3);
+    delivery_completed  : Boolean;
+    final_invoice       : Boolean;
+    invoice_expected    : Boolean;
+    return_item         : Boolean;
+    amounts             : many LineAmounts; // DOCUMENT, then LOCAL
+    delivery_dates      : many DeliveryDate; // at most 100, in key order
+    delivery_date_count : Integer; // all of them
+    assignments         : many Assignment; // at most 100, in key order
+    assignment_count    : Integer; // all of them
+  }
+
   // The values a person types have no length here: the handler checks them, so that no refusal repeats one.
   action explore(companies : String, company_code : String(4), basis : String(8), currency : String(3),
     category : String(24), expected_version : Integer, expected_detail_version : Integer,
     bucket : String, purchasing_group : String, supplier_code : String, date_from : Date, date_to : Date,
     open_min : String, open_max : String, search : String, sort : String, top : Integer,
     marker : String) returns Explore;
+
+  action document(companies : String, company_code : String(4), basis : String(8), currency : String(3),
+    category : String(24), expected_version : Integer, expected_detail_version : Integer,
+    document_key : String, line_key : String) returns Document;
 }

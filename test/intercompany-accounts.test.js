@@ -1,0 +1,40 @@
+// How a partner line splits into the accounts on the other lines of its document (docs/measures/intercompany.md,
+// "G/L account and net amount"). All values are made up.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
+import { accountParts } from '../srv/measures/intercompany-accounts.ts';
+
+const amounts = { amount: parseDecimal('100.00'), local_amount: parseDecimal('90.00'), plus: 'S', onOrder: null, specialLine: false, copied: true };
+const line = (account_type, debit_credit, amount, local_amount, account = '400000', tax_key = null) =>
+  ({ account_type, debit_credit, amount, local_amount, account, tax_key });
+const kinds = (lines, more = {}) => accountParts({ ...amounts, ...more, lines }).map((part) => part.kind);
+const supplierLine = line('K', 'H', '100.00', '90.00', '160000');
+const cost = line('S', 'S', '100.00', '90.00');
+
+test('net and VAT stay apart, and a line on the other side is taken off', () => {
+  const parts = accountParts({ ...amounts, lines: [supplierLine, line('S', 'S', '90.00', '81.00'), line('S', 'S', '30.00', '27.00', '150000', 'VST'),
+    line('S', 'H', '20.00', '18.00')] });
+  assert.deepEqual(parts.map((part) => `${part.kind} ${part.account} ${toFixedDecimal(part.amount, 2)} ${toFixedDecimal(part.local_amount, 2)}`),
+    ['NET 400000 70.00 63.00', 'VAT 150000 30.00 27.00']);
+});
+
+test('a chain shows the accounts of its order, and several partners in one document are not split', () => {
+  const [onOrder] = accountParts({ ...amounts, onOrder: '400000 500000', lines: [supplierLine] });
+  assert.deepEqual([onOrder.kind, onOrder.account, toFixedDecimal(onOrder.amount, 2)], ['ON_ORDER', '400000 500000', '100.00']);
+  assert.deepEqual(kinds([supplierLine, line('D', 'S', '100.00', '90.00')]), ['SEVERAL_PARTIES']);
+});
+
+test('accounts that do not add up in either currency are not shown', () => {
+  assert.deepEqual(kinds([supplierLine, cost]), ['NET']);
+  assert.deepEqual(kinds([supplierLine, line('S', 'S', '100.00', '89.99')]), ['NOT_WORKED_OUT']);
+  assert.deepEqual(kinds([supplierLine, line('S', 'S', '99.00', '90.00')]), ['NOT_WORKED_OUT']);
+  assert.deepEqual(kinds([supplierLine]), ['NOT_WORKED_OUT']);
+  assert.deepEqual(kinds([]), ['NOT_WORKED_OUT']);
+  assert.deepEqual(kinds([supplierLine, line('S', 'S', '100.00', '90.00', null)]), ['NOT_WORKED_OUT']);
+  assert.deepEqual(kinds([supplierLine, cost], { specialLine: true }), ['NOT_WORKED_OUT']);
+});
+
+test('a load without the G/L account says so, and is not read as no account', () => {
+  assert.deepEqual(kinds([supplierLine, line('S', 'S', '100.00', '90.00', null)], { copied: false }), ['NOT_COPIED']);
+});

@@ -1781,7 +1781,9 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
     ? String(view.companies).split(',')[0] : '';
   const chosenCompany = pickCompany && companies.includes(pickCompany)
     ? pickCompany
-    : (singleScope && companies.includes(singleScope) ? singleScope : (companies[0] ?? ''));
+    : (singleScope && companies.includes(singleScope) ? singleScope
+      // AUD-65: open on a company that has PO-linked periods, not merely the first code.
+      : (companies.find((code) => rows.some((row) => row.origin === 'PO' && row.company_code === code)) ?? companies[0] ?? ''));
   const periods = useCompanyPeriods(rows, PAGE_TOP, chosenCompany);
   const companyRows = periods.rows.filter((row) => row.origin === 'PO' && row.company_code === chosenCompany);
   const first = companyRows[0] ?? null;
@@ -1888,7 +1890,6 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
             </div>
             {slots.length > 0 && (
               <div className="area-trend-chart">
-                <span className="area-trend-tick" style={{ top: 0 }}>Exact values below</span>
                 <svg className="area-trend-svg" viewBox="0 0 660 180" preserveAspectRatio="none" aria-hidden="true">
                   {[0, 45, 90, 135, 180].map((y) => <line key={y} x1="0" x2="660" y1={y} y2={y} stroke="var(--ap-line)" strokeDasharray="4 4" />)}
                   <line x1="0" x2="660" y1={baselineY} y2={baselineY} stroke="var(--ap-line)" strokeWidth="1.5" />
@@ -1913,26 +1914,27 @@ function PoInvoiceTrend({ result, hasScope, view, reportTitle, onNavigate, onRet
                 </svg>
               </div>
             )}
-            {hasNegative && <p className="area-chart-note">Negative period totals are drawn in amber below the zero line; exact signed values stay in the labels and table.</p>}
+            {hasNegative && <p className="area-chart-note">Negative period totals are drawn in amber below the zero line; exact signed values are in the table below.</p>}
             {hasUnavailable && <p className="area-chart-note">Periods with an unavailable total are not drawn as bars or points and are never shown as zero.</p>}
+            {/* One list of amounts, the table below: the strip under the chart only names each period and opens the report. */}
             <div className="area-trend-labels" role="group" aria-label="PO invoice trend periods">
               {slots.map((slot) => {
-                if (!slot.row) {
-                  return <span className="area-trend-gap" key={`gap-${slot.period}`}>Period {String(slot.period).padStart(2, '0')}: no published period (gap, not zero).</span>;
-                }
+                const number = String(slot.period).padStart(2, '0');
+                if (!slot.row) return <span className="area-trend-gap" key={`gap-${slot.period}`} aria-hidden="true">–</span>;
                 const label = labelOf(slot.row);
-                const trendAmount = amountLabel(format, slot.row.total, slot.row.currency);
                 return (
-                  <button type="button" className="area-trend-label" key={`${label}`}
-                    title={format.amountExact(slot.row.total, { iso: slot.row.currency, mixed: true })}
+                  <button type="button" className="area-trend-label" key={label}
+                    title={`${label}: ${format.amountExact(slot.row.total, { iso: slot.row.currency, mixed: true })}`}
                     onClick={() => onNavigate('fiscal-trend')}
                     aria-label={`${label}: ${format.amountAccessible(slot.row.total, { iso: slot.row.currency, mixed: true })}. Open the ${reportTitle} report.`}>
-                    <span>{label}</span>{' '}
-                    <span>{trendAmount}</span>
+                    <span className="area-sr">{label.slice(0, -number.length)}</span>{number}
                   </button>
                 );
               })}
             </div>
+            {slots.filter((slot) => !slot.row).map((slot) => (
+              <p className="area-chart-note" key={slot.period}>Period {String(slot.period).padStart(2, '0')}: no published period (gap, not zero).</p>
+            ))}
             <div className="area-table-wrap" role="region" aria-label="PO invoice trend exact periods" tabIndex={0} onKeyDown={scrollTableWithKeyboard}>
               <table className="area-table">
                 <caption className="area-sr">Exact PO-linked fiscal-period totals for the selected company, basis, currency and fiscal year</caption>

@@ -1,7 +1,7 @@
 // AUD-51, AUD-55, AUD-56: the header of a report page, the words of its panels, the tab's name and the side menu.
 import { expect, test } from '@playwright/test';
 
-const PROCUREMENT = [['po-counts', 'PO counts'], ['committed', 'Committed'], ['received', 'Received'], ['people', 'People']];
+const PROCUREMENT = [['po-counts', 'PO counts'], ['committed', 'Committed'], ['received', 'Received'], ['people', 'People'], ['open-commitment', 'Open Commitment']];
 
 // A report reads nothing until a company scope is chosen.
 async function openReport(page, id) {

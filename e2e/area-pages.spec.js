@@ -5,6 +5,7 @@
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { sayOriginPublished } from './origin-published.js';
 
 const invoicedSummary = {
   readiness: 'ready', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [],
@@ -165,6 +166,7 @@ async function routes(page, overrides = {}) {
   await page.route('**/odata/v4/commitment-ageing/Coverage**', json('ageingCoverage', 'ageingCoverageUrl', commitmentAgeingCoverage));
   await page.route('**/odata/v4/commitment-ageing/Groups**', json('ageingGroups', 'ageingGroupsUrl', commitmentAgeingGroups));
   await page.route('**/odata/v4/po-ageing/detail**', json('poAgeingDetail', 'poAgeingDetailUrl', poAgeingDetail));
+  await sayOriginPublished(page);
   await page.route('**/odata/v4/incomplete-origin/Coverage**', json('incompleteCoverage', 'incompleteCoverageUrl', incompleteOriginCoverage));
   await page.route('**/odata/v4/incomplete-origin/Groups**', json('incompleteGroups', 'incompleteGroupsUrl', incompleteOriginGroups));
   await page.route('**/odata/v4/down-payment-chains/Coverage**', json('dpcCoverage', 'dpcCoverageUrl', dpcCoverage));

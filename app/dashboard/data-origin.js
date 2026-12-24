@@ -37,6 +37,18 @@ function readMeasures() {
   return pendingMeasures;
 }
 
+// AUD-57: whether a measure has published data, so that a screen does not ask a service that can only refuse.
+// Where the list cannot be read or does not name the measure, the screen asks the service as before.
+export async function isPublished(measure) {
+  try {
+    const rows = (await readMeasures())?.value;
+    const row = Array.isArray(rows) ? rows.find((item) => item?.measure === measure) : undefined;
+    return row?.live_version !== null;
+  } catch {
+    return true;
+  }
+}
+
 export function useDataOrigin(...measures) {
   const [rows, setRows] = useState([]);
   const wanted = measures.length > 0;

@@ -22,6 +22,26 @@ view PeopleGroups as
         aggregate.ruleset
   };
 
+// One row per creator and group. Written only by a build made while creator display is on.
+@jod.measure: 'people'
+view PeopleCreators as
+  select from core.PeopleCreatorGroups as detail
+  inner join Versions as batch
+    on batch.load_id = detail.load_id and batch.measure = 'people' and batch.status = 'checked'
+  {
+    key batch.version,
+    key detail.company_code,
+    key detail.document_kind,
+    key detail.currency_code,
+    key detail.classification,
+    key detail.creator_id,
+        detail.amount_text,
+        detail.documents,
+        detail.basis,
+        detail.label,
+        detail.ruleset
+  };
+
 @jod.measure: 'people'
 view PeopleCoverage as
   select from core.PeopleCoverage as coverage
@@ -36,5 +56,7 @@ view PeopleCoverage as
         coverage.documents,
         coverage.unclassified_documents,
         coverage.reason,
-        coverage.ruleset
+        coverage.ruleset,
+        // Filled by the service at read time: whether creator display is on now.
+        cast(null as Boolean) as ids_shown
   };

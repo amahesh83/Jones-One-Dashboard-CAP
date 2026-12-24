@@ -171,7 +171,7 @@ test('People service returns exact amount text without numeric coercion', async 
   assert.equal(typeof groups.body.value[0].amount_text, 'string');
 });
 
-test('people.show_creator keeps creator_id out of the service by default and shows it when enabled', async (t) => {
+test('people.show_creator keeps creator IDs out of the service by default and lists them row by row when enabled', async (t) => {
   const app = await startServer({ viewer: { roles: ['DASH_Viewer'] } });
   t.after(app.stop);
   await grant(app.db, 'viewer', 'C1', 'C3');
@@ -181,11 +181,33 @@ test('people.show_creator keeps creator_id out of the service by default and sho
   assert.equal(off.status, 200);
   assert.ok(off.body.value.length > 0);
   for (const row of off.body.value) assert.equal('creator_id' in row, false, 'creator_id is not returned while off');
+  assert.equal((await app.call('viewer', 'people/Creators?companies=C1')).status, 403);
+  assert.equal((await app.call('viewer', 'people/Creators/$count?companies=C1')).status, 403);
+  const hidden = await app.call('viewer', 'people/Coverage?companies=C1&$select=version,company_code,ids_shown');
+  assert.deepEqual(hidden.body.value.map((row) => row.ids_shown), [false]);
 
   await setSetting(app.db, 'root', 'people.show_creator', 'true');
   await publishPeople(app.db, await buildAndStage(app.db, input, controls));
-  const on = await app.call('viewer', 'people/Groups?companies=C1');
+  const on = await app.call('viewer', 'people/Creators?companies=C1&$count=true');
   assert.equal(on.status, 200);
-  const shown = on.body.value.map((row) => row.creator_id).sort();
-  assert.deepEqual(shown, ['BATCH01', 'BATCH02', 'U0001', 'U0009', 'U0100']);
+  assert.deepEqual(on.body.value.map((row) => row.creator_id).sort(), ['BATCH01', 'BATCH02', 'U0001', 'U0009', 'U0100']);
+  assert.equal(on.body['@odata.count'], 5, 'the count is of creator rows');
+  const version = on.body.value[0].version;
+  const page = await app.call('viewer',
+    `people/Creators?companies=C1&$orderby=creator_id&$top=2&$skip=2&$count=true&expected_version=${version}`);
+  assert.deepEqual(page.body.value.map((row) => row.creator_id), ['U0001', 'U0009'], 'a page is of creator rows');
+  assert.equal(page.body['@odata.count'], 5);
+  assert.equal((await app.call('viewer', 'people/Creators?companies=C3')).body.value.every((row) => row.company_code === 'C3'), true);
+  assert.equal((await app.call('viewer', 'people/Creators?companies=C2')).status, 403, 'another company stays refused');
+
+  // Totals by class never carry an ID, whatever is asked for.
+  const groups = await app.call('viewer', 'people/Groups?companies=C1&$count=true');
+  assert.equal(groups.body.value.length, groups.body['@odata.count']);
+  for (const row of groups.body.value) assert.equal('creator_id' in row, false);
+  const shownFlag = await app.call('viewer', 'people/Coverage?companies=C1&$select=version,company_code,ids_shown');
+  assert.deepEqual(shownFlag.body.value.map((row) => row.ids_shown), [true]);
+
+  // Switched off again: refused at the next read, although the publication holds the rows.
+  await setSetting(app.db, 'root', 'people.show_creator', 'false');
+  assert.equal((await app.call('viewer', 'people/Creators?companies=C1')).status, 403);
 });

@@ -85,6 +85,10 @@ test('a phone shows cards without sideways scrolling and passes the accessibilit
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   const first = table(page).locator('tbody tr').first();
   expect((await first.boundingBox()).width).toBeGreaterThan(280);
+  // The column headings are not shown on a phone, so the keyboard goes from Sort straight to the first company.
+  await table(page).getByLabel('Sort companies').focus();
+  await page.keyboard.press('Tab');
+  await expect(first.getByRole('button')).toBeFocused();
   await page.addScriptTag({ content: axe.source });
   const violations = await page.evaluate(async () => (await window.axe.run(document.querySelector('.home-next'))).violations
     .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html.slice(0, 120)).join(' | ')}`));

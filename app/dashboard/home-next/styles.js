@@ -59,7 +59,9 @@ ${eurPartStyles}
 /* A phone shows one card for each company; the Sort list is then the only way to sort. */
 @container (max-width: 700px) {
   .hn-table, .hn-table tbody, .hn-table tbody tr, .hn-table tbody :is(th, td) { display: block; width: auto; }
-  .hn-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  /* Removed, not only moved out of sight: a heading nobody can see must not take the keyboard. The figures above keep
+     "Try again" for a failed measure, and each card names its own values. */
+  .hn-table thead { display: none; }
   .hn-table tbody tr { height: auto; margin-bottom: 10px; padding: 8px 12px; border: 1px solid var(--jo-line); border-radius: 12px; }
   .hn-table tbody :is(th, td):first-child { width: auto; }
   .hn-table tbody td { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; }

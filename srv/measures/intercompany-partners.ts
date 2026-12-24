@@ -68,7 +68,8 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
   const signs = input.signs ?? DEFAULT_SIGNS;
   const uses = (sign: Sign) => signs.use.includes(sign);
   const groups = { SUPPLIER: upper(signs.account_groups), CUSTOMER: upper(signs.customer_account_groups) };
-  const codes = new Set(input.companies.map((row) => text(row.company).toUpperCase()));
+  // Company codes are taken as the load holds them, whatever case a number or the Finance list writes them in.
+  const codes = new Map(input.companies.map((row) => [text(row.company).toUpperCase(), text(row.company)]));
   const byNumber = new Map<string, string[]>();
   for (const row of input.companies) {
     const number = text(row.company_number);
@@ -81,7 +82,12 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
     return found.length === 1 ? found[0] : '';
   };
   const finance = new Map<string, FinanceEntry>();
-  for (const entry of input.finance) finance.set(partnerKey(entry.side, sapNumber(entry.number)), entry);
+  for (const entry of input.finance) {
+    const key = partnerKey(entry.side, sapNumber(entry.number));
+    // Never let the order of the list decide: the same number twice is refused, as for the partner numbers.
+    if (finance.has(key)) throw new Error('A Finance list number is listed twice');
+    finance.set(key, entry);
+  }
 
   const facts = new Map<string, NumberFacts>();
   for (const row of input.numbers) {
@@ -112,7 +118,7 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
     let byIc = '';
     let unknownCode = false;
     if (uses('IC_NUMBER') && stripped.startsWith('IC')) {
-      byIc = codes.has(stripped.slice(2)) ? stripped.slice(2) : '';
+      byIc = codes.get(stripped.slice(2)) ?? '';
       // An IC number is intercompany even when its code is no company of the load: then no company is named.
       unknownCode = !byIc;
       if (byIc) add('NUMBER', byIc, true);
@@ -130,13 +136,14 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
     let suggested = false;
     const entry = finance.get(key);
     if (entry) {
-      if (!codes.has(text(entry.company).toUpperCase())) point('UNKNOWN_FINANCE_COMPANY');
+      const company = codes.get(text(entry.company).toUpperCase());
+      if (!company) point('UNKNOWN_FINANCE_COMPANY');
       else if (entry.state === 'CONFIRMED') {
         confirmedByFinance = true;
-        add('FINANCE_CONFIRMED', entry.company, false);
+        add('FINANCE_CONFIRMED', company, false);
       } else {
         suggested = true;
-        add('FINANCE_SUGGESTED', entry.company, false);
+        add('FINANCE_SUGGESTED', company, false);
       }
     }
 
@@ -151,9 +158,15 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
       ? found.get(partnerKey('SUPPLIER', sapNumber(text(row.linked_supplier)))) : undefined;
     const linkedSupplier = linked?.state === 'CONFIRMED' && linked.company === byPartner;
 
-    // A line's trading partner alone makes no group company; it only confirms or contradicts other evidence.
+    // A line's trading partner alone makes no group company and names none; it only confirms or contradicts the
+    // company other evidence names.
     if (!byIc && !unknownCode && !byPartner && !confirmedByFinance && !suggested && !flagged && !grouped) continue;
-    for (const company of lineCompanies) add('LINE_TRADING_PARTNER', company, true);
+    const otherNamed = named.size > 0;
+    for (const company of lineCompanies) {
+      evidence.push(`LINE_TRADING_PARTNER:${company}`);
+      sap.add(company);
+      if (otherNamed) named.add(company);
+    }
     if (flagged) evidence.push('FLAG');
     if (grouped) evidence.push(`ACCOUNT_GROUP:${accountGroup}`);
     if (linkedSupplier) evidence.push('LINKED_SUPPLIER');

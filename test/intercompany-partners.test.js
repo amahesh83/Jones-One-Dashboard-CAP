@@ -100,6 +100,29 @@ test('a line trading partner confirms or contradicts, and alone makes nothing', 
   assert.deepEqual(run([supplier('100005', { line_trading_partners: ['ZC01'] })]).partners, []);
 });
 
+test('a line trading partner never names the company of a number nothing else names', () => {
+  for (const facts of [supplier('100005', { flag_values: ['Y'] }), supplier('ICQQ99'), supplier('100005', { account_group: 'ZGRP' })]) {
+    const row = one({ ...facts, line_trading_partners: ['ZB01'] });
+    assert.deepEqual(named(row), ['', 'TO_BE_CONFIRMED'], facts.number);
+    assert.ok(row.evidence.includes('LINE_TRADING_PARTNER:ZB01'), 'the line is still shown');
+  }
+  const two = run([supplier('ICQQ99', { line_trading_partners: ['ZB01', 'ZC01'] })]);
+  assert.equal(two.partners[0].company, '');
+  assert.ok(codes(two).includes('TRADING_PARTNER_CONFLICT'));
+});
+
+test('a Finance list number given twice is refused in either order', () => {
+  const entries = [entry('100003', 'ZB01', 'CONFIRMED'), entry('0000100003', 'ZC01', 'CONFIRMED')];
+  for (const finance of [entries, [...entries].reverse()]) assert.throws(() => run([], finance), /listed twice/);
+  // The same number as a supplier and as a customer is two entries.
+  assert.equal(run([], [entry('100003', 'ZB01'), { ...entry('100003', 'ZC01'), side: 'CUSTOMER' }]).partners.length, 2);
+});
+
+test('a company written in small letters is the company the load holds', () => {
+  const row = one(supplier('ICZB01'), [entry('ICZB01', 'zb01', 'CONFIRMED')]);
+  assert.deepEqual(named(row), ['ZB01', 'CONFIRMED']);
+});
+
 test('a list entry that names another company is a conflict, never a winner', () => {
   const row = one(supplier('ICZB01'), [entry('ICZB01', 'ZC01', 'CONFIRMED')]);
   assert.deepEqual([...named(row), row.evidence], ['', 'TO_BE_CONFIRMED', ['NUMBER:ZB01', 'FINANCE_CONFIRMED:ZC01']]);

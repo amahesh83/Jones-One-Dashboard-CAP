@@ -422,6 +422,7 @@ h3 { font-size: 1rem; }
 .supplier-class-group { padding: 13px 0; border-top: 1px solid var(--line); }
 .supplier-class-group h3 { margin: 0 0 12px; font: 700 11px 'DM Sans', sans-serif; }
 .supplier-class-group h3 span { color: var(--muted); }
+.supplier-class-more { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .supplier-class-chart { display: grid; gap: 7px; margin-bottom: 12px; }
 .supplier-class-bar-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(100px, 2fr) minmax(80px, .7fr); align-items: center; gap: 10px; color: var(--text); font-size: 9px; }
 .supplier-class-track { position: relative; height: 10px; overflow: hidden; border-radius: 999px; background: var(--surface-soft); }

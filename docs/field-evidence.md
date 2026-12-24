@@ -399,7 +399,8 @@ checked**.
 "Catalog" means: the table and column names and types were reported as checked in the SAP catalog on 24 December 2026
 by the thread that wrote the specification (metadata only; this change did not read SAP). "Recalled" means: a standard
 SAP name from memory, **not yet checked in this system**. The loader compares every column with the source before it
-copies anything, so a wrong name stops the load and cannot give wrong figures.
+copies anything: a wrong required name stops the load with nothing copied, and an optional one (`load/plan.ts`,
+`OPTIONAL_COLUMNS`) loads empty and is named in the load log. Neither can give wrong figures.
 
 | Table | Loaded fields | Load scope | Proves `exists` |
 |---|---|---|---|
@@ -409,7 +410,7 @@ copies anything, so a wrong name stops the load and cannot give wrong figures.
 | `KNA1` | `MANDT`, `KUNNR`, `NAME1`, `LAND1`, `VBUND`, `KTOKD`, `LIFNR` | Customers in the loaded `BSID` and `BSAD` | Catalog |
 | `SKAT` | `MANDT`, `SPRAS`, `KTOPL`, `SAKNR`, `TXT50` | English names of the loaded companies' charts of accounts | Catalog |
 | `BKPF`, `LFA1` (extras) | `BKTXT`, `BLDAT`, `TCODE`; `KTOKK`, `KUNNR` | As today | Recalled |
-| `BSEG` as `BSEG_TEXT` | `SGTXT` with the `BSEG` key | Only documents of suppliers and customers SAP marks as group companies | Recalled |
+| `BSEG` as `BSEG_TEXT` | `SGTXT` with the `BSEG` key | Only documents of suppliers and customers that SAP or a listed account group marks as group companies | Recalled |
 | `TCURR` | `MANDT`, `KURST`, `FCURR`, `TCURR`, `GDATU`, `UKURS`, `FFACT`, `TFACT` | Whole client; must not be empty | Recalled |
 | `TCURV` | `MANDT`, `KURST`, `XINVR`, `BWAER`, `XBWRL`, `GKUZU`, `BKUZU` | Whole client | Recalled |
 | `TCURF` (new columns) | `ABWCT`, `ABWGA` | As today | Recalled |

@@ -11,7 +11,7 @@ import { logEvent, memoryMb, runContext } from './events.ts';
 import { createHash } from 'node:crypto';
 import { Fenced } from './lock.ts';
 import { execSql, selectCount, selectRows, sourceColumns } from './sql.ts';
-import { lit, PLANNER_VERSION, PLANS, rawTable, SOURCE_TABLE, type Ctx, type Plan, type Slice } from './plan.ts';
+import { lit, OPTIONAL_COLUMNS, PLANNER_VERSION, PLANS, rawTable, SOURCE_TABLE, type AccountGroups, type Ctx, type Plan, type Slice } from './plan.ts';
 
 export interface LoadOptions {
   year?: string;
@@ -31,6 +31,8 @@ export interface LoadOptions {
   plans?: Plan[];
   /** A canary: load only this company code (and the first month of EKBE), count and check as usual, then discard the load. It is never registered in `Loads`, so nothing can build from it. */
   canaryCompany?: string;
+  /** Account groups that mark group companies: their documents get line text too. None listed adds nobody. */
+  accountGroups?: AccountGroups;
   /** Called with the new load id before anything is written to RAW, so the caller can record it and clean up after a crash. */
   onStart?: (load_id: string) => Promise<void>;
   /** Checked before every slice; true stops the load (the run lost its lock to another process). */
@@ -84,18 +86,32 @@ async function missingSourceColumns(db: any, from: string, expected: string[]): 
   return expected.filter((name) => !have.has(name.toLowerCase()));
 }
 
-const columnCheckFailed = (bad: { table: string; missing: string[] }[]): string =>
+// The configured codes as SAP holds them. A wrong entry stops the load before anything is read.
+function accountGroups(given: AccountGroups = {}): Required<AccountGroups> {
+  const codes = (list: unknown = []): string[] => {
+    if (!Array.isArray(list) || !list.every((code) => typeof code === 'string' && /^[A-Za-z0-9]{1,4}$/.test(code.trim()))) {
+      throw new Error('Account groups are lists of codes of up to four letters or digits');
+    }
+    return [...new Set(list.map((code: string) => code.trim().toUpperCase()))];
+  };
+  return { supplier: codes(given.supplier), customer: codes(given.customer) };
+}
+
+const columnCheckFailed =(bad: { table: string; missing: string[] }[]): string =>
   `Column check failed - fix db/raw.cds before loading:\n${bad
     .slice().sort((a, b) => (a.table < b.table ? -1 : a.table > b.table ? 1 : 0))
     .map(({ table, missing }) => `  ${table}: ${missing.join(', ')}`).join('\n')}`;
 
-async function runSlice(db: any, ctx: Ctx, plan: Plan, slice: Slice, o: Required<Pick<LoadOptions, 'source'>> & LoadOptions) {
-  const cols = columns(db, plan.table).join(', ');
+async function runSlice(db: any, ctx: Ctx, plan: Plan, slice: Slice, o: Required<Pick<LoadOptions, 'source'>> & LoadOptions,
+  absent: string[] = []) { // optional columns the source does not have
+  const all = columns(db, plan.table);
+  const cols = all.join(', ');
+  const values = all.map((name) => (absent.includes(name) ? 'NULL' : name)).join(', ');
   const raw = rawTable(plan.table);
   const from = relationFor(plan.table, o.relations, o.schema);
   return db.tx(async (tx: any) => {
     await o.fence?.(tx);
-    await execSql(tx, `INSERT INTO ${raw} (load_id, source, ${cols}) SELECT '${ctx.load_id}', '${o.source}', ${cols} FROM ${from} WHERE ${slice.where}`);
+    await execSql(tx, `INSERT INTO ${raw} (load_id, source, ${cols}) SELECT '${ctx.load_id}', '${o.source}', ${values} FROM ${from} WHERE ${slice.where}`);
     const loaded = await selectCount(tx, `SELECT COUNT(*) AS n FROM ${raw} WHERE load_id = '${ctx.load_id}' AND (${slice.where})`);
     const sourceRows = await selectCount(tx, `SELECT COUNT(*) AS n FROM ${from} WHERE ${slice.where}`);
     if (sourceRows !== loaded) throw new Error(`Count differs for ${plan.table} (${slice.label}): source ${sourceRows}, loaded ${loaded}`);
@@ -127,6 +143,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   if (!/^[a-z][a-z0-9-]{1,19}$/.test(source) || source === 'synthetic') throw new Error('A real load needs its own source label, never synthetic');
   if (options.countCheck !== undefined && options.countCheck !== true) throw new Error('The count check cannot be switched off');
   if (options.canaryCompany !== undefined && (!/^[A-Za-z0-9]{1,4}$/.test(options.canaryCompany) || options.resume)) throw new Error('A canary names one company code (letters and digits) and cannot resume');
+  const groups = accountGroups(options.accountGroups);
   const attempts = options.attempts ?? 2;
   const plans = options.plans ?? PLANS;
   const signature = planSignature(plans);
@@ -144,6 +161,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
   }
   const ctx: Ctx = {
     load_id, client, year, listSize: options.listSize ?? 200, windowDays: options.windowDays ?? 7, company: options.canaryCompany,
+    accountGroups: groups,
     // The planner reads columns it aliased in lower case (k0, k, g, v). HANA answers a plain SQL string with upper-case names, so
     // the keys are lower-cased here; without it every slice was keyed on the text "undefined" and loaded nothing.
     read: (sql, columns) => selectRows(db, sql, columns),
@@ -164,33 +182,41 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
     }));
   };
 
+  const empty = (table: string, status: 'ok' | 'failed', note: string) => ({ table, slices: 0, retries: 0, source_rows: 0,
+    loaded_rows: 0, trimmed_rows: 0, seconds: 0, status, note, started: new Date(), finished: new Date() });
+  // A refusal before anything is copied: it is logged under the table it is about.
+  const refuse = async (table: string, why: string) => {
+    problem = why;
+    const t = empty(table, 'failed', why.slice(0, 500));
+    tables.set(table, t);
+    await logTable(t, false);
+  };
+
   try {
     const bad: { table: string; missing: string[] }[] = [];
+    const absent = new Map<string, string[]>(); // optional columns the source does not have
     for (const table of new Set(plans.map((p) => p.table))) {
       try {
         const missing = await missingSourceColumns(db, relationFor(table, options.relations, options.schema), columns(db, table));
-        if (missing.length) bad.push({ table, missing });
+        const required = missing.filter((name) => !OPTIONAL_COLUMNS[table]?.includes(name));
+        if (required.length) bad.push({ table, missing: required });
+        else if (missing.length) absent.set(table, missing);
       } catch (error) {
         const reason = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').slice(0, 500);
         bad.push({ table, missing: [reason] });
       }
     }
-    // Keep the complete up-front list, but refuse at the first bad table in plan order: tables before it still
-    // load and write their progress/log rows for resume evidence, then the failed load removes their RAW rows.
-    const badByTable = new Set(bad.map((entry) => entry.table));
-    const badProblem = bad.length ? columnCheckFailed(bad) : '';
+    // Every table is checked before the first one is copied, so a wrong name costs nothing.
+    if (bad.length) await refuse(bad[0].table, columnCheckFailed(bad));
+    for (const plan of plans.filter((p) => p.nonEmpty)) {
+      if (problem) break;
+      const from = relationFor(plan.table, options.relations, options.schema);
+      let rows = 0;
+      for (const slice of await plan.slices(ctx)) rows += await selectCount(db, `SELECT COUNT(*) AS n FROM ${from} WHERE ${slice.where}`);
+      if (!rows) await refuse(plan.table, `${plan.table}: the source has no rows, and no report can do without this table`);
+    }
     for (const [index, plan] of plans.entries()) {
       if (problem) break;
-      if (badByTable.has(plan.table)) {
-        const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'failed' as const, note: '', started: new Date(), finished: new Date() };
-        tables.set(plan.table, t);
-        t.finished = new Date();
-        t.status = 'failed';
-        t.note = badProblem.slice(0, 500);
-        problem = badProblem;
-        await logTable(t, false);
-        break;
-      }
       const kept = finished.get(plan.table);
       if (kept) {
         // A table the interrupted attempt had finished: kept as it is, its log row stays.
@@ -198,7 +224,9 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
           trimmed_rows: kept.trimmed_rows, seconds: Number(kept.seconds), status: 'ok', note: 'kept from the interrupted attempt', started: new Date(kept.started_at), finished: new Date(kept.finished_at) });
         continue;
       }
-      const t = tables.get(plan.table) ?? { table: plan.table, slices: 0, retries: 0, source_rows: 0, loaded_rows: 0, trimmed_rows: 0, seconds: 0, status: 'ok' as const, note: '', started: new Date(), finished: new Date() };
+      const without = absent.get(plan.table) ?? [];
+      const noted = without.length ? `not on the source, loaded empty: ${without.join(', ')}` : '';
+      const t = tables.get(plan.table) ?? empty(plan.table, 'ok', noted);
       tables.set(plan.table, t);
       try {
         const queue = [...await plan.slices(ctx)];
@@ -208,7 +236,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
             try {
               const began = Date.now();
               runContext.set({ phase: 'loading', table: plan.table, slice: String(slice.label).slice(0, 100) });  // what a crash line will say
-              const done = await runSlice(db, ctx, plan, slice, { ...options, source });
+              const done = await runSlice(db, ctx, plan, slice, { ...options, source }, without);
               t.slices += 1; t.source_rows += done.sourceRows; t.trimmed_rows += done.trimmed;
               const mem = memoryMb();
               // One row per finished slice, committed at once: what a killed run leaves behind, and what shows a running one's progress.
@@ -223,7 +251,7 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
               if (error instanceof Fenced) throw error;
               if (memory(error) && slice.split) {
                 const smaller = await slice.split();
-                t.note = `cut ${slice.label} into ${smaller.length}`;
+                t.note = [noted, `cut ${slice.label} into ${smaller.length}`].filter(Boolean).join('; ');
                 queue.unshift(...smaller);
                 break;
               }
@@ -244,10 +272,6 @@ export async function loadFromSource(db: any, options: LoadOptions = {}): Promis
       if (!problem && needs && lastPlan.get(plan.table) === index && t.loaded_rows === 0
         && await selectCount(db, `SELECT COUNT(*) AS n FROM ${rawTable(needs)} WHERE load_id = '${load_id}'`) > 0) {
         problem = `${plan.table}: loaded no rows although ${needs} has rows (the slices matched nothing)`;
-        t.status = 'failed'; t.note = problem;
-      }
-      if (!problem && plan.nonEmpty && lastPlan.get(plan.table) === index && t.loaded_rows === 0) {
-        problem = `${plan.table}: loaded no rows, and no report can do without this table`;
         t.status = 'failed'; t.note = problem;
       }
       await logTable(t, !problem && lastPlan.get(plan.table) === index);

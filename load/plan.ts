@@ -38,7 +38,24 @@ export interface Ctx {
   windowDays: number;
   /** Canary load: only this company code, and only the first month of EKBE. A dry run of every code path on a small part of the data. */
   company?: string;
+  accountGroups?: AccountGroups;
 }
+
+/** The account groups that mark group companies, set in the deployment (`jod.load.accountGroups`), never in the code. */
+export interface AccountGroups { supplier?: string[]; customer?: string[] }
+
+/** New columns the load can do without: one the source does not have is loaded empty and named in the load log. Every
+ *  other column is required, and a missing one stops the load before anything is copied. */
+export const OPTIONAL_COLUMNS: Record<string, string[]> = {
+  T001: ['LAND1'],
+  LFA1: ['LAND1', 'KUNNR'],
+  KNA1: ['LAND1'],
+  BKPF: ['BKTXT', 'BLDAT', 'TCODE', 'HWAE2', 'CURT2', 'KURS2'],
+  BSIK: ['DMBE2', 'MWST2'],
+  BSAK: ['DMBE2', 'MWST2'],
+  AUSP: ['DATUV'],
+  BSEG_TEXT: ['SGTXT'],
+};
 
 const VALUE = /^[A-Za-z0-9]+$/;
 /** A key value goes into SQL text as a literal, so it must be plain letters and digits (also keeps LIKE free of wildcards). */
@@ -47,6 +64,9 @@ export function lit(value: unknown): string {
   if (!VALUE.test(text)) throw new Error(`Key value is not plain letters and digits: ${JSON.stringify(text).slice(0, 40)}`);
   return `'${text}'`;
 }
+/** A literal for an exact comparison only (never LIKE): any text, with its quotes doubled. For customer numbers, which
+ *  may hold signs that `lit` refuses. */
+export const quoted = (value: unknown): string => `'${String(value ?? '').replaceAll("'", "''")}'`;
 /** Raise this whenever the planner's slice rules change in a way that makes a half-finished load unsafe to carry on. It is part of the
  *  load-plan signature, so a load cut off by an older planner (for example the first HANA run, whose key slices were all 'undefined') can
  *  never be resumed. Bumped to 3 for the SAPPCE_TDPC21 AMT_DOCCUR_GROSS RAW column, and to 4 for the EKKN
@@ -106,7 +126,7 @@ export function byKeys(parent: { table: string; where?: (c: Ctx) => string }, ke
 
 /** IN lists of exact key values (at most `listSize` each) taken from loaded tables; `by` makes one group per value of a second column. */
 export function byList(
-  spec: { col: string; by?: string; sources: { table: string; where?: (c: Ctx) => string }[]; notIn?: string },
+  spec: { col: string; by?: string; sources: { table: string; where?: (c: Ctx) => string }[]; notIn?: string; literal?: (value: string) => string },
   base: (c: Ctx) => string,
 ) {
   const slicesOf = (c: Ctx, by: string | null, values: string[]): Slice[] => {
@@ -115,7 +135,7 @@ export function byList(
       const part = values.slice(i, i + c.listSize);
       const make = (items: string[]): Slice => ({
         label: `${by ? `${spec.by} ${by}, ` : ''}${spec.col} ${items[0]}..${items.at(-1)}`,
-        where: [base(c), ...(by ? [`${spec.by} = ${lit(by)}`] : []), `${spec.col} IN (${items.map(lit).join(', ')})`].join(' AND '),
+        where: [base(c), ...(by ? [`${spec.by} = ${lit(by)}`] : []), `${spec.col} IN (${items.map((item) => (spec.literal ?? lit)(item)).join(', ')})`].join(' AND '),
         split: items.length > 1 ? async () => {
           const half = Math.ceil(items.length / 2);
           return [make(items.slice(0, half)), make(items.slice(half))];
@@ -172,14 +192,17 @@ export function byWindows(col: string, base: (c: Ctx) => string, sides = true) {
 }
 
 // Which documents' line text is copied: those with a supplier or customer line whose partner SAP itself marks as a group
-// company (an IC number, a trading partner, or the internal-vendor flag), judged on the rows this load has just copied.
-// Partners known only by their account group or by a list kept in the app get no line text.
+// company (an IC number, a trading partner, the internal-vendor flag, or an account group the deployment lists), judged
+// on the rows this load has just copied. Partners known only by a list kept in the app get no line text.
 const icNumber = (col: string): string => `UPPER(LTRIM(${col}, '0')) LIKE 'IC%'`;
+const inGroups = (col: string, groups: string[] | undefined): string =>
+  (groups?.length ? ` OR ${col} IN (${groups.map(lit).join(', ')})` : ''); // an empty list adds nobody
 const groupSuppliers = (c: Ctx): string =>
-  `SELECT LIFNR FROM ${rawTable('LFA1')} WHERE ${mine(c)} AND (VBUND <> '' OR ${icNumber('LIFNR')}) ` +
+  `SELECT LIFNR FROM ${rawTable('LFA1')} WHERE ${mine(c)} AND (VBUND <> '' OR ${icNumber('LIFNR')}${inGroups('KTOKK', c.accountGroups?.supplier)}) ` +
   `UNION SELECT OBJEK FROM ${rawTable('AUSP')} WHERE ${mine(c)} AND ATWRT = 'Y' AND (LKENZ IS NULL OR LKENZ = '')`;
 const groupCustomers = (c: Ctx): string =>
-  `SELECT KUNNR FROM ${rawTable('KNA1')} WHERE ${mine(c)} AND (VBUND <> '' OR ${icNumber('KUNNR')} OR LIFNR IN (${groupSuppliers(c)}))`;
+  `SELECT KUNNR FROM ${rawTable('KNA1')} WHERE ${mine(c)} AND (VBUND <> '' OR ${icNumber('KUNNR')}${inGroups('KTOKD', c.accountGroups?.customer)} ` +
+  `OR LIFNR IN (${groupSuppliers(c)}))`;
 // Time-sheet and controlling documents are never invoices or payments.
 const businessDocument = (items: string) => (c: Ctx): string =>
   `NOT EXISTS (SELECT 1 FROM ${rawTable('BKPF')} h WHERE h.load_id = '${c.load_id}' AND h.BUKRS = ${items}.BUKRS ` +
@@ -244,7 +267,7 @@ export const PLANS: Plan[] = [
   { table: 'CABN', slices: whole((c) => `${mandt(c)} AND ATNAM = '${FLAG_CHARACTERISTIC}'`) },
   // No `needs`: the characteristic can exist while no supplier has a value yet.
   { table: 'AUSP', slices: byList({ col: 'ATINN', sources: [{ table: 'CABN' }] }, (c) => `${mandt(c)} AND KLART = '010' AND MAFID = 'O'`) },
-  { table: 'KNA1', slices: byList({ col: 'KUNNR', sources: [{ table: 'BSID' }, { table: 'BSAD' }] }, mandt) },
+  { table: 'KNA1', slices: byList({ col: 'KUNNR', sources: [{ table: 'BSID' }, { table: 'BSAD' }], literal: quoted }, mandt) },
   { table: 'SKAT', slices: byList({ col: 'KTOPL', sources: [{ table: 'T001' }] }, (c) => `${mandt(c)} AND SPRAS = 'E'`) },
   // Last: it chooses its documents from the rows of the tables above.
   { table: 'BSEG_TEXT', slices: byList({ col: 'BELNR', by: 'BUKRS', sources: groupDocuments }, mandtYear) },

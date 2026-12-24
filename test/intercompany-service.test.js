@@ -43,14 +43,21 @@ const amounts = (row) => [row.access, row.bought, row.sold, row.difference, row.
 test('with both companies every pair is there with its comparison, amounts as text in the currency\'s places', async () => {
   const body = await overview('both');
   assert.deepEqual([body.state, body.version, body.account_list_changed], ['READY', staged.version, false]);
-  assert.equal(body.pairs.length, calculated.pairs.length);
+  // Every stored pair, and the one of a loan only, which is not compared and so not stored.
+  assert.equal(body.pairs.length, calculated.pairs.length + 1);
+  const loan = of(body.pairs, 'ZB01', 'ZA01', 'CHF');
+  assert.deepEqual([loan.compared, ...amounts(loan)], [false, 'BOTH', null, null, null, null, null]);
+  assert.equal(of(body.pairs, 'ZB01', 'ZA01', 'EUR').compared, true);
+  assert.equal(body.account_groups_set, false);
   assert.deepEqual(amounts(of(body.pairs, 'ZB01', 'ZA01', 'EUR')), ['BOTH', '2205.00', '2150.00', '55.00', 'NOT_SETTLED', '1500.00']);
   assert.deepEqual(amounts(of(body.pairs, 'ZB01', 'ZA01', 'JPY')), ['BOTH', null, '5000', null, 'SELLER_ONLY', null]);
   assert.equal(of(body.pairs, 'ZB01', 'ZA01', 'BHD').bought, '12.345');
   assert.equal(of(body.pairs, 'ZB01', 'ZA01', 'EUR').migration_count, 1);
   // The totals are the invoices of the books held, in company currency, and add up to their lines.
   const invoices = calculated.lines.filter((line) => line.figure === 'BOUGHT' || line.figure === 'SOLD');
-  assert.equal(body.totals.reduce((count, row) => count + row.lines, 0), invoices.length);
+  for (const all of [true, false]) {
+    assert.equal(body.totals.filter((row) => (row.nature === 'ALL') === all).reduce((count, row) => count + row.lines, 0), invoices.length);
+  }
   assert.ok(body.totals.every((row) => row.currency === 'EUR' && typeof row.amount === 'string'));
   const points = Object.fromEntries(body.points.map((row) => [row.name, row.lines]));
   assert.deepEqual([points.DIFFERENT_MONTHS, points.MIGRATION_ENTRY], [1, 2]);
@@ -76,7 +83,8 @@ test('with one company only its own book is told: no other amount, no difference
 test('a pair shows each currency, what each book holds by nature, and how partner documents were found', async () => {
   const body = await pairOf('both', 'ZB01', 'ZA01');
   assert.equal(body.state, 'READY');
-  assert.deepEqual([...new Set(body.pairs.map((row) => row.currency))], ['BHD', 'EUR', 'GBP', 'JPY', 'USD']);
+  assert.deepEqual([...new Set(body.pairs.map((row) => row.currency))], ['BHD', 'CHF', 'EUR', 'GBP', 'JPY', 'USD']);
+  assert.deepEqual(body.held_back.map((row) => row.name), ['ON_ACCOUNT', 'SPECIAL_GL']);
   assert.ok(body.blocks.some((block) => block.nature === 'MIGRATION'));
   assert.ok(body.matches.length && body.matches.every((row) => row.lines > 0));
 });

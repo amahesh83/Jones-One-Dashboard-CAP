@@ -116,5 +116,6 @@ entity IntercompanyExcluded {
 entity IntercompanyBuilds {
   key load_id              : String(36);
       account_list_version : String(16);
+      account_groups_set   : Boolean; // false: no account group was set as a sign of a group company
       built_at             : Timestamp not null;
 }

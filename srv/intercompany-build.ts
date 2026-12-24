@@ -200,6 +200,8 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
 export async function buildIntercompany(db: any, load_id: string, settings: IntercompanySettings = {}) {
   const { input, partnerPoints, book, listVersion: account_list_version } = await intercompanyInput(db, load_id, settings);
   const result = calculateIntercompany(input);
-  await storeIntercompany(db, load_id, result, book, { partners: input.partners, points: partnerPoints, account_list_version });
+  const account_groups_set = [settings.accountGroups?.supplier, settings.accountGroups?.customer].some((groups) => Boolean(groups?.length));
+  await storeIntercompany(db, load_id, result, book,
+    { partners: input.partners, points: partnerPoints, account_list_version, account_groups_set });
   return result;
 }

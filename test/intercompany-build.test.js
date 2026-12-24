@@ -104,6 +104,7 @@ test('the account list in the app names the natures, its version is kept, and on
   const [built] = await of('IntercompanyBuilds');
   assert.equal(built.account_list_version, listVersion(['400000', '600000'].map((account) =>
     ({ chart: 'CHRT', account: account.padStart(10, '0'), nature: 'GOODS_SERVICES', direction: '', state: 'CONFIRMED' }))));
+  assert.equal(Boolean(built.account_groups_set), false); // none was configured for this build
 });
 
 test('every supplier and customer line reaches the calculation with its number, group company or not', async () => {

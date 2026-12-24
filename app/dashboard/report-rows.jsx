@@ -8,6 +8,18 @@
 // late response is ignored (sequence-guarded), so an older failure or success
 // can never overwrite newer settled rows. Retry re-runs the same scoped URL.
 //
+// A page whose rows come from its own request (a POST with the shared token helper, which no address can express)
+// passes `source` in place of service, entity and params:
+//   source: { key, load, errorText? }
+//     key: everything the request depends on besides sort, filters and page size; a new key starts at page 1.
+//     load({ marker, pageSize, sort, filters, signal }) resolves to { rows, total?, nextMarker?, notice? }.
+//       `marker` is empty for the first page. `notice` is what to say in place of rows when there are none and
+//       "no rows" would be wrong (not available yet, say); no count is shown with it.
+//     errorText(error): the page's own words for a failed answer.
+//   Next and Previous then go by marker, and rows are kept only in the memory of the table.
+// A column after the first with `pinned: true` (the second column only) stays put beside the first while the table
+// scrolls sideways.
+//
 // Public API locked for per-report pages (Phase 2 Company First):
 //   columns: [{ key, label, amount?, render?(row) }] keeps legacy rendering
 //     and `amount` right-alignment/class untouched by default.
@@ -43,6 +55,8 @@ import {
   filterLoadedRows,
   filterSummary,
   isAllowedField,
+  markerPageInfo,
+  markersAfter,
   normalizePage,
   fieldTypeFor,
   normalizePageSize,
@@ -101,6 +115,8 @@ const ROWS_STYLES = `
 .report-rows .report-rows-table-wrap.report-rows-scroll-x thead th { top: auto; }
 .report-rows .report-rows-table-wrap thead th:first-child { left: 0; z-index: 3; }
 .report-rows .report-rows-table-wrap tbody td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel-solid); }
+.report-rows .report-rows-table-wrap thead th.report-rows-pin { left: var(--report-rows-pin-left, 0px); z-index: 3; }
+.report-rows .report-rows-table-wrap tbody td.report-rows-pin { position: sticky; left: var(--report-rows-pin-left, 0px); z-index: 1; background: var(--panel-solid); }
 .report-rows-loading-skeleton { display: grid; gap: 8px; margin: 10px 0; min-height: 112px; }
 .report-rows-loading-skeleton span { display: block; height: 28px; border-radius: 6px; background: var(--panel2, var(--mist, #edf2f8)); }
 .report-rows td[data-state="error"], .report-rows td[data-state="denied"] { color: var(--bad, var(--danger, #b42318)); }
@@ -143,6 +159,7 @@ export function ReportRows({
   service,
   entity,
   params,
+  source,
   basePredicates = [],
   filterFields = [],
   filters,
@@ -209,6 +226,7 @@ export function ReportRows({
   // Page number is scoped to the current criteria: changing scope, filter or sort
   // starts again at page 1 without an effect-timing extra request.
   const criteriaKey = JSON.stringify({
+    source: source?.key,
     params,
     basePredicates,
     filters: cleanFilters,
@@ -218,6 +236,7 @@ export function ReportRows({
     key: null,
     page: 0,
     size: normalizePageSize(defaultPageSize, pageSizes),
+    markers: [''],
   });
   const pageSize = normalizePageSize(pageState.size, pageSizes);
   const currentPage = paged && pageState.key === criteriaKey ? pageState.page : 0;
@@ -226,8 +245,21 @@ export function ReportRows({
     setSearch('');
   }, [criteriaKey]);
 
+  // A marker carries the last row's values: it is dropped with its criteria, and when the page is blocked.
+  useEffect(() => {
+    if (!source) return;
+    setPageState((now) => (now.key === null || (now.key === criteriaKey && !blocked)
+      ? now : { ...now, key: null, page: 0, markers: [''] }));
+  }, [criteriaKey, blocked]);
+
+  const markers = pageState.key === criteriaKey ? pageState.markers : [''];
+  const marker = markers[currentPage] ?? '';
+  // The page's request function is new on every render; what it depends on is in the keys below.
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+
   const blockedKey = blocked ? `blocked:${blockedMessage ?? ''}` : null;
-  const url = blocked ? null : buildRowsQuery({
+  const url = blocked || source ? null : buildRowsQuery({
     service,
     entity,
     params,
@@ -240,7 +272,7 @@ export function ReportRows({
     pageSize,
     count: true,
   });
-  const stateKey = url ?? blockedKey;
+  const stateKey = blocked ? blockedKey : (url ?? JSON.stringify([criteriaKey, marker, pageSize]));
 
   const [state, setState] = useState({
     key: null, status: 'loading', rows: [], total: null, more: false, error: null,
@@ -252,16 +284,29 @@ export function ReportRows({
   const [scrollX, setScrollX] = useState(false);
 
   useEffect(() => {
-    if (!url) {
+    if (blocked) {
       seqRef.current += 1;
       setState({ key: blockedKey, status: 'blocked', rows: [], total: null, more: false, error: null });
       return undefined;
     }
     const controller = new AbortController();
     const seq = ++seqRef.current;
-    setState({ key: url, status: 'loading', rows: [], total: null, more: false, error: null });
+    setState({ key: stateKey, status: 'loading', rows: [], total: null, more: false, error: null });
+    const fromSource = async () => {
+      const answer = await sourceRef.current.load({
+        marker, pageSize, sort: activeSort, filters: cleanFilters, signal: controller.signal,
+      });
+      if (controller.signal.aborted || seq !== seqRef.current) return;
+      setState({ key: stateKey, status: 'ready', rows: Array.isArray(answer?.rows) ? answer.rows : [],
+        total: parseCount(answer?.total), more: false, nextMarker: answer?.nextMarker || '',
+        notice: answer?.notice, error: null });
+    };
     const load = async () => {
       try {
+        if (url === null) {
+          await fromSource();
+          return;
+        }
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) {
           const body = await response.json().catch(() => ({}));
@@ -273,26 +318,24 @@ export function ReportRows({
         if (controller.signal.aborted || seq !== seqRef.current) return;
         const value = Array.isArray(body?.value) ? body.value : [];
         const total = parseCount(body?.['@odata.count']);
-        setState({ key: url, status: 'ready', rows: value, total, more: value.length === pageSize, error: null });
+        setState({ key: stateKey, status: 'ready', rows: value, total, more: value.length === pageSize, error: null });
       } catch (error) {
         if (error?.name === 'AbortError' || controller.signal.aborted || seq !== seqRef.current) return;
-        setState({ key: url, status: 'error', rows: [], total: null, more: false, error });
+        setState({ key: stateKey, status: 'error', rows: [], total: null, more: false, error });
       }
     };
     load();
     return () => controller.abort();
-  }, [url, blockedKey, pageSize, retry]);
+  }, [stateKey, pageSize, retry]);
 
   const active = state.key === stateKey
     ? state
-    : { key: stateKey, status: url ? 'loading' : 'blocked', rows: [], total: null, more: false, error: null };
-  const info = pageInfo({
-    page: currentPage,
-    pageSize,
-    rowCount: active.rows.length,
-    total: active.total,
-    more: active.more,
-  });
+    : { key: stateKey, status: blocked ? 'blocked' : 'loading', rows: [], total: null, more: false, error: null };
+  const measured = { page: currentPage, pageSize, rowCount: active.rows.length, total: active.total };
+  const info = source
+    ? markerPageInfo({ ...measured, nextMarker: active.nextMarker })
+    : pageInfo({ ...measured, more: active.more });
+  const notice = active.status === 'ready' && active.rows.length === 0 ? active.notice : undefined;
 
   useLayoutEffect(() => {
     const wrap = tableWrapRef.current;
@@ -302,6 +345,9 @@ export function ReportRows({
       return undefined;
     }
     const measure = () => {
+      // Where the second pinned column stops: the width the first one takes.
+      const first = table.querySelector('thead th');
+      if (first) wrap.style.setProperty('--report-rows-pin-left', `${first.getBoundingClientRect().width}px`);
       const needed = table.getBoundingClientRect().width > wrap.clientWidth + 1;
       setScrollX((current) => (current === needed ? current : needed));
     };
@@ -353,16 +399,19 @@ export function ReportRows({
   }
 
   function goToPage(next) {
-    setPageState({ key: criteriaKey, page: normalizePage(next), size: pageSize });
+    setPageState({ key: criteriaKey, page: normalizePage(next), size: pageSize,
+      markers: source && next > currentPage ? markersAfter(markers, currentPage, active.nextMarker) : markers });
   }
 
   function changePageSize(value) {
-    setPageState({ key: criteriaKey, page: 0, size: normalizePageSize(value, pageSizes) });
+    // A marker belongs to the page size it was made with.
+    setPageState({ key: criteriaKey, page: 0, size: normalizePageSize(value, pageSizes), markers: [''] });
   }
 
-  const errorText = active.error?.code === 'VersionChanged'
+  const ownWords = active.error ? source?.errorText?.(active.error) : undefined;
+  const errorText = ownWords ?? (active.error?.code === 'VersionChanged'
     ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
-    : `${errorMessage}${active.error?.message ? `: ${active.error.message}` : ''}.`;
+    : `${errorMessage}${active.error?.message ? `: ${active.error.message}` : ''}.`);
 
   // Loaded-rows search is presentation only: it narrows the rows already on the
   // current page and never queries the service or claims a complete search.
@@ -379,6 +428,8 @@ export function ReportRows({
     if (drill && typeof drill.focus === 'function') drill.focus();
     onOpenRow?.(row);
   }
+
+  const pinClass = (column, index) => (index === 1 && column.pinned ? 'report-rows-pin' : undefined);
 
   function renderLegacyCell(row, column) {
     if (column.render) return column.render(row);
@@ -445,7 +496,7 @@ export function ReportRows({
           </div>
         </form>
       )}
-      {loadedSearch ? (
+      {source ? null : loadedSearch ? (
         <>
           <div className="report-rows-search">
             <label htmlFor={searchId}>Search loaded rows</label>
@@ -483,14 +534,14 @@ export function ReportRows({
             {tableLabel && <caption className="visually-hidden">{tableLabel}</caption>}
             <thead>
               <tr>
-                {columns.map((column) => {
+                {columns.map((column, columnIndex) => {
                   const canSort = column.sortable !== false && isAllowedField(column.key, sortSpec.allowed);
                   const isActive = canSort && activeSort.field === column.key;
                   const ariaSort = canSort
                     ? (isActive ? (activeSort.direction === 'asc' ? 'ascending' : 'descending') : 'none')
                     : undefined;
                   return (
-                    <th key={column.key} scope="col" aria-sort={ariaSort}>
+                    <th key={column.key} scope="col" aria-sort={ariaSort} className={pinClass(column, columnIndex)}>
                       {canSort ? (
                         <button type="button" className="report-rows-sort" onClick={() => changeSort(column.key)}>
                           {column.label}
@@ -512,12 +563,12 @@ export function ReportRows({
                   onClick={onOpenRow ? (event) => openRowFromPointer(event, row) : undefined}
                   data-drillable={onOpenRow ? 'true' : undefined}
                 >
-                  {columns.map((column) => {
+                  {columns.map((column, columnIndex) => {
                     const typed = resolveTypedColumn(row, column, activePreferences);
                     return (
                       <td
                         key={column.key}
-                        className={column.amount ? 'amount' : undefined}
+                        className={[column.amount && 'amount', pinClass(column, columnIndex)].filter(Boolean).join(' ') || undefined}
                         data-state={typed?.state}
                       >
                         {typed ? <ReportNumber result={typed} /> : renderLegacyCell(row, column)}
@@ -560,7 +611,7 @@ export function ReportRows({
             : <button type="button" className="linkish" onClick={() => setRetry((n) => n + 1)}>Retry rows</button>}
         </p>
       )}
-      {!blocked && active.status === 'ready' && (
+      {!blocked && active.status === 'ready' && !notice && (
         <p className="report-rows-count" role="status">
           {searchActive
             ? `${indexedRows.length} of ${active.rows.length} loaded rows on page ${info.page + 1} match "${search.trim()}" — search loaded rows only${info.totalKnown ? `; selection total ${formatCount(String(info.total), contextPreferences).text ?? info.total} rows` : ''}`
@@ -571,10 +622,10 @@ export function ReportRows({
         <p role="status">
           {searchActive
             ? 'No loaded rows match this search. Search loaded rows only.'
-            : emptyMessage}
+            : (notice ?? emptyMessage)}
         </p>
       )}
-      {!blocked && paged && active.status === 'ready' && (
+      {!blocked && paged && active.status === 'ready' && !notice && (
         <div className="report-rows-pager">
           <button
             type="button"

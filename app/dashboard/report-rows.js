@@ -276,6 +276,17 @@ export function pageInfo({ page = 0, pageSize = DEFAULT_PAGE_SIZE, rowCount = 0,
   };
 }
 
+// A page that brings its own request pages by marker: each answer says where the next page starts. `markers[n]` is
+// what page n was asked with (empty for the first), so going back sends the same one again.
+export function markersAfter(markers, page, nextMarker) {
+  return [...markers.slice(0, page + 1), nextMarker];
+}
+
+// As pageInfo, but whether there is a next page is what the answer's marker says, never what the count suggests.
+export function markerPageInfo({ nextMarker, ...page } = {}) {
+  return { ...pageInfo(page), hasNext: Boolean(nextMarker) };
+}
+
 // ---------------------------------------------------------------------------
 // Jones One shared report table helpers (section 7).
 // ---------------------------------------------------------------------------

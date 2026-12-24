@@ -13,7 +13,9 @@
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
-import { sayOriginPublished } from './origin-published.js';
+import { sayOriginPublished, stopRoutes } from './origin-published.js';
+
+test.afterEach(stopRoutes);
 
 const VERSION = 3;
 

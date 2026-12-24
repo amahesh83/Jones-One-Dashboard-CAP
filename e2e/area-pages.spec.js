@@ -5,7 +5,9 @@
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
-import { sayOriginPublished } from './origin-published.js';
+import { sayOriginPublished, stopRoutes } from './origin-published.js';
+
+test.afterEach(stopRoutes);
 
 const invoicedSummary = {
   readiness: 'ready', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [],

@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
-import { sayOriginPublished } from './origin-published.js';
+import { sayOriginPublished, stopRoutes } from './origin-published.js';
+
+test.afterEach(stopRoutes);
 
 // Phase 1 state-truth regressions. All fixtures are synthetic; no SAP or real
 // business data is used. Each assertion targets the old misleading state:

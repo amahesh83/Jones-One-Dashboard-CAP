@@ -84,7 +84,8 @@ test('a pair shows each currency, what each book holds by nature, and how partne
   const body = await pairOf('both', 'ZB01', 'ZA01');
   assert.equal(body.state, 'READY');
   assert.deepEqual([...new Set(body.pairs.map((row) => row.currency))], ['BHD', 'CHF', 'EUR', 'GBP', 'JPY', 'USD']);
-  assert.deepEqual(body.held_back.map((row) => row.name), ['ON_ACCOUNT', 'SPECIAL_GL']);
+  assert.deepEqual(body.held_back.map((row) => row.figure), ['ON_ACCOUNT', 'SPECIAL_GL']);
+  assert.ok(body.held_back.every((row) => row.currency && row.state && row.lines > 0));
   assert.ok(body.blocks.some((block) => block.nature === 'MIGRATION'));
   assert.ok(body.matches.length && body.matches.every((row) => row.lines > 0));
 });

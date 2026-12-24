@@ -66,6 +66,11 @@ export interface EurGap {
   reason: string; first_rate: string | null; lines: number; amount: string;
 }
 
+// The longest EUR amount: 15 digits before the point. A longer one comes from an absurd rate or factor. It would not
+// fit its column, and the failed insert would take the report's company currency lines with it: it has no rate.
+const DIGITS = 15;
+const fits = (amount: string) => amount.replace('-', '').split('.')[0].length <= DIGITS;
+
 const add = (total: string, amount: string) => plain(addDecimal(parseDecimal(total), parseDecimal(amount)));
 const plain = (value: Decimal) => toFixedDecimal(value, value.scale);
 
@@ -93,20 +98,23 @@ export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: s
       };
       for (const rate_type of RATE_TYPES) {
         const answer = book.find(rate_type, source.currency, rateDate);
-        columns[COLUMN[rate_type]] = toEur(parseDecimal(source.amount), answer);
-        if (answer.state === 'found') {
+        const converted = toEur(parseDecimal(source.amount), answer);
+        const value = converted === null || fits(converted) ? converted : null;
+        columns[COLUMN[rate_type]] = value;
+        if (answer.state === 'found' && value !== null) {
           used.set(`${rate_type}\0${source.currency}\0${rateDate}`, {
             load_id, measure, rate_type, currency: source.currency, rate_date: rateDate, used_type: answer.usedType,
             direction: answer.direction, valid_from: answer.validFrom, rate: plain(answer.rate),
             factor_from: plain(answer.factorFrom), factor_to: plain(answer.factorTo), old: answer.old,
             factors_differ: answer.factorsDiffer,
           });
-        } else if (answer.state === 'missing') {
-          columns[`${COLUMN[rate_type]}_reason` as keyof EurReasons] = answer.reason;
+        } else if (answer.state !== 'eur') {
+          const reason = answer.state === 'missing' ? answer.reason : 'unreadable';
+          columns[`${COLUMN[rate_type]}_reason` as keyof EurReasons] = reason;
           const month = rateDate.slice(0, 7);
-          const key = `${rate_type}\0${company_code}\0${month}\0${source.currency}\0${answer.reason}`;
+          const key = `${rate_type}\0${company_code}\0${month}\0${source.currency}\0${reason}`;
           const gap = gaps.get(key) ?? { load_id, measure, rate_type, company_code, month, currency: source.currency,
-            reason: answer.reason, first_rate: answer.firstRate ?? null, lines: 0, amount: '0' };
+            reason, first_rate: (answer.state === 'missing' && answer.firstRate) || null, lines: 0, amount: '0' };
           gap.lines += 1;
           gap.amount = add(gap.amount, source.amount);
           gaps.set(key, gap);
@@ -205,7 +213,8 @@ export function checkRecalculation(sums: readonly SourceSum[], tables: RateTable
   for (const sum of sums) {
     for (const type of RATE_TYPES) {
       const stored = sum.eur[type];
-      const again = sum.currency === EUR ? Number(sum.source) : recalculated(held, type, sum);
+      const worked = sum.currency === EUR ? Number(sum.source) : recalculated(held, type, sum);
+      const again = worked === null || Math.abs(worked) < 10 ** DIGITS ? worked : null;
       // One currency and date has one rate: all of its lines have an amount, or none. Floating point is enough here,
       // because the allowance is half a cent a line.
       const holds = again === null ? stored.lines === 0

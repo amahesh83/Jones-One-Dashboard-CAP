@@ -10,7 +10,8 @@ import { chosenDays, money } from './summary.ts';
 const VIEW = 'jod.mart.InvoiceLinesEur';
 const DATE_RULE = 'translation date';
 // As in company currency, a line of unknown origin is never in a total: it is counted in `notes`.
-const known = (row: EurRow) => row.origin === 'PO' || row.origin === 'NON_PO';
+const ORIGINS = ['PO', 'NON_PO'];
+const known = (row: EurRow) => ORIGINS.includes(String(row.origin));
 const EUR_ROW = { basis: 'EUR', currency: 'EUR' };
 const nothing = (rate_type: string) => ({
   rate_type, used_types: [], from_eur: [], oldest_rate: null, posting_date_lines: 0, not_converted: [],
@@ -24,6 +25,7 @@ async function select(db: any, companies: string[], data: any, monthOf?: string)
   // A range with no published day in it selects nothing.
   const { rows, note } = outside ? { rows: [] as EurRow[], note: nothing(rate_type) } : await eurFigures(db, {
     view: VIEW, measure: 'invoiced', load_id: live.load_id, rate_type, by: ['origin'], monthOf, where,
+    counted: { origin: { in: ORIGINS } },
   });
   const counted = rows.filter(known);
   const eur = {

@@ -98,6 +98,7 @@ import {
   shouldCancelNumberDraftOnEscape, subscribeNumberPreferences,
 } from './preferences.js';
 import styles from './settings-styles.js';
+import { noStop } from './sentence.js';
 
 const SECTIONS = [
   { id: 'appearance', label: 'Appearance' },
@@ -207,7 +208,7 @@ function useServiceData(url, extract) {
 
 function LoadError({ label, error, onRetry }) {
   return <div className="settings-error" role="alert">
-    <p>{label} could not be loaded: {error.message}. </p>
+    <p>{label} could not be loaded: {noStop(error.message)}. </p>
     <button type="button" className="btn" onClick={onRetry}>Retry</button>
   </div>;
 }

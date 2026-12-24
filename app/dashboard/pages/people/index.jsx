@@ -31,6 +31,7 @@ import { canonicalDecimalText, panelStateForFailure } from '../po-overview/procu
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
+import { usePinned } from '../../use-pinned.js';
 
 const SERVICE = 'odata/v4/people/';
 const PEOPLE_NOTES = notesFor('people');
@@ -364,6 +365,7 @@ function AppliedScope({ view, version, loaded }) {
 }
 
 function Page({ view }) {
+  const [pinned, togglePinned] = usePinned('people');
   const origin = useDataOrigin('people');
   const [version, setVersion] = useState(null);
   const [loaded, setLoaded] = useState(false);
@@ -677,6 +679,11 @@ function Page({ view }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="People report"
+        reportTitle="People"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Procurement"
+        backHref="#/area/procurement"
         eyebrow="Procurement / report"
         definition={PEOPLE_DEFINITION}
         question="Who is creating the orders?"

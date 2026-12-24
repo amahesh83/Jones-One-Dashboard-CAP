@@ -49,6 +49,7 @@ import {
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const INVOICED_NOTES = notesFor('invoiced');
@@ -501,7 +502,7 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
         <ReportStatePanel
           state="error"
           title="Could not load"
-          reason={`Supplier classes could not be loaded: ${errorInfo.message}. Change the scope and choose Show again, or refresh the page.`}
+          reason={`Supplier classes could not be loaded: ${noStop(errorInfo.message)}. Change the scope and choose Show again, or refresh the page.`}
           onRetry={onRefresh}
           retryLabel="Refresh"
         />

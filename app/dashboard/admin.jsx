@@ -12,6 +12,7 @@
 // page. The shell likewise renders no report-page heading on admin routes.
 import { useRef } from 'react';
 import AdminHome from './admin-home.jsx';
+import { noStop } from './sentence.js';
 
 // Data Feeds is Technical or Admin; every other admin page is Admin only.
 // Unknown admin page ids fail closed to Admin only.
@@ -378,7 +379,7 @@ export default function AdminHub({ pageId, pagesById, roles, accessError = null,
         {accessError && (
           <section className="panel admin-hub-message">
             <h1>Admin</h1>
-            <p className="admin-hub-error" role="alert">Admin access could not be checked: {accessError.message}. Admin pages are not shown until access can be checked.</p>
+            <p className="admin-hub-error" role="alert">Admin access could not be checked: {noStop(accessError.message)}. Admin pages are not shown until access can be checked.</p>
             <p className="muted">The server remains the only gate for every admin service.</p>
           </section>
         )}

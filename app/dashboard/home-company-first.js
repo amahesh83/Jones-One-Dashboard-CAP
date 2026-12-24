@@ -6,9 +6,7 @@
 // rules already define (Invoiced = PO + non-PO; monthly totals across origins).
 // No cross-currency or cross-company monetary total is ever produced.
 import { isSignInFailure } from './service-state.js';
-import {
-  NUMBER_FORMAT_DEFAULTS, formatAmount, formatCount, formatNumber, parseExactDecimal,
-} from './number-format.js';
+import { formatAmount, formatCount, formatNumber, parseExactDecimal, savedNumberFormat } from './number-format.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { normalizeNumberPreferences } from './preferences.js';
 import {
@@ -103,7 +101,7 @@ export function resolveNumberPreferences(value) {
   const source = value && typeof value === 'object' && value.preferences && typeof value.preferences === 'object'
     ? value.preferences
     : value;
-  return normalizeNumberPreferences(source && typeof source === 'object' ? source : NUMBER_FORMAT_DEFAULTS);
+  return normalizeNumberPreferences(source && typeof source === 'object' ? source : savedNumberFormat());
 }
 
 export function createFormatters(preferences) {

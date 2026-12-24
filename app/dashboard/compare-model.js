@@ -16,7 +16,7 @@ import {
 } from './home-drill.js';
 import { parseSlice, serializeSlice, sliceMonthRange } from './report-slice.js';
 import {
-  NUMBER_FORMAT_DEFAULTS,
+  savedNumberFormat,
   formatNumber,
   parseExactDecimal,
 } from './number-format.js';
@@ -66,7 +66,7 @@ export function parseExact(value) {
 // the unrounded source value all come from the typed shared renderer. Display
 // mode follows the caller's preferences (default exact grouped, two decimals).
 export function compareNumberPreferences(preferences) {
-  return normalizeNumberPreferences(preferences ?? NUMBER_FORMAT_DEFAULTS);
+  return normalizeNumberPreferences(preferences ?? savedNumberFormat());
 }
 
 export function formatMoneyResult(value, options = {}) {
@@ -85,7 +85,6 @@ export function formatMoney(value, exact = false, options = {}) {
   const result = formatMoneyResult(value, {
     ...options,
     exact,
-    preferences: options.preferences ?? NUMBER_FORMAT_DEFAULTS,
     currencyDisplay: options.currencyDisplay ?? 'plain',
   });
   return result.ok ? result.text : null;
@@ -98,7 +97,7 @@ export function formatCompactMoney(value) {
 
 export function formatCompactMoneyResult(value) {
   return formatNumber(value, {
-    ...NUMBER_FORMAT_DEFAULTS,
+    ...savedNumberFormat(),
     role: 'amount',
     display: 'compact',
     currencyDisplay: 'plain',
@@ -164,8 +163,11 @@ export function countOf(value) {
 
 export function countText(value) {
   const count = countOf(value);
-  return count === null ? '—' : count.toString();
+  return count === null ? '—' : grouped(count);
 }
+
+// A count inside a sentence, with the reader's separators.
+const grouped = (count) => formatCountDisplay(count.toString()) ?? count.toString();
 
 // One-decimal percentage text from two counts over the same population.
 // Returns null when there is no denominator; never invents 0%.
@@ -597,7 +599,7 @@ export function noPoIndicator(invoicedState, selectedCodesList) {
         denominator: group.denominator.toString(),
         rate: ratioPercent(group.numerator, group.denominator),
         codes: group.codes.sort(),
-        text: `${group.numerator.toString()} of ${group.denominator.toString()} invoice lines`,
+        text: `${grouped(group.numerator)} of ${grouped(group.denominator)} invoice lines`,
       })),
       text: 'Companies report on different invoice bases',
       reason: 'Selected companies report invoice lines on different bases (Local and Document); no combined rate is calculated. Each company row names its own basis.',
@@ -614,7 +616,7 @@ export function noPoIndicator(invoicedState, selectedCodesList) {
     denominator: only.denominator.toString(),
     rate,
     basis: only.basis,
-    text: `${only.numerator.toString()} of ${only.denominator.toString()} invoice lines`,
+    text: `${grouped(only.numerator)} of ${grouped(only.denominator)} invoice lines`,
     partial: notPublished.length > 0 || data.readiness === 'partial' || counts.invalid,
     notPublished,
     invalid: counts.invalid,
@@ -1129,7 +1131,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · PO header total unavailable (publication version missing)`,
+      text: `${grouped(poCount)} POs · PO header total unavailable (publication version missing)`,
       reason: 'The supplier PO counts or company PO counts response did not include a publication version, so no PO count share is calculated. PO count only.',
     };
   }
@@ -1138,7 +1140,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · PO header total withheld (versions differ)`,
+      text: `${grouped(poCount)} POs · PO header total withheld (versions differ)`,
       reason: `Supplier PO counts (version ${vendorVersion}) and company PO counts (version ${companyVersion}) come from different publications, so no PO count share is calculated. PO count only.`,
     };
   }
@@ -1147,7 +1149,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · company PO total unavailable`,
+      text: `${grouped(poCount)} POs · company PO total unavailable`,
       reason: `Company PO headers are not published for ${top.company_code} in this version, so no PO count share is calculated. PO count only.`,
     };
   }
@@ -1156,7 +1158,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · company PO headers report zero`,
+      text: `${grouped(poCount)} POs · company PO headers report zero`,
       reason: 'The supplier PO count cannot be divided by zero company PO headers; no share is shown.',
     };
   }
@@ -1165,7 +1167,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · exceeds ${headers.toString()} company PO headers`,
+      text: `${grouped(poCount)} POs · exceeds ${grouped(headers)} company PO headers`,
       reason: 'The supplier PO count exceeds the published company PO headers, so the populations are not compatible and no share is shown.',
     };
   }
@@ -1174,7 +1176,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
     ...base,
     state: 'ready',
     rate,
-    text: `${poCount.toString()} of ${headers.toString()} POs for ${top.company_code}`,
+    text: `${grouped(poCount)} of ${grouped(headers)} POs for ${top.company_code}`,
     shareNote: 'PO count share of the company’s eligible PO headers, not spend or spend share.',
   };
 }

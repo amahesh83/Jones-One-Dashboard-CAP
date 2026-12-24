@@ -14,6 +14,7 @@ import {
   applyPreferencesToDocument, normalizeNumberPreferences, preferenceFromStorageEvent,
   readPreferences, subscribeNumberPreferences, writePreference,
 } from './preferences.js';
+import { setSavedNumberFormat } from './number-format.js';
 import {
   acceptNumberPreferencesNotification, numberPreferencesFromStorageEventForScope,
   readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
@@ -425,6 +426,8 @@ function App({ pages }) {
   const [numberPreferences, setNumberPreferences] = useState(
     () => readShellNumberPreferences(browserStorage(), null),
   );
+  // Every screen below formats with the saved format, whether or not it is handed it.
+  setSavedNumberFormat(numberPreferences);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);

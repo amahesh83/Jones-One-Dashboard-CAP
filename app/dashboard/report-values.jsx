@@ -5,7 +5,7 @@
 //                          page or rely on ReportFrame/ReportRows which load it)
 //   ReportNumberProvider   supplies validated number preferences to nested
 //                          ReportNumber and ReportRows instances
-//   useReportNumberPreferences() -> preferences or NUMBER_FORMAT_DEFAULTS
+//   useReportNumberPreferences() -> preferences or the saved format
 //   ReportNumber           renders one typed value from report-values.js with
 //                          exact source in title and full accessible name.
 //                          `value` + metadata props or an already-resolved
@@ -16,7 +16,7 @@
 //                          generic span; the visual layer is aria-hidden so it
 //                          is not announced twice.
 import { createContext, useContext } from 'react';
-import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { savedNumberFormat } from './number-format.js';
 import { resolveReportValue } from './report-values.js';
 
 export const REPORT_NUMBER_STYLES = `
@@ -39,7 +39,7 @@ export function ReportNumberProvider({ preferences, children }) {
 
 export function useReportNumberPreferences() {
   const supplied = useContext(ReportNumberContext);
-  return supplied ?? NUMBER_FORMAT_DEFAULTS;
+  return supplied ?? savedNumberFormat();
 }
 
 export function ReportNumber({

@@ -232,14 +232,18 @@ test('a contradiction found while the proof runs stands when the run ends', asyn
   assert.equal(await ran(proof), 'FAILED');
 });
 
-test('work that ends after the time limit ended its run is not used', async () => {
+test('work that ends after the time limit ended its run is not used', async (t) => {
   forgetProofs();
   const load = await published();
   // The last read of the proof, the count of stored lines, after which it asks for no more time.
   const gate = gated({ after: true, holds: (result) => result?.[0]?.lines !== undefined });
-  const proof = await proofFor(gate.db, load.clicked, { timeLimit: 1000 });
+  // The timer is run by hand, so that a slow machine cannot end the run before its work has got that far.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const proof = await proofFor(gate.db, load.clicked, { timeLimit: 3_600_000 });
   await gate.reached;
+  t.mock.timers.tick(3_600_000);
   assert.equal(await ran(proof), 'NOT_FINISHED');
+  t.mock.timers.reset();
   gate.release();
   await delay(100);
   assert.equal(proof.outcome(), 'NOT_FINISHED');

@@ -43,6 +43,13 @@ Amounts are exact signed decimal text. The calculation adds at the precision pre
 it does not convert or round currencies. `DOCUMENT` and `LOCAL` are independent group keys, as are
 company code and currency. Negative amounts from credits or reversals reduce only their own class.
 
+## Group currency EUR
+
+With `currency_view` `EUR`, `supplierSpend` groups the stored EUR amounts of the Invoiced lines (decisions 37 and 38,
+`group-currency.md`) by the same six classes, at the administrator's rate type. A class with no lines is zero; a
+class whose lines have no rate has no amount, and a company with any such line is `incomplete` or `none`, never a
+total. Company and document currency figures are unchanged.
+
 ## Parity cases
 
 `parity/supplier-classes/input/spend.csv` translates the reference `FOLD_FIXTURE` in

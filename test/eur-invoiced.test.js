@@ -214,3 +214,32 @@ test('when the EUR checks cannot run, company currency is published all the same
   const held = await lines('bob');
   assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
 });
+
+test('supplier classes in EUR add up to the invoiced EUR of each company, and an unconverted class has no amount', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  version = await publish();
+  const spend = async (more = '', user = 'bob') =>
+    call(user, `invoiced/supplierSpend(companies='all',expected_version=${version},currency_view='EUR'${more})`);
+  const amounts = (group) => [group.company_code, group.basis, group.currency, group.invoiced, group.state,
+    group.buckets.filter((row) => row.amount !== '0.00').map((row) => [row.bucket, row.amount, row.lines_without_rate])];
+  const euro = (await spend()).body;
+  const headline = (await inEur('bob', 'headline')).body;
+  assert.deepEqual(euro.groups.map((group) => [group.company_code, group.invoiced]),
+    headline.totals.map((row) => [row.company_code, row.total]));
+  assert.deepEqual([euro.eur.total, euro.eur.state, euro.eur.rate_type, euro.eur.date_rule],
+    [headline.eur.total, 'ready', 'EURX', 'translation date']);
+  for (const group of euro.groups) {
+    const classes = group.buckets.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0);
+    assert.equal(classes, Math.round(Number(group.invoiced) * 100), group.company_code);
+  }
+  assert.equal((await set('M')).status, 204);
+  const [, open] = (await spend()).body.groups.map(amounts);
+  assert.deepEqual(open.slice(0, 5), ['S002', 'EUR', 'EUR', null, 'none']);
+  assert.deepEqual(open[5].map(([, amount, missing]) => [amount, missing]), [[null, 1]]);
+  assert.equal((await set('EURX')).status, 204);
+  assert.deepEqual((await spend('', 'alice')).body.groups.map((group) => group.company_code), ['S001']);
+  assert.equal((await spend(",expected_rate_type='M'")).status, 409);
+  const plain = (await call('bob', `invoiced/supplierSpend(companies='all',expected_version=${version})`)).body;
+  assert.equal(plain.eur, undefined);
+  assert.deepEqual([...new Set(plain.groups.map((group) => group.basis))].sort(), ['DOCUMENT', 'LOCAL']);
+});

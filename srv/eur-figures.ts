@@ -26,7 +26,7 @@ export interface EurCell {
   lines_without_rate: number;
 }
 
-const text = (value: unknown): string => (value === null || value === undefined ? '0'
+export const asText = (value: unknown): string => (value === null || value === undefined ? '0'
   : typeof value === 'number' ? value.toFixed(6) : String(value));
 const sum = (values: string[]): string => {
   const added = values.map(parseDecimal).reduce(addDecimal, parseDecimal('0'));
@@ -69,7 +69,7 @@ export async function eurFigures(db: any, at: EurSelection) {
     .groupBy('company_code', ...by, ...(at.monthOf ? [`year(${at.monthOf})`, `month(${at.monthOf})`] : []))
     .orderBy('company_code', ...by));
   const rows: EurRow[] = found.map((row: any) => ({
-    ...row, total: text(row.total), lines: Number(row.lines), converted: Number(row.converted),
+    ...row, total: asText(row.total), lines: Number(row.lines), converted: Number(row.converted),
     ...(at.monthOf ? { month: `${row.posted_year}-${String(row.posted_month).padStart(2, '0')}` } : {}),
   }));
 
@@ -84,13 +84,13 @@ export async function eurFigures(db: any, at: EurSelection) {
   for (const row of open) {
     const key = `${row.original_currency}\0${row.missing_reason}`;
     const held = overall.get(key) ?? { currency: row.original_currency, reason: row.missing_reason, amounts: [] as string[], lines: 0 };
-    held.amounts.push(text(row.amount));
+    held.amounts.push(asText(row.amount));
     held.lines += Number(row.lines);
     overall.set(key, held);
   }
   const not_converted = [
     ...open.map((row: any) => ({ company_code: row.company_code, currency: row.original_currency,
-      amount: formatAmount(text(row.amount), row.original_currency, decimals), lines: Number(row.lines), reason: row.missing_reason })),
+      amount: formatAmount(asText(row.amount), row.original_currency, decimals), lines: Number(row.lines), reason: row.missing_reason })),
     ...[...overall.values()].sort((a, b) => `${a.currency}${a.reason}`.localeCompare(`${b.currency}${b.reason}`))
       .map((held) => ({ company_code: '', currency: held.currency,
         amount: formatAmount(sum(held.amounts), held.currency, decimals), lines: held.lines, reason: held.reason })),

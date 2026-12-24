@@ -5,6 +5,7 @@ import cds from '@sap/cds';
 import { calculate } from '../parity/intercompany/calculate.js';
 import { readCase } from '../parity/intercompany/read.js';
 import { storeIntercompany, tieProblems } from '../srv/core-intercompany.ts';
+import { checkEuroLines } from '../srv/eur.ts';
 import { rateBook } from '../srv/group-currency.ts';
 import { eurColumns } from '../srv/measures/intercompany-eur.ts';
 
@@ -120,6 +121,10 @@ test('a long list of an order\'s accounts is cut at a whole account and says how
 test('a paid line with no payment document is kept with no EUR amount and says why', () => {
   assert.deepEqual(eurColumns({ ...pounds, rate_date: '', posting_date: '' }, book),
     { eur_eurx: null, eur_m: null, eur_p: null, eur_date: null, eur_date_source: 'no_payment' });
+  // A euro amount needs no rate, so it is there without the payment (check E1 of docs/measures/group-currency.md).
+  const euro = eurColumns({ ...pounds, currency: 'EUR', rate_date: '', posting_date: '' }, book);
+  assert.deepEqual(euro, { eur_eurx: '-10.00', eur_m: '-10.00', eur_p: '-10.00', eur_date: null, eur_date_source: 'no_payment' });
+  assert.deepEqual(checkEuroLines([{ company_code: 'S002', ...euro }], () => ({ amount: '-10.00', currency: 'EUR' })), []);
 });
 
 test('a total that does not tie to its lines keeps nothing, and the message holds no amount', async () => {

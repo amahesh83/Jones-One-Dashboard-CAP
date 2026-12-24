@@ -472,6 +472,9 @@ test('Paid Rows sorts on the server with aria-sort and pages with a truthful tot
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
   await expect(rows.getByText('Showing 1–50 of 120 rows')).toBeVisible();
+  // AUD-20: with more pages, the search says it covers only the rows on this one.
+  const searched = rows.locator('.report-rows-search-hint');
+  await expect(searched).toHaveText('Searches only the 50 rows on this page, not all 120.');
   await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 1 of 3');
   await expect(rows.getByRole('button', { name: 'Previous page' })).toBeDisabled();
   await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
@@ -512,6 +515,7 @@ test('Paid Rows sorts on the server with aria-sort and pages with a truthful tot
   await rows.getByRole('button', { name: 'Next page' }).click();
   await page3Response;
   await expect(rows.getByText('Showing 101–120 of 120 rows')).toBeVisible();
+  await expect(searched).toHaveText('Searches only the 20 rows on this page, not all 120.');
   await expect(rows.locator('.report-rows-page-number')).toHaveText('Page 3 of 3');
   await expect(rows.getByRole('button', { name: 'Next page' })).toBeDisabled();
   await expect(rows.getByRole('button', { name: 'Previous page' })).toBeEnabled();
@@ -536,7 +540,7 @@ test('Paid Rows quick chips and currency filter apply on the server, clear, and 
   const panel = page.getByRole('region', { name: 'Paid report' });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/^Searches (all|only|the one) .*rows?/)).toBeVisible();
+  await expect(rows.locator('.report-rows-search-hint')).toHaveText('Searches all 3 rows.');
   await expect(rows.getByLabel('Search loaded rows')).toBeVisible();
   await expect(rows.getByRole('searchbox')).toHaveCount(1);
   await expect(rows.getByText('Showing 1–3 of 3 rows')).toBeVisible();
@@ -708,7 +712,7 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
   await expect(sliceChips.filter({ hasText: 'Currency: BHD' })).toBeVisible();
 
   const rows = panel.getByRole('region', { name: 'Rows' });
-  await expect(rows.getByText(/^Searches (all|only|the one) .*rows?/)).toBeVisible();
+  await expect(rows.locator('.report-rows-search-hint')).toHaveText('Searches all 3 rows.');
   const search = rows.getByLabel('Search loaded rows');
   await search.fill('no-such-payment');
   await expect(rows.getByText('No loaded rows match this search. Search loaded rows only.')).toBeVisible();

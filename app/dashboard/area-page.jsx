@@ -9,6 +9,7 @@
 // is `—` with a reason, never zero. The only arithmetic is bar/segment width scaling from exact
 // decimal magnitudes with BigInt (presentation only). Every panel keeps its own data version,
 // coverage and error state; there is no shared cross-service snapshot and no Group EUR.
+import { MIGRATED, MIGRATED_NOTE, bucketLabel } from './age-bucket.js';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { dated, text } from './api.js';
 import { areaById, REPORT_QUESTIONS } from './areas.js';
@@ -1013,7 +1014,7 @@ function AgeingBucketsPanel({ descriptor, result, hasScope, reportTitle, onNavig
                     <th scope="row">{valueText(row.company_code)}</th>
                     <td>{valueText(row.basis)}</td>
                     <td>{valueText(row.currency)}</td>
-                    <td>{valueText(row.bucket)}</td>
+                    <td>{valueText(bucketLabel(row.bucket))}{row.bucket === MIGRATED && <><br /><small>{MIGRATED_NOTE}</small></>}</td>
                     <td className="amount"><Money value={row.total_text} iso={row.currency} /></td>
                     <td>{ageBasisText(row.age_basis)}</td>
                     <td>{datedText(valueText(row.as_of))}</td>

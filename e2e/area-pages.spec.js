@@ -321,6 +321,8 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
   await expect(page.locator('.area-question')).toContainText('Which invoices came through without a PO');
   await chooseScope(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  // AUD-78: document-currency rows are on this page, so the count says it covers both.
+  await expect(page.locator('.area-scope-band')).toContainText(/Currencies: \d+ company and document currencies kept separate/);
 
   const origin = page.getByRole('region', { name: 'Invoice origin' });
   await expect(origin.getByRole('group', { name: 'Invoice origin proportion for S001 · Document · BHD' })).toBeVisible();

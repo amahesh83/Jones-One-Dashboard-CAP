@@ -68,6 +68,8 @@ test('Invoiced by company shows one company parent with separate origin/basis/IS
   const panel = page.getByRole('region', { name: 'Invoiced by company report' });
   await expect(panel.getByText(/Company parent rows with basis, currency and origin children/)).toBeVisible();
   await expect(panel.getByText(/parent rows may repeat when a global amount sort interleaves companies/)).toBeVisible();
+  // AUD-69: the report opens on company currency; these figures are the document ones.
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Document', exact: true }).click();
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
   const table = panel.getByRole('table');
   await expect(table.getByRole('row', { name: /^S001 · basis, currency and origin children only; no mixed or cross-currency total$/ })).toBeVisible();

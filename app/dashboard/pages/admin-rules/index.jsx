@@ -171,7 +171,7 @@ function RuleDrawer({ rule, onClose, returnFocusRef, fallbackFocusRef, onOpenSet
           <h3 id={`${titleId}-action`}>What you can do</h3>
           <p>{ruleActionText(rule)}</p>
           {kind === 'personal' && (
-            <a className="rules-action-link" href="#/settings/appearance">Open Preferences</a>
+            <a className="rules-action-link" href="#/settings/appearance">Open Settings</a>
           )}
           {kind === 'editable' && (
             <a
@@ -558,7 +558,7 @@ function Page() {
       {state.status === 'denied' && (
         <section className="panel rules-denied" role="alert">
           <p ref={deniedRef} tabIndex={-1}>You don’t have access to report rules</p>
-          <a href="#/home">Return to Overview</a>
+          <a href="#/home">Return to Home</a>
         </section>
       )}
 

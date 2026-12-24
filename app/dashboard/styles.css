@@ -422,6 +422,7 @@ h3 { font-size: 1rem; }
 .supplier-class-group { padding: 13px 0; border-top: 1px solid var(--line); }
 .supplier-class-group h3 { margin: 0 0 12px; font: 700 11px 'DM Sans', sans-serif; }
 .supplier-class-group h3 span { color: var(--muted); }
+.supplier-class-more { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .supplier-class-chart { display: grid; gap: 7px; margin-bottom: 12px; }
 .supplier-class-bar-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(100px, 2fr) minmax(80px, .7fr); align-items: center; gap: 10px; color: var(--text); font-size: 9px; }
 .supplier-class-track { position: relative; height: 10px; overflow: hidden; border-radius: 999px; background: var(--surface-soft); }
@@ -1163,3 +1164,7 @@ dialog.modal .df { flex: none; padding: 19px 22px; border-top: 1px solid var(--l
 .jo-row-parts button { min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; font-weight: 600; }
 .jo-row-parts button:hover:not(:disabled) { border-color: var(--accent); }
 .jo-row-parts button:disabled { cursor: not-allowed; opacity: 0.6; }
+.export-run-status { flex-basis: 100%; margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-muted-strong); }
+.profile-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0 0 10px; overflow-wrap: anywhere; font-size: 13px; }
+.profile-who span { color: var(--text-muted-strong); font-size: 11px; }
+a.profile-item { text-decoration: none; color: inherit; }

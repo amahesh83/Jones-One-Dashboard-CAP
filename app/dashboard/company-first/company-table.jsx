@@ -15,6 +15,7 @@ import {
   normalizeState, permittedCompanyName, safeDomKey, sortCompanyRows, toExpandedSet,
   visibleExpansionState,
 } from './model.js';
+import { datedText } from '../date-format.js';
 
 const FINANCE_COLUMNS = Object.freeze([
   { key: 'invoiced', label: 'Invoiced', monetary: true },
@@ -193,7 +194,7 @@ function CompanyDetail({
   return (
     <>
       <div className="cf-pair cf-inside-head">
-        <h3>{heading}</h3>
+        <h3>{datedText(heading)}</h3>
         {actions.length > 0 ? <div className="cf-row cf-wrap">{actions}</div> : null}
       </div>
       {periods || status ? (
@@ -201,7 +202,7 @@ function CompanyDetail({
           {periods ? (
             <span>
               <strong>Effective periods:</strong>{' '}
-              {Array.isArray(periods) ? periods.join(' · ') : String(periods)}
+              {datedText(Array.isArray(periods) ? periods.join(' · ') : String(periods))}
             </span>
           ) : null}
           {status ? <span><strong>Status:</strong> {String(status)}</span> : null}
@@ -461,7 +462,7 @@ export function CompanyHierarchy({
                       {column.label} <span aria-hidden="true">{isActive ? (direction === 'desc' ? '↓' : '↑') : '↕'}</span>
                     </button>
                   ) : column.label}
-                  {columnPeriods[column.key] ? <small className="cf-period">{columnPeriods[column.key]}</small> : null}
+                  {columnPeriods[column.key] ? <small className="cf-period">{datedText(columnPeriods[column.key])}</small> : null}
                 </th>
               );
             })}
@@ -516,7 +517,7 @@ export function CompanyHierarchy({
                     {iso ? <span className="cf-unit">{iso}</span> : <span className="cf-muted">—</span>}
                   </td>
                   {measureColumns.map((column) => (
-                    <td key={column.key} data-label={columnPeriods[column.key] ? `${column.label} · ${columnPeriods[column.key]}` : column.label} className="cf-amount">
+                    <td key={column.key} data-label={columnPeriods[column.key] ? `${column.label} · ${datedText(columnPeriods[column.key])}` : column.label} className="cf-amount">
                       <MeasureCell
                         row={row}
                         column={column}
@@ -530,7 +531,7 @@ export function CompanyHierarchy({
                   ))}
                   <td data-label="Coverage">
                     {cover ? (
-                      <span className={`cf-badge cf-${cover.tone}`}>{cover.label}</span>
+                      <span className={`cf-badge cf-${cover.tone}`}>{datedText(cover.label)}</span>
                     ) : (
                       <span className="cf-muted">Not stated</span>
                     )}

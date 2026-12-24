@@ -91,7 +91,8 @@ test('My workspace native Modal wraps and returns focus to its opener on Escape'
   const dialog = page.getByRole('dialog', { name: 'My workspace' });
   await expect(dialog).toBeVisible();
   const close = dialog.getByRole('button', { name: 'Close', exact: true });
-  const lastItem = dialog.getByRole('button', { name: /^Help/ });
+  // AUD-46 added Sign out as the last entry of the menu.
+  const lastItem = dialog.getByRole('link', { name: /^Sign out/ });
   await expect(close).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(lastItem).toBeFocused();

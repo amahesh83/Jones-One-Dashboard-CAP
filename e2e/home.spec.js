@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
-// Jones One target Overview (Business overview) at #/home. Covers exact
+// Jones One target Overview (Home) at #/home. Covers exact
 // compact/exact figures, no browser money arithmetic, unknown vs zero,
 // unpublished and error states, Group EUR unavailable, single/multi/All scope,
 // activity month drill with a removable chip, performance table basics,
@@ -157,8 +157,8 @@ async function openHome(page, {
   }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toHaveCount(1);
 }
 
 function finance(page) {
@@ -177,13 +177,13 @@ async function openExactDetails(page) {
 }
 
 for (const theme of ['light', 'dark']) {
-  test(`Business overview shows scoped indicators, exact figures, activity drill and is accessible in ${theme} theme`, async ({ page }) => {
+  test(`Home shows scoped indicators, exact figures, activity drill and is accessible in ${theme} theme`, async ({ page }) => {
     const record = await routes(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await openHome(page);
     if (theme === 'dark') await page.getByRole('button', { name: 'Switch to dark theme' }).click();
 
-    await expect(page.getByText(/Period 2026-01-01 to 2026-03-31/).first()).toBeVisible();
+    await expect(page.getByText(/Period 1 Jan 2026 to 31 Mar 2026/).first()).toBeVisible();
     const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
     await expect(appliedScope).toContainText('S001 · Synthetic Company 01');
     await expect(appliedScope).toContainText('Company currency · JPY');
@@ -203,7 +203,7 @@ for (const theme of ['light', 'dark']) {
     await expect(indicator(page, 'supplier')).toContainText(/7 of 10 POs for S001/i);
 
     // Single local currency puts financials before Business activity.
-    const text = await page.getByRole('region', { name: 'Business overview' }).innerText();
+    const text = await page.getByRole('region', { name: 'Home' }).innerText();
     expect(text.search(/Financials/i)).toBeLessThan(text.search(/Business activity/i));
     expect(text).toMatch(/Invoiced/);
     expect(text).toMatch(/Open balance/);
@@ -278,7 +278,7 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByRole('region', { name: 'Pinned reports' })).toBeVisible();
 
     await page.addScriptTag({ content: axe.source });
-    const home = page.getByRole('region', { name: 'Business overview' });
+    const home = page.getByRole('region', { name: 'Home' });
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await home.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(await home.evaluate((el) => el.clientWidth));
@@ -293,13 +293,13 @@ for (const theme of ['light', 'dark']) {
       })));
       expect(violations, `${theme} at ${width}px`).toEqual([]);
     }
-    await page.getByRole('button', { name: 'Customize Home' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Customize Home' });
+    await page.getByRole('button', { name: 'Customise Home' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Customise Home' });
     await expect(dialog).toBeVisible();
     const dialogViolations = await dialog.evaluate(async (el) => (await axe.run(el)).violations.map(({ id, impact, help, nodes }) => ({
       id, impact, help, targets: nodes.map((node) => node.target), failures: nodes.map((node) => node.failureSummary),
     })));
-    expect(dialogViolations, `${theme} Customize Home dialog at 320px`).toEqual([]);
+    expect(dialogViolations, `${theme} Customise Home dialog at 320px`).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
   });
@@ -360,10 +360,10 @@ test('partial Invoiced coverage shows selected and published intervals', async (
   await routes(page, { summary: { ...invoice, readiness: 'partial', covered_from: '2026-03-01', covered_to: '2026-03-31' } });
   await openHome(page, { to: '2026-03-15' });
   await expect(finance(page)).toContainText('Partial coverage');
-  await expect(finance(page)).toContainText('Coverage 2026-03-01 to 2026-03-31');
+  await expect(finance(page)).toContainText('Coverage 1 Mar 2026 to 31 Mar 2026');
   const details = await openExactDetails(page);
   await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('Version 21');
-  await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('Coverage 2026-03-01 to 2026-03-31');
+  await expect(details.getByRole('region', { name: 'Invoiced exact totals' })).toContainText('Coverage 1 Mar 2026 to 31 Mar 2026');
 });
 
 test('wrong-period Invoiced shows no figure for the selected dates', async ({ page }) => {
@@ -395,7 +395,7 @@ test('TooManyRows keeps the Invoiced summary and explains how to narrow supplier
   await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
   await expect(finance(page).getByRole('cell', { name: /JPY \(125\.25\)/ }).first()).toBeVisible();
   const details = await openExactDetails(page);
-  await expect(details).toContainText(/supplier-class breakdown exceeds the service row limit/i);
+  await expect(details).toContainText(/supplier-class breakdown is too large/i);
   await expect(details).toContainText(/Narrow the supported Invoiced posting-date range and retry/i);
   await expect(details.getByRole('button', { name: /Narrow supplier classes to/ })).toBeVisible();
   await expect(details.locator('svg.jo-donut')).toHaveCount(0);
@@ -628,7 +628,7 @@ test('Compare all expands the full inline comparison and Back restores the five-
   await expect(comparison).toContainText('Comparison view');
   await expect(page.getByRole('heading', { name: 'Page not found' })).toHaveCount(0);
   expect(await page.evaluate(() => globalThis.location.hash)).not.toContain('compare');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const back = comparison.getByRole('button', { name: 'Back to five companies' });
   await expect(back).toBeVisible();
   await back.click();
@@ -643,15 +643,15 @@ test('Fixed destinations and area links preserve working navigation', async ({ p
   await finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' }).click();
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   await page.getByRole('region', { name: 'Pinned reports' })
     .getByRole('button', { name: /^Procurement .*Open area overview$/ }).click();
   await expect(page.getByRole('heading', { name: 'Procurement', exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 });
 
-test('Customize Home reorders sections with Save, restores defaults, announces moves and does not refetch', async ({ page }) => {
+test('Customise Home reorders sections with Save, restores defaults, announces moves and does not refetch', async ({ page }) => {
   await routes(page);
   await openHome(page);
   const sectionOrder = () => page.locator('[data-home-section]')
@@ -659,9 +659,9 @@ test('Customize Home reorders sections with Save, restores defaults, announces m
   expect(await sectionOrder()).toEqual(['financials', 'activity', 'indicators', 'coverage', 'pinned']);
   const requests = [];
   page.on('request', (request) => { if (request.url().includes('/odata/v4/')) requests.push(request.url()); });
-  const trigger = page.getByRole('button', { name: 'Customize Home' });
+  const trigger = page.getByRole('button', { name: 'Customise Home' });
   await trigger.click();
-  const dialog = page.getByRole('dialog', { name: 'Customize Home' });
+  const dialog = page.getByRole('dialog', { name: 'Customise Home' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('listitem')).toHaveCount(5);
   await expect(dialog.getByText('Saved in this browser only.')).toBeVisible();
@@ -684,7 +684,7 @@ test('Customize Home reorders sections with Save, restores defaults, announces m
   expect(await sectionOrder()).toEqual(['activity', 'financials', 'indicators', 'coverage', 'pinned']);
   // Restore defaults changes the draft only until Save; Cancel discards it.
   await trigger.click();
-  const dialog2 = page.getByRole('dialog', { name: 'Customize Home' });
+  const dialog2 = page.getByRole('dialog', { name: 'Customise Home' });
   await dialog2.getByRole('button', { name: 'Restore defaults' }).click();
   await expect(dialog2.getByRole('status')).toHaveText('Default order restored in the draft.');
   await dialog2.getByRole('button', { name: 'Cancel', exact: true }).click();

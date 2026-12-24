@@ -9,7 +9,7 @@ import {
 } from '../../service-state.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import {
-  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES, EXPORT_ROW_CAP, EXPORT_ROW_CAP_TEXT,
+  BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES,
   GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS, LINE_SORT,
   allocationConservationNote, allocationCoverageInfo, allocationFilterFields, companyScopeText,
   dataQualityNotes, exportDisclosure, exportFileName, presentAllocationCell, readAllocation,
@@ -17,6 +17,9 @@ import {
 } from './logic.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/allocation/';
 const ALLOCATION_NOTES = notesFor('allocation');
@@ -155,15 +158,15 @@ function QualityNotes({ notes, conservationNote, totalsConservationNote }) {
   );
 }
 
-function DownloadButtons({ onRequestExport }) {
+function DownloadButtons({ onRequestExport, running }) {
   return (
     <div className="allocation-exports">
       {EXPORT_ENTITIES.map(({ entity, label }) => (
         <div className="allocation-export-group" role="group" aria-label={`Export Allocation ${label.toLowerCase()}`} key={entity}>
           <span>{label}</span>
           <div className="allocation-export-actions">
-            <button type="button" onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
-            <button type="button" onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
+            <button type="button" disabled={running([entity, 'csv'])} onClick={(event) => onRequestExport(entity, 'csv', event.currentTarget)}>Export CSV</button>
+            <button type="button" disabled={running([entity, 'xlsx'])} onClick={(event) => onRequestExport(entity, 'xlsx', event.currentTarget)}>Export Excel</button>
           </div>
         </div>
       ))}
@@ -243,6 +246,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   const [exportError, setExportError] = useState(null);
   const [pendingExport, setPendingExport] = useState(null);
   const exportTriggerRef = useRef(null);
+  const exporting = useExportRun();
   const generationRef = useRef(0);
   const lastRouteRef = useRef(routeTabOf(routeTab));
 
@@ -309,6 +313,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) handleError(failure, startedGeneration);
     }
   }
@@ -325,11 +330,11 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
     const pending = pendingExport;
     setPendingExport(null);
     if (!pending) return;
-    runExport(pending.entity, pending.format);
+    exporting.run([pending.entity, pending.format], () => runExport(pending.entity, pending.format));
   }
 
   const companies = companyScopeText(view.companies);
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionChanged = isVersionChangedFailure(error);
   const failureKind = error ? classifyServiceFailure(error) : null;
   const status = isUnpublishedFailure(error) ? (
@@ -470,7 +475,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
           <section className="allocation-section" aria-label="Allocation groups rows">
             <h2>Groups by company, basis, currency and category</h2>
             <p className="allocation-section-note">
-              Server-paged exact groups returned by AllocationService.Groups. Filters and sorting are sent to the server; no amount is summed in the browser.
+              Exact published groups, a page at a time. Filters and sorting apply to all of them; no amount is summed in the browser.
             </p>
             <p className="allocation-scroll-cue">
               Wide rows table: focus the table region and use the Left and Right arrow keys to scroll sideways.
@@ -486,7 +491,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
               entity="Groups"
               params={groupParams}
               filterFields={filterFields}
-              filterHint="Filter options come from every published group in your selection, not only the rows loaded here. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; no date dimension applies and saved scope documents are not applied."
+              filterHint="Filter options come from every published group in your selection, not only the rows loaded here. Filtering by company, basis, currency or category applies to all groups; no date dimension applies and saved scope documents are not applied."
               showFilters
               sortSpec={GROUP_SORT}
               paged
@@ -519,7 +524,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
               entity="Lines"
               params={lineParams}
               filterFields={filterFields}
-              filterHint="Filter options come from every scoped published group, not from the loaded share rows. Company, basis, currency and category are sent to the server as allow-listed $filter predicates; loaded-row search narrows only the current page and saved scope documents are not applied."
+              filterHint="Filter options come from every scoped published group, not from the loaded share rows. Filtering by company, basis, currency or category applies to all share rows; loaded-row search narrows only the current page and saved scope documents are not applied."
               showFilters
               sortSpec={LINE_SORT}
               paged
@@ -552,9 +557,10 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         <>
           <p className="allocation-section-note">
             Exports cover the full applied company scope and the displayed live version. Filters, sort and loaded-row search do not change the export.
-            The service caps each export at {EXPORT_ROW_CAP_TEXT} rows; a larger result is refused.
+            {EXPORT_LIMIT_TEXT}
           </p>
-          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} />
+          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} running={exporting.running} />
+          {exporting.status}
         </>
       )}
       {data && data.version === null && (

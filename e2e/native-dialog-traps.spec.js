@@ -63,7 +63,7 @@ async function expectBoundaryWrap(page, dialog) {
 test('FilterDialog traps initial and boundary Tab/Shift+Tab, closes on Escape and restores the invoker', async ({ page }) => {
   await installAcceptanceRoutes(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   const editFilters = bar.getByRole('button', { name: 'Edit filters' });
   await editFilters.click();
@@ -123,7 +123,7 @@ test('Area ageing drawer traps initial and boundary Tab/Shift+Tab and Escape ret
     },
   });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/area/procurement'; });
   await expect(page.getByRole('heading', { name: 'Procurement', level: 1 })).toBeVisible();
@@ -145,7 +145,7 @@ test('Area ageing drawer traps initial and boundary Tab/Shift+Tab and Escape ret
 test('Compare JoDialog traps initial and boundary Tab/Shift+Tab and Escape restores the invoker', async ({ page }) => {
   await installAcceptanceRoutes(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
   await expect(page.getByRole('heading', { name: 'Compare companies', level: 1 })).toBeVisible();

@@ -42,7 +42,7 @@ test('Admin role matrix: data feeds for technical/admin only, other admin pages 
     }
     // Production UI has no simulated role switch.
     await page.evaluate(() => { globalThis.location.hash = '#/settings/appearance'; });
-    await expect(page.getByRole('heading', { name: 'Preferences', level: 1 }).or(page.getByRole('heading', { name: 'Settings', level: 1 }))).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
     const text = await mainText(page);
     expect(text).not.toMatch(/role preview|switch role|pretend sign-in|practice/i);
   }
@@ -70,7 +70,7 @@ test('Admin pages: Data Feeds, Snapshots, Admin Settings and Users & Access load
 test('Preferences: old settings routes reachable, theme/density/top-menu persist, reorder cancel/save/restore and no production role switch', async ({ page }) => {
   await installAcceptanceRoutes(page);
   await page.goto('/#/settings');
-  await expect(page.getByRole('heading', { name: 'Preferences', level: 1 }).or(page.getByRole('heading', { name: 'Settings', level: 1 }))).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   for (const section of ['appearance', 'access', 'companies', 'notifications']) {
     await page.evaluate((hash) => { globalThis.location.hash = hash; }, `#/settings/${section}`);
     await expect(page).toHaveURL(new RegExp(`#/settings/${section}$`));
@@ -108,7 +108,7 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   const main = page.locator('#main-content');
   await expect(main).toBeVisible();
   await expect(main.locator('[data-home-section]').first()).toBeVisible();
-  const customize = page.getByRole('button', { name: /Customize Home|Customise Home|Reorder/i }).first();
+  const customize = page.getByRole('button', { name: /Customise Home|Reorder/i }).first();
   await expect(customize).toBeVisible();
   await customize.click();
   const dialog = page.getByRole('dialog').last();
@@ -145,7 +145,7 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   const reloadedOrder = await page.locator('#main-content [data-home-section]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-home-section')));
   expect(reloadedOrder).toEqual(savedOrder);
   // Restore defaults is available and changes only after Save.
-  await page.getByRole('button', { name: /Customize Home|Customise Home|Reorder/i }).first().click();
+  await page.getByRole('button', { name: /Customise Home|Reorder/i }).first().click();
   const dialog3 = page.getByRole('dialog').last();
   const restore = dialog3.getByRole('button', { name: /Restore defaults/i }).first();
   await expect(restore).toBeVisible();

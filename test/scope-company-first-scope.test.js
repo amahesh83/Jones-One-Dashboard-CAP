@@ -256,7 +256,7 @@ test('FilterBar renders applied scope once, reporting and partial warning, and s
   }));
   assert.equal((html.match(/Report filters/g) || []).length, 1);
   assert.match(html, /All companies I can access/);
-  assert.match(html, /2025-01-01 to 2025-12-31 \(inclusive\)/);
+  assert.match(html, /1 Jan 2025 to 31 Dec 2025 \(inclusive\)/);
   assert.match(html, /Company currencies · 3 currencies kept separate/);
   assert.match(html, /2 of 3 companies reporting · Invoice lines · 3 currencies/);
   assert.match(html, /1 company has missing data/);

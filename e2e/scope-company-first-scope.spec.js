@@ -47,7 +47,7 @@ test('opening filters while saved-scope restore resolves never replaces or close
     json: { value: COMPANIES },
   }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await savedScope(page, 'S002');
 
   let releaseAccess;
@@ -95,7 +95,7 @@ test('revoked saved scope during delayed myCompanies fails closed and keeps an o
     json: { roles: ['DASH_Viewer'] },
   }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await savedScope(page, 'S002');
 
   let releaseCompanies;
@@ -149,7 +149,7 @@ test('revoking companies refresh fails closed without replacing an open edited p
     json: { roles: ['DASH_Viewer'] },
   }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 
   // Apply S002, then move to a route with the top-bar scope popover.
   const { bar, dialog } = await openFilters(page);
@@ -199,7 +199,7 @@ test('revoking companies refresh fails closed without replacing an open edited p
 test('filter dialog blocks empty and invalid dates, discards on Escape and Cancel, and applies inclusive presets', async ({ page }) => {
   await mockCompaniesAccess(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
   const { bar, edit, dialog } = await openFilters(page);
@@ -265,12 +265,12 @@ test('filter dialog blocks empty and invalid dates, discards on Escape and Cance
   await expect(dialog).toBeVisible();
   await dialog.getByRole('checkbox', { name: /S001/ }).check();
   await dialog.getByLabel('Period').selectOption('FY2025');
-  await expect(dialog.getByText('2025-01-01 to 2025-12-31 (inclusive)')).toBeVisible();
+  await expect(dialog.getByText('1 Jan 2025 to 31 Dec 2025 (inclusive)')).toBeVisible();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(edit).toBeFocused();
   await expect(segmentValue(bar, 0)).toHaveText('S001');
-  await expect(segmentValue(bar, 1)).toHaveText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(segmentValue(bar, 1)).toHaveText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(segmentValue(bar, 2)).toHaveText('Company currency');
   await expect(bar).not.toContainText('Not applied');
   await expect(bar).not.toContainText('no approved server-side conversion contract');
@@ -282,7 +282,7 @@ test('applied summary keeps working company currencies separate and the currency
   await mockCompaniesAccess(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 
   let { bar, dialog } = await openFilters(page);
   await dialog.getByRole('checkbox', { name: /S001/ }).check();
@@ -292,7 +292,7 @@ test('applied summary keeps working company currencies separate and the currency
   await expect(dialog).toHaveCount(0);
 
   await expect(segmentValue(bar, 0)).toHaveText('S001, S002');
-  await expect(segmentValue(bar, 1)).toHaveText('2025-01-01 to 2025-12-31 (inclusive)');
+  await expect(segmentValue(bar, 1)).toHaveText('1 Jan 2025 to 31 Dec 2025 (inclusive)');
   await expect(segmentValue(bar, 2)).toHaveText('Company currencies · 2 currencies kept separate');
   await expect(bar).not.toContainText('Not applied');
   await expect(bar.locator('.filter-segment-button').nth(2))
@@ -329,7 +329,7 @@ test('filter dialog stays inside phone viewports without page overflow', async (
   for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
     const overflow = () => page.evaluate(() => {
       const doc = globalThis.document;
       return Math.max(

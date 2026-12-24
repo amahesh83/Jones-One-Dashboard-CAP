@@ -116,7 +116,7 @@ export const REPORT_NOTES = {
     definition: 'PR and PO documents created in the selected period, grouped by technical, business and unclassified creator; business figures are a floor and amounts stay in document currency.',
     calculation: {
       valuation: 'PR and PO document counts and exact document-currency amounts grouped by company, document kind, creator class and currency; business is a floor, other class totals are exact, and amounts are not converted or rounded.',
-      exclusions: 'Without any technical key only an unavailable state and the in-scope document count are returned, with no zero class figures; unmatched creators stay unclassified; duplicate documents and conflicting classes are refused.',
+      exclusions: 'Without any technical key there is no technical or business split and no zero class figure: every creator is listed as unclassified when creator display is on, and otherwise only an unavailable state and the in-scope document count are returned; unmatched creators stay unclassified; duplicate documents and conflicting classes are refused.',
       dateRule: 'Creation date, ordered inclusive dates in the measure; the dashboard date range is ignored and the page shows the company publication period.',
       asOf: 'Company publication period, from and to, in Coverage.',
     },

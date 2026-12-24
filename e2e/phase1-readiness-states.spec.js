@@ -67,7 +67,7 @@ test('Suppliers area shows the approved supplier-class limit state instead of ra
   const chart = page.getByRole('region', { name: 'Spend by supplier class', exact: true });
   for (const panel of [headline, chart]) {
     await expect(panel.getByText('— Supplier-class limit reached.')).toBeVisible();
-    await expect(panel).toContainText("The supplier-class breakdown exceeds the server's 100,000-row limit for these dates. Invoiced totals are unchanged. Open Spend by supplier class to narrow the supplier-class dates; the dashboard scope is not changed.");
+    await expect(panel).toContainText("The supplier-class breakdown is too large for these dates. Invoiced totals are unchanged. Open Spend by supplier class to narrow the supplier-class dates; the dashboard scope is not changed.");
     await expect(panel).not.toContainText('Narrow the filter: more than');
     await expect(panel).not.toContainText('Unknown error');
   }
@@ -75,7 +75,7 @@ test('Suppliers area shows the approved supplier-class limit state instead of ra
   const coverage = page.getByRole('region', { name: 'Suppliers coverage' });
   const spendRow = coverage.locator('.area-coverage-row').filter({ hasText: 'Supplier spend' });
   await expect(spendRow.locator('.area-badge')).toHaveText('Limit reached');
-  await expect(spendRow).toContainText('Supplier-class breakdown exceeds the 100,000-row source limit; open Spend by supplier class to narrow dates.');
+  await expect(spendRow).toContainText('Supplier-class breakdown is too large for these dates; open Spend by supplier class to narrow dates.');
 
   // The Invoiced summary read still ran and the report links/PO count panel stay available.
   expect(summaryUrls[0]).toContain("companies='IE01'");

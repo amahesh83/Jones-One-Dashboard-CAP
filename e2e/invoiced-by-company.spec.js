@@ -108,28 +108,30 @@ for (const theme of ['light', 'dark']) {
     await expect(panel.locator('.invoiced-by-company-meta'))
       .toContainText(`Data version ${summary.version}`);
     await expect(panel.locator('.invoiced-by-company-meta'))
-      .toContainText(`${summary.covered_from} to ${summary.covered_to}`);
+      .toContainText('1 Jan 2026 to 5 Jan 2026');
 
     const basisRank = (basis) => (basis === 'DOCUMENT' ? 0 : basis === 'LOCAL' ? 1 : 2);
     const combos = [...new Map(summary.totals.map((item) => [`${item.basis}|${item.currency}`, item])).values()]
       .sort((left, right) => (basisRank(left.basis) - basisRank(right.basis))
         || left.currency.localeCompare(right.currency));
+    // AUD-69: the report opens on the company-currency figures when there are any.
+    const opened = combos.find((entry) => entry.basis === 'LOCAL') ?? combos[0];
     const active = summary.totals.filter(
-      (item) => item.basis === combos[0].basis && item.currency === combos[0].currency,
+      (item) => item.basis === opened.basis && item.currency === opened.currency,
     ).sort(defaultSummaryOrder);
     expect(active.length).toBeGreaterThan(0);
     await expect(panel.getByLabel('Sort summary rows by')).toHaveValue('total:desc');
 
     const chips = panel.getByRole('group', { name: 'Basis and currency' });
-    for (const [index, combo] of combos.entries()) {
+    for (const combo of combos) {
       const chip = chips.getByRole('button', {
         name: chipLabel(combo.basis, combo.currency),
       });
       await expect(chip).toBeVisible();
-      await expect(chip).toHaveAttribute('aria-pressed', index === 0 ? 'true' : 'false');
+      await expect(chip).toHaveAttribute('aria-pressed', combo === opened ? 'true' : 'false');
     }
     await expect(panel.locator('.invoiced-by-company-figure'))
-      .toContainText(`${basisLabel(combos[0].basis)} · ${combos[0].currency}`);
+      .toContainText(`${basisLabel(opened.basis)} · ${opened.currency}`);
 
     const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
     await expect(bars.getByRole('button')).toHaveCount(active.length);
@@ -151,7 +153,7 @@ for (const theme of ['light', 'dark']) {
     }
     if (combos.length > 1) {
       const other = summary.totals.find(
-        (item) => !(item.basis === combos[0].basis && item.currency === combos[0].currency),
+        (item) => !(item.basis === opened.basis && item.currency === opened.currency),
       );
       await expect(table.getByRole('row', { name: new RegExp(escapeRegExp(other.total)) })).toHaveCount(0);
     }
@@ -199,6 +201,9 @@ test('currency chips isolate each basis and currency, with no combined total', a
   for (const [index, name] of chipNames.entries()) {
     await expect(chips.getByRole('button').nth(index)).toHaveAccessibleName(name);
   }
+  // AUD-69: opens on company currency; the document figures follow on choosing it.
+  await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Local · EUR');
+  await chips.getByRole('button', { name: 'Document · BHD: Show Document basis in BHD' }).click();
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Document · BHD');
   await expect(bars.getByRole('button')).toHaveCount(3);
   await expect(table.getByRole('row')).toHaveCount(7);
@@ -302,10 +307,10 @@ test('partial coverage and not_published companies are stated beside the returne
 
   await expect(panel.locator('.invoiced-by-company-meta')).toContainText('Data version 3');
   await expect(panel.locator('.invoiced-by-company-meta'))
-    .toContainText('Published coverage: 2026-01-05 to 2026-01-20');
+    .toContainText('Published coverage: 5 Jan 2026 to 20 Jan 2026');
   await expect(panel.getByText('Not published for: S002')).toBeVisible();
   await expect(panel.getByText(
-    /Partial: the data covers 2026-01-05 to 2026-01-20, and you asked for 2026-01-01 to 2026-01-31/,
+    /Partial: the data covers 5 Jan 2026 to 20 Jan 2026, and you asked for 1 Jan 2026 to 31 Jan 2026/,
   )).toBeVisible();
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   await expect(bars.getByRole('button')).toHaveCount(2);
@@ -314,7 +319,7 @@ test('partial coverage and not_published companies are stated beside the returne
 });
 
 for (const [readiness, message] of [
-  ['wrong-period', 'No data for these dates. The data covers 2026-02-01 to 2026-02-28.'],
+  ['wrong-period', 'No data for these dates. The data covers 1 Feb 2026 to 28 Feb 2026.'],
   ['no-data', 'No invoices in this selection.'],
 ]) {
   test(`${readiness} shows an honest empty state, never zero bars`, async ({ page }) => {
@@ -520,7 +525,7 @@ test('Invoiced by company target report shell: back link, question, date semanti
   await page.getByRole('button', { name: 'Close definition' }).click();
 
   await expect(panel.getByRole('heading', { name: 'How much was invoiced in each company?' })).toBeVisible();
-  await expect(panel.getByText(/Posting date · 2026-01-01 to 2026-01-31 inclusive/)).toBeVisible();
+  await expect(panel.getByText(/Posting date · 1 Jan 2026 to 31 Jan 2026 inclusive/)).toBeVisible();
   await expect(panel.getByText(/Published data · version 31/)).toBeVisible();
   await expect(panel.getByText('On-screen only')).toBeVisible();
 
@@ -531,7 +536,8 @@ test('Invoiced by company target report shell: back link, question, date semanti
   await page.getByRole('button', { name: 'Close report coverage' }).click();
 
   const basis = panel.getByRole('group', { name: 'Currency basis' });
-  await expect(basis.getByRole('button', { name: 'Document' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
+  await basis.getByRole('button', { name: 'Document' }).click();
   await basis.getByRole('button', { name: 'Company' }).click();
   await expect(basis.getByRole('button', { name: 'Company' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.locator('.invoiced-by-company-figure')).toContainText('Local · EUR');

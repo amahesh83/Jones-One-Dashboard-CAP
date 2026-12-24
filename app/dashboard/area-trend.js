@@ -1,7 +1,7 @@
 // AUD-04: an area chart is one company's. When the page of periods read for the
 // area does not hold that company completely, its whole history is read instead.
 import { useEffect, useMemo, useState } from 'react';
-import { json } from './api.js';
+import { readMyCompanies } from './my-companies.js';
 import { fiscalCompanyComplete } from './fiscal-complete.js';
 import { useCompleteTrend } from './home-trend.js';
 
@@ -33,8 +33,8 @@ export function useChosenCodes(companies, needed) {
   useEffect(() => {
     if (!needed || named) return undefined;
     const controller = new globalThis.AbortController();
-    json('odata/v4/companies/myCompanies()', { signal: controller.signal })
-      .then((body) => setMine((body?.value ?? []).map((company) => company.code)))
+    readMyCompanies()
+      .then((body) => !controller.signal.aborted && setMine((body?.value ?? []).map((company) => company.code)))
       .catch(() => {});
     return () => controller.abort();
   }, [needed, named]);

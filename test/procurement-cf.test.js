@@ -61,7 +61,7 @@ test('typed money uses the shared exact formatter and keeps missing distinct fro
   assert.equal(partial.state, 'partial');
   assert.equal(partial.display, 'EUR 10.00');
   assert.match(partial.ariaLabel, /status Partial data: December pending/);
-  assert.match(partial.ariaLabel, /effective 2025-01-01 to 2025-11-30/);
+  assert.match(partial.ariaLabel, /effective 1 Jan 2025 to 30 Nov 2025/);
 
   const denied = typedMoney('10.00', { iso: 'EUR', company: 'S001', state: 'denied' });
   assert.equal(denied.ok, false);

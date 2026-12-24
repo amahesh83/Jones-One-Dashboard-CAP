@@ -453,6 +453,16 @@ test('without a count only the current page and a full-page more hint are known'
   assert.equal(unknown.hasNext, false);
 });
 
+// AUD-52: the table writes "5 Jan 2026" for the stored "2026-01-05", and the search must find the row by either.
+test('filterLoadedRows finds a date as it is stored and as the screen writes it', () => {
+  const rows = [{ document_key: 'DOC-A', posting_date: '2026-01-05' }, { document_key: 'DOC-B', posting_date: '2026-02-09' }];
+  for (const options of [undefined, { columns: ['document_key', 'posting_date'] }, { columns: [{ key: 'posting_date' }] }, { getText: (row) => row.posting_date }]) {
+    for (const query of ['2026-01-05', '5 Jan 2026', '5 jan']) {
+      assert.deepEqual(filterLoadedRows(rows, query, options), [rows[0]], `${query} ${JSON.stringify(options)}`);
+    }
+  }
+});
+
 test('filterLoadedRows searches only supplied loaded rows, case-insensitively', () => {
   const rows = [
     { company_code: 'S001', document_key: 'DOC-A', amount: '10.00' },

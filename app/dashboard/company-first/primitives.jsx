@@ -21,6 +21,7 @@ import {
   scopeSummaryLabel,
   stateClass,
 } from './model.js';
+import { datedText } from '../date-format.js';
 
 export function CompanyFirstStyles() {
   return <style>{styles}</style>;
@@ -88,8 +89,8 @@ function SourceFacts({ source }) {
   if (source.id) facts.push(`Source ${source.id}`);
   if (source.version !== undefined && source.version !== null) facts.push(`version ${source.version}`);
   if (source.dateBasis) facts.push(source.dateBasis);
-  if (source.coverage) facts.push(`covers ${source.coverage}`);
-  if (source.asOf) facts.push(`as of ${source.asOf}`);
+  if (source.coverage) facts.push(`covers ${datedText(source.coverage)}`);
+  if (source.asOf) facts.push(`as of ${datedText(source.asOf)}`);
   if (facts.length === 0) return null;
   return <small>{facts.join(' · ')}</small>;
 }
@@ -197,7 +198,7 @@ export function KpiWidget({
   const mergedCell = cell || { state: state || (value === undefined ? 'empty' : 'ready'), value, iso, kind, reason, source, hint };
   const info = normalizeCell(mergedCell);
   const exactFormatter = typeof formatExact === 'function' ? formatExact : defaultFormatValue;
-  const dates = effectiveDates ?? info.source?.coverage ?? period;
+  const dates = datedText(effectiveDates ?? info.source?.coverage ?? period);
   const exactState = info.value !== null && info.value !== undefined
     ? formatterIso(
       exactFormatter(info.value, { kind: info.kind, iso: info.iso, state: info.state, measure: measure || title || label || '' }),

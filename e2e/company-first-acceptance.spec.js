@@ -100,7 +100,7 @@ async function expectNoPageOverflow(page, label) {
 test('Company First inventory: all 18 registered reports (including Allocation) open by direct hash with one h1', async ({ page }) => {
   await installAcceptanceRoutes(page, { handle: allocationHandler });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
 
   const reports = entries.filter((entry) => entry.kind === 'report');
@@ -129,7 +129,7 @@ test('Company First inventory: all 18 registered reports (including Allocation) 
 test('Company First skeleton: Back restores Home scope after opening Allocation', async ({ page }) => {
   await installAcceptanceRoutes(page, { handle: allocationHandler });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
 
   await page.evaluate(() => { globalThis.location.hash = '#/report/allocation'; });
@@ -146,17 +146,17 @@ test('Company First skeleton: Back restores Home scope after opening Allocation'
   await page.goBack();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash), 'Back returns to Home')
     .toMatch(/^(#\/(home)?)?$/);
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const scope = page.getByRole('region', { name: 'Report filters' }).or(page.locator('.jo-scopeband, .scopeband')).first();
   await expect(scope).toContainText('IE01');
-  await expect(scope).toContainText('2026-01-01');
-  await expect(scope).toContainText('2026-02-28');
+  await expect(scope).toContainText('1 Jan 2026');
+  await expect(scope).toContainText('28 Feb 2026');
 });
 
 test('Company First skeleton: keyboard opens/closes filters with focus return and 320/1440 avoid page overflow', async ({ page }) => {
   await installAcceptanceRoutes(page, { handle: allocationHandler });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
 
   const edit = page.getByRole('button', { name: 'Edit filters' });
@@ -177,7 +177,7 @@ test('Company First skeleton: keyboard opens/closes filters with focus return an
   for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-    await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
     await expectNoPageOverflow(page, `Home ${viewport.width}`);
 
     await page.evaluate(() => { globalThis.location.hash = '#/report/allocation'; });

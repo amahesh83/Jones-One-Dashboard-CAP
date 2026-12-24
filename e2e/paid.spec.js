@@ -346,8 +346,8 @@ test('leaving Paid aborts a pending later-page request', async ({ page }) => {
   await rows.getByRole('button', { name: 'Next page' }).click();
   await mock.nextPageStarted;
   try {
-    await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Overview' }).click();
-    await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
+    await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
     await expect.poll(() => page.evaluate(() => globalThis.paidAbortedOffsets)).toEqual(['50']);
   } finally {
     mock.releaseNextPage();
@@ -675,7 +675,7 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
   await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
   await expect(panel.getByRole('heading', { name: 'Which payments were released?' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Vendor payment lines by company' })).toBeVisible();
-  await expect(panel.getByText('Event month · 2026-01-15 to 2026-02-20 inclusive')).toBeVisible();
+  await expect(panel.getByText('Event month · 15 Jan 2026 to 20 Feb 2026 inclusive')).toBeVisible();
   await expect(panel.getByRole('button', { name: '1 / 1 reporting' })).toBeVisible();
   await expect(panel.getByText('3 payment event rows in this selection')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();

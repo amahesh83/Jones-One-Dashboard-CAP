@@ -129,11 +129,11 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await openAgeing(page); const panel = page.getByRole('region', { name: 'Commitment Ageing report' });
   await mock.initial.started; await expect(panel.locator('.report-state-panel[data-state="loading"]')).toBeVisible(); mock.initial.release();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
-  await expect(panel.getByText('The global dashboard date range (2026-01-01 to 2026-03-31) does not filter this age snapshot.')).toBeVisible();
+  await expect(panel.getByText('The global dashboard date range (1 Jan 2026 to 31 Mar 2026) does not filter this age snapshot.')).toBeVisible();
   await expect(panel.getByText('Data version 12')).toBeVisible();
   await expect(panel.getByText(/Open commitment aged by whole days since the purchase order document date/)).toBeVisible();
   for (const name of [
-    /S001.*2026-12-10.*Europe\/London.*open-ageing-v1.*730.*NB, ZB.*OPEN.*124.*5.*Yes$/,
+    /S001.*10 Dec 2026.*Europe\/London.*open-ageing-v1.*730.*NB, ZB.*OPEN.*124.*5.*Yes$/,
     /S001.*DOCUMENT.*EUR.*PO.*0-30.*12345678901234567890\.123456.*2$/,
     /S001.*DOCUMENT.*EUR.*PO.*31-60.*-12\.340000.*1$/,
     /S001.*DOCUMENT.*EUR.*NB.*0-30.*5\.000000.*1$/,
@@ -492,7 +492,7 @@ test('Commitment Ageing report shell: back link, star, definition, question, cov
   expect(await page.evaluate(() => JSON.parse(globalThis.localStorage.getItem('jod-pinned-reports')))).toContain('commitment-ageing');
   await panel.getByRole('button', { name: 'Unpin Commitment Ageing' }).click();
 
-  await expect(panel.getByText(/As-of snapshot · 2026-12-10/)).toBeVisible();
+  await expect(panel.getByText(/As-of snapshot · 10 Dec 2026/)).toBeVisible();
   await expect(panel.getByText(/Published data · version 12/)).toBeVisible();
   await expect(panel.getByRole('heading', { level: 2, name: 'Which commitments have been open the longest?' })).toBeVisible();
   await expect(panel.getByText(/a chart bar or filter re-queries Groups on the server/)).toBeVisible();
@@ -503,7 +503,7 @@ test('Commitment Ageing report shell: back link, star, definition, question, cov
   const definition = page.getByRole('dialog', { name: 'Commitment Ageing' });
   await expect(definition).toBeVisible();
   await expect(definition.getByText('company code, basis, currency, category, bucket')).toBeVisible();
-  await expect(definition.getByText(/As-of snapshot · 2026-12-10/)).toBeVisible();
+  await expect(definition.getByText(/As-of snapshot · 10 Dec 2026/)).toBeVisible();
   await expect(definition.getByText(/no approved server-side conversion contract exists/)).toBeVisible();
   await definition.getByRole('button', { name: 'Close definition' }).click();
   await expect(definition).toHaveCount(0);
@@ -514,7 +514,7 @@ test('Commitment Ageing report shell: back link, star, definition, question, cov
   for (const code of ['S001', 'S002']) {
     const item = coverage.getByRole('listitem').filter({ hasText: code });
     await expect(item).toContainText('Published snapshot');
-    await expect(item).toContainText('As of 2026-12-10');
+    await expect(item).toContainText('As of 10 Dec 2026');
   }
   await expect(coverage.getByText(/never replaced by the host clock/)).toBeVisible();
   await page.keyboard.press('Escape');
@@ -530,7 +530,7 @@ test('Commitment Ageing report shell: back link, star, definition, question, cov
   const figure = panel.getByRole('figure', { name: 'Commitment Ageing figure' });
   await expect(figure).toContainText('4 group rows loaded');
   await expect(figure).toContainText('Snapshot version');
-  await expect(figure).toContainText('2026-12-10');
+  await expect(figure).toContainText('10 Dec 2026');
   expect(await panel.locator('.report-frame-chart-pair > *').count()).toBe(2);
   const resultCount = panel.locator('.report-frame-result-count');
   await expect(resultCount).toContainText('Snapshot loaded rows: 4 age-bucket groups · 2 coverage rows');

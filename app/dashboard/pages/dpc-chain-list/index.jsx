@@ -13,12 +13,16 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { IDENTITY, identityProblems } from './identity.js';
 import { CHAIN_MEASURES, chainAmount, chainCount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, listText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
@@ -105,7 +109,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -210,7 +214,7 @@ function ChainTable({ rows }) {
         {MEASURES.map(([key, label]) => <td className={`dpcl-number${key === 'certified_running_total' ? ' dpcl-running-cell' : ''}`} key={key}>
           <AmountValue value={row[key]} iso={row.currency} company={row.company_code} label={label} />
         </td>)}
-        <td><details><summary>Show flags</summary><code><TextValue value={row.flags} /></code></details></td>
+        <td><details><summary>Show flags</summary><code>{row.flags === null || row.flags === undefined ? <TextValue value={row.flags} /> : listText(row.flags)}</code></details></td>
         <td><details><summary>Show row keys</summary><code><TextValue value={row.contributing_row_keys} /></code></details></td>
       </tr>)}</tbody>
     </table>
@@ -313,18 +317,23 @@ function CertifiedChart({ rows, slice, onSlice }) {
 }
 
 function Exports({ companies, version, generation, onError, onStart }) {
+  const exporting = useExportRun();
   async function download(format) {
     const started = generation;
     onStart();
     try {
       const response = await request(`${SERVICE}exportChains(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_down-payment-chains_v${version}.${format}`);
-    } catch (failure) { onError(failure, started); }
+    } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
+      onError(failure, started);
+    }
   }
   return <div className="dpcl-exports" role="group" aria-label="Export Down Payment Chain List">
     <span>Chains</span>
-    <button type="button" onClick={() => download('csv')}>CSV</button>
-    <button type="button" onClick={() => download('xlsx')}>Excel</button>
+    <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>CSV</button>
+    <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Excel</button>
+    {exporting.status}
   </div>;
 }
 
@@ -437,7 +446,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const versionChanged = isVersionConflict(failure?.error);
   const failureKind = failure ? classifyServiceFailure(failure.error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionLine = data ? <p className="dpcl-version">{data.version === null
     ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
     : `Data version ${data.version} · first page bounded to ${PAGE_SIZE} rows`}</p> : null;
@@ -477,7 +486,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         <ReportStatePanel
           state="unpublished"
           title="Not published for this selection"
-          reason={`Not published for this selection. Missing publication is not an empty result and does not mean zero. Down Payment Chain List has no active publication for this company scope. This publication status is shared with the Down Payment Chains summary.`}
+          reason={`Missing publication is not an empty result and does not mean zero. Down Payment Chain List has no active publication for this company scope. This publication status is shared with the Down Payment Chains summary.`}
           source={{ id: sourceFacts.id }}
         />
         {failure.kind !== 'load' && <button type="button" onClick={refresh}>Refresh list</button>}

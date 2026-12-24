@@ -8,6 +8,7 @@
 // dashboard scope and only sends the authorised supplierSpend parameters
 // (companies, date_from, date_to, expected_version).
 import { dated, text } from './api.js';
+import { datedText } from './date-format.js';
 
 const DATE_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
@@ -68,7 +69,7 @@ export function supplierWindowError(code, view) {
     const globalFrom = normalizeDate(view?.from);
     const globalTo = normalizeDate(view?.to);
     if (globalFrom && globalTo) {
-      return `These supplier-class dates are outside the selected posting-date range ${globalFrom} to ${globalTo}. The dashboard date scope is not widened.`;
+      return `These supplier-class dates are outside the selected posting-date range ${datedText(globalFrom)} to ${datedText(globalTo)}. The dashboard date scope is not widened.`;
     }
   }
   return 'Choose a valid supplier-class date range within the selected posting dates.';

@@ -23,7 +23,7 @@ test('DPC summary exact amounts: grouped ISO, accounting negatives, zero, long d
   assert.equal(ready.display, 'EUR 100.00');
   assert.match(ready.ariaLabel, /company S001/);
   assert.match(ready.ariaLabel, /basis DOCUMENT/);
-  assert.match(ready.ariaLabel, /effective 2025-01-01 to 2025-12-31/);
+  assert.match(ready.ariaLabel, /effective 1 Jan 2025 to 31 Dec 2025/);
   assert.match(ready.ariaLabel, /exact source 100\.000000/);
 
   const negative = dpcAmount('-155245.800000', meta);

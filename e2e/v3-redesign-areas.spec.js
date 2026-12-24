@@ -83,7 +83,7 @@ test('Procurement: order cards with denominators, origin/status visuals, aged pa
   await expect(page.getByText(/Loading Commitment Ageing snapshot/i)).toHaveCount(0);
   const ageingText = await mainText(page);
   expect(ageingText).toMatch(/91\+|91\s*[-–]\s*180|181\+/);
-  expect(ageingText).toMatch(/2026-02-28|business date/i);
+  expect(ageingText).toMatch(/28 Feb 2026|business date/i);
   // Where line-level evidence is not published, the page states the limitation instead of inventing lines.
   expect(ageingText).toMatch(/line|limitation|not exposed|cannot|unavailable/i);
   expect(state.conversionRequests).toEqual([]);
@@ -230,4 +230,32 @@ test('Group finance: ISO selection drives one-currency chart/average; month open
     return url.includes('/invoiced/Lines') && filter.includes('posting_date ge 2026-01-01')
       && filter.includes('posting_date le 2026-01-31') && url.includes('AE01');
   })).toBe(true);
+});
+
+// Where calendar-month totals are not published (AUD-70; the month the test above expects): the page says so, and
+// never passes a fiscal period off as a month.
+test('Group finance: while monthly totals are unavailable, no fiscal period is offered as a calendar month', async ({ page }) => {
+  const state = await installAcceptanceRoutes(page, {
+    handle: async (route) => {
+      if (!decodeURIComponent(route.request().url()).includes('/invoiced/monthly(')) return false;
+      await route.fulfill({ status: 424, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published' } }) });
+      return true;
+    },
+  });
+  await openHome(page);
+  await chooseScope(page, { companies: ['IE01', 'AE01'] });
+  await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
+  await expect(page.getByRole('heading', { name: 'Group finance', exact: true, level: 1 })).toBeVisible();
+  await areaLoaded(page, /Loading (invoiced by currency|invoiced by company|fiscal trend)/i);
+  const periods = page.getByRole('group', { name: 'Fiscal period totals' });
+  await expect(periods.getByRole('button')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'Invoiced by month' })).toContainText('Not published yet');
+  expect(await mainText(page)).toContain('Unavailable: there is no contract-approved monthly average');
+  const calendarMonth = /(January|February|March|April|Jun|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May) 20\d\d|\b20\d\d-\d\d\b/;
+  await expect(page.getByRole('button', { name: calendarMonth }).or(page.getByRole('link', { name: calendarMonth }))).toHaveCount(0);
+
+  await periods.getByRole('button', { name: /^2026 \/ 01: / }).click();
+  await expect(page.getByRole('heading', { name: 'Fiscal Trend', exact: true, level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => globalThis.location.hash)).toContain('#/report/fiscal-trend');
+  expect(state.requests.filter((request) => request.url.includes('/invoiced/Lines'))).toEqual([]);
 });

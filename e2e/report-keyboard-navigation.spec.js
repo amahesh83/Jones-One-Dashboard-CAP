@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 async function openHomeWithScope(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: 'Business overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Home', exact: true })).toBeVisible();
   const filterBar = page.getByRole('region', { name: 'Report filters' });
   const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
   await editFilters.click();
@@ -31,7 +31,7 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
   // Opening the menu focuses the first workspace control, Overview. All four
   // workspace destinations are enabled Tab stops; the report tree starts
   // collapsed, so each area offers its label then its Expand toggle.
-  const overview = primary.getByRole('button', { name: 'Overview', exact: true });
+  const overview = primary.getByRole('button', { name: 'Home', exact: true });
   const compareNav = primary.getByRole('button', { name: 'Compare companies', exact: true });
   const actionCentre = primary.getByRole('button', { name: /^Action centre/ });
   const favouritesNav = primary.getByRole('button', { name: 'My favourites', exact: true });

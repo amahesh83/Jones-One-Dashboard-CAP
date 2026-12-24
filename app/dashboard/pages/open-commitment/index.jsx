@@ -11,6 +11,8 @@ import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import { buildHash } from '../../router.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -50,7 +52,7 @@ const GROUPS_SORT = {
 };
 
 const GROUPS_FILTER_HINT = 'Company, basis, currency and category are the only Groups dimensions filtered here, '
-  + 'and every value is sent to the server as an allow-listed $filter predicate. '
+  + 'and each applies to all published groups, not only the rows loaded. '
   + 'Open Commitment has no date dimension, so no date filter applies.';
 
 function snapshotUrl(companies) {
@@ -262,6 +264,14 @@ export function headlineTotals(summary, version) {
   return { company: totals[0].company_code, basis: local.length ? 'LOCAL' : 'DOCUMENT', rows: local.length ? local : totals };
 }
 
+// AUD-01: what the figure covers. The year is the server's; none is assumed.
+export function coversText(summary, version) {
+  const year = summary?.version === version ? String(summary?.ledger_year ?? '') : '';
+  return /^\d{4}$/.test(year)
+    ? `Receipts and invoices to end of ${year}, order status as copied from SAP.`
+    : 'Order status as copied from SAP.';
+}
+
 function Headline({ answer }) {
   return (
     <span className="txt">
@@ -281,6 +291,7 @@ function Headline({ answer }) {
 }
 
 function Exports({ companies, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     const startedGeneration = generationRef.current;
     try {
@@ -295,13 +306,15 @@ function Exports({ companies, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
     <div className="open-commitment-exports" aria-label="Export Open Commitment groups">
-      <button type="button" onClick={() => download('csv')}>Export CSV</button>
-      <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
+      {exporting.status}
     </div>
   );
 }
@@ -519,6 +532,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const scopeBar = (
     <section className="open-commitment-intro" aria-label="Applied scope">
       <p className="open-commitment-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
+      {data && <p className="open-commitment-covers"><strong>{coversText(summary, data.version)}</strong></p>}
       <p>The global dashboard date range does not filter these groups. This is the current published position, not a dated as-of balance: the service returns no as-of date and no coverage date range, so dashboard dates are never applied as an as-of.</p>
       <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. Line-level open commitment detail is not published, so no line drill is offered.</p>
       <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
@@ -558,7 +572,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {status}
       {loadingStatus}
       {data?.version !== null && data?.version !== undefined && <>
-        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={data.version} generationRef={generationRef} onError={handleError} />
       </>}
       {data && data.version === null && <p role="status" className="open-commitment-status">Exports are available when a group version is returned for this scope.</p>}

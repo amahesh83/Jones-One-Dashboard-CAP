@@ -15,6 +15,7 @@ import { ReportNumber, useReportNumberPreferences } from '../../report-values.js
 // counts are never summed here. Exports always cover the full company scope.
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
@@ -27,6 +28,8 @@ import {
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { dated } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/invoice-timing/';
 const TIMING_NOTES = notesFor('invoice-timing');
@@ -124,7 +127,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -371,7 +374,7 @@ function TimingChart({ rows, slice, onSlice }) {
           );
         })}
       </div>
-      <p className="report-chart-note muted">Selecting a company applies a $filter on the server to both Coverage and results; counts and days are never totalled or averaged across companies. Ambiguous invoices are unscored, never counted as zero.</p>
+      <p className="report-chart-note muted">Selecting a company filters both Coverage and results; counts and days are never totalled or averaged across companies. Ambiguous invoices are unscored, never counted as zero.</p>
     </section>
   );
 }
@@ -399,20 +402,25 @@ function AppliedScope({ view, data }) {
 }
 
 function Exports({ companies, version, generation, onError }) {
+  const exporting = useExportRun();
   async function download(entity, format) {
     const startedGeneration = generation;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
     try {
       const response = await request(`${SERVICE}${functionName}(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_invoice-timing-${entity.toLowerCase()}_v${version}.${format}`);
-    } catch (failure) { onError(failure, startedGeneration); }
+    } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
+      onError(failure, startedGeneration);
+    }
   }
   return <div className="invoice-timing-exports">
     {['Coverage', 'Groups'].map((entity) => <div role="group" aria-label={`Export Invoice Timing ${entity.toLowerCase()}`} key={entity}>
       <span>{entity === 'Groups' ? 'Results' : 'Coverage'}</span>
-      <button type="button" onClick={() => download(entity, 'csv')}>CSV</button>
-      <button type="button" onClick={() => download(entity, 'xlsx')}>Excel</button>
+      <button type="button" disabled={exporting.running([entity, 'csv'])} onClick={() => exporting.run([entity, 'csv'], () => download(entity, 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running([entity, 'xlsx'])} onClick={() => exporting.run([entity, 'xlsx'], () => download(entity, 'xlsx'))}>Excel</button>
     </div>)}
+    {exporting.status}
   </div>;
 }
 

@@ -6,9 +6,7 @@
 // rules already define (Invoiced = PO + non-PO; monthly totals across origins).
 // No cross-currency or cross-company monetary total is ever produced.
 import { isSignInFailure } from './service-state.js';
-import {
-  NUMBER_FORMAT_DEFAULTS, formatAmount, formatCount, formatNumber, parseExactDecimal,
-} from './number-format.js';
+import { formatAmount, formatCount, formatNumber, parseExactDecimal, savedNumberFormat } from './number-format.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { normalizeNumberPreferences } from './preferences.js';
 import {
@@ -16,6 +14,7 @@ import {
 } from './compare-model.js';
 import { fiscalPeriodMonth, monthLabel, monthWithinRange } from './home-drill.js';
 import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
+import { datedText } from './date-format.js';
 
 export const HOME_MEASURE_LABELS = Object.freeze({
   invoiced: 'Invoiced',
@@ -102,7 +101,7 @@ export function resolveNumberPreferences(value) {
   const source = value && typeof value === 'object' && value.preferences && typeof value.preferences === 'object'
     ? value.preferences
     : value;
-  return normalizeNumberPreferences(source && typeof source === 'object' ? source : NUMBER_FORMAT_DEFAULTS);
+  return normalizeNumberPreferences(source && typeof source === 'object' ? source : savedNumberFormat());
 }
 
 export function createFormatters(preferences) {
@@ -187,7 +186,7 @@ export function summaryRowsForCompany(data, company) {
 
 function coveredText(data, noDates) {
   if (noDates) return 'snapshot (no date range)';
-  if (data?.covered_from && data?.covered_to) return `${data.covered_from} to ${data.covered_to}`;
+  if (data?.covered_from && data?.covered_to) return `${datedText(data.covered_from)} to ${datedText(data.covered_to)}`;
   return '';
 }
 
@@ -348,7 +347,7 @@ function sourceStatusRows(states, company, view) {
         detail = `Not published for ${company.code}${version ? ` · ${version}` : ''}.`;
       } else if (data.readiness === 'wrong-period') {
         stateLabel = 'Outside published period';
-        detail = `No data for ${view?.from && view?.to ? `${view.from} to ${view.to}` : 'the selected dates'}${coverage ? ` · ${coverage}` : ''}${version ? ` · ${version}` : ''}.`;
+        detail = `No data for ${view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'the selected dates'}${coverage ? ` · ${coverage}` : ''}${version ? ` · ${version}` : ''}.`;
       } else if (data.readiness === 'no-data') {
         stateLabel = 'Published, no activity';
         detail = `No activity for ${company.code}${facts ? ` · ${facts}` : ''}.`;
@@ -365,7 +364,7 @@ function sourceStatusRows(states, company, view) {
 }
 
 function periodText(view) {
-  return view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  return view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
 }
 
 // --- Monthly trend models ---------------------------------------------------
@@ -657,7 +656,7 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
     return {
       state: 'empty',
       reason: `No Invoiced data for the selected dates (outside the published period${
-        data.covered_from && data.covered_to ? ` ${data.covered_from} to ${data.covered_to}` : ''
+        data.covered_from && data.covered_to ? ` ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : ''
       }).`,
       missing: notPublished,
     };
@@ -699,7 +698,7 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
     ? (notPublished.length
       ? `Partial coverage: Invoiced is not published for ${notPublished.join(', ')}.`
       : `Partial coverage: the selected range extends beyond the published period${
-        data.covered_from && data.covered_to ? ` ${data.covered_from} to ${data.covered_to}` : ''
+        data.covered_from && data.covered_to ? ` ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : ''
       }.`)
     : '';
   const parts = [
@@ -730,9 +729,20 @@ export function buildInvoiceMixModel({ invoicedState, companies = [] } = {}) {
 
 // --- Company rows for CompanyHierarchy -------------------------------------
 
+// AUD-66: companies with figures come first. The order is left alone while a
+// figure is still being read, so rows do not move under the reader.
+const FIGURE_STATES = new Set(['ready', 'partial', 'stale']);
+
+function figuresFirst(rows) {
+  const states = rows.map((row) => Object.values(row.cells).map((cell) => cell?.state));
+  if (states.some((list) => list.includes('loading'))) return rows;
+  const has = states.map((list) => list.some((state) => FIGURE_STATES.has(state)));
+  return [...rows.filter((_, index) => has[index]), ...rows.filter((_, index) => !has[index])];
+}
+
 export function buildCompanyRows({ companies = [], states = {}, view = {}, fiscalState = null } = {}) {
   const list = Array.isArray(companies) ? companies : [];
-  return list.map((company) => {
+  return figuresFirst(list.map((company) => {
     const invoicedCell = buildMeasureCell({ state: states.invoiced, company, measureKey: 'invoiced' });
     const paidCell = buildMeasureCell({ state: states.paid, company, measureKey: 'paid' });
     const committedCell = buildMeasureCell({ state: states.committed, company, measureKey: 'committed' });
@@ -817,7 +827,7 @@ export function buildCompanyRows({ companies = [], states = {}, view = {}, fisca
       detail,
       drill: { report: 'invoiced', company: company.code },
     };
-  });
+  }));
 }
 
 function stripMeasureInfo(cell) {

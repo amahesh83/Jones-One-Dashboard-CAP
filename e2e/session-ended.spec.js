@@ -39,7 +39,7 @@ test('Home asks the user to sign in again, not "Access denied"', async ({ page }
   await refuseAfterStart(page, 401);
   await show(page, '#/report/paid');
   await show(page, '#/');
-  const home = page.getByRole('region', { name: 'Business overview' });
+  const home = page.getByRole('region', { name: 'Home' });
   await expect(home.getByRole('button', { name: 'Reload and sign in' }).first()).toBeVisible();
   await expect(home).not.toContainText(/access denied|do not have access|do not have permission/i);
 });
@@ -49,6 +49,6 @@ test('a 403 is still "Access denied", on a report and on Home', async ({ page })
   await show(page, '#/report/open-commitment');
   await expect(page.locator('#main-content')).toContainText('Access denied');
   await show(page, '#/');
-  await expect(page.getByRole('region', { name: 'Business overview' })).toContainText('Access denied');
+  await expect(page.getByRole('region', { name: 'Home' })).toContainText('Access denied');
   await expect(page.locator('#main-content')).not.toContainText(SIGN_IN);
 });

@@ -15,6 +15,7 @@ import { ReportNumber } from '../../report-values.jsx';
 // selects the first returned group for that basis; it never filters amounts.
 import { useEffect, useRef, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
 import {
   classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
@@ -25,6 +26,7 @@ import { classLabel, postingDates, supplierAmount } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
@@ -149,7 +151,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -288,7 +290,7 @@ function SupplierClassTable({ group, regionLabel = 'Supplier class amounts table
 function AppliedScope({ view, summary, coverage }) {
   const origin = useDataOrigin('invoiced');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dateLabel = view.from && view.to ? `${view.from} to ${view.to}` : 'All posting dates';
+  const dateLabel = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All posting dates';
   return (
     <section className="supplier-classes-scope scopeband panel" aria-label="Applied scope">
       <p><strong>Applied company scope:</strong> {appliedCompanies}</p>
@@ -438,12 +440,14 @@ function Page({ view, routeTab = null, onRouteState }) {
   const needle = search.trim().toLowerCase();
   const matchingGroups = groups.filter((group) => groupMatchesSearch(group, needle));
   const visibleGroups = sortRecords(matchingGroups, groupSort, GROUP_SORT_TYPES, GROUP_SORT_TIES);
-  const selectedGroup = visibleGroups.find((group) => groupKey(group) === selected) ?? visibleGroups[0] ?? null;
+  // AUD-69: opens on company currency, as the filter says.
+  const selectedGroup = visibleGroups.find((group) => groupKey(group) === selected)
+    ?? visibleGroups.find((group) => group.basis === 'LOCAL') ?? visibleGroups[0] ?? null;
   const selectedBuckets = selectedGroup ? sortedBuckets(selectedGroup, bucketSort) : [];
   const spendErrorInfo = spendError ? classifySupplierSpendError(spendError) : null;
   const tooManyRows = spendErrorInfo?.kind === 'too-many-rows';
   const coverage = summary?.covered_from && summary?.covered_to
-    ? `${summary.covered_from} to ${summary.covered_to}` : 'unavailable';
+    ? `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}` : 'unavailable';
   const rowCount = visibleGroups.reduce((count, group) => count + (group.buckets?.length ?? 0), 0);
   const allRowCount = groups.reduce((count, group) => count + (group.buckets?.length ?? 0), 0);
 
@@ -499,7 +503,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {summary.readiness === 'partial' && (
             <ReportStatePanel
               state="partial"
-              reason={`Partial: the data covers ${coverage}, and you asked for ${view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}. The amounts below are for the covered dates only.`}
+              reason={`Partial: the data covers ${coverage}, and you asked for ${view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'all posting dates'}. The amounts below are for the covered dates only.`}
               source={summarySource}
             />
           )}
@@ -517,7 +521,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {tooManyRows && (
             <ReportStatePanel
               state="truncated"
-              reason="The supplier-class request exceeds the service row limit (100,000 Invoiced rows). Invoiced summary totals are unchanged. Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed."
+              reason="The supplier-class breakdown is too large for these dates. Invoiced summary totals are unchanged. Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed."
               nextStep="Use the supplier-class dates controls to narrow the posting-date range; the dashboard scope is not changed."
               source={summarySource}
             />
@@ -676,7 +680,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: summary.readiness === 'partial' ? 'partial' : 'ready',
         stateLabel: summary.readiness === 'partial' ? 'Partial coverage' : 'Published',
-        detail: summary.covered_from && summary.covered_to ? `${summary.covered_from} to ${summary.covered_to}` : 'Coverage unavailable',
+        detail: summary.covered_from && summary.covered_to ? `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}` : 'Coverage unavailable',
       });
     }
     for (const code of selectedCodes ?? []) {
@@ -685,7 +689,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: summary.readiness === 'no-data' ? 'no-data' : 'ready',
         stateLabel: summary.readiness === 'no-data' ? 'No activity' : 'Published',
-        detail: summary.covered_from && summary.covered_to ? `${summary.covered_from} to ${summary.covered_to}` : 'Coverage unavailable',
+        detail: summary.covered_from && summary.covered_to ? `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}` : 'Coverage unavailable',
       });
     }
   }
@@ -700,8 +704,8 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const periodControl = (
     <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
-      title={view.from && view.to ? `${view.from} to ${view.to} inclusive` : 'All posting dates'}>
-      Posting dates: {view.from && view.to ? `${view.from} to ${view.to}` : 'All dates'}
+      title={view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} inclusive` : 'All posting dates'}>
+      Posting dates: {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}
     </button>
   );
 

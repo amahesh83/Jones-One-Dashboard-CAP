@@ -97,7 +97,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await expect(panel.getByText('Synthetic list · source mapping unverified · not reconciled or certified to SAP')).toBeVisible();
-  await expect(panel.getByText(/Dashboard dates \(2026-01-01 to 2026-03-31\) are not applied/)).toBeVisible();
+  await expect(panel.getByText(/Dashboard dates \(1 Jan 2026 to 31 Mar 2026\) are not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Data version 11 · first page bounded to 200 rows')).toBeVisible();
   await expect(panel.getByText('3 chains currently loaded; not a total.')).toBeVisible();
@@ -107,7 +107,7 @@ test('Chain rows keep their identity, separate measures, version and version-pin
   await expect(panel.getByText('Restricted synthetic name')).toHaveCount(0);
   const firstRow = panel.getByRole('row', { name: /S001 EUR C100/ });
   await firstRow.locator('details').nth(0).locator('summary').click();
-  await expect(firstRow.locator('code').nth(0)).toHaveText('["end-of-job","retention"]');
+  await expect(firstRow.locator('code').nth(0)).toHaveText('end-of-job, retention');
   await firstRow.locator('details').nth(1).locator('summary').click();
   await expect(firstRow.locator('code').nth(1)).toHaveText('["D1/1","D1/2"]');
 
@@ -214,7 +214,10 @@ test('An unpublished source says Not published for this selection and offers no 
   await mockChains(page, { unpublished: true });
   await openList(page);
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
-  await expect(panel.getByText(/Not published for this selection\. Missing publication is not an empty result and does not mean zero\./)).toBeVisible();
+  // AUD-72: the sentence under the heading does not repeat the heading.
+  await expect(panel.getByText(/Not published for this selection\. Missing/)).toHaveCount(0);
+  await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Missing publication is not an empty result and does not mean zero\./)).toBeVisible();
   await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
   await expect(panel.getByText(/shared with the Down Payment Chains summary/)).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
@@ -249,7 +252,10 @@ test('An unpublished export withdraws the rows rather than showing a stale list'
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await panel.getByRole('group', { name: 'Export Down Payment Chain List' }).getByRole('button', { name: 'CSV' }).click();
-  await expect(panel.getByText(/Not published for this selection\. Missing publication is not an empty result and does not mean zero\./).last()).toBeVisible();
+  // AUD-72: the sentence under the heading does not repeat the heading.
+  await expect(panel.getByText(/Not published for this selection\. Missing/)).toHaveCount(0);
+  await expect(panel.getByText('Not published for this selection', { exact: true }).last()).toBeVisible();
+  await expect(panel.getByText(/Missing publication is not an empty result and does not mean zero\./).last()).toBeVisible();
   await expect(panel).not.toContainText('Not loaded yet');
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Refresh list' })).toBeVisible();

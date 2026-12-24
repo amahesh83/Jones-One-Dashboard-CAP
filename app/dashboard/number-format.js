@@ -92,6 +92,16 @@ export const NUMBER_FORMAT_DEFAULTS = Object.freeze({
   percentDigits: 2,
 });
 
+// The format the reader saved, for screens that format a figure without being
+// handed it. formatNumber never reads it; the screen layers pass it in.
+let savedFormat = NUMBER_FORMAT_DEFAULTS;
+export function setSavedNumberFormat(preferences) {
+  savedFormat = preferences && typeof preferences === 'object' ? preferences : NUMBER_FORMAT_DEFAULTS;
+}
+export function savedNumberFormat() {
+  return savedFormat;
+}
+
 // Automatic display switches to compact at one million whole units.
 export const AUTOMATIC_COMPACT_THRESHOLD = 1000000n;
 

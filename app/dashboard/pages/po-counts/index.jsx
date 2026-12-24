@@ -103,7 +103,7 @@ const COMPANY_SORT = {
 
 const VENDOR_COLUMNS = [
   { key: 'company_code', label: 'Company' },
-  { key: 'vendor_code', label: 'Vendor code' },
+  { key: 'vendor_code', label: 'Supplier code' },
   { key: 'currency', label: 'Currency' },
   { key: 'date_from', label: 'Service coverage', render: (row) => <Coverage row={row} /> },
   { key: 'po_count', label: 'Distinct ORDERED POs', amount: true, render: (row) => <ReportNumber value={row.po_count === null || row.po_count === undefined ? null : String(row.po_count)} role="count" label="Distinct ORDERED POs" /> },
@@ -238,7 +238,7 @@ function Exports({ companies, version, generationRef, onError }) {
     <div className="po-counts-exports" aria-label="Export PO counts">
       {['Companies', 'Vendors'].map((dataset) => {
         const datasetLabel = dataset === 'Companies' ? 'company counts' : 'vendor counts';
-        const legend = dataset === 'Companies' ? 'Company counts' : 'Vendor counts';
+        const legend = dataset === 'Companies' ? 'Company counts' : 'Supplier counts';
         return (
           <fieldset key={dataset}>
             <legend>{legend}</legend>
@@ -472,7 +472,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   function vendorRows(paged) {
     return (
       <ReportRows
-        ariaLabel="Vendor PO count rows"
+        ariaLabel="Supplier PO count rows"
         heading={null}
         tableLabel="Distinct ordered PO counts by company, vendor code and currency with service publication coverage"
         tableClassName="plain-table po-counts-table"
@@ -491,7 +491,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         blockedMessage={tableBlockedMessage('vendor')}
         emptyMessage={tableBlockedMessage('vendor')}
         loadingMessage="Loading vendor counts…"
-        errorMessage="Vendor PO counts could not be loaded"
+        errorMessage="Supplier PO counts could not be loaded"
         onRefresh={refresh}
       />
     );
@@ -508,7 +508,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const vendorSection = (paged) => (
     <section className="po-counts-section" aria-labelledby="po-vendor-heading">
       <h2 id="po-vendor-heading">Distinct ORDERED POs by vendor</h2>
-      <p>Vendor names are not included. Currency groups are kept separate.</p>
+      <p>Supplier names are not included. Currency groups are kept separate.</p>
       <p className="po-counts-table-hint">{TABLE_HINT}</p>
       {vendorRows(paged)}
     </section>

@@ -101,7 +101,7 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('Data version 7').first()).toBeVisible();
   await expect(panel.getByText('The selected dashboard date range is not applied to these service counts.')).toBeVisible();
-  await expect(panel.getByRole('columnheader', { name: 'Vendor name' })).toHaveCount(0);
+  await expect(panel.getByRole('columnheader', { name: 'Supplier name' })).toHaveCount(0);
   const chart = panel.locator('.supplier-po-chart-card');
   await expect(chart.getByText('7', { exact: true })).toBeVisible();
   await expect(chart.getByText('2', { exact: true })).toHaveCount(0);
@@ -316,7 +316,7 @@ test('Suppliers by PO count shows vendor names only when returned and unknown co
   const requests = await mockVendors(page, await serveRows(namedRows));
   const panel = await openSupplierPoCounts(page, requests);
   const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
-  await expect(table.getByRole('columnheader', { name: 'Vendor name' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Supplier name' })).toBeVisible();
   await expect(table.getByRole('row', { name: /^S001 V100 Synthetic supplier one EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: 12; status Published; exact source 12/ })).toBeVisible();
   await expect(table.getByRole('row', { name: /^S001 V200 — EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: No value was returned for this figure\. This is not zero\./ })).toBeVisible();
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
@@ -372,7 +372,7 @@ test('Suppliers by PO count sort control reorders the table on Overview and Rows
   await expect(sort.locator('option')).toHaveText([
     'PO count: highest first',
     'PO count: lowest first',
-    'Vendor code: A–Z',
+    'Supplier code: A–Z',
     'Company: A–Z',
     'Currency: A–Z',
     'Coverage start: latest first',

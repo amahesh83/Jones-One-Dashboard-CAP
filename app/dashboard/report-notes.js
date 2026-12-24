@@ -32,7 +32,7 @@ export const REPORT_NOTES = {
     },
   },
   paid: {
-    definition: 'Vendor cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
+    definition: 'Supplier cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
     calculation: {
       valuation: 'Gross vendor payment amounts from the source ledger, kept exactly by document and local basis and currency; each currency is grouped independently and nothing is converted or totalled across currencies. Net Paid is withheld.',
       exclusions: 'ZR clearing groups and open payments on account are excluded; down payments, posting-key-21 non-cash and unclassified settlements stay in separate classes and out of the Paid total.',

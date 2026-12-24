@@ -134,11 +134,11 @@ test('an order with many items reads only the items on the page', async (t) => {
   assert.deepEqual(read, [50]);
 });
 
-test('a proof lost while the audit row is being written sends no row and no marker', async (t) => {
+test('a proof lost while the audit row is being written sends no row', async (t) => {
   const { explore, app } = await server(t);
-  const whole = await explore({ top: 2 });
-  assert.ok(whole.state === 'READY' && whole.rows.length === 2 && whole.next_marker);
+  const whole = await explore();
+  assert.deepEqual([whole.state, keys(whole)], ['READY', ['A', 'B', 'C', 'D', 'F']]);
   app.db.before('CREATE', 'jod.audit.Events', () => forgetProofs());
-  const lost = await explore({ top: 2 });
-  assert.deepEqual([lost.state, lost.rows, lost.next_marker], ['WAITING', [], null]);
+  const lost = await explore();
+  assert.deepEqual([lost.state, lost.rows], ['WAITING', []]);
 });

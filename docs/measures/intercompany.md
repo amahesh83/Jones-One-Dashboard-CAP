@@ -130,7 +130,10 @@ confirms each account. No account number is written in the program or in Git. A 
 the next build, and the report names the list version it used.
 
 The first row that fits gives a line its nature. Rows N2 to N4 read a document whose accounts could be
-worked out (see below: one partner line, no special G/L line, net plus VAT equal to it).
+worked out (see below: one party, no special G/L line, net plus VAT equal to its lines). Several lines of one
+supplier or customer number (payable, awaiting release, retention) are one party; "several parties" means two
+different numbers. One amount is never split: a partner line among several shows its account only when the
+document has one.
 
 | # | Case | Nature |
 |---|---|---|
@@ -142,6 +145,11 @@ worked out (see below: one partner line, no special G/L line, net plus VAT equal
 | N5 | Subcontract chain, purchase order invoice, timesheet labour or cost reposting with no usable account: none on the document, or only clearing accounts | Goods and services, "from the booking route" (PROPOSED) |
 | N6 | Everything else: several parties in one document, account could not be worked out, field not copied in this load | Not known, with that reason |
 
+- **Order routes** (PROPOSED; in place of N4 and N6): for a subcontract chain, purchase order invoice,
+  timesheet labour or cost reposting of one party, an account listed as dividend, loan or other still decides,
+  and two different natures are still "Several natures". In every other case the nature is goods and services,
+  "from the booking route": also with several lines of the party, a special G/L line or an account not on the
+  list. That account is still listed as a point.
 - A clearing account says nothing by itself: beside an account with a nature, that nature holds.
 - An account listed as dividend or loan always beats the booking route.
 - The account decides, never the text.

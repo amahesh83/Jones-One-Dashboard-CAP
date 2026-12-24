@@ -162,14 +162,13 @@ async function explore(req: any): Promise<Record<string, unknown>> {
     await checkStillAllowed(tx, req.user, companies, 'Your access changed while this was being read');
     const now = [await live(tx, 'open-commitment'), await live(tx, 'commitment-ageing')];
     if (now[0]?.version !== open.version || now[1]?.version !== ageing?.version) changed();
-    // Still proven now: a result that expired or was contradicted meanwhile proves nothing.
-    const ties = !!page && proof!.outcome() === 'PASSED';
-    const rows = ties ? Number(population.lines) : null;
-    const total = ties ? text(population.total) : null;
-
     // Step 10: the audit row, with names only: no amount, number or search text.
     await recordQuery(tx, req.user.id, 'OpenCommitmentDetailService.explore', JSON.stringify({ companies, company_code,
       version: open.version, detail_version: ageing?.version ?? null, filters: [] }));
+    // Still proven now, with nothing left to wait for: a result that expired or was contradicted proves nothing.
+    const ties = !!page && proof!.outcome() === 'PASSED';
+    const rows = ties ? Number(population.lines) : null;
+    const total = ties ? text(population.total) : null;
     return {
       state: !ties ? 'WAITING' : rows ? 'READY' : 'NO_ROWS',
       version: open.version, detail_version: ageing?.version ?? null, published_at: open.published_at,

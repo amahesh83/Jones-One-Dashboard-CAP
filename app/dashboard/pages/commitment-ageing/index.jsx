@@ -1,7 +1,7 @@
 import { ReportFrame, ReportSegmented } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
-import { odataLiteral } from '../../report-rows.js';
+import { currencyFirst, odataLiteral, previewSeries } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { bucketRank, exactDisplay, panelStateForFailure, orderBuckets, typedCount } from '../po-overview/procurement-cf.js';
@@ -42,7 +42,9 @@ const GROUP_COLUMNS = ['version', 'company_code', 'basis', 'currency', 'category
 const COVERAGE_ORDER = ['company_code'];
 const GROUP_ORDER = ['company_code', 'basis', 'currency', 'category', 'bucket'];
 const COVERAGE_ORDER_CLAUSE = COVERAGE_ORDER.join(',');
-const GROUP_ORDER_CLAUSE = GROUP_ORDER.join(',');
+// The first page holds the company-currency groups of every company when that currency is chosen (AUD-76).
+const groupOrder = (currency) => (currency === 'document'
+  ? GROUP_ORDER : ['basis desc', 'company_code', 'currency', 'category', 'bucket']);
 
 const SLICE_FIELDS = [
   { key: 'company_code', label: 'Company' },
@@ -126,16 +128,16 @@ function groupsSliceFilter(slice) {
   return groupsSlicePredicates(slice).join(' and ');
 }
 
-function listUrl(entity, companies, skip, version) {
+function listUrl(entity, companies, skip, version, currency) {
   const expected = version === null ? '' : `&expected_version=${version}`;
   const columns = entity === 'Coverage' ? COVERAGE_COLUMNS : GROUP_COLUMNS;
-  const order = entity === 'Coverage' ? COVERAGE_ORDER : GROUP_ORDER;
+  const order = entity === 'Coverage' ? COVERAGE_ORDER : groupOrder(currency);
   return `${SERVICE}${entity}?companies=${encodeURIComponent(companies)}${expected}`
     + `&$select=${columns.join(',')}&$orderby=${order.join(',')}&$top=${PAGE_SIZE}&$skip=${skip}`;
 }
 
-async function readPage(entity, companies, skip, version, signal) {
-  const response = await fetch(listUrl(entity, companies, skip, version), { signal });
+async function readPage(entity, companies, skip, version, signal, currency) {
+  const response = await fetch(listUrl(entity, companies, skip, version, currency), { signal });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
@@ -151,14 +153,14 @@ async function readPage(entity, companies, skip, version, signal) {
   return { rows: value, version: rowVersion, more: value.length === PAGE_SIZE };
 }
 
-async function readSnapshot(companies, signal) {
+async function readSnapshot(companies, currency, signal) {
   let coverage = await readPage('Coverage', companies, 0, null, signal);
   let version = coverage.version;
   let groups;
   if (version !== null) {
-    groups = await readPage('Groups', companies, 0, version, signal);
+    groups = await readPage('Groups', companies, 0, version, signal, currency);
   } else {
-    groups = await readPage('Groups', companies, 0, null, signal);
+    groups = await readPage('Groups', companies, 0, null, signal, currency);
     version = groups.version;
     if (version !== null) coverage = await readPage('Coverage', companies, 0, version, signal);
   }
@@ -166,7 +168,8 @@ async function readSnapshot(companies, signal) {
     || (groups.version !== null && groups.version !== version)) {
     throw Object.assign(new Error('Coverage and groups did not come from the same snapshot version.'), { code: 'VersionChanged' });
   }
-  return { version, coverage: coverage.rows, coverageMore: coverage.more, groups: groups.rows, groupsMore: groups.more };
+  return { version, coverage: coverage.rows, coverageMore: coverage.more, groups: groups.rows, groupsMore: groups.more,
+    groupOrder: groupOrder(currency).join(',') };
 }
 
 function isVersionConflict(failure) {
@@ -264,7 +267,7 @@ function snapshotRowsResponse(info, snapshot) {
     return null;
   }
   if (params.get('$skip') !== '0' || params.get('$filter')) return null;
-  const order = info.entity === 'Coverage' ? COVERAGE_ORDER_CLAUSE : GROUP_ORDER_CLAUSE;
+  const order = info.entity === 'Coverage' ? COVERAGE_ORDER_CLAUSE : snapshot.groupOrder;
   if ((params.get('$orderby') ?? '') !== order) return null;
   const rows = info.entity === 'Coverage' ? snapshot.coverage : snapshot.groups;
   if (!Array.isArray(rows)) return null;
@@ -322,6 +325,7 @@ function CoverageRows({ view, version, paged, onRefresh }) {
 }
 
 function GroupsRows({ view, version, slice, paged, onRefresh }) {
+  const sortSpec = { ...GROUP_SORT, lead: currencyFirst(view.currency) };
   const filter = groupsSliceFilter(slice);
   const filtered = filter !== '';
   return (
@@ -336,7 +340,7 @@ function GroupsRows({ view, version, slice, paged, onRefresh }) {
       entity="Groups"
       params={rowsParams(view.companies, version, GROUP_COLUMNS)}
       basePredicates={filtered ? [filter] : []}
-      sortSpec={GROUP_SORT}
+      sortSpec={sortSpec}
       defaultSort={GROUP_DEFAULT_SORT}
       paged={paged}
       defaultPageSize={paged ? ROWS_PAGE_SIZE : PREVIEW_ROWS}
@@ -430,7 +434,7 @@ function ChartBar({ row, units, maximum, onSlice }) {
   );
 }
 
-function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], basisValue = '' }) {
+function AgeBucketChart({ rows, more, version, currency, onSlice, referenceDates = [], basisValue = '' }) {
   if (version === null) return null;
   if (!rows.length) {
     return <section className="commitment-ageing-chart" aria-label="Age bucket chart preview">
@@ -441,7 +445,7 @@ function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], bas
 
   const allSeries = bucketSeries(rows);
   const incomplete = more ? allSeries.pop() : null;
-  const preview = allSeries.slice(0, 6);
+  const preview = previewSeries(allSeries, currency, 6);
   const beyondPreview = allSeries.length > preview.length;
   const referenceText = referenceDates.length ? datedText(referenceDates.join(', ')) : 'not returned';
   const basisText = basisValue === 'DOCUMENT' ? 'Document' : basisValue === 'LOCAL' ? 'Company local' : 'All bases (DOCUMENT and LOCAL kept separate)';
@@ -449,7 +453,7 @@ function AgeBucketChart({ rows, more, version, onSlice, referenceDates = [], bas
   const hasUnknown = rows.some((row) => typeof row.bucket === 'string' && !['0-30', '31-60', '61-90', '91+'].includes(row.bucket));
   return <section className="commitment-ageing-chart" aria-label="Age bucket chart preview">
     <h3>Age-bucket chart preview</h3>
-    <p className="commitment-ageing-chart-note">Version {version} · current basis: {basisText} · reference date (workspace business date): {referenceText}. Age is whole calendar days from the PO document date to that reference date; the dashboard date range does not move it. Buckets are ordered {bucketLabels.join(', ')}. Showing up to six complete company, basis, currency and category series from the currently loaded Groups rows. Exact values for every loaded group are in the table below; unrequested rows are not represented. Each series uses its own relative scale. Negative amounts extend left and positive amounts extend right; exact signed display amounts, exact source values and line counts are in each bar name. Activate a bar to filter the age-bucket rows to that company, basis, currency, category and bucket.</p>
+    <p className="commitment-ageing-chart-note">Version {version} · current basis: {basisText} · reference date (workspace business date): {referenceText}. Age is whole calendar days from the PO document date to that reference date; the dashboard date range does not move it. Buckets are ordered {bucketLabels.join(', ')}. Showing up to six complete company, basis, currency and category series from the currently loaded Groups rows; {currency === 'document' ? 'document currencies come first, and every company-currency series is drawn as well' : 'company-currency series come first and are all drawn, even beyond six'}. Exact values for every loaded group are in the table below; unrequested rows are not represented. Each series uses its own relative scale. Negative amounts extend left and positive amounts extend right; exact signed display amounts, exact source values and line counts are in each bar name. Activate a bar to filter the age-bucket rows to that company, basis, currency, category and bucket.</p>
     <p className="commitment-ageing-chart-note">{hasUnknown
       ? 'An unknown or other bucket is shown last and kept exactly as published; it is never dropped or merged.'
       : 'No unknown bucket is present in the loaded rows; any unknown bucket would sort last and stay separate.'} In-window bucket amounts by company, basis and currency tie to Open Commitment on the same scope; out-of-window lines are counted separately in coverage and never folded into a bucket.</p>
@@ -531,7 +535,7 @@ function Page({ view }) {
     dataRef.current = null;
     setData(null);
     setError(null);
-    readSnapshot(view.companies, controller.signal).then((result) => {
+    readSnapshot(view.companies, view.currency, controller.signal).then((result) => {
       if (controller.signal.aborted) return;
       const next = { ...result, companies: view.companies };
       dataRef.current = next;
@@ -613,7 +617,7 @@ function Page({ view }) {
       status: response.status,
       headers: { 'Content-Type': response.headers.get('content-type') ?? 'application/json' },
     });
-    const order = info.entity === 'Coverage' ? COVERAGE_ORDER_CLAUSE : GROUP_ORDER_CLAUSE;
+    const order = info.entity === 'Coverage' ? COVERAGE_ORDER_CLAUSE : dataRef.current?.groupOrder;
     const skip = Number(params.get('$skip') ?? 0);
     const top = Number(params.get('$top') ?? 0);
     if ((params.get('$orderby') ?? '') === order && !params.get('$filter')
@@ -876,7 +880,7 @@ function Page({ view }) {
 
   const snapshotReady = snapshot && snapshot.version !== null && snapshot.version !== undefined;
   const chartNode = snapshotReady ? (
-    <AgeBucketChart rows={snapshot.groups} more={snapshot.groupsMore} version={snapshot.version}
+    <AgeBucketChart rows={snapshot.groups} more={snapshot.groupsMore} version={snapshot.version} currency={view.currency}
       referenceDates={businessDates} basisValue={effectiveSlice?.basis ?? ''}
       onSlice={(partial) => applySlice(partial)} />
   ) : null;

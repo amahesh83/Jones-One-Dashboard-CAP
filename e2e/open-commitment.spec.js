@@ -432,9 +432,9 @@ test('Rows sorts Groups on the server with aria-sort and a stable tie-break', as
   await expect(rows.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   await expect(rows.getByRole('columnheader', { name: 'Open commitment' })).toHaveAttribute('aria-sort', 'descending');
   await expect(rows.getByRole('columnheader', { name: 'Lines' })).toHaveAttribute('aria-sort', 'none');
-  await expect(rows.getByText(/Sorted by Open commitment, descending; ties by Company, Basis, Currency, Category\./)).toBeVisible();
+  await expect(rows.getByText(/Company currency first\. Sorted by Open commitment, descending; ties by Company, Currency, Category\./)).toBeVisible();
   const initial = requests.filter(({ path, search }) => path.endsWith('/Groups') && search.get('$top') === '50').at(-1);
-  expect(initial.search.get('$orderby')).toBe('open_commitment desc,company_code,basis,currency,category');
+  expect(initial.search.get('$orderby')).toBe('basis desc,open_commitment desc,company_code,currency,category');
   expect(initial.search.get('$top')).toBe('50');
   expect(initial.search.get('$skip')).toBe('0');
   expect(initial.search.get('$count')).toBe('true');

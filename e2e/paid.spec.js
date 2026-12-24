@@ -200,7 +200,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   // company_name appears in no request parameter.
   expect(firstPage[0].search.has('$select')).toBe(false);
   expect(decodeURIComponent(firstPage[0].search.toString())).not.toContain('company_name');
-  expect(firstPage[0].search.get('$orderby')).toBe('month desc,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  expect(firstPage[0].search.get('$orderby')).toBe('basis desc,month desc,company_code,currency,entry_class,source_year,payment_key,line_key,event_key');
   expect(firstPage[0].search.has('expected_version')).toBe(false);
 
   await page.addScriptTag({ content: axe.source });
@@ -477,7 +477,7 @@ test('Paid Rows sorts on the server with aria-sort and pages with a truthful tot
   await expect(rows.getByRole('button', { name: 'Next page' })).toBeEnabled();
   const initial = requests.filter(({ path }) => path.endsWith('/Lines')).at(-1);
   expect(initial.search.get('companies')).toBe('S001');
-  expect(initial.search.get('$orderby')).toBe('month desc,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+  expect(initial.search.get('$orderby')).toBe('basis desc,month desc,company_code,currency,entry_class,source_year,payment_key,line_key,event_key');
   expect(initial.search.get('$top')).toBe('50');
   expect(initial.search.get('$skip')).toBe('0');
   expect(initial.search.get('$count')).toBe('true');
@@ -495,7 +495,7 @@ test('Paid Rows sorts on the server with aria-sort and pages with a truthful tot
   await expect(rows.getByText(/Sorted by Month, ascending/)).toBeVisible();
 
   const monthDesc = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
-    && new URL(response.url()).searchParams.get('$orderby') === 'month desc,company_code,basis,currency,entry_class,source_year,payment_key,line_key,event_key');
+    && new URL(response.url()).searchParams.get('$orderby') === 'basis desc,month desc,company_code,currency,entry_class,source_year,payment_key,line_key,event_key');
   await rows.getByRole('button', { name: 'Month' }).click();
   await monthDesc;
   await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'descending');
@@ -650,7 +650,7 @@ test('a late Lines response from the previous sort cannot overwrite the new sort
   await expect(rows.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'descending');
   // Default is month descending; the first click starts the older ascending response.
   const monthDescAgain = page.waitForResponse((response) => response.url().includes('/odata/v4/paid/Lines?')
-    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('month desc'));
+    && new URL(response.url()).searchParams.get('$orderby')?.startsWith('basis desc,month desc'));
   await rows.getByRole('button', { name: 'Month' }).click();
   await heldStarted;
   await rows.getByRole('button', { name: 'Month' }).click();
@@ -694,7 +694,9 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
     && new URL(response.url()).searchParams.get('$filter')?.includes("company_code eq 'S001'")
     && new URL(response.url()).searchParams.get('$filter')?.includes("basis eq 'DOCUMENT'")
     && new URL(response.url()).searchParams.get('$filter')?.includes("currency eq 'BHD'"));
-  await panel.locator('.report-chart-bar').first().click();
+  // The company currency leads the chart (AUD-76); the document group is picked by its name.
+  await expect(panel.locator('.report-chart-bar').first()).toContainText('Local');
+  await panel.locator('.report-chart-bar').filter({ hasText: 'S001 · Document · BHD' }).click();
   const drillUrl = new URL((await drill).url());
   expect(drillUrl.searchParams.get('$filter')).toContain("company_code eq 'S001'");
   expect(drillUrl.searchParams.get('$filter')).toContain("basis eq 'DOCUMENT'");

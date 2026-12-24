@@ -518,7 +518,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {tooManyRows && (
             <ReportStatePanel
               state="truncated"
-              reason="The supplier-class request exceeds the service row limit (100,000 Invoiced rows). Invoiced summary totals are unchanged. Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed."
+              reason="The supplier-class breakdown is too large for these dates. Invoiced summary totals are unchanged. Narrow the supported posting-date range and retry with the supplier-class dates controls; the dashboard scope is not changed."
               nextStep="Use the supplier-class dates controls to narrow the posting-date range; the dashboard scope is not changed."
               source={summarySource}
             />

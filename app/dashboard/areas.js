@@ -52,10 +52,10 @@ export const AREAS = [
     order: 1,
     reportIds: ['po-overview', 'po-counts', 'committed', 'open-commitment', 'commitment-ageing', 'received', 'people'],
     reads: [
-      { call: 'committed-summary', label: 'Committed summary (committed/summary)' },
-      { call: 'open-commitment-summary', label: 'Open commitment summary (open-commitment/summary)' },
-      { call: 'po-counts-companies', label: 'PO counts by company (po-counts/Companies)' },
-      { call: 'commitment-ageing', label: 'Commitment ageing (commitment-ageing/Coverage and Groups)', asOfLabel: 'Business date' },
+      { call: 'committed-summary', label: 'Committed summary' },
+      { call: 'open-commitment-summary', label: 'Open commitment summary' },
+      { call: 'po-counts-companies', label: 'PO counts by company' },
+      { call: 'commitment-ageing', label: 'Commitment ageing', asOfLabel: 'Business date' },
     ],
     unavailable: [
       {
@@ -88,12 +88,12 @@ export const AREAS = [
     order: 2,
     reportIds: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid'],
     reads: [
-      { call: 'invoiced-summary', label: 'Invoiced summary (invoiced/summary)' },
-      { call: 'paid-summary', label: 'Paid summary (paid/summary)' },
-      { call: 'fiscal-periods', label: 'Fiscal periods (fiscal-periods/Periods)' },
-      { call: 'ageing-buckets', label: 'Payables ageing (payables-ageing/Coverage and Groups)', asOfLabel: 'As of' },
-      { call: 'timing-coverage', label: 'Invoice timing coverage (invoice-timing/Coverage)', asOfLabel: 'As of' },
-      { call: 'incomplete-origin', label: 'Incomplete invoice origin (incomplete-origin/Coverage and Groups)' },
+      { call: 'invoiced-summary', label: 'Invoiced summary' },
+      { call: 'paid-summary', label: 'Paid summary' },
+      { call: 'fiscal-periods', label: 'Fiscal periods' },
+      { call: 'ageing-buckets', label: 'Payables ageing', asOfLabel: 'As of' },
+      { call: 'timing-coverage', label: 'Invoice timing coverage', asOfLabel: 'As of' },
+      { call: 'incomplete-origin', label: 'Incomplete invoice origin' },
     ],
     unavailable: [
       {
@@ -114,7 +114,7 @@ export const AREAS = [
     order: 3,
     reportIds: ['down-payment-summary', 'dpc-chain-list'],
     reads: [
-      { call: 'dpc-groups', label: 'Down payment chains (down-payment-chains/Coverage and Groups)' },
+      { call: 'dpc-groups', label: 'Down payment chains' },
     ],
     unavailable: [
           {
@@ -139,8 +139,8 @@ export const AREAS = [
     order: 4,
     reportIds: ['supplier-classes', 'supplier-po-counts'],
     reads: [
-      { call: 'supplier-spend', label: 'Supplier spend (invoiced/summary and invoiced/supplierSpend)' },
-      { call: 'po-counts-vendors', label: 'Suppliers by PO count (po-counts/Vendors)' },
+      { call: 'supplier-spend', label: 'Supplier spend' },
+      { call: 'po-counts-vendors', label: 'Suppliers by PO count' },
     ],
     unavailable: [
       {
@@ -165,11 +165,11 @@ export const AREAS = [
     order: 5,
     reportIds: ['invoiced-by-company', 'fiscal-trend', 'allocation'],
     reads: [
-      { call: 'invoiced-summary', label: 'Invoiced summary (invoiced/summary)' },
-      { call: 'invoiced-monthly', label: 'Invoiced by month (invoiced/monthly)' },
-      { call: 'fiscal-periods', label: 'Fiscal periods (fiscal-periods/Periods)' },
-      { call: 'allocation-summary', label: 'Allocation summary (allocation/summary)' },
-      { call: 'allocation-coverage', label: 'Allocation coverage (allocation/Coverage)' },
+      { call: 'invoiced-summary', label: 'Invoiced summary' },
+      { call: 'invoiced-monthly', label: 'Invoiced by month' },
+      { call: 'fiscal-periods', label: 'Fiscal periods' },
+      { call: 'allocation-summary', label: 'Allocation summary' },
+      { call: 'allocation-coverage', label: 'Allocation coverage' },
     ],
     unavailable: [
       {

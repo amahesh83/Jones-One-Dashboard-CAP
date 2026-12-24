@@ -373,7 +373,7 @@ function TimingChart({ rows, slice, onSlice }) {
           );
         })}
       </div>
-      <p className="report-chart-note muted">Selecting a company applies a $filter on the server to both Coverage and results; counts and days are never totalled or averaged across companies. Ambiguous invoices are unscored, never counted as zero.</p>
+      <p className="report-chart-note muted">Selecting a company filters both Coverage and results; counts and days are never totalled or averaged across companies. Ambiguous invoices are unscored, never counted as zero.</p>
     </section>
   );
 }

@@ -185,7 +185,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
 
   // Only supplier classes show the limitation, in plain approved wording.
   const alert = panel.locator('.report-state-panel[data-state="truncated"]');
-  await expect(alert).toContainText("The supplier-class breakdown exceeds the server's 100,000-row limit for these dates.");
+  await expect(alert).toContainText("The supplier-class breakdown is too large for these dates.");
   await expect(alert).toContainText('Invoiced totals and rows are unchanged.');
   await expect(alert).toContainText('Narrow the supplier-class dates to load this breakdown.');
   await expect(panel.getByText(/Narrow the filter: more than/)).toHaveCount(0);
@@ -298,7 +298,7 @@ test('IE01 FY2025 keeps Invoiced totals and rows when supplierSpend exceeds the 
   await panel.getByRole('button', { name: 'Restore full range' }).click();
   await restoreResponse;
   await expect(panel.getByRole('row', { name: /^Creditor Creditor: EUR 40\.00;/ })).toHaveCount(0);
-  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("The supplier-class breakdown exceeds the server's 100,000-row limit for these dates.");
+  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("The supplier-class breakdown is too large for these dates.");
   await expect(panel.getByRole('button', { name: 'Narrow supplier-class dates' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Restore full range' })).toHaveCount(0);
   expect(callArgs(requests.supplier.at(-1))).toEqual({
@@ -338,7 +338,7 @@ test('a stale supplier-class response is cancelled and cannot overwrite the newe
 
   await openInvoiced(page);
   const panel = page.getByRole('region', { name: 'Supplier classes' });
-  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("100,000-row limit");
+  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("too large for these dates");
 
   await panel.getByRole('button', { name: 'Narrow supplier-class dates' }).click();
   await panel.getByLabel('Supplier-class dates from').fill('2025-12-01');
@@ -372,7 +372,7 @@ test('a global posting-date change resets the panel-only narrowing and uses the 
   await openInvoiced(page);
   const panel = page.getByRole('region', { name: 'Supplier classes' });
   const scope = page.getByRole('region', { name: 'Applied scope' });
-  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("100,000-row limit");
+  await expect(panel.locator('.report-state-panel[data-state="truncated"]')).toContainText("too large for these dates");
 
   await panel.getByRole('button', { name: 'Narrow supplier-class dates' }).click();
   await panel.getByLabel('Supplier-class dates from').fill('2025-12-01');
@@ -415,7 +415,7 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
   const scope = page.getByRole('region', { name: 'Applied scope' });
   // The shared state panel reports an incomplete result as a status, not an alert.
   const alert = panel.getByRole('status').filter({ hasText: 'Incomplete results' });
-  await expect(alert).toContainText('The supplier-class request exceeds the service row limit (100,000 Invoiced rows).');
+  await expect(alert).toContainText('The supplier-class breakdown is too large for these dates.');
   await expect(alert).toContainText('Invoiced summary totals are unchanged.');
   await expect(alert).toContainText('Narrow the supported posting-date range and retry');
   await expect(panel.getByRole('table')).toHaveCount(0);
@@ -453,7 +453,7 @@ test('standalone Spend by supplier class uses the same limitation and panel-only
     && decodeURIComponent(response.url()).includes('date_from=2025-01-01'));
   await panel.getByRole('button', { name: 'Restore full range' }).click();
   await restoreResponse;
-  await expect(alert).toContainText('The supplier-class request exceeds the service row limit');
+  await expect(alert).toContainText('The supplier-class breakdown is too large');
   await expect(panel.getByRole('row', { name: /^IE01 DOCUMENT EUR Creditor Creditor: EUR 40\.00;.*exact source 40\.00 Invoiced group total: EUR 40\.00;/ })).toHaveCount(0);
   expect(callArgs(requests.supplier.at(-1))).toEqual({
     companies: 'IE01', date_from: '2025-01-01', date_to: '2025-12-31', expected_version: String(VERSION),

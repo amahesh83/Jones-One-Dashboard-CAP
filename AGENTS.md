@@ -45,6 +45,12 @@ has the answer.
 - Findings: `BLOCKER` (wrong numbers, data leak, SAP write, secret), `MAJOR` (missing pitfall
   test, unbounded query, scope or accessibility failure), `MINOR` (at most five style items),
   `QUESTION`. Fixes are made by the builder; the reviewer re-checks each one.
+- Every tool tests on its own machine first (lint, types, unit tests and the affected browser
+  specs) and then pushes once, because GitHub minutes are limited.
+- `verify` runs on every PR and stays the required check. The browser tests run in GitHub only
+  on a PR with the `browser` label, or when started by hand
+  (`gh workflow run browser.yml --ref main`). Only the reviewer adds the label: before a DEV
+  version, or when a screen change needs it.
 
 ## Merging
 

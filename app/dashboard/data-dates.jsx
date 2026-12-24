@@ -14,7 +14,7 @@ const MEASURE_NAMES = {
   'invoice-timing': 'Invoice timing', 'payables-ageing': 'Payables ageing',
   'commitment-ageing': 'Commitment ageing', 'open-commitment': 'Open commitment', 'po-counts': 'PO counts',
   lifecycle: 'PO lifecycle', 'down-payment-chains': 'Down payments', 'fiscal-periods': 'Monthly periods',
-  allocation: 'Allocation',
+  allocation: 'Allocation', 'incomplete-origin': 'Invoices missing an origin',
 };
 
 const day = (value) => (typeof value === 'string' ? value.slice(0, 10) : '');

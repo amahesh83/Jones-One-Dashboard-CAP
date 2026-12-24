@@ -3,6 +3,8 @@
 // version pins and unavailable states as the Overview. No cross-currency
 // amounts, no averaged percentages and no spurious ranking for one company.
 import { useEffect, useMemo, useState } from 'react';
+import { DataDates } from './data-dates.jsx';
+import { COMPARE_MEASURES } from './data-dates-pages.js';
 import { serializeSlice } from './report-slice.js';
 import {
   CompanyIdentity, Icon, PanelState, goHash, openScopeDialog,
@@ -414,6 +416,8 @@ export default function CompareCompaniesPage({
             </>
           )}
         </div>
+        {/* Keyed so dates read for one scope are never kept for another. */}
+        <DataDates key={view.companies} measures={COMPARE_MEASURES} companies={view.companies} />
         {thresholdsOpen && <ThresholdsDialog onClose={() => setThresholdsOpen(false)} />}
         {currencyHelpOpen && (
           <CurrencyHelpDialog

@@ -43,7 +43,10 @@ and its tests win and this table is corrected in the same PR.
 `invoiced/monthly` gives the same totals split by the calendar month of the posting date: one row per month, company,
 basis and currency, PO and non-PO added on the server in exact decimals, currencies never combined. It is summed at read
 time from the published Invoiced rows, so it has no published result or control of its own and needs no rebuild. Each row
-carries `date_from` and `date_to`, the days (the month, cut to the dates asked for) whose Invoiced rows add up to it. A
+carries `date_from` and `date_to` (the month, cut to the dates asked for). The Invoiced rows that add up to it are those
+of its company, posted on those days, **in its currency** (`currency_document` for DOCUMENT, `currency_local` for LOCAL):
+the dates alone are not enough where a company has several document currencies. Lines of unknown origin match the same
+filter but are counted only in `notes`, not in `total`. A
 month with no rows is absent, not zero (I11). A monthly average is **not** given: Finance has not defined it.
 
 ## Parity cases

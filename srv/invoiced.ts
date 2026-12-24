@@ -436,7 +436,8 @@ export async function summariseHeadline(db: any, companies: string[], date_from?
 }
 
 // The headline's totals again, one set per calendar month of the posting date, summed from the published rows. Each
-// row says the dates that open exactly its Invoiced rows: the month, cut to the dates asked for.
+// row says the dates of its Invoiced rows: the month, cut to the dates asked for. Opening them takes the row's company,
+// those dates and its currency (a company can invoice in several document currencies in a month).
 export async function summariseMonthly(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { totals, ...summary } = await summarise(db, companies, date_from, date_to, true);
   const byMonth = new Map<string, HeadlineSourceTotal[]>();

@@ -64,7 +64,9 @@ service InvoicedService {
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
   }
 
-  // Calendar months by posting date. `date_from` to `date_to` are the days that open the row's Invoiced rows.
+  // Calendar months by posting date. A row's Invoiced rows are those of its company posted from `date_from` to
+  // `date_to` in its currency (`currency_document` for DOCUMENT, `currency_local` for LOCAL): all three are needed.
+  // Lines of unknown origin match that filter too, but are only counted in `notes`, not in `total`.
   type MonthTotal {
     month        : String(7); // YYYY-MM
     date_from    : Date;

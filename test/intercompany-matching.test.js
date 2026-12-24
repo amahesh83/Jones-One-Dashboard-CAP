@@ -71,3 +71,34 @@ test('the order of the lines does not change what is linked', () => {
   };
   assert.deepEqual(named([...lines].reverse()), named(lines));
 });
+
+test('a document with two group suppliers links each line only within its own pair', () => {
+  const buyer = (partner_company, amount) => line('BOUGHT', '1900000001', { reference: '1800000001', partner_company, amount });
+  const seller = (company, amount) => line('SOLD', '1800000001', { company, amount });
+  assert.deepEqual(rules(match(buyer('SS01', '100.00'), buyer('TT01', '70.00'), seller('SS01', '100.00'))),
+    ['REFERENCE 0-2 0.00']);
+  assert.deepEqual(rules(match(buyer('SS01', '100.00'), buyer('TT01', '70.00'), seller('SS01', '100.00'), seller('TT01', '70.00'))),
+    ['REFERENCE 0-2 0.00', 'REFERENCE 1-3 0.00']);
+});
+
+test('a cross-company number links only within its pair of companies', () => {
+  const result = match(line('BOUGHT', '1900000001', { cross_company_number: 'MADEUP1' }),
+    line('SOLD', '1800000001', { cross_company_number: 'MADEUP1', company: 'TT01', amount: '7.00' }));
+  assert.deepEqual(result.links, []);
+});
+
+test('many lines of one pair are matched quickly', () => {
+  const count = 6000;
+  // Half name their partner document; the other half share one amount, so each has thousands of choices.
+  const lines = ['BOUGHT', 'SOLD'].flatMap((figure) => Array.from({ length: count }, (_, at) => {
+    const named = at < count / 2;
+    return line(figure, String((figure === 'BOUGHT' ? 1900000000 : 1800000000) + at), {
+      amount: named ? `${at + 1000}.00` : '5.00', reference: figure === 'BOUGHT' && named ? String(1800000000 + at) : null,
+    });
+  }));
+  const started = Date.now();
+  const result = matchLines(lines, DECIMALS);
+  assert.ok(Date.now() - started < 10_000, 'the time must not grow with the square of the lines');
+  assert.equal(result.links.length, count / 2);
+  assert.ok(result.unlinked.length === count && result.unlinked.every((row) => row.label === 'SEVERAL'));
+});

@@ -3,9 +3,10 @@
 // partner lines and the other lines of the document alike (TCURX), or the accounts cannot add up to the line.
 import { addTo } from '../group.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './decimal.ts';
-import { accountParts, type AccountKind, type LedgerLine } from './intercompany-accounts.ts';
+import { accountParts, otherAccounts, partyCount, type AccountKind, type LedgerLine } from './intercompany-accounts.ts';
 import { matchLines, type Matching } from './intercompany-matching.ts';
-import { bookingRoute, documentNature, migrationNature, paymentNature, type LineNature, type ListedAccount, type Route } from './intercompany-nature.ts';
+import { bookingRoute, documentNature, migrationNature, paymentNature, ROUTES_THAT_GIVE, type LineNature, type ListedAccount,
+  type Route } from './intercompany-nature.ts';
 import { pairsOf, type Pair } from './intercompany-pairs.ts';
 import { partnerKey, sapNumber, type Partner, type PartnerState, type Side } from './intercompany-partners.ts';
 
@@ -13,7 +14,7 @@ import { partnerKey, sapNumber, type Partner, type PartnerState, type Side } fro
 export type Figure = 'BOUGHT' | 'SOLD' | 'PAID' | 'ON_ACCOUNT' | 'SPECIAL_GL';
 export type Exclusion = 'NOT_A_PARTNER' | 'OWN_PARTNER' | 'NO_HEADER' | 'REVERSAL_DOCUMENT' | 'NOT_IN_A_FIGURE';
 export type LinePointCode = 'OWN_PARTNER' | 'TEXT_SAYS' | 'NO_ORDER_LARGE_ROUND' | 'CHAIN_WITHOUT_ORDER' |
-  'BOOKED_NOT_PURCHASE' | 'NATURE_NOT_KNOWN' | 'MIGRATION_ENTRY' | 'DIFFERENT_MONTHS' | 'DIFFERENT_NATURES';
+  'BOOKED_NOT_PURCHASE' | 'NATURE_NOT_KNOWN' | 'MIGRATION_ENTRY' | 'ACCOUNT_NOT_LISTED' | 'DIFFERENT_MONTHS' | 'DIFFERENT_NATURES';
 
 export interface DocumentKey { company: string; document: string; year: string }
 export interface Header extends DocumentKey {
@@ -98,6 +99,8 @@ export interface IntercompanyResult {
   excluded: { company: string; document: string; year: string; item: string; reason: Exclusion }[];
 }
 
+// Reverse invoice and reverse credit memo, both sides: they tell a reversal from what it reversed on the same day.
+const REVERSAL_KEYS = new Set(['22', '32', '02', '12']);
 const INVOICE_KEYS: Record<Side, Set<string>> = {
   SUPPLIER: new Set(['21', '22', '31', '32']),
   CUSTOMER: new Set(['01', '02', '11', '12']),
@@ -157,19 +160,27 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     if (amount.coefficient < 0n) throw new Error('Intercompany source amounts must be unsigned');
     return toFixedDecimal(item.debit_credit === (item.side === 'SUPPLIER' ? 'H' : 'S') ? amount : negate(amount), places(currency));
   };
-  const partsOf = (item: Item, onOrder: string | null) => accountParts({
-    lines: ledger.get(documentKey(item)) ?? [], amount: parseDecimal(signed(item, item.amount, item.currency)),
-    local_amount: parseDecimal(signed(item, item.local_amount, companies.get(item.company)!.currency)),
+  // `ofLine` false: the accounts against all the party's lines together, for the nature of the document.
+  const partsOf = (item: Item, onOrder: string | null, ofLine = true) => accountParts({
+    lines: ledger.get(documentKey(item)) ?? [], amount: ofLine ? parseDecimal(signed(item, item.amount, item.currency)) : null,
+    local_amount: ofLine ? parseDecimal(signed(item, item.local_amount, companies.get(item.company)!.currency)) : null,
     plus: item.side === 'SUPPLIER' ? 'S' : 'H', onOrder, specialLine: special.has(documentKey(item)), copied: input.accounts_copied,
   });
 
-  // A reversal takes the nature of what it reversed: the earlier of the two documents.
+  // A reversal takes the nature of what it reversed: the earlier of the two documents. Posted on one day, the one with
+  // a reversal posting key is the reversal; only where the keys do not tell does the number decide.
+  const reversing = (header: Header): boolean =>
+    (byDocument.get(documentKey(header)) ?? []).some((row) => REVERSAL_KEYS.has(row.posting_key));
   const originalOf = (header: Header): Header => {
     const other = header.reversal_document
       ? headers.get(documentKey({ company: header.company, year: header.year, document: header.reversal_document })) : undefined;
-    return other && compare(other.posting_date + other.document, header.posting_date + header.document) < 0 ? other : header;
+    if (!other) return header;
+    if (other.posting_date !== header.posting_date) return other.posting_date < header.posting_date ? other : header;
+    if (reversing(header) !== reversing(other)) return reversing(header) ? other : header;
+    return compare(other.document, header.document) < 0 ? other : header;
   };
   const unconfirmed = new Map<string, { chart: string; account: string }>();
+  const unlisted = new Set<string>(); // documents given their nature by the route beside an account not on the list
   const natureOf = (item: Item, header: Header): LineNature => {
     const original = originalOf(header);
     if (migration.has(header.type) || migration.has(original.type)) return migrationNature();
@@ -177,30 +188,42 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     const ledgerLines = ledger.get(documentKey(source)) ?? [];
     const chart = companies.get(source.company)!.chart;
     const list = lists.get(chart) ?? new Map<string, ListedAccount>();
-    const parts = partsOf(source, null);
+    const route = bookingRoute(original.awtyp, original.type);
+    const others = input.accounts_copied ? otherAccounts(ledgerLines) : [];
+    const oneParty = partyCount(ledgerLines) <= 1;
     const found = documentNature({
-      parts, accounts: list, route: bookingRoute(original.awtyp, original.type),
+      parts: partsOf(source, null, false), accounts: list, route, others, oneParty,
       onlyPartnerLine: ledgerLines.every((line) => line.account_type === 'K' || line.account_type === 'D'),
     });
-    for (const part of found.proposed ? parts : []) {
-      const entry = part.kind === 'NET' ? list.get(part.account) : undefined;
-      if (entry && entry.nature !== 'CLEARING' && entry.state !== 'CONFIRMED') {
-        unconfirmed.set(`${chart}|${part.account}`, { chart, account: part.account });
-      }
+    if (oneParty && ROUTES_THAT_GIVE.has(route) && found.nature !== 'NOT_KNOWN' && others.some((account) => !list.has(account))) {
+      unlisted.add(documentKey(item));
+    }
+    for (const account of found.proposed ? others : []) {
+      const entry = list.get(account);
+      if (entry && entry.nature !== 'CLEARING' && entry.state !== 'CONFIRMED') unconfirmed.set(`${chart}|${account}`, { chart, account });
     }
     return found;
   };
   // The invoices a payment cleared (AUGBL), or names for a part payment (REBZG).
-  const invoices = new Map<string, Item[]>();
-  for (const item of items.filter(isInvoice)) addTo(invoices, `${item.company}|${item.side}|${sapNumber(item.partner)}`, item);
-  const paymentNatureOf = (payment: Item): LineNature => paymentNature(
-    (invoices.get(`${payment.company}|${payment.side}|${sapNumber(payment.partner)}`) ?? [])
-      .filter((invoice) => (payment.clearing_document && invoice.clearing_document === payment.clearing_document) ||
-        invoice.document === payment.invoice_reference)
-      .flatMap((invoice) => {
-        const header = headers.get(documentKey(invoice));
-        return header ? [natureOf(invoice, header)] : [];
-      }));
+  // Indexed once: one partner can have thousands of invoices and payments.
+  const byClearing = new Map<string, Item[]>();
+  const byNumber = new Map<string, Item[]>();
+  const holder = (item: Item) => `${item.company}|${item.side}|${sapNumber(item.partner)}`;
+  for (const item of items.filter(isInvoice)) {
+    if (item.clearing_document) addTo(byClearing, `${holder(item)}|${item.clearing_document}`, item);
+    addTo(byNumber, `${holder(item)}|${item.document}`, item);
+  }
+  const paymentNatureOf = (payment: Item): LineNature => {
+    const cleared = payment.clearing_document ? byClearing.get(`${holder(payment)}|${payment.clearing_document}`) ?? [] : [];
+    // The load holds no year for the named invoice: the payment's own year first, else the only year with the number.
+    const named = byNumber.get(`${holder(payment)}|${payment.invoice_reference}`) ?? [];
+    const sameYear = named.filter((invoice) => invoice.year === payment.year);
+    const referred = sameYear.length ? sameYear : new Set(named.map((invoice) => invoice.year)).size === 1 ? named : [];
+    return paymentNature([...new Set([...cleared, ...referred])].flatMap((invoice) => {
+      const header = headers.get(documentKey(invoice));
+      return header ? [natureOf(invoice, header)] : [];
+    }));
+  };
 
   const lines: Line[] = [];
   const accounts: LineAccount[] = [];
@@ -272,6 +295,7 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
         point('NO_ORDER_LARGE_ROUND');
       }
       if (chain && !item.order) point('CHAIN_WITHOUT_ORDER');
+      if (unlisted.has(documentKey(item))) point('ACCOUNT_NOT_LISTED');
       if (nature.nature === 'NOT_KNOWN') point('NATURE_NOT_KNOWN');
       else if (nature.nature === 'MIGRATION') point('MIGRATION_ENTRY');
       else if (!trade) point('BOOKED_NOT_PURCHASE');
@@ -279,6 +303,8 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
       leaveOut(reversals.has(`${item.company}/${item.document}`) ? 'REVERSAL_DOCUMENT' : 'NOT_IN_A_FIGURE');
     }
   }
+  // Paid here cannot differ from the Paid report without a word: a Paid line with no item stops the calculation.
+  if ([...events.keys()].some((key) => !seen.has(key))) throw new Error('A Paid line names an item that was not given');
   const matching = matchLines(lines, input.decimals);
   points.push(...matching.points);
   return {

@@ -120,6 +120,8 @@ test('a batch with too much history is halved, and one line over the limit is no
 });
 
 const ask = (load, options) => proofFor(db, load.clicked, options);
+// For the cases that hold a proof: a mistake in one must fail it, not leave the whole run waiting.
+const HELD = { timeout: 120_000 };
 const ran = async (proof) => {
   await proof.done;
   return proof.outcome();
@@ -212,16 +214,22 @@ test('the proof runs outside the request that asked for it, and logs no order or
 });
 
 /**
- * The database for one proof, which waits before the reads for which `holds` answers true: every read before it is
- * made, or with `after`, once the answer is in hand. `reached` settles when the first one waits.
+ * The database for one proof. Its first transaction reads the rows of the key and goes through: `proofFor` answers
+ * only after it. Each later one waits where `holds` answers true: before it is made, or with `after`, once its answer
+ * is in hand. `reached` settles when the first one waits.
  */
 function gated({ after, holds = () => true } = {}) {
+  let keyed = false;
   let release;
   let arrive;
   const opened = new Promise((resolve) => { release = resolve; });
   const reached = new Promise((resolve) => { arrive = resolve; });
   const wait = () => { arrive(); return opened; };
   const tx = async (work) => {
+    if (!keyed) {
+      keyed = true;
+      return db.tx(work);
+    }
     if (!after) await wait();
     const result = await db.tx(work);
     if (after && holds(result)) await wait();
@@ -230,10 +238,11 @@ function gated({ after, holds = () => true } = {}) {
   return { release, reached, db: { run: (query) => db.run(query), tx } };
 }
 
-test('a proof is made on the rows its key was made from, whatever changes while it waits', async () => {
+test('a proof is made on the rows its key was made from, whatever changes while it waits', HELD, async (t) => {
   forgetProofs();
   const load = await published();
   const gate = gated();
+  t.after(gate.release);
   const proof = await proofFor(gate.db, load.clicked);
   await load.change('jod.core.CommitmentAgeingCoverage', { categories: '["CONTRACT"]' }, { company_code: 'S001' });
   gate.release();
@@ -241,10 +250,11 @@ test('a proof is made on the rows its key was made from, whatever changes while 
   assert.equal(await ran(await ask(load)), 'FAILED', 'the changed row is another key, with a proof of its own');
 });
 
-test('a contradiction found while the proof runs stands when the run ends', async () => {
+test('a contradiction found while the proof runs stands when the run ends', HELD, async (t) => {
   forgetProofs();
   const load = await published();
   const gate = gated();
+  t.after(gate.release);
   const proof = await proofFor(gate.db, load.clicked);
   await gate.reached;
   proof.contradict();
@@ -252,11 +262,12 @@ test('a contradiction found while the proof runs stands when the run ends', asyn
   assert.equal(await ran(proof), 'FAILED');
 });
 
-test('work that ends after the time limit ended its run is not used', async (t) => {
+test('work that ends after the time limit ended its run is not used', HELD, async (t) => {
   forgetProofs();
   const load = await published();
   // The last read of the proof, the count of stored lines, after which it asks for no more time.
   const gate = gated({ after: true, holds: (result) => result?.[0]?.lines !== undefined });
+  t.after(gate.release);
   // The timer is run by hand, so that a slow machine cannot end the run before its work has got that far.
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const proof = await proofFor(gate.db, load.clicked, { timeLimit: 3_600_000 });
@@ -269,13 +280,14 @@ test('work that ends after the time limit ended its run is not used', async (t) 
   assert.equal(proof.outcome(), 'NOT_FINISHED');
 });
 
-test('over 200 kept results, finished ones make room and one still running is never dropped', async (t) => {
+test('over 200 kept results, finished ones make room and one still running is never dropped', HELD, async (t) => {
   forgetProofs();
   t.mock.method(cds.log('drill-down'), 'info', () => {});
   const old = await ask(await published());
   assert.equal(await ran(old), 'PASSED');
   const load = await published();
   const gate = gated();
+  t.after(gate.release);
   const running = await proofFor(gate.db, load.clicked);
   // Companies with no coverage row: each is a key of its own, waiting its turn behind the running one.
   const others = [];
@@ -288,7 +300,7 @@ test('over 200 kept results, finished ones make room and one still running is ne
   assert.equal(running.outcome(), 'PASSED');
 });
 
-test('proofs run one at a time: the next reads nothing until the one before has ended', async (t) => {
+test('proofs run one at a time: the next reads nothing until the one before has ended', HELD, async (t) => {
   forgetProofs();
   t.mock.method(cds.log('drill-down'), 'info', () => {});
   const [first, second] = [await published(), await published()];
@@ -300,8 +312,20 @@ test('proofs run one at a time: the next reads nothing until the one before has 
   const watched = { run: (query) => db.run(query), tx: (work) => { began += 1; return db.tx(work); } };
   const next = await proofFor(watched, second.clicked);
   await delay(200);
-  assert.deepEqual([began, next.outcome()], [0, 'RUNNING']);
+  assert.deepEqual([began, next.outcome()], [1, 'RUNNING'], 'only the rows of its key are read');
   gate.release();
   assert.equal(await ran(next), 'PASSED');
   assert.equal(held.outcome(), 'PASSED');
+});
+
+test('a read that never returns ends with the time limit, and the next proof still runs', HELD, async (t) => {
+  forgetProofs();
+  t.mock.method(cds.log('drill-down'), 'info', () => {});
+  const [stuck, other] = [await published(), await published()];
+  const gate = gated();
+  t.after(gate.release);
+  const proof = await proofFor(gate.db, stuck.clicked, { timeLimit: 500 });
+  const next = await ask(other);
+  assert.equal(await ran(proof), 'NOT_FINISHED');
+  assert.equal(await ran(next), 'PASSED');
 });

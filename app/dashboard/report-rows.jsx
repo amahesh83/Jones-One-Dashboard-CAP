@@ -124,6 +124,13 @@ ${REPORT_NUMBER_STYLES}
 @media (max-width: 680px) {
   .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
   .report-rows .report-rows-table-wrap thead th { top: auto; }
+  /* The stacked layout: each row is a block and each cell carries its column's name; sorting stays in "Sort by". */
+  .report-rows table.report-rows-stacked, .report-rows-stacked tbody, .report-rows-stacked tr { display: block; width: 100%; min-width: 0; }
+  .report-rows-stacked thead { display: none; }
+  .report-rows-stacked tbody tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .report-rows .report-rows-table-wrap table.report-rows-stacked tbody td { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 8px; position: static; width: 100%; min-width: 0; padding: 2px 8px; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .report-rows .report-rows-table-wrap table.report-rows-stacked tbody td:empty { display: none; }
+  .report-rows-stacked td::before { content: attr(data-label); color: var(--text-muted-strong); }
 }
 `;
 
@@ -167,6 +174,7 @@ export function ReportRows({
   onClearFilters,
   filterHint,
   showFilters = false,
+  stacked = false,
   sortSpec = {},
   sort,
   onSortChange,
@@ -530,7 +538,7 @@ export function ReportRows({
           tabIndex="0"
           onKeyDown={scrollTableWithKeyboard}
         >
-          <table className={tableClassName} ref={tableRef}>
+          <table className={[tableClassName, stacked && 'report-rows-stacked'].filter(Boolean).join(' ') || undefined} ref={tableRef}>
             {tableLabel && <caption className="visually-hidden">{tableLabel}</caption>}
             <thead>
               <tr>
@@ -570,6 +578,7 @@ export function ReportRows({
                         key={column.key}
                         className={[column.amount && 'amount', pinClass(column, columnIndex)].filter(Boolean).join(' ') || undefined}
                         data-state={typed?.state}
+                        data-label={stacked ? column.label : undefined}
                       >
                         {typed ? <ReportNumber result={typed} /> : renderLegacyCell(row, column)}
                       </td>

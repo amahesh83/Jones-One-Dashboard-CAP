@@ -37,7 +37,7 @@ async function read(url, signal) {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw sanitizeServiceError(Object.assign(new Error(body.error?.message ?? `Request failed (${response.status})`), {
-      status: response.status, code: body.error?.code,
+      status: response.status, code: body.error?.code, noActivity: body.error?.['@jod.no_activity'],
     }), `Request failed (${response.status})`);
   }
   try {

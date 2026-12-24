@@ -23,23 +23,24 @@ await addUser(db, 'tech', 'technical');
 const list = async () => (await call(ACTOR, 'rules/catalogue()')).body.value;
 const idsOf = (rows) => rows.map((row) => row.id);
 
-test('it holds the 126 approved IDs, the seven existing settings among them', () => {
-  assert.equal(DEFINITIONS.length, 126);
-  assert.equal(new Set(idsOf(DEFINITIONS)).size, 126);
+test('it holds the 127 approved IDs, the eight existing settings among them', () => {
+  assert.equal(DEFINITIONS.length, 127);
+  assert.equal(new Set(idsOf(DEFINITIONS)).size, 127);
   // The sorted IDs of the approved register, joined with line feeds. A changed ID set needs a new approval.
+  // 127th: currency.eur_rate_type, which the owner asked to have in Administration (decision 37).
   assert.equal(createHash('sha256').update(idsOf(DEFINITIONS).sort().join('\n')).digest('hex'),
-    'ec52646e312d5374a5e53f0d28f24503bf595ce200ec4002ef5248a6d22d87ef');
+    '64845521108032a8fbe69c991ff74297d5d9dde32b35c709fe9b539d4452d900');
   const counts = {};
   for (const rule of DEFINITIONS) counts[rule.class] = (counts[rule.class] ?? 0) + 1;
-  assert.deepEqual(counts, { G: 62, C: 28, L: 27, U: 2, E: 7 });
+  assert.deepEqual(counts, { G: 62, C: 28, L: 27, U: 2, E: 8 });
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.class === 'E')).sort(), REGISTRY.map((def) => def.name).sort());
 });
 
-test('only the four verified settings are editable, and the three unused ones say so', () => {
+test('only the four verified settings are editable, and the four unused ones say so', () => {
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.editable)).sort(), [
     'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'people.show_creator', 'snapshots.rollback_steps']);
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.consumer_status === 'no_active_consumer')).sort(), [
-    'committed.categories', 'committed.included_states', 'timing.overdue_tolerance_days']);
+    'committed.categories', 'committed.included_states', 'currency.eur_rate_type', 'timing.overdue_tolerance_days']);
   for (const [className, status] of [['G', 'gated'], ['C', 'not_implemented'], ['L', 'verified'], ['U', 'verified']]) {
     for (const rule of DEFINITIONS.filter((each) => each.class === className)) {
       assert.equal(rule.consumer_status, status, rule.id);

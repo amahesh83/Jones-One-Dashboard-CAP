@@ -134,47 +134,103 @@ test('cleared before or on the key date is excluded; cleared after it is still o
     [['DOCUMENT', 'S001', 'EUR', 3, 1, 2, 1, 0]]);
 });
 
-test('a reversal posted by the key date excludes original and reversal items; a later reversal keeps the original', async () => {
+const notesOf = async (db, load_id, reason) => (await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, reason })))
+  .map((row) => [row.company_code, row.table_name, row.field_name, row.outcome, row.items]);
+
+test('a reversal that cleared both documents by the key date leaves neither open; a later one keeps the original', async () => {
   const db = await database();
   const load_id = await seedLoad(db, {
     headers: [
       { BELNR: 'ORIG1', BUDAT: '20250110' },
       { BELNR: 'REV1', BUDAT: '20250210', STBLG: 'ORIG1' },
-      // Mutual links: the later header is still identified as the reversal.
+      // Mutual links are one reversal, not a contradiction.
       { BELNR: 'ORIG2', BUDAT: '20250120', STBLG: 'REV2' },
       { BELNR: 'REV2', BUDAT: '20250810', STBLG: 'ORIG2' },
     ],
-    open: [
-      { BELNR: 'ORIG1', WRBTR: '100.00', DMBTR: '100.00' },
-      { BELNR: 'REV1', SHKZG: 'S', WRBTR: '100.00', DMBTR: '100.00' },
-      { BELNR: 'ORIG2', WRBTR: '40.00', DMBTR: '40.00' },
-      { BELNR: 'REV2', SHKZG: 'S', WRBTR: '40.00', DMBTR: '40.00' },
+    cleared: [
+      { BELNR: 'ORIG1', AUGDT: '20250210', WRBTR: '100.00', DMBTR: '100.00' },
+      { BELNR: 'REV1', AUGDT: '20250210', SHKZG: 'S', WRBTR: '100.00', DMBTR: '100.00' },
+      { BELNR: 'ORIG2', AUGDT: '20250810', WRBTR: '40.00', DMBTR: '40.00' },
+      { BELNR: 'REV2', AUGDT: '20250810', SHKZG: 'S', WRBTR: '40.00', DMBTR: '40.00' },
     ],
   });
   const publication = await build(db, load_id);
   assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '91+', '40.00', 1]]);
   assert.deepEqual(coverageOf(publication).filter((row) => row[0] === 'DOCUMENT'),
     [['DOCUMENT', 'S001', 'EUR', 3, 1, 2, 1, 0]]);
-  const future = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, reason: 'posted_after_as_of' }));
-  assert.deepEqual(future.map((row) => row.items), [1]);
+  assert.deepEqual(await notesOf(db, load_id, 'posted_after_as_of'), [['S001', 'BKPF', 'BUDAT', 'LIST', 1]]);
+  // ORIG2 is open at the key date and its document carries a link, to a reversal that had not happened yet.
+  assert.deepEqual(await notesOf(db, load_id, 'open_with_reversal_link'), [['S001', 'BKPF', 'STBLG', 'BUCKET', 1]]);
 });
 
-test('a missing reversal target excludes the visible leg and records an exception count', async () => {
+test('a reversed document that SAP still holds open stays open, as FBL1N shows it, and is recorded', async () => {
   const db = await database();
   const load_id = await seedLoad(db, {
-    headers: [{ BELNR: 'REVX', BUDAT: '20250515', STBLG: 'OUTSIDE' }],
-    open: [{ BELNR: 'REVX', WRBTR: '7.00', DMBTR: '7.00' }],
+    headers: [
+      { BELNR: 'PAID', BUDAT: '20250110' },
+      { BELNR: 'BACK', BUDAT: '20250210', STBLG: 'PAID' },
+    ],
+    // The invoice was paid before it was reversed: the supplier owes the money back, and that item is open.
+    cleared: [{ BELNR: 'PAID', AUGDT: '20250131', WRBTR: '100.00', DMBTR: '100.00' }],
+    open: [{ BELNR: 'BACK', SHKZG: 'S', WRBTR: '100.00', DMBTR: '100.00' }],
   });
   const publication = await build(db, load_id);
-  assert.deepEqual(publication.groups, []);
-  assert.deepEqual(JSON.stringify(publication).includes('REVX'), false);
+  assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '91+', '-100.00', 1]]);
+  assert.deepEqual(await notesOf(db, load_id, 'open_with_reversal_link'), [['S001', 'BKPF', 'STBLG', 'BUCKET', 1]]);
+});
+
+test('a link to a document outside the load changes no figure: the clearing date decides, and open items are recorded', async () => {
+  const db = await database();
+  const load_id = await seedLoad(db, {
+    headers: [
+      { BELNR: 'OPEN', BUDAT: '20250515', STBLG: 'NEXTYEAR1' },
+      { BELNR: 'LATER', BUDAT: '20250515', STBLG: 'NEXTYEAR2' },
+      { BELNR: 'DONE', BUDAT: '20250515', STBLG: 'LASTYEAR' },
+    ],
+    open: [{ BELNR: 'OPEN', WRBTR: '7.00', DMBTR: '7.00' }],
+    cleared: [
+      // Cleared after the key date, so open at it.
+      { BELNR: 'LATER', AUGDT: '20250701', WRBTR: '5.00', DMBTR: '5.00' },
+      { BELNR: 'DONE', AUGDT: '20250515', SHKZG: 'S', WRBTR: '3.00', DMBTR: '3.00' },
+    ],
+  });
+  const publication = await build(db, load_id);
+  assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '31-60', '12.00', 2]]);
+  assert.equal(JSON.stringify(publication).includes('NEXTYEAR'), false);
   assert.deepEqual(coverageOf(publication), [
-    ['DOCUMENT', 'S001', 'EUR', 1, 0, 1, 0, 0],
-    ['LOCAL', 'S001', 'EUR', 1, 0, 1, 0, 0],
+    ['DOCUMENT', 'S001', 'EUR', 3, 2, 1, 2, 0],
+    ['LOCAL', 'S001', 'EUR', 3, 2, 1, 2, 0],
   ]);
-  const notes = await db.run(SELECT.from('jod.core.DataNotes').where({ load_id, reason: 'reversal_target_missing' }));
-  assert.deepEqual(notes.map((row) => [row.company_code, row.table_name, row.field_name, row.outcome, row.items]),
-    [['S001', 'BKPF', 'STBLG', 'LIST', 1]]);
+  assert.deepEqual(await notesOf(db, load_id, 'reversal_target_missing'), [['S001', 'BKPF', 'STBLG', 'BUCKET', 2]]);
+});
+
+test('contradicting links among documents with no supplier item are listed and stop nothing', async () => {
+  const db = await database();
+  const load_id = await seedLoad(db, {
+    headers: [
+      // A chain, one document reversed by two, a document naming itself, and one ordinary reversal.
+      { BELNR: 'A1' }, { BELNR: 'A2', STBLG: 'A1' }, { BELNR: 'A3', STBLG: 'A2' },
+      { BELNR: 'B1' }, { BELNR: 'B2', STBLG: 'B1' }, { BELNR: 'B3', STBLG: 'B1' },
+      { BELNR: 'C1', STBLG: 'C1', BUKRS: 'S002' },
+      { BELNR: 'D1' }, { BELNR: 'D2', STBLG: 'D1' },
+      { BELNR: 'ITEM', BUDAT: '20250601' },
+    ],
+    open: [{ BELNR: 'ITEM', WRBTR: '10.00', DMBTR: '10.00' }],
+  });
+  const publication = await build(db, load_id);
+  assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '0-30', '10.00', 1]]);
+  assert.deepEqual((await notesOf(db, load_id, 'reversal_links_conflicting')).sort(),
+    [['S001', 'BKPF', 'STBLG', 'LIST', 6], ['S002', 'BKPF', 'STBLG', 'LIST', 1]]);
+});
+
+test('a supplier item anywhere along contradicting links still stops the build', async () => {
+  const db = await database();
+  const headers = [{ BELNR: 'A1' }, { BELNR: 'A2', STBLG: 'A1' }, { BELNR: 'A3', STBLG: 'A2' }, { BELNR: 'A4', STBLG: 'A3' }];
+  for (const BELNR of ['A1', 'A4']) {
+    // An item that was cleared long ago counts as much as an open one.
+    const load_id = await seedLoad(db, { headers, cleared: [{ BELNR, AUGDT: '20250120' }] });
+    await assert.rejects(build(db, load_id), /reversal links are chained or conflicting/, BELNR);
+  }
 });
 
 test('chained or conflicting reversal links refuse before CORE writes', async () => {

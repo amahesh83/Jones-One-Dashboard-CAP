@@ -1,5 +1,5 @@
-// Configuration-consumer verification (C2V) contract baseline for the seven
-// existing admin settings (tests only; no API mutation).
+// Configuration-consumer verification (C2V) contract baseline for the admin
+// settings (tests only; no API mutation).
 //
 // C2V seven-point contract: every editable control needs all seven evidenced:
 //   1 typed definition and validation
@@ -18,6 +18,7 @@
 //          must be "This setting is not currently applied to reports." Server-layer
 //          enforcement (#429) and its direct API set/reset regression tests land on the
 //          platform lane; this file does not mutate setting state through the API.
+//   Not wired yet: currency.eur_rate_type (decision 37). Read-only until the first EUR view reads it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REGISTRY, settingDef } from '../srv/admin-settings-registry.ts';
@@ -30,6 +31,7 @@ const EXPECTED = [
   { name: 'diagnostics.retention_days', default: 30 },
   { name: 'snapshots.rollback_steps', default: 2 },
   { name: 'people.show_creator', default: false },
+  { name: 'currency.eur_rate_type', default: 'EURX' },
 ];
 
 const labelOf = (value) => {
@@ -42,8 +44,8 @@ const rejects = (def, value) => {
   assert.throws(() => def.check(value), `${def.name} must reject ${labelOf(value)}`);
 };
 
-test('the registry is the exact seven settings with their approved defaults', () => {
-  assert.equal(REGISTRY.length, 7);
+test('the registry is the exact eight settings with their approved defaults', () => {
+  assert.equal(REGISTRY.length, 8);
   assert.deepEqual(REGISTRY.map((def) => def.name), EXPECTED.map((item) => item.name));
   for (const [index, expected] of EXPECTED.entries()) {
     const def = REGISTRY[index];
@@ -133,4 +135,10 @@ test('people.show_creator accepts only literal booleans', () => {
   for (const value of ['true', 'false', 1, 0, null, undefined, {}, [], [true]]) {
     rejects(def, value);
   }
+});
+
+test('currency.eur_rate_type accepts only the three rate types', () => {
+  const def = settingDef('currency.eur_rate_type');
+  for (const value of ['EURX', 'M', 'P']) assert.equal(def.check(value), value, value);
+  for (const value of ['eurx', 'B', '', ['M'], 1, true, null, undefined, {}]) rejects(def, value);
 });

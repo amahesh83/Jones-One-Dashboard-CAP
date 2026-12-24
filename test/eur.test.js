@@ -126,3 +126,14 @@ test('the rates and gaps of a measure can be stored, and are cleared with it by 
   for (const table of ['EurRatesUsed', 'EurGaps']) assert.ok(SHARED_CORE_TABLES.includes(table), table);
   await db.disconnect();
 });
+
+test('E4 gives no rate where the module gives none: two rows with one date, or a date that cannot be read', () => {
+  const nothing = { ...SUM, eur: { EURX: { amount: '0', lines: 0 }, M: { amount: '0', lines: 0 }, P: { amount: '0', lines: 0 } } };
+  const rows = [rate('EURX', 'GBP', '1.25')];
+  for (const extra of [rate('EURX', 'GBP', '2'), { ...rate('EURX', 'GBP', '2'), GDATU: 'today' }]) {
+    const spoiled = { rates: [...rows, extra], factors: [], types: [] };
+    const book = eurBuild(rateBook(spoiled), 'load-1', 'invoiced');
+    assert.equal(book.line({ company_code: 'S001', source: { amount: '80', currency: 'GBP' }, rateDate: DATE }).eur_eurx, null);
+    assert.deepEqual(failedTypes(nothing, spoiled), []);
+  }
+});

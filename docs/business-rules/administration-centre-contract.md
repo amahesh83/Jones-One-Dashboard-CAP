@@ -111,6 +111,7 @@ Contract:
 | `committed.categories` | None (hardcoded `["PO"]` in ledger builds) | Not applicable — not applied to reports | Quarantined (E-1) |
 | `committed.included_states` | None (hardcoded `["ACTIVE"]` in ledger builds) | Not applicable — not applied to reports | Quarantined (E-1) |
 | `timing.overdue_tolerance_days` | None (`isOverdue` is a pure helper with no runtime caller; never invoice lag or AP ageing) | Not applicable — not applied to reports | Quarantined (E-2) |
+| `currency.eur_rate_type` | None yet; the first report with a EUR view reads it (decision 37) | Not applicable until then | Read-only: no active consumer |
 
 ## Preserved contracts
 
@@ -127,7 +128,7 @@ Contract:
 
 - `test/admin-route-contract.test.js` — hash round-trips, alias canonicalisation, existing four
   admin registry entries/roles, `adminPageAllowed` role and fail-closed rules.
-- `test/config-consumer-contract.test.js` — registry baseline for all seven settings and their
+- `test/config-consumer-contract.test.js` — registry baseline for all eight settings and their
   validation rules; comments record the C2V contract and quarantine truth.
 - Shared-file ownership remains with the shell lane (`admin.jsx`, `main.jsx`, `router.js`,
   `registry.js`); this lane adds tests/docs/fixtures only.

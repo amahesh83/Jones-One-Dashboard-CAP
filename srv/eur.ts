@@ -179,16 +179,21 @@ export function checkRecalculation(sums: readonly SourceSum[], tables: {
 function recalculated(tables: Parameters<typeof checkRecalculation>[1], type: RateType, sum: SourceSum): number | null {
   const inverted = (iso: string) => 99_999_999 - Number(iso.replaceAll('-', ''));
   const asked = inverted(sum.rateDate);
-  const newest = <Row extends { KURST: string; FCURR: string; TCURR: string; GDATU: string }>(rows: readonly Row[], kind: string, from: string, to: string) =>
-    rows.filter((row) => row.KURST === kind && row.FCURR === from && row.TCURR === to && Number(row.GDATU) >= asked)
-      .sort((a, b) => Number(a.GDATU) - Number(b.GDATU))[0];
+  // Rows that cannot be trusted give no rate: a date that is not eight digits, or two rows with one date.
+  let doubtful = false;
+  const newest = <Row extends { KURST: string; FCURR: string; TCURR: string; GDATU: string }>(rows: readonly Row[], kind: string, from: string, to: string) => {
+    const pair = rows.filter((row) => row.KURST === kind && row.FCURR === from && row.TCURR === to);
+    if (pair.some((row) => !/^\d{8}$/.test(row.GDATU)) || new Set(pair.map((row) => row.GDATU)).size !== pair.length) doubtful = true;
+    return pair.filter((row) => Number(row.GDATU) >= asked).sort((a, b) => Number(a.GDATU) - Number(b.GDATU))[0];
+  };
   const setting = newest(tables.factors, type, sum.currency, EUR);
   let used: string = type;
   const other = String(setting?.ABWCT ?? '').trim();
   if (setting && other && other !== type) {
     const text = String(setting.ABWGA ?? '').trim();
-    if (text && !/^\d{8}$/.test(text)) return null;
-    if (asked <= (Number(text) || Number(setting.GDATU))) used = other;
+    const empty = ['', '00000000', '99999999'].includes(text);
+    if (!empty && !/^\d{8}$/.test(text)) return null;
+    if (asked <= Number(empty ? setting.GDATU : text)) used = other;
   }
   const limit = new Date(Date.parse(`${sum.rateDate}T00:00:00Z`) - 366 * 86_400_000).toISOString().slice(0, 10);
   const young = (row: TcurrRow | undefined) => (row && Number(row.GDATU) <= inverted(limit) ? row : undefined);
@@ -198,8 +203,8 @@ function recalculated(tables: Parameters<typeof checkRecalculation>[1], type: Ra
     rate = young(newest(tables.rates, used, EUR, sum.currency));
     forward = false;
   }
-  if (!rate || !Number(rate.UKURS)) return null;
   const factors = newest(tables.factors, used, forward ? sum.currency : EUR, forward ? EUR : sum.currency);
+  if (doubtful || !rate || !Number(rate.UKURS)) return null;
   const held = factors && Number(factors.FFACT) > 0 && Number(factors.TFACT) > 0 ? factors : rate;
   const [from, to] = [Number(held.FFACT), Number(held.TFACT)];
   if (!(from > 0) || !(to > 0)) return null;

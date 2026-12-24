@@ -99,6 +99,29 @@ service OpenCommitmentDetailService {
     assignment_count    : Integer; // all of them
   }
 
+  // `history`: the receipts and invoices of one order line, as posted in SAP. A value that is not held is null.
+  type HistoryRow {
+    type              : String(1); // 1 goods receipt, 2 invoice
+    posting_date      : Date;
+    fiscal_year       : String(4);
+    document_number   : String(10);
+    currency_document : String(5);
+    value_document    : String;
+    currency_local    : String(5);
+    value_local       : String;
+  }
+  type History {
+    state          : String; // READY, WAITING or NO_ROWS (the line has no receipt or invoice)
+    version        : Integer;
+    detail_version : Integer;
+    published_at   : Timestamp;
+    total_rows     : Integer; // of both types
+    filtered_rows  : Integer; // of the type asked for
+    fiscal_years   : many String(4); // the load's year, and any other year among this line's records
+    rows           : many HistoryRow; // one page, by posting date
+    next_marker    : String;
+  }
+
   // The values a person types have no length here: the handler checks them, so that no refusal repeats one.
   action explore(companies : String, company_code : String(4), basis : String(8), currency : String(3),
     category : String(24), expected_version : Integer, expected_detail_version : Integer,
@@ -109,4 +132,8 @@ service OpenCommitmentDetailService {
   action document(companies : String, company_code : String(4), basis : String(8), currency : String(3),
     category : String(24), expected_version : Integer, expected_detail_version : Integer,
     document_key : String, line_key : String) returns Document;
+
+  action history(companies : String, company_code : String(4), basis : String(8), currency : String(3),
+    category : String(24), expected_version : Integer, expected_detail_version : Integer,
+    document_key : String, line_key : String, type : String, top : Integer, marker : String) returns History;
 }

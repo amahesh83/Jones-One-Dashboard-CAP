@@ -1,0 +1,50 @@
+// The drill-down below an Open Commitment total (docs/drill-down-pilot-contract.md). Actions, so that order numbers and
+// searches stay out of the address. An action gets none of the checks the measure services share on READ: the handler
+// makes each one itself.
+@path    : 'open-commitment-detail'
+@requires: 'DASH_Viewer'
+@impl    : './open-commitment-detail-service.ts'
+service OpenCommitmentDetailService {
+  // One order line. `open` is the published open amount on the chosen basis; the other amounts are worked out from the
+  // line's receipts and invoices for this page. When a page needs too many of those, they and `row_check` are empty,
+  // never cut: the screen says there is too much history to show them.
+  type Row {
+    row_key           : String;
+    document_key      : String(10);
+    line_key          : String(5);
+    document_date     : Date;
+    age_days          : Integer;
+    bucket            : String(8);
+    currency          : String(3);
+    open              : String;
+    ordered           : String;
+    received          : String;
+    invoiced          : String;
+    supplier_code     : String(10);
+    supplier_name     : String @jod.name: true; // only for the roles that may see names; absent for others
+    purchasing_group  : String(3);
+    delivery_completed : Boolean;
+    final_invoice     : Boolean;
+    invoice_expected  : Boolean;
+    return_item       : Boolean;
+    row_check         : Boolean; // the open amount worked out from the line equals the published one; never false
+  }
+
+  // Amounts are exact decimal text in the currency's own places. A WAITING answer carries the published total only.
+  type Explore {
+    state            : String; // READY, WAITING or NO_ROWS
+    version          : Integer; // live Open Commitment version
+    detail_version   : Integer; // live Commitment Ageing version; null when it is not published
+    published_at     : Timestamp;
+    parent_total     : String; // the published group total
+    population_total : String; // all order lines of the group
+    population_rows  : Integer;
+    filtered_total   : String; // the same, until filters are accepted
+    filtered_rows    : Integer;
+    ties             : Boolean; // true only when every condition holds
+    rows             : many Row; // the first 50, by order and item
+  }
+
+  action explore(companies : String, company_code : String(4), basis : String(8), currency : String(3),
+    category : String(24), expected_version : Integer, expected_detail_version : Integer) returns Explore;
+}

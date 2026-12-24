@@ -1,6 +1,7 @@
 {
   "authenticationMethod": "route",
   "welcomeFile": "/index.html",
+  "errorPage": [{ "status": 401, "file": "resources/signin-failed.html" }],
   "logout": {
     "logoutEndpoint": "/do/logout",
     "logoutPage": "/logout.html"

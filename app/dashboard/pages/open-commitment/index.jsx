@@ -9,6 +9,10 @@ import { useEffect, useRef, useState } from 'react';
 import { json, request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
+import { buildHash } from '../../router.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -48,7 +52,7 @@ const GROUPS_SORT = {
 };
 
 const GROUPS_FILTER_HINT = 'Company, basis, currency and category are the only Groups dimensions filtered here, '
-  + 'and every value is sent to the server as an allow-listed $filter predicate. '
+  + 'and each applies to all published groups, not only the rows loaded. '
   + 'Open Commitment has no date dimension, so no date filter applies.';
 
 function snapshotUrl(companies) {
@@ -260,6 +264,14 @@ export function headlineTotals(summary, version) {
   return { company: totals[0].company_code, basis: local.length ? 'LOCAL' : 'DOCUMENT', rows: local.length ? local : totals };
 }
 
+// AUD-01: what the figure covers. The year is the server's; none is assumed.
+export function coversText(summary, version) {
+  const year = summary?.version === version ? String(summary?.ledger_year ?? '') : '';
+  return /^\d{4}$/.test(year)
+    ? `Receipts and invoices to end of ${year}, order status as copied from SAP.`
+    : 'Order status as copied from SAP.';
+}
+
 function Headline({ answer }) {
   return (
     <span className="txt">
@@ -279,6 +291,7 @@ function Headline({ answer }) {
 }
 
 function Exports({ companies, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     const startedGeneration = generationRef.current;
     try {
@@ -293,29 +306,88 @@ function Exports({ companies, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return (
     <div className="open-commitment-exports" aria-label="Export Open Commitment groups">
-      <button type="button" onClick={() => download('csv')}>Export CSV</button>
-      <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+      <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+      <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
+      {exporting.status}
     </div>
   );
 }
 
-function Page({ view }) {
+// Pilot U2: the address keeps the tab and the company, basis, currency and age band, and nothing else
+// (docs/drill-down-pilot-contract.md, "Address"). Only the four published age bands are accepted.
+const AGE_GROUPS = ['0-30', '31-60', '61-90', '91-plus'];
+
+const routeTabOf = (value) => (value === 'rows' || value === 'exports' ? value : null);
+
+export function selectionFromAddress(routeSlice, companies) {
+  const parsed = parseSlice(typeof routeSlice === 'string' ? routeSlice : '');
+  const picked = {};
+  if (parsed.company && (companies === 'all' || String(companies).split(',').includes(parsed.company))) {
+    picked.company_code = parsed.company;
+  }
+  if (parsed.basis) picked.basis = parsed.basis;
+  if (parsed.currency) picked.currency = parsed.currency;
+  if (!Object.keys(picked).length) return null;
+  const label = sliceLabelFor(picked);
+  if (AGE_GROUPS.includes(parsed.ageGroup)) picked.ageGroup = parsed.ageGroup;
+  return { ...picked, companies, label };
+}
+
+export function selectionAddress(slice) {
+  if (!slice) return null;
+  return serializeSlice({
+    company: slice.company_code, basis: slice.basis, currency: slice.currency,
+    ageGroup: AGE_GROUPS.includes(slice.ageGroup) ? slice.ageGroup : undefined,
+  }) || null;
+}
+
+function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const origin = useDataOrigin('open-commitment');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
   const [summary, setSummary] = useState(null);
-  const [tab, setTab] = useState('overview');
-  const [slice, setSlice] = useState(null);
+  const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
+  const [slice, setSlice] = useState(() => selectionFromAddress(routeSlice, view.companies));
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, GROUPS_SORT));
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+
+  // Back, Forward and links: the address changes the page. A selection the address already matches is
+  // left as it is, because it may hold the category, which the address does not.
+  useEffect(() => { setTab(routeTabOf(routeTab) ?? 'overview'); }, [routeTab]);
+  useEffect(() => {
+    setSlice((current) => (selectionAddress(current) === (routeSlice ?? null)
+      ? current : selectionFromAddress(routeSlice, view.companies)));
+    // Anything the page does not accept is taken out of the address, without a new history entry.
+    const clean = selectionAddress(selectionFromAddress(routeSlice, view.companies));
+    if (clean !== (routeSlice ?? null)) {
+      globalThis.history.replaceState(globalThis.history.state, '',
+        buildHash({ name: 'report', id: 'open-commitment', tab: routeTabOf(routeTab), slice: clean }));
+    }
+  }, [routeSlice]);
+
+  // A changed company selection drops the filter, as before; it is not kept for the next companies.
+  const scopeRef = useRef(view.companies);
+  useEffect(() => {
+    if (scopeRef.current === view.companies) return;
+    scopeRef.current = view.companies;
+    choose(null);
+  }, [view.companies]);
+
+  // The page changes the address.
+  function choose(nextSlice, nextTab = tab) {
+    setSlice(nextSlice);
+    setTab(nextTab);
+    onRouteState?.({ tab: routeTabToHashPart(nextTab), slice: selectionAddress(nextSlice) });
+  }
 
   useEffect(() => {
     generationRef.current += 1;
@@ -323,7 +395,6 @@ function Page({ view }) {
     controllerRef.current = controller;
     setData(null);
     setError(null);
-    setSlice(null);
     setSummary(null);
     // A missing total only leaves the headline a dash; the groups report failures.
     json(`${SERVICE}summary(companies=${text(view.companies)})`, { signal: controller.signal })
@@ -343,7 +414,7 @@ function Page({ view }) {
 
   function refreshReport() {
     generationRef.current += 1;
-    setSlice(null);
+    choose(null);
     setReload((value) => value + 1);
   }
 
@@ -359,18 +430,17 @@ function Page({ view }) {
 
   function applySlice(partial) {
     if (data?.version === null || data?.version === undefined) return;
-    setSlice({ ...partial, version: data.version, companies: view.companies });
-    setTab('rows');
+    choose({ ...partial, version: data.version, companies: view.companies }, 'rows');
   }
 
   function onSliceChange(next) {
     if (!next) {
-      setSlice(null);
+      choose(null);
       return;
     }
     if (data?.version === null || data?.version === undefined) return;
     const normalized = { ...next, version: data.version, companies: view.companies };
-    setSlice({ ...normalized, label: normalized.label ?? sliceLabelFor(normalized) });
+    choose({ ...normalized, label: normalized.label ?? sliceLabelFor(normalized) });
   }
 
   // Quick chips edit the same slice dimensions the chart bars set, so the
@@ -380,19 +450,19 @@ function Page({ view }) {
     const picked = {};
     for (const key of SLICE_KEYS) if (clean[key]) picked[key] = clean[key];
     if (!Object.keys(picked).length) {
-      setSlice(null);
+      choose(null);
       return;
     }
     if (data?.version === null || data?.version === undefined) return;
-    setSlice({ ...picked, version: data.version, companies: view.companies, label: sliceLabelFor(picked) });
+    choose({ ...picked, version: data.version, companies: view.companies, label: sliceLabelFor(picked) });
   }
 
   function clearRowFilters() {
-    setSlice(null);
+    choose(null);
   }
 
   const filterFields = groupsFilterFields(view, data, effectiveSlice);
-  const tableVersion = effectiveSlice?.version ?? data?.version ?? null;
+  const tableVersion = data?.version ?? null;
   const appliedFilters = {
     company_code: effectiveSlice?.company_code ?? '',
     basis: effectiveSlice?.basis ?? '',
@@ -434,7 +504,7 @@ function Page({ view }) {
         loadingMessage={effectiveSlice ? 'Loading filtered groups…' : 'Loading Open Commitment groups…'}
         errorMessage="Open Commitment groups could not be loaded"
         onRefresh={refreshReport}
-        onShowAllRows={paged ? undefined : () => setTab('rows')}
+        onShowAllRows={paged ? undefined : () => choose(effectiveSlice, 'rows')}
       />
     );
   }
@@ -462,6 +532,7 @@ function Page({ view }) {
   const scopeBar = (
     <section className="open-commitment-intro" aria-label="Applied scope">
       <p className="open-commitment-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
+      {data && <p className="open-commitment-covers"><strong>{coversText(summary, data.version)}</strong></p>}
       <p>The global dashboard date range does not filter these groups. This is the current published position, not a dated as-of balance: the service returns no as-of date and no coverage date range, so dashboard dates are never applied as an as-of.</p>
       <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. Line-level open commitment detail is not published, so no line drill is offered.</p>
       <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
@@ -501,7 +572,7 @@ function Page({ view }) {
       {status}
       {loadingStatus}
       {data?.version !== null && data?.version !== undefined && <>
-        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="open-commitment-table-hint">Exports cover the full company scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports companies={view.companies} version={data.version} generationRef={generationRef} onError={handleError} />
       </>}
       {data && data.version === null && <p role="status" className="open-commitment-status">Exports are available when a group version is returned for this scope.</p>}
@@ -520,7 +591,7 @@ function Page({ view }) {
         scopeBar={scopeBar}
         headline={<Headline answer={answer} />}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={(next) => choose(effectiveSlice, next)}
         slice={effectiveSlice}
         onSliceChange={onSliceChange}
         sliceLabel={effectiveSlice?.label ?? (effectiveSlice ? sliceLabelFor(effectiveSlice) : undefined)}

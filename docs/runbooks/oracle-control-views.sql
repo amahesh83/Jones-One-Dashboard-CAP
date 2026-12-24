@@ -1,7 +1,9 @@
 -- oracle-control-views.sql: views over the FY2025 oracle (JOD_TESTREF) that give the run its control totals.
 -- NOT RUN: written from the oracle SQL in docs/test-evidence/sql (10 to 50), no HANA session was available. Run each CREATE
 -- on its own, then `SELECT COUNT(*) FROM <view>` and compare one group with the oracle before pointing the run at it.
--- Placeholders: <REF> is the oracle schema (JOD_TESTREF).
+-- Placeholders: <REF> is the oracle schema (JOD_TESTREF); CTL_PEOPLE_ORDERS also uses <SRC> (the source copy the oracle
+-- is built from, JOD_PILOT) and <CLIENT>, as 00-ref-tables.sql does, and <COPIED>, the day that copy was taken from SAP
+-- (2026-12-14 for the FY2025 copy: docs/qas-fy2025-source-counts-2026-12-14.md, section 5).
 --
 -- Why these and not EXP_*: the run's own checks are per company, basis and currency over *every line the ledger can
 -- value*. TR_LINE_EXP is the oracle's per-line table and already leaves out the lines the ledger excludes (unknown
@@ -59,6 +61,27 @@ CREATE VIEW <REF>.CTL_PO_COUNTS AS (
   FROM <REF>.TR_LINE_EXP WHERE CATEGORY = 'PO' AND ITEM_STATE IN ('ACTIVE', 'DELETED') GROUP BY BUKRS);
 -- map: company_code=BUKRS, po_headers=H, po_lines=L
 
+-- people_orders: order headers (standard POs) per company, month and document currency, and the stored value of their
+-- lines not marked for deletion, straight from the source. Not from TR_LINE_EXP: People counts every order created
+-- (B11), also one whose lines are all held, blocked, unreleased, left out by the ledger, or absent. The run keeps the
+-- months of the load's year, adds the currencies for the order count and shifts the value by the currency's places.
+-- Orders with no currency come through as their own row (blank CURRENCY). The build leaves them out (owner decision D4,
+-- docs/blank-source-values.md) and the run checks their number against that row; their value is not used.
+-- A table, not a view: the source copy is dropped later. It keeps the day of the copy and the day it was made apart.
+-- Scope rule: an order with a blank company code is left out. The load reads orders company by company (T001), so it can
+-- never hold one. In the FY2025 copy this leaves out 1 order (found 2026-12-23); every company is still matched exactly.
+-- Count them before creating the table, and record the number:
+--   SELECT COUNT(DISTINCT EBELN) FROM <SRC>.EKKO
+--   WHERE MANDT = '<CLIENT>' AND BSTYP = 'F' AND BEDAT LIKE '<YEAR>%' AND LENGTH(TRIM(BUKRS)) = 0;
+CREATE COLUMN TABLE <REF>.CTL_PEOPLE_ORDERS AS (
+  SELECT k.BUKRS, SUBSTRING(k.BEDAT,1,6) AS PERIOD, COALESCE(k.WAERS,'') AS CURRENCY, COUNT(DISTINCT k.EBELN) AS H,
+         COALESCE(SUM(CASE WHEN LENGTH(TRIM(COALESCE(p.LOEKZ,''))) = 0 THEN p.NETWR ELSE 0 END),0) AS AMOUNT,
+         TO_DATE('<COPIED>') AS COPIED_FROM_SAP_ON, CURRENT_DATE AS CREATED_ON
+  FROM <SRC>.EKKO k LEFT JOIN <SRC>.EKPO p ON p.MANDT = k.MANDT AND p.EBELN = k.EBELN
+  WHERE k.MANDT = '<CLIENT>' AND k.BSTYP = 'F' AND LENGTH(TRIM(k.BUKRS)) > 0
+  GROUP BY k.BUKRS, SUBSTRING(k.BEDAT,1,6), COALESCE(k.WAERS,''));
+-- map people_orders: company_code=BUKRS, period=PERIOD, currency=CURRENCY, po_headers=H, total=AMOUNT
+
 -- allocation_accounts: per company, the EKKN account rows of the selected PO lines and how many of those lines have any
 -- (TR_ALLOC, 80-allocation-fiscal-payables.sql: one row per account line; lines with none are the 'UNASSIGNED' rows).
 -- A line whose weights add to zero is missing from TR_ALLOC altogether; the app refuses such a line, so a difference shows up as a refusal.
@@ -96,4 +119,4 @@ CREATE VIEW <REF>.CTL_PAYABLES_SPECIAL AS (
   FROM <REF>.EXP_PAYABLES_AGEING WHERE KIND = 'SPECIAL_GL' GROUP BY BUKRS, BASIS, CCY);
 
 -- Clean-up when the test is over:
--- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP VIEW <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP TABLE <REF>.CTL_PEOPLE_ORDERS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP VIEW <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;

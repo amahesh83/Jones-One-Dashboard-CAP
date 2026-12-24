@@ -47,6 +47,7 @@ async function mockOpenCommitment(page, {
   failExportOnce = false,
   failRowsOnce = false,
   holdSliceContaining = null,
+  summary = null,
 } = {}) {
   const requests = [];
   const sliceGate = gate();
@@ -58,6 +59,10 @@ async function mockOpenCommitment(page, {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
     requests.push({ path, search: url.searchParams });
+    if (summary && path.includes('/summary(')) {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(summary) });
+      return;
+    }
     if (path.endsWith('/Groups')) {
       const skip = Number(url.searchParams.get('$skip') ?? 0);
       const expected = url.searchParams.get('expected_version');
@@ -262,6 +267,22 @@ test('Open Commitment shows exact grouped values, pages on demand and pins expor
   }
 });
 
+// AUD-01: the figure says what it covers, with the year only when the server gives it.
+for (const [title, year, text] of [
+  ['with the year the server gives', '2025', 'Receipts and invoices to end of 2025, order status as copied from SAP.'],
+  ['without a year when the server gives none', null, 'Order status as copied from SAP.'],
+]) {
+  test(`Open Commitment says what the figure covers, ${title}`, async ({ page }) => {
+    await mockOpenCommitment(page, {
+      summary: { version: 8, readiness: 'ready', ledger_year: year, not_published: [], totals: [] },
+    });
+    await openReport(page);
+    const panel = page.getByRole('region', { name: 'Open Commitment report' });
+    await expect(panel.getByText(text, { exact: true })).toBeVisible();
+    if (!year) await expect(panel.getByText(/Receipts and invoices to end of/)).toHaveCount(0);
+  });
+}
+
 test('Open Commitment works without dashboard dates and does not imply an empty total', async ({ page }) => {
   const requests = await mockOpenCommitment(page, { groups: [] });
   await openReport(page, { dates: false });
@@ -330,6 +351,48 @@ test('a chart bar slice re-queries Groups on the server and clearing it restores
   await expect(panel.getByRole('row', { name: /S001.*PO.*LOCAL.*JPY.*12500\.000000.*10$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /S001.*PO.*DOCUMENT.*BHD.*90\.125000.*9$/ })).toBeVisible();
   expect(requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(groupsBeforeClear + 1);
+});
+
+// Pilot U2: the address keeps the tab and the selection, and nothing else.
+const address = (page) => page.evaluate(() => decodeURIComponent(globalThis.location.hash));
+const filterOf = (response) => new URL(response.url()).searchParams.get('$filter');
+
+test('the address keeps the tab and selection, and a reload restores them', async ({ page }) => {
+  await mockOpenCommitment(page, { groups: createGroups(3) });
+  await openReport(page);
+  const panel = page.getByRole('region', { name: 'Open Commitment report' });
+  // The click reads the slice with its category, which the address does not keep. That read is answered before the
+  // reload's own read is listened for, or it could be taken for it.
+  const filtered = () => page.waitForResponse((response) => response.url().includes('/odata/v4/open-commitment/Groups?') && filterOf(response) !== null);
+  const clicked = filtered();
+  await panel.getByRole('button', { name: /Filter rows: S001, DOCUMENT basis, BHD, category PO/ }).click();
+  await clicked;
+  await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows?slice=company=S001;basis=DOCUMENT;currency=BHD');
+
+  const reread = filtered();
+  await page.reload();
+  expect(filterOf(await reread)).toBe("company_code eq 'S001' and basis eq 'DOCUMENT' and currency eq 'BHD'");
+  await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+
+  await page.getByRole('button', { name: 'Clear slice filter' }).click();
+  await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows');
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect.poll(() => address(page)).toBe('#/report/open-commitment');
+});
+
+test('only the four published age bands and known keys stay in the address', async ({ page }) => {
+  await mockOpenCommitment(page, { groups: createGroups(3) });
+  await openReport(page);
+  for (const [given, kept] of [
+    ['company=S001;ageGroup=91-plus', 'company=S001;ageGroup=91-plus'],
+    ['company=S001;ageGroup=7-12;supplier=V1', 'company=S001'],
+    ['company=S999;currency=JPY;ageGroup=0-30', 'currency=JPY;ageGroup=0-30'],
+  ]) {
+    await page.evaluate((value) => {
+      globalThis.location.hash = '#/report/open-commitment/rows?slice=' + encodeURIComponent(value);
+    }, given);
+    await expect.poll(() => address(page)).toBe('#/report/open-commitment/rows?slice=' + kept);
+  }
 });
 
 test('switching directly to a second Open Commitment chart slice clears the first slice rows while loading', async ({ page }) => {

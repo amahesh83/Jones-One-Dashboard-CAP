@@ -28,7 +28,7 @@ const VIEWPORTS = [
 const AUTHORISED_ROLES = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'];
 
 const SCREENS = [
-  { hash: '#/home', heading: 'Business overview', showFilter: true },
+  { hash: '#/home', heading: 'Home', showFilter: true },
   { hash: '#/area/procurement', heading: 'Procurement', showFilter: true },
   { hash: '#/area/payables', heading: 'Finance & Payables', showFilter: true },
   { hash: '#/area/projects', heading: 'Projects & Margins', showFilter: true },
@@ -50,7 +50,7 @@ async function mockAdminAccess(page) {
 async function openApp(page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 }
 
 async function chooseScope(page, { companies = [], all = false } = {}) {
@@ -364,7 +364,7 @@ test('mobile rail drawer is accessible and keyboard operable at 768, 390 and 320
     expect(box.x, `drawer x at ${viewport.width}px`).toBeGreaterThanOrEqual(0);
     expect(box.width, `drawer width at ${viewport.width}px`).toBeLessThanOrEqual(viewport.width);
     expect(box.x + box.width, `drawer right at ${viewport.width}px`).toBeLessThanOrEqual(viewport.width + 0.5);
-    await expect(primary.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
+    await expect(primary.getByRole('button', { name: 'Home', exact: true })).toBeFocused();
     for (const label of ['Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance']) {
       await expect(reportsNav.getByRole('button', { name: label, exact: true })).toBeVisible();
     }
@@ -510,7 +510,7 @@ test('reduced-motion preference disables transition and animation timing on Over
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await openApp(page);
   await chooseScope(page, { companies: ['S001'] });
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 
   const home = await page.evaluate(() => {
     const read = (selector) => {
@@ -578,7 +578,7 @@ test('1440x900 at 200% zoom reflow (720x450 CSS px) keeps key screens inside the
   }
 
   // At 720 CSS px the layout is in mobile mode: the drawer opens within the viewport.
-  await openScreen(page, { hash: '#/home', heading: 'Business overview' });
+  await openScreen(page, { hash: '#/home', heading: 'Home' });
   const menuButton = page.getByRole('button', { name: 'Open navigation' });
   await expect(menuButton).toBeVisible();
   await menuButton.click();

@@ -23,7 +23,7 @@ test('supplier class amounts stay currency-specific, signed, grouped and never c
   assert.match(ready.ariaLabel, /Creditor: /);
   assert.match(ready.ariaLabel, /company S001/);
   assert.match(ready.ariaLabel, /basis DOCUMENT/);
-  assert.match(ready.ariaLabel, /effective 2026-03-01 to 2026-03-31/);
+  assert.match(ready.ariaLabel, /effective 1 Mar 2026 to 31 Mar 2026/);
   assert.match(ready.ariaLabel, /exact source 777\.123400/);
 
   const credit = supplierAmount('-100.5000', { iso: 'JPY', basis: 'LOCAL', company: 'S001' });
@@ -51,15 +51,15 @@ test('supplier class amounts stay currency-specific, signed, grouped and never c
   ]);
   assert.equal(classLabel('UNCLASSIFIED'), 'Unclassified');
   assert.equal(classLabel('UNKNOWN_KEY'), 'UNKNOWN_KEY');
-  assert.equal(postingDates({ from: '2026-03-01', to: '2026-03-31' }, null), '2026-03-01 to 2026-03-31');
+  assert.equal(postingDates({ from: '2026-03-01', to: '2026-03-31' }, null), '1 Mar 2026 to 31 Mar 2026');
   assert.equal(
     postingDates(
       { from: '2026-03-10', to: '2026-03-20', narrowed: true },
       { covered_from: '2026-03-01', covered_to: '2026-03-31' },
     ),
-    '2026-03-10 to 2026-03-20',
+    '10 Mar 2026 to 20 Mar 2026',
   );
-  assert.equal(postingDates({}, { covered_from: '2025-01-01', covered_to: '2025-12-31' }), '2025-01-01 to 2025-12-31');
+  assert.equal(postingDates({}, { covered_from: '2025-01-01', covered_to: '2025-12-31' }), '1 Jan 2025 to 31 Dec 2025');
   assert.equal(postingDates({}, {}), undefined);
 });
 
@@ -71,7 +71,7 @@ test('supplier PO counts stay whole integers, group only above 999 and keep miss
   assert.equal(poCount(null).state, 'null');
   assert.notEqual(poCount(null).display, '0');
   assert.equal(poCount('0').state, 'zero');
-  assert.equal(serviceCoverage({ date_from: '2025-01-01', date_to: '2025-01-31' }), '2025-01-01 to 2025-01-31');
+  assert.equal(serviceCoverage({ date_from: '2025-01-01', date_to: '2025-01-31' }), '1 Jan 2025 to 31 Jan 2025');
   assert.equal(serviceCoverage({}), null);
 });
 

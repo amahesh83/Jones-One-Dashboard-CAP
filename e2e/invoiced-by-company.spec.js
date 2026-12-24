@@ -108,7 +108,7 @@ for (const theme of ['light', 'dark']) {
     await expect(panel.locator('.invoiced-by-company-meta'))
       .toContainText(`Data version ${summary.version}`);
     await expect(panel.locator('.invoiced-by-company-meta'))
-      .toContainText(`${summary.covered_from} to ${summary.covered_to}`);
+      .toContainText('1 Jan 2026 to 5 Jan 2026');
 
     const basisRank = (basis) => (basis === 'DOCUMENT' ? 0 : basis === 'LOCAL' ? 1 : 2);
     const combos = [...new Map(summary.totals.map((item) => [`${item.basis}|${item.currency}`, item])).values()]
@@ -302,10 +302,10 @@ test('partial coverage and not_published companies are stated beside the returne
 
   await expect(panel.locator('.invoiced-by-company-meta')).toContainText('Data version 3');
   await expect(panel.locator('.invoiced-by-company-meta'))
-    .toContainText('Published coverage: 2026-01-05 to 2026-01-20');
+    .toContainText('Published coverage: 5 Jan 2026 to 20 Jan 2026');
   await expect(panel.getByText('Not published for: S002')).toBeVisible();
   await expect(panel.getByText(
-    /Partial: the data covers 2026-01-05 to 2026-01-20, and you asked for 2026-01-01 to 2026-01-31/,
+    /Partial: the data covers 5 Jan 2026 to 20 Jan 2026, and you asked for 1 Jan 2026 to 31 Jan 2026/,
   )).toBeVisible();
   const bars = panel.getByRole('group', { name: 'Invoiced amount bars by company' });
   await expect(bars.getByRole('button')).toHaveCount(2);
@@ -314,7 +314,7 @@ test('partial coverage and not_published companies are stated beside the returne
 });
 
 for (const [readiness, message] of [
-  ['wrong-period', 'No data for these dates. The data covers 2026-02-01 to 2026-02-28.'],
+  ['wrong-period', 'No data for these dates. The data covers 1 Feb 2026 to 28 Feb 2026.'],
   ['no-data', 'No invoices in this selection.'],
 ]) {
   test(`${readiness} shows an honest empty state, never zero bars`, async ({ page }) => {
@@ -520,7 +520,7 @@ test('Invoiced by company target report shell: back link, question, date semanti
   await page.getByRole('button', { name: 'Close definition' }).click();
 
   await expect(panel.getByRole('heading', { name: 'How much was invoiced in each company?' })).toBeVisible();
-  await expect(panel.getByText(/Posting date · 2026-01-01 to 2026-01-31 inclusive/)).toBeVisible();
+  await expect(panel.getByText(/Posting date · 1 Jan 2026 to 31 Jan 2026 inclusive/)).toBeVisible();
   await expect(panel.getByText(/Published data · version 31/)).toBeVisible();
   await expect(panel.getByText('On-screen only')).toBeVisible();
 

@@ -1,5 +1,6 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { ExportDialog } from '../../export-dialog.jsx';
+import { EXPORT_BUSY_TEXT } from '../../export-limits.js';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
@@ -45,6 +46,7 @@ import {
   unresolvedOrigins,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const INVOICED_NOTES = notesFor('invoiced');
@@ -237,7 +239,7 @@ function postingBounds(view, slice) {
 
 function noOverlapMessage(view, slice) {
   if (!postingBounds(view, slice).noOverlap) return null;
-  return `No invoice lines: ${monthLabel(slice.month)} is outside the selected posting-date range ${view.from} to ${view.to}. The scope is not widened.`;
+  return `No invoice lines: ${monthLabel(slice.month)} is outside the selected posting-date range ${datedText(view.from)} to ${datedText(view.to)}. The scope is not widened.`;
 }
 
 function exactMagnitude(amount, scale) {
@@ -471,7 +473,7 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
         <ReportStatePanel
           state="truncated"
           title="Supplier-class breakdown truncated"
-          reason="The supplier-class breakdown exceeds the server's 100,000-row limit for these dates. Invoiced totals and rows are unchanged."
+          reason="The supplier-class breakdown is too large for these dates. Invoiced totals and rows are unchanged."
           nextStep={activeLocal ? 'Narrow the supplier-class dates further to load this breakdown.' : 'Narrow the supplier-class dates to load this breakdown.'}
           hint="Only the supplier-class panel is affected; the dashboard scope is not changed."
         />
@@ -497,7 +499,7 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
           key={`${group.company_code}|${group.basis}|${group.currency}`}
           group={group}
           onSlice={onSlice}
-          dates={windowRange.from && windowRange.to ? `${windowRange.from} to ${windowRange.to}` : undefined}
+          dates={windowRange.from && windowRange.to ? `${datedText(windowRange.from)} to ${datedText(windowRange.to)}` : undefined}
           valueState={valueState}
         />
       ))}
@@ -651,7 +653,7 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
 
 function AppliedScope({ view, activeBasis }) {
   const companies = companyScopeText(view.companies);
-  const dates = view.from && view.to ? `${view.from} to ${view.to} (inclusive)` : 'All posting dates';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} (inclusive)` : 'All posting dates';
   const currencyBasis = activeBasis === 'DOCUMENT'
     ? 'Document currency only — local amounts are hidden in totals, chart, supplier classes and row columns. The summary and export services return both bases and do not accept a basis filter.'
     : activeBasis === 'LOCAL'
@@ -758,7 +760,7 @@ function RowDrawer({ row, onClose, basis = null, valueState = 'ready', partialRe
       ];
   const facts = [
     ['Company', row.company_code ?? '—'],
-    ['Posting date', row.posting_date ?? '—'],
+    ['Posting date', datedText(row.posting_date ?? '—')],
     ['Document', row.document_key ?? '—'],
     ['Line', row.line_key ?? '—'],
     ['Source', row.origin ? originLabel(row.origin) : '—'],
@@ -792,13 +794,14 @@ function RowDrawer({ row, onClose, basis = null, valueState = 'ready', partialRe
 }
 
 function Export({
-  view, version, onError, activeBasis = null, coverageNote, unpublishedCompanies, isoCurrencies,
+  view, version, onError, onBusy, activeBasis = null, coverageNote, unpublishedCompanies, isoCurrencies,
   appliedFilters, exclusions, rowCount,
 }) {
   const [openFormat, setOpenFormat] = useState(null);
 
   async function download(format, signal) {
     onError(null);
+    onBusy(false);
     const response = await fetch(`${SERVICE}exportLines(companies=${text(view.companies)},format='${format}',`
       + `expected_version=${version}${dated(view)})`, { signal });
     if (!response.ok) {
@@ -837,17 +840,17 @@ function Export({
           companies={companyScopeText(view.companies)}
           coverageNote={coverageNote}
           unpublishedCompanies={unpublishedCompanies}
-          dateRange={view.from && view.to ? `${view.from} to ${view.to} inclusive` : 'All posting dates'}
+          dateRange={view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} inclusive` : 'All posting dates'}
           version={version}
           basis={basisText}
           isoCurrencies={isoCurrencies}
           appliedFilters={appliedFilters}
           exclusions={exclusions}
           rowCount={rowCount}
-          rowLimit={5000}
           initialFormat={openFormat}
           onDownload={download}
           onError={onError}
+          onBusyAfterClose={() => onBusy(true)}
           onClose={() => setOpenFormat(null)}
         />
       )}
@@ -859,6 +862,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const preferences = useReportNumberPreferences();
   const [card, setCard] = useState(null);
   const [error, setError] = useState(null);
+  // Held here so it shows whichever tab is open when the refusal arrives.
+  const [exportBusy, setExportBusy] = useState(false);
   const [run, setRun] = useState(0);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
@@ -1124,6 +1129,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   if (errorInfo?.state === 'unpublished') serviceState = 'unpublished';
   else if (errorInfo?.state === 'stale') serviceState = 'version-changed';
   else if (errorInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (errorInfo?.state === 'sign-in') serviceState = 'sign-in';
   else if (errorInfo) serviceState = 'error';
   else if (!card) serviceState = 'loading';
   else serviceState = valueState === 'partial' ? 'partial' : (stateMap[card.readiness] ?? 'unknown');
@@ -1145,7 +1151,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         code,
         state: card.readiness === 'partial' ? 'partial' : 'ready',
         stateLabel: card.readiness === 'partial' ? 'Partial coverage' : 'Published',
-        detail: `${card.covered_from} to ${card.covered_to}`,
+        detail: `${datedText(card.covered_from)} to ${datedText(card.covered_to)}`,
       });
     }
     for (const code of selectedCodes ?? []) {
@@ -1154,7 +1160,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         code,
         state: card.readiness === 'no-data' ? 'no-data' : 'ready',
         stateLabel: card.readiness === 'no-data' ? 'No activity' : 'Published',
-        detail: `${card.covered_from} to ${card.covered_to}`,
+        detail: `${datedText(card.covered_from)} to ${datedText(card.covered_to)}`,
       });
     }
   }
@@ -1162,8 +1168,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     reporting: reportingCompanies,
     total: totalCompanies ?? undefined,
     note: card.readiness === 'partial'
-      ? `Partial coverage: the data covers ${card.covered_from} to ${card.covered_to}.`
-      : `Published data covers ${card.covered_from} to ${card.covered_to}.`,
+      ? `Partial coverage: the data covers ${datedText(card.covered_from)} to ${datedText(card.covered_to)}.`
+      : `Published data covers ${datedText(card.covered_from)} to ${datedText(card.covered_to)}.`,
     items: coverageItems,
   } : undefined;
 
@@ -1191,8 +1197,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     : null;
   const exportCoverageNote = card
     ? (card.readiness === 'partial'
-      ? `Partial coverage: published data covers ${card.covered_from} to ${card.covered_to}.`
-      : `Published data covers ${card.covered_from} to ${card.covered_to}.`)
+      ? `Partial coverage: published data covers ${datedText(card.covered_from)} to ${datedText(card.covered_to)}.`
+      : `Published data covers ${datedText(card.covered_from)} to ${datedText(card.covered_to)}.`)
     : '';
 
   const figureDates = cardEffectiveDates(card, view);
@@ -1292,6 +1298,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           view={view}
           version={card.version}
           onError={setError}
+          onBusy={setExportBusy}
           activeBasis={activeBasis}
           coverageNote={exportCoverageNote}
           unpublishedCompanies={notPublished}
@@ -1316,12 +1323,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       label: 'Currency',
       text: 'Document and local currencies are kept separate. Group EUR is unavailable because there is no approved server-side conversion contract; amounts are never converted or combined in the browser.',
     },
-    { label: 'Data version', text: `Data version ${card.version}, covering ${card.covered_from} to ${card.covered_to}.` },
+    { label: 'Data version', text: `Data version ${card.version}, covering ${datedText(card.covered_from)} to ${datedText(card.covered_to)}.` },
   ] : undefined;
   const periodControl = (
     <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
-      title={view.from && view.to ? `${view.from} to ${view.to} inclusive` : 'All posting dates'}>
-      Posting dates: {view.from && view.to ? `${view.from} to ${view.to}` : 'All dates'}
+      title={view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} inclusive` : 'All posting dates'}>
+      Posting dates: {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}
     </button>
   );
   const explore = [
@@ -1358,7 +1365,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         question="Which invoices came through without a PO?"
         explanation="Includes PO, non-PO and unresolved origins; PO and No PO stay separate. Document and local currencies are kept separate and never converted or combined. Choosing Document currency in filters limits totals, chart, supplier classes and row columns to the Document basis; exports still contain both bases."
         coverage={coverage}
-        scopeBar={<AppliedScope view={view} activeBasis={activeBasis} />}
+        scopeBar={(
+          <>
+            <AppliedScope view={view} activeBasis={activeBasis} />
+            {exportBusy && <p className="export-run-status" role="status">{EXPORT_BUSY_TEXT}</p>}
+          </>
+        )}
         tab={tab}
         onTabChange={changeTab}
         slice={frameSlice}

@@ -10,7 +10,7 @@ const rowPattern = (...parts) => {
   const escape = (part) => String(part).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`${parts.map(escape).join('.*')}$`);
 };
-const signedBhdRow = rowPattern('S001', '2026-01-01', '4500000010', '00010', 'PO', amount, 'BHD', '-410.000000', 'JOD');
+const signedBhdRow = rowPattern('S001', '1 Jan 2026', '4500000010', '00010', 'PO', amount, 'BHD', '-410.000000', 'JOD');
 const committedRow = (index = 0, more = {}) => {
   const samples = [
     ['2026-01-01', '4500000010', '00010', 'PO', amount, 'BHD', '-410.000000', 'JOD'],
@@ -114,10 +114,10 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   await expect(panel.getByText(/^PO document date, including both boundary dates; the range does not filter posting date/)).toBeVisible();
   await expect(panel.getByText(/not converted or totalled across currencies/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
-  await expect(panel.getByText('Applied document-date scope: 2026-01-01 to 2026-01-31 inclusive')).toBeVisible();
+  await expect(panel.getByText('Applied document-date scope: 1 Jan 2026 to 31 Jan 2026 inclusive')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
   await expect(panel.getByRole('row', { name: signedBhdRow })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*31 Jan 2026.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /4500000012/ })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);
   await expect(panel.getByText(/No combined total is shown here/i)).toBeVisible();
@@ -202,7 +202,7 @@ test('empty Committed rows stay unknown while an observed zero row remains visib
   expect(mock.requests.filter(({ path, query }) => path.endsWith('/Lines') && query.get('$count') === 'true')).toHaveLength(0);
   await page.getByRole('button', { name: /S001/ }).first().click(); await page.getByRole('checkbox', { name: 'S001', exact: true }).uncheck();
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
-  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*31 Jan 2026.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible(); expect(mock.requests.filter(({ path }) => path.endsWith('/Lines')).at(-1).query.get('companies')).toBe('S002');
 });
 
@@ -251,11 +251,11 @@ test('a delayed export conflict from an old company scope cannot clear the new s
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
   await page.getByRole('tab', { name: 'Overview' }).click();
-  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*31 Jan 2026.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   const lateResponse = page.waitForResponse((response) => response.url().includes('/exportLines('));
   mock.pendingExport.release(); expect((await lateResponse).status()).toBe(409);
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*31 Jan 2026.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await page.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('button', { name: 'Export CSV' })).toBeVisible();
 });
@@ -295,7 +295,7 @@ test('changing company scope aborts a pending Committed page request', async ({ 
   await page.getByRole('checkbox', { name: 'S002', exact: true }).check(); await page.getByRole('button', { name: 'Show' }).click();
   await expect.poll(() => page.evaluate(() => globalThis.abortedCommittedPages)).toEqual(['50']);
   await expect(panel.getByText('Applied company scope: S002')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*31 Jan 2026.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   expect(mock.requests.filter(({ path }) => path.endsWith('/Lines')).at(-1).query.get('companies')).toBe('S002'); mock.nextPage.release();
 });
 
@@ -311,7 +311,7 @@ test('a company chip slice re-queries Lines on the server and clearing it restor
   expect(sliceUrl.searchParams.get('expected_version')).toBe('7');
   await expect(page.getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Clear slice filter' })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /S002.*2026-01-31.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /S002.*31 Jan 2026.*4500000011.*00020.*PO.*0\.000000.*BHD.*0\.000000.*JOD$/ })).toBeVisible();
   await expect(panel.getByRole('row', { name: /4500000010/ })).toHaveCount(0);
   const linesBeforeClear = mock.requests.filter(({ path }) => path.endsWith('/Lines')).length;
   await page.getByRole('button', { name: 'Clear slice filter' }).click();

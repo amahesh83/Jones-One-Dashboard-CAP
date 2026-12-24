@@ -65,6 +65,8 @@ modules:
           name: jod-srv
           url: ~{srv-url}
           forwardAuthToken: true
+          # A large export sends nothing until the whole file is built and checked (default wait: 30 seconds).
+          timeout: 300000
 
 resources:
   - name: jod-db

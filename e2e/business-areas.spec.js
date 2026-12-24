@@ -45,13 +45,13 @@ test('lists each area with its available reports and collapsed coming-later list
   await expect(page.getByRole('heading', { level: 1, name: 'Reports' })).toBeVisible();
   await expect(page.getByText('Report library', { exact: true })).toBeVisible();
   await expect(library.locator('.library-area-card')).toHaveCount(5);
-  // Honest grouping labels: every area shows its Report available group (a working
+  // Honest grouping labels: every area shows its Screen ready group (a working
   // screen, not a claim that data is live), and the intro says data status is shown
   // in the report and held and upcoming routes are kept out of this list.
   await expect(library.locator('.library-intro')).toContainText('Whether data is available for your selection is shown in the report.');
   await expect(library.locator('.library-intro')).toContainText('Held and upcoming routes are listed separately');
   for (const area of await library.locator('.library-area-card').all()) {
-    await expect(area.getByRole('heading', { level: 3, name: 'Report available' })).toBeVisible();
+    await expect(area.getByRole('heading', { level: 3, name: 'Screen ready' })).toBeVisible();
     await expect(area.getByRole('heading', { level: 3, name: 'Published' })).toHaveCount(0);
     await expect(area.locator('.library-status-group')).toHaveCount(0);
   }
@@ -136,8 +136,8 @@ test('held and upcoming routes are never grouped as available reports', () => {
   // Real registered reports use their registry readiness; unknown ids are never available.
   expect(pageReadiness('invoiced')).toBe('ready');
   expect(pageReadiness({ id: 'not-in-the-registry' })).toBe('upcoming');
-  // Ready means the screen exists, labelled Report available, not data live/Published.
-  expect(readinessStatus('ready')).toEqual({ key: 'available', label: 'Report available' });
+  // Ready means the screen exists, labelled Screen ready, not data live/Published.
+  expect(readinessStatus('ready')).toEqual({ key: 'available', label: 'Screen ready' });
   expect(readinessStatus('held')).toEqual({ key: 'held', label: 'Held' });
   expect(readinessStatus('upcoming')).toEqual({ key: 'upcoming', label: 'Upcoming' });
 });

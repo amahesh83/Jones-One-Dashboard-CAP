@@ -5,6 +5,7 @@ import test, { after } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import cds from '@sap/cds';
 import { grant, publishSynthetic, startServer } from './server.js';
+import { exportLimits } from '../srv/export.ts';
 
 const { db, call, stop } = await startServer({
   alice: { roles: ['DASH_Viewer'] }, bob: { roles: ['DASH_Viewer'] }, dave: { roles: ['DASH_Viewer'] },
@@ -102,7 +103,11 @@ test('posting dates narrow the file', async () => {
   assert.deepEqual(rows.map((row) => row.slice(0, 15)), ['S002,2026-01-05']);
 });
 
-test('5,000 rows export; one more refuses the whole file', async () => {
+test('5,000 rows export; one more refuses the whole file', async (t) => {
+  // The limit of a CSV file is 500,000 rows (test/export-paged.test.js). The boundary is checked here at 5,000.
+  const limit = exportLimits.csv;
+  exportLimits.csv = 5000;
+  t.after(() => { exportLimits.csv = limit; });
   const remove = await addLines(4996, 'BULK');
   assert.equal(parts((await csv('alice')).body).rows.length, 5000);
   const removeOne = await addLines(1, 'ONE-MORE');

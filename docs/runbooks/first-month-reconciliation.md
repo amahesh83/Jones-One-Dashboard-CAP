@@ -57,7 +57,7 @@ never add document to local. PO plus non-PO equals the dashboard total.
 Where the numbers come from:
 
 - **Dashboard:** Invoiced, the month's first to last day, one company at a time. Note the version shown.
-- **Rows and export:** same version and dates. Export refuses more than 5,000 rows; narrow by dates.
+- **Rows and export:** same version and dates. Export refuses more than 500,000 rows as CSV and 5,000 as Excel; narrow by dates.
 - **Publish gate:** `jod_mart_ControlTotals` for the version, by company, month, basis and currency. It
   must match the source's own totals **exactly**, amounts and line counts, or the load cannot go live.
 - **SAP:** the report Finance names (build plan lists FBL1N, MIR5, ME80FN), limited to FY 2025.

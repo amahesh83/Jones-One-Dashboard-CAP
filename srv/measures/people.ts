@@ -284,10 +284,16 @@ function classificationFor(creator: string, identities: IdentityMap, list: Creat
   return UNCLASSIFIED;
 }
 
-function assertCreatorFree(payload: unknown, creators: readonly string[]): void {
-  const text = JSON.stringify(payload);
-  if (creators.some((creator) => !/^\d+$/.test(creator) && text.includes(creator))) {
-    refuse('A creator aggregate must never carry a creator ID');
+// The only fields an aggregate of creator classes holds. A creator ID has no field, and each dimension must come from
+// its own list. Nothing is searched for by its text, so a user called like a company, a currency or "PO" is counted
+// like anyone else.
+const AGGREGATE_FIELDS = new Set(['company', 'kind', 'currency', 'classification', 'amount', 'documents', 'basis', 'label', 'ruleset']);
+
+function assertCreatorFree(groups: readonly CreatorGroup[], companies: ReadonlySet<string>, currencies: ReadonlySet<string>): void {
+  if (groups.some((group) => Object.keys(group).some((field) => !AGGREGATE_FIELDS.has(field)) ||
+    !companies.has(group.company) || !KINDS.has(group.kind) || !currencies.has(group.currency) ||
+    ![TECHNICAL, BUSINESS, UNCLASSIFIED].includes(group.classification))) {
+    refuse('A creator aggregate may hold only its listed fields');
   }
 }
 
@@ -302,9 +308,11 @@ export function creatorSplit(
     end: string;
     /** Also keep each creator's ID in the group key and output (only after admin opt-in). */
     splitByCreator?: boolean;
+    /** With no technical key, still list the activity, every creator unclassified: no technical/business split. */
+    listUnclassified?: boolean;
   },
 ): CreatorSplit {
-  const { identities, creatorList, companies, start, end, splitByCreator = false } = options;
+  const { identities, creatorList, companies, start, end, splitByCreator = false, listUnclassified = false } = options;
   validateIdentities(identities);
   const list = validateCreatorList(creatorList);
   validateListAgreement(list, identities);
@@ -312,7 +320,8 @@ export function creatorSplit(
     [...companies].some((company) => typeof company !== 'string' || !validKey(company)) ||
     !isIsoDate(start) || !isIsoDate(end) || end < start) refuse('Explicit company scope and ordered creation-date bounds required');
   const inScope = validateRows(rows).filter((row) => companies.has(row.company) && row.created >= start && row.created <= end);
-  if (!list.technical.size && !identities.technicalUsers.size) {
+  const noTechnicalKey = !list.technical.size && !identities.technicalUsers.size;
+  if (noTechnicalKey && !listUnclassified) {
     return {
       state: 'not_available',
       documents: inScope.length,
@@ -336,7 +345,8 @@ export function creatorSplit(
   }
   const totals = new Map<string, { amount: ExactAmount; documents: number }>();
   for (const row of inScope) {
-    const classification = classificationFor(row.creator, identities, list);
+    // Without a technical key nobody can be told from a system account, so no one is called business either.
+    const classification = noTechnicalKey ? UNCLASSIFIED : classificationFor(row.creator, identities, list);
     const key = `${row.company}\u0000${row.kind}\u0000${row.currency}\u0000${classification}${splitByCreator ? `\u0000${row.creator}` : ''}`;
     const previous = totals.get(key);
     totals.set(key, {
@@ -367,6 +377,6 @@ export function creatorSplit(
     business_label: BUSINESS_FLOOR_LABEL,
     ruleset: PEOPLE_RULESET,
   };
-  if (!splitByCreator) assertCreatorFree(split, inScope.map((row) => row.creator));
+  if (!splitByCreator) assertCreatorFree(groups, companies, new Set(inScope.map((row) => row.currency)));
   return split;
 }

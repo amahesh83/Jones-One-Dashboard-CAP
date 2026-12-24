@@ -348,6 +348,47 @@ function invoiceSummary(state, args) {
   };
 }
 
+// invoiced/monthly (AUD-70): the same lines by calendar month of the posting date, one row per month, company,
+// basis and currency. A month without lines has no row.
+function invoiceMonthly(state, args) {
+  const summary = invoiceSummary(state, args);
+  if (summary.status !== 200) return summary;
+  const rest = { ...summary.body };
+  delete rest.totals;
+  const codes = selectedCodes(args.companies, state).filter((code) => !state.unpublished.includes(code));
+  const from = args.date_from ?? '';
+  const to = args.date_to ?? '';
+  const groups = new Map();
+  const unknown = new Map();
+  for (const row of state.lines) {
+    if (!codes.includes(row.company_code)) continue;
+    if ((from && row.posting_date < from) || (to && row.posting_date > to)) continue;
+    const month = row.posting_date.slice(0, 7);
+    for (const [basis, currency, amount] of [
+      ['DOCUMENT', row.currency_document, row.net_document],
+      ['LOCAL', row.currency_local, row.net_local],
+    ]) {
+      const key = [month, row.company_code, basis, currency].join('|');
+      const where = row.origin === 'PO' || row.origin === 'NON_PO' ? groups : unknown;
+      const current = where.get(key) ?? { month, company_code: row.company_code, basis, currency, amounts: [], lines: 0 };
+      current.amounts.push(amount);
+      current.lines += 1;
+      where.set(key, current);
+    }
+  }
+  const last = (month) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
+  const sorted = (map) => [...map.keys()].sort().map((key) => map.get(key));
+  const months = sorted(groups).map(({ amounts, ...group }) => ({
+    ...group,
+    date_from: from > `${group.month}-01` ? from : `${group.month}-01`,
+    date_to: to && to < last(group.month) ? to : last(group.month),
+    total: exactTotal(amounts, group.currency),
+  }));
+  const notes = sorted(unknown).map(({ month, company_code, basis, currency, lines }) => (
+    { month, company_code, basis, currency, lines, origin: 'UNKNOWN' }));
+  return { status: 200, body: { ...rest, no_activity: [], company_dates: [], months, notes } };
+}
+
 function allocationTotals(rows) {
   const groups = new Map();
   for (const row of rows) {
@@ -699,6 +740,10 @@ export async function installAcceptanceRoutes(page, options = {}) {
     if (/exchange|convert|rate/i.test(decoded)) state.conversionRequests.push(route.request().url());
     if (options.handle && await options.handle(route, state)) return;
 
+    if (decoded.includes('/invoiced/monthly(')) {
+      const result = invoiceMonthly(state, parseCallArgs(route.request().url()));
+      return json(route, result.body, result.status);
+    }
     if (decoded.includes('/invoiced/summary(')) {
       const result = invoiceSummary(state, parseCallArgs(route.request().url()));
       return json(route, result.body, result.status);

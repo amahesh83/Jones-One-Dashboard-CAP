@@ -447,8 +447,8 @@ test('Preferences spacing visibly applies, persists, themes reload and service r
   expect(await page.evaluate(() => localStorage.getItem('jod-chart-mode'))).toBe('bars');
   await expect(page.locator('html')).toHaveAttribute('data-amount-mode', 'exact');
   await expect(page.locator('html')).toHaveAttribute('data-chart-mode', 'bars');
-  await expect(appearance.getByText(/Overview and Compare companies apply this choice/)).toBeVisible();
-  await expect(appearance.getByText(/Overview applies this choice/)).toBeVisible();
+  await expect(appearance.getByText(/Home and Compare companies apply this choice/)).toBeVisible();
+  await expect(appearance.getByText(/Home applies this choice/)).toBeVisible();
 
   // Theme applies immediately, persists across reload and passes accessibility basics.
   const themeSelect = appearance.getByLabel('Theme');

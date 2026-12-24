@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { NUMBER_FORMAT_DEFAULTS } from '../app/dashboard/number-format.js';
 import {
-  COVERAGE_COLUMNS, EXPORT_ENTITIES, EXPORT_ROW_CAP, GROUP_COLUMNS, LINE_COLUMNS,
+  COVERAGE_COLUMNS, EXPORT_ENTITIES, GROUP_COLUMNS, LINE_COLUMNS,
   allocationConservationNote, allocationCoverageInfo, companyScopeText, conservationSummary,
   exportDisclosure, exportFileName, formatAllocationAmount, formatAllocationCount,
   formatAllocationIdentifier, presentAllocationCell, resolveNumberPreferences,
@@ -210,7 +210,6 @@ test('coverage info lists published and not-published companies without turning 
 });
 
 test('export disclosure names the real entity, scope, version, cap, precision and file name', () => {
-  assert.equal(EXPORT_ROW_CAP, 5000);
   assert.deepEqual(EXPORT_ENTITIES.map((item) => item.entity), ['Coverage', 'Groups', 'Lines']);
   const groups = exportDisclosure({
     entity: 'Groups', format: 'xlsx', companies: 'IE01,AE01', version: 8,
@@ -226,6 +225,7 @@ test('export disclosure names the real entity, scope, version, cap, precision an
     entity: 'Lines', format: 'csv', companies: 'all', version: 12,
   });
   assert.equal(lines.fileName, 'jod_allocation-lines_v12.csv');
+  assert.equal(lines.capText, '500,000', 'AUD-06: a CSV file takes more rows than a workbook');
   assert.equal(lines.entityLabel, 'Share lines');
   assert.equal(lines.scope, 'All companies I can access');
   assert.equal(exportFileName('Coverage', 3, 'csv'), 'jod_allocation-coverage_v3.csv');
@@ -270,7 +270,7 @@ test('Allocation page adopts the shared formatter, export disclosure dialog, rou
   assert.match(source, /allocation-scroll-cue/);
   assert.match(source, /allocationCoverageInfo\(data\.summary, data\.coverage, preferences\)/);
   assert.match(source, /serviceState=\{data && data\.version !== null \? 'ready' : undefined\}/);
-  assert.match(source, /EXPORT_ROW_CAP_TEXT/);
+  assert.match(source, /EXPORT_LIMIT_TEXT/);
   assert.match(source, /No fake|Export CSV[\s\S]*Export Excel/);
   assert.doesNotMatch(source, /href=["']#[\s\S]*slice=|onClick=\{\(\) => \{\}\}/, 'no inert slice links');
 

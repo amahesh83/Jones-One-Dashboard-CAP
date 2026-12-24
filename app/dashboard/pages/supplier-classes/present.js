@@ -2,6 +2,7 @@
 // Signed exact decimal amounts resolve through the shared typed report value
 // renderer with explicit company, ISO currency, basis and posting dates.
 import { resolveReportValue } from '../../report-values.js';
+import { datedText } from '../../date-format.js';
 
 export const SUPPLIER_CLASSES = [
   ['CREDITOR', 'Creditor'],
@@ -55,7 +56,7 @@ export function supplierIdentifier(value) {
  * is used only when the window has no dates.
  */
 export function postingDates(windowRange, summary) {
-  if (windowRange?.from && windowRange?.to) return `${windowRange.from} to ${windowRange.to}`;
-  if (summary?.covered_from && summary?.covered_to) return `${summary.covered_from} to ${summary.covered_to}`;
+  if (windowRange?.from && windowRange?.to) return `${datedText(windowRange.from)} to ${datedText(windowRange.to)}`;
+  if (summary?.covered_from && summary?.covered_to) return `${datedText(summary.covered_from)} to ${datedText(summary.covered_to)}`;
   return undefined;
 }

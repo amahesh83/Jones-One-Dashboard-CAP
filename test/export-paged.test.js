@@ -3,14 +3,14 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, open, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import cds from '@sap/cds';
-import { exportPaging, sweepExports } from '../srv/export.ts';
+import { exportLimits, exportPaging, exportRows, largeExportInHand, sweepExports } from '../srv/export.ts';
 import { grant, publishSynthetic, startServer } from './server.js';
 
 // A temporary folder of this file's own: other test files make export files at the same time.
@@ -227,6 +227,133 @@ test('inside a $batch an export is refused, and the rest of the batch is answere
     assert.equal(read.status, 200, format);
   }
   assert.equal((await exports()).length, before, 'nothing was recorded');
+});
+
+// The slot is freed when the answer is finished, which can be a moment after the caller has the last byte.
+async function freed(what) {
+  for (let i = 0; i < 200 && largeExportInHand(); i += 1) await new Promise((done) => { setTimeout(done, 10); });
+  assert.equal(largeExportInHand(), false, `${what}: the large-export slot is still taken`);
+}
+// A file with more rows than `most` counts as large while `run` lasts.
+async function largeAbove(most, run) {
+  const usual = exportLimits.xlsx;
+  exportLimits.xlsx = most;
+  try {
+    return await run();
+  } finally {
+    exportLimits.xlsx = usual;
+  }
+}
+const narrow = () => call('alice',
+  "invoiced/exportLines(companies='all',format='csv',expected_version=1,date_from=2026-01-01,date_to=2026-01-01)");
+const rowCount = (csv) => Number(/^# row_count,(\d+)/m.exec(csv)[1]);
+
+test('CSV takes up to 500,000 rows and a workbook 5,000, and the router waits five minutes for the file', async () => {
+  assert.deepEqual(exportLimits, { csv: 500_000, xlsx: 5_000 });
+  assert.match(await readFile(new URL('../mta.yaml', import.meta.url), 'utf8'), /forwardAuthToken: true\r?\n(\s+#.*\r?\n)?\s+timeout: 300000/);
+});
+
+test('each format is refused above its own limit', async (t) => {
+  const usual = exportLimits.csv;
+  exportLimits.csv = 3;
+  t.after(() => { exportLimits.csv = usual; });
+  const refused = await file('csv');
+  assert.equal(refused.status, 422);
+  assert.equal(refused.body.error.message, 'Narrow the filter: more than 3 rows');
+  const workbook = await largeAbove(3, () => file('xlsx'));
+  assert.equal(workbook.body.error.code, 'TooManyRows');
+  assert.equal(workbook.body.error.message, 'Narrow the filter: more than 3 rows for an Excel file; CSV takes more');
+});
+
+test('only one large export is in hand at a time; small ones go on, and the next large one runs after it', async (t) => {
+  const most = rowCount((await narrow()).body);
+  assert.ok(rowCount((await file('csv')).body) > most);
+  let release;
+  const held = new Promise((done) => { release = done; });
+  let started;
+  const writing = new Promise((done) => { started = done; });
+  let first = true;
+  const { written } = await watchFiles(t, () => {
+    if (!first) return undefined;
+    first = false;
+    started();
+    return held;
+  });
+  await largeAbove(most, async () => {
+    const running = file('csv');
+    await writing;
+    // The test database has one connection, so the second requests are asked directly, not over HTTP.
+    const ask = (dates) => exportRows(db, new cds.User({ id: 'alice', roles: ['DASH_Viewer'] }),
+      { companies: 'all', format: 'csv', expected_version: 1, ...dates }, 'InvoicedService.Lines', { name: 'InvoicedService' });
+    const second = ask({});
+    const small = ask({ date_from: '2026-01-01', date_to: '2026-01-01' });
+    release();
+    await assert.rejects(second, { code: 'ExportBusy', status: 429 });
+    (await small).value.destroy();
+    assert.equal((await running).status, 200);
+    await freed('sent');
+    assert.equal((await file('csv')).status, 200, 'the next large export');
+    await freed('sent again');
+  });
+  assert.ok(written.size > 1);
+});
+
+test('a large export that fails leaves room for the next one', async () => {
+  await largeAbove(1, async () => {
+    await db.run(cds.ql.UPDATE('jod.core.InvoiceLines').set({ currency_document: 'x' }).where({ load_id, line_key: 'P11' }));
+    assert.equal((await file('csv')).status, 500);
+    await freed('failed');
+    await db.run(cds.ql.UPDATE('jod.core.InvoiceLines').set({ currency_document: 'BHD' }).where({ load_id, line_key: 'P11' }));
+    assert.equal((await file('csv')).status, 200);
+    await freed('sent');
+  });
+});
+
+test('for a person who has left, no more is read and no export is recorded', async (t) => {
+  const gone = new AbortController();
+  let release;
+  const held = new Promise((done) => { release = done; });
+  let started;
+  const writing = new Promise((done) => { started = done; });
+  let writes = 0;
+  const before = (await exports()).length;
+  const { handles, createReadStream, written } = await watchFiles(t, () => { writes += 1; started(); return held; });
+  await largeAbove(1, () => paged(2, async () => {
+    const request = call('alice', "invoiced/exportLines(companies='all',format='csv',expected_version=1)", { signal: gone.signal });
+    await writing;
+    gone.abort();
+    await assert.rejects(request);
+    await new Promise((done) => { setTimeout(done, 200); });
+    release();
+    await closed(written, 'left during a large file');
+    assert.equal(writes, 1, 'only the heading was written');
+    assert.equal((await exports()).length, before);
+    await freed('left');
+    handles.createReadStream = createReadStream;
+    assert.equal((await file('csv')).status, 200, 'the next large export');
+    await freed('sent');
+  }));
+});
+
+test('a large file is refused when a newer version was published while it was being made', async () => {
+  let published = false;
+  const changing = Object.assign(Object.create(db), {
+    run: async (query) => {
+      const rows = await db.run(query);
+      if (!published && query?.SELECT?.from?.ref?.[0] === 'jod.mart.InvoiceLines' && query.SELECT.orderBy) {
+        published = true;
+        await publishSynthetic(db);
+      }
+      return rows;
+    },
+  });
+  const before = (await exports()).length;
+  const ask = () => exportRows(changing, new cds.User({ id: 'alice', roles: ['DASH_Viewer'] }),
+    { companies: 'all', format: 'csv', expected_version: 1 }, 'InvoicedService.Lines', { name: 'InvoicedService' });
+  await largeAbove(1, () => assert.rejects(ask(), { code: 'VersionChanged', status: 409 }));
+  await freed('refused at the end');
+  assert.ok(published, 'the version was published mid-read');
+  assert.equal((await exports()).length, before);
 });
 
 test('a file left by a process that stopped is removed, and nothing else', async () => {

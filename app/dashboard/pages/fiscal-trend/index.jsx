@@ -12,6 +12,9 @@ import {
 } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { isSignInFailure } from '../../service-state.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
 const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
@@ -334,6 +337,7 @@ function AppliedScope({ view, data }) {
 }
 
 function Export({ view, version, onError }) {
+  const exporting = useExportRun();
   const controllers = useRef(new Set());
 
   useEffect(() => () => {
@@ -361,6 +365,7 @@ function Export({ view, version, onError }) {
       link.click();
       URL.revokeObjectURL(link.href);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (!controller.signal.aborted) onError(failure);
     } finally {
       controllers.current.delete(controller);
@@ -373,9 +378,11 @@ function Export({ view, version, onError }) {
       <p className="fiscal-trend-export-note">Exports cover the current applied company scope and data version {version}.
         The fiscal-year and amount-basis filters on this page do not change the export.</p>
       <p>
-        <button type="button" onClick={() => download('csv')}>Export CSV</button>{' '}
-        <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+        <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>{' '}
+        <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
       </p>
+      {exporting.status}
+      <p className="fiscal-trend-export-note">{EXPORT_LIMIT_TEXT}</p>
     </section>
   );
 }
@@ -470,6 +477,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   };
   const denied = error && (error.status === 403 || error.code === 'AccessDenied');
   const status = error?.code === 'SourceNotPublished' || error?.status === 424 ? <ReportStatePanel state="unpublished" />
+    : isSignInFailure(error) ? <ReportStatePanel state="sign-in" />
     : denied ? <ReportStatePanel state="denied" />
       : error ? (
         <ReportStatePanel

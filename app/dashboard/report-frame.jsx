@@ -89,6 +89,7 @@ import {
 import { CoverageList, ReportStatePanel } from './report-status.jsx';
 import { captureDetailReturn, planDetailRestore, safeReportHref } from './report-slice.js';
 import { REPORT_NUMBER_STYLES, ReportNumberProvider } from './report-values.jsx';
+import { datedText } from './date-format.js';
 
 export const REPORT_TABS = [
   ['overview', 'Overview'],
@@ -463,12 +464,12 @@ export function ReportChart({
                   onClick={item.onSelect}
                 >
                   <span>{item.label ?? item.key ?? ''}</span>
-                  <b>{item.display}</b>
+                  <b>{datedText(item.display)}</b>
                 </button>
               ) : (
                 <span className="report-chart-legend-item">
                   <span>{item.label ?? item.key ?? ''}</span>
-                  <b>{item.display}</b>
+                  <b>{datedText(item.display)}</b>
                 </span>
               )}
             </li>
@@ -487,7 +488,7 @@ export function ReportChart({
               <span className="report-chart-bar-track" aria-hidden="true">
                 <i style={{ width: `${width}%`, ...(item.color ? { background: item.color } : {}) }} />
               </span>
-              <b>{item.display}</b>
+              <b>{datedText(item.display)}</b>
             </>
           );
           return item.onSelect ? (
@@ -928,7 +929,7 @@ export function ReportFrame({
             {eyebrow && <p className="eyebrow">{eyebrow}</p>}
             {title && <h1>{title}</h1>}
             {metaParts.length > 0 && (
-              <p className="report-frame-meta muted">{metaParts.join(' · ')}</p>
+              <p className="report-frame-meta muted">{datedText(metaParts.join(' · '))}</p>
             )}
             {definition && <p>{definition}</p>}
           </div>
@@ -945,7 +946,7 @@ export function ReportFrame({
                 )
               )}
               {periodControl}
-              {!periodControl && periodLabel && <span className="tag report-frame-period">{periodLabel}</span>}
+              {!periodControl && periodLabel && <span className="tag report-frame-period">{datedText(periodLabel)}</span>}
               {basisInfo?.kind === 'segmented' && (
                 <ReportSegmented
                   ariaLabel="Currency basis"
@@ -1197,8 +1198,8 @@ export function ReportFrame({
                 {dateSummary && (
                   <div>
                     <span>Scope and date basis</span>
-                    <b>{dateSummary.text}</b>
-                    {dateSummary.note && <small>{dateSummary.note}</small>}
+                    <b>{datedText(dateSummary.text)}</b>
+                    {dateSummary.note && <small>{datedText(dateSummary.note)}</small>}
                   </div>
                 )}
                 {filterNames.length > 0 && (
@@ -1217,13 +1218,13 @@ export function ReportFrame({
                 {extraDefinitionItems.map((line, index) => (
                   <div key={`${line.label}-${index}`}>
                     <span>{line.label}</span>
-                    <b>{line.text}</b>
+                    <b>{datedText(line.text)}</b>
                   </div>
                 ))}
                 {calculationItems.map((line, index) => (
                   <div key={`${line.label}-${index}`}>
                     <span>{line.label}</span>
-                    <b>{line.text}</b>
+                    <b>{datedText(line.text)}</b>
                   </div>
                 ))}
               </div>
@@ -1290,7 +1291,7 @@ export function ReportFrame({
           </dl>
         </details>
       )}
-      {footNote && <footer className="foot-note report-frame-foot">{footNote}</footer>}
+      {footNote && <footer className="foot-note report-frame-foot">{datedText(footNote)}</footer>}
     </section>
     {detail && (
       <section
@@ -1304,7 +1305,7 @@ export function ReportFrame({
           {detailBackControl}
           {detail.title && <h1>{detail.title}</h1>}
         </div>
-        {detail.meta && <p className="report-frame-meta muted">{detail.meta}</p>}
+        {detail.meta && <p className="report-frame-meta muted">{datedText(detail.meta)}</p>}
         <div className="report-frame-detail-body">{detail.content}</div>
       </section>
     )}

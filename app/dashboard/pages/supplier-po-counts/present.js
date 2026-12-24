@@ -2,6 +2,7 @@
 // Counts are whole integers from the service; they are converted exactly to
 // text for the shared exact formatter and never grouped as identifiers.
 import { resolveReportValue } from '../../report-values.js';
+import { datedText } from '../../date-format.js';
 
 export function poCount(value, { label, state } = {}) {
   const source = typeof value === 'number'
@@ -20,5 +21,5 @@ export function poIdentifier(value) {
 
 /** Effective service publication coverage phrase, or null when unavailable. */
 export function serviceCoverage(row) {
-  return row?.date_from && row?.date_to ? `${row.date_from} to ${row.date_to}` : null;
+  return row?.date_from && row?.date_to ? `${datedText(row.date_from)} to ${datedText(row.date_to)}` : null;
 }

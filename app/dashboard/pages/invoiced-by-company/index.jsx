@@ -16,6 +16,8 @@ import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, sortRows, sortValue } from '../../custom-sort.js';
 import { companyAmount, companyCount, groupByCompany } from './present.js';
 import styles from './styles.js';
+import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PREFIX = 'invoiced-by-company';
@@ -268,9 +270,9 @@ function ExactTable({ rows, caption, effectiveDates }) {
 
 function AppliedScope({ view, data }) {
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to} (inclusive)` : 'All posting dates';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} (inclusive)` : 'All posting dates';
   const version = data?.version === null || data?.version === undefined ? 'unknown' : data.version;
-  const covered = data?.covered_from && data?.covered_to ? `${data.covered_from} to ${data.covered_to}` : 'unavailable';
+  const covered = data?.covered_from && data?.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'unavailable';
   return (
     <section className={`${PREFIX}-scope scopeband panel`} aria-label="Applied scope">
       <p><strong>Applied company scope:</strong> {companies}</p>
@@ -279,7 +281,7 @@ function AppliedScope({ view, data }) {
       {data && (
         <p className={`${PREFIX}-meta`}>
           Data version {version} · Published coverage: {covered} · Selected posting dates:{' '}
-          {view.from && view.to ? `${view.from} to ${view.to}` : 'none selected'}
+          {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected'}
         </p>
       )}
       <p className={`${PREFIX}-scope-group`}>Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
@@ -352,13 +354,13 @@ function Page({ view, routeTab = null, onRouteState }) {
   const combo = combos.find((entry) => entry.key === selection) ?? combos[0] ?? null;
   const currencies = [...new Set(allTotals.map((item) => item.currency))];
   const chosen = combo ? combo.rows.find((item) => keyOf(item) === chosenKey) ?? null : null;
-  const covered = data?.covered_from && data?.covered_to ? `${data.covered_from} to ${data.covered_to}` : 'unavailable';
+  const covered = data?.covered_from && data?.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'unavailable';
   const version = data?.version === null || data?.version === undefined ? 'unknown' : data.version;
   const showEurNote = allTotals.length > 0 && (currencies.length > 1 || currencies.includes('EUR'));
 
   const effectiveDates = view.from && view.to
-    ? `${view.from} to ${view.to}`
-    : (data?.covered_from && data?.covered_to ? `${data.covered_from} to ${data.covered_to}` : undefined);
+    ? `${datedText(view.from)} to ${datedText(view.to)}`
+    : (data?.covered_from && data?.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : undefined);
   const sourceFacts = {
     id: 'published invoices',
     version: data?.version,
@@ -369,6 +371,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const stateBlock = (
     <>
       {error?.code === 'SourceNotPublished' || error?.status === 424 ? <ReportStatePanel state="unpublished" />
+        : isSignInFailure(error) ? <ReportStatePanel state="sign-in" />
         : denied ? <ReportStatePanel state="denied" />
           : error ? (
             <ReportStatePanel
@@ -388,7 +391,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           {data.readiness === 'partial' && (
             <ReportStatePanel
               state="partial"
-              reason={`Partial: the data covers ${covered}, and you asked for ${view.from && view.to ? `${view.from} to ${view.to}` : 'all posting dates'}. The totals below are for the covered dates only.`}
+              reason={`Partial: the data covers ${covered}, and you asked for ${view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'all posting dates'}. The totals below are for the covered dates only.`}
               source={sourceFacts}
             />
           )}
@@ -544,7 +547,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: data.readiness === 'partial' ? 'partial' : 'ready',
         stateLabel: data.readiness === 'partial' ? 'Partial coverage' : 'Published',
-        detail: data.covered_from && data.covered_to ? `${data.covered_from} to ${data.covered_to}` : 'Coverage unavailable',
+        detail: data.covered_from && data.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'Coverage unavailable',
       });
     }
     for (const code of selectedCodes ?? []) {
@@ -553,7 +556,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         code,
         state: data.readiness === 'no-data' ? 'no-data' : 'ready',
         stateLabel: data.readiness === 'no-data' ? 'No activity' : 'Published',
-        detail: data.covered_from && data.covered_to ? `${data.covered_from} to ${data.covered_to}` : 'Coverage unavailable',
+        detail: data.covered_from && data.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'Coverage unavailable',
       });
     }
   }
@@ -577,8 +580,8 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const periodControl = (
     <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
-      title={view.from && view.to ? `${view.from} to ${view.to} inclusive` : 'All posting dates'}>
-      Posting dates: {view.from && view.to ? `${view.from} to ${view.to}` : 'All dates'}
+      title={view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)} inclusive` : 'All posting dates'}>
+      Posting dates: {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}
     </button>
   );
 

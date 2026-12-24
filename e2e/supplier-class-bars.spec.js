@@ -106,8 +106,8 @@ test('supplier class chart uses the applied company scope and reloads on reapply
   await expect(panel.getByRole('heading', { name: /S001.*Local.*JPY/ })).toBeVisible();
   await expect(panel.getByText('Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.')).toBeVisible();
   await expect(panel.getByRole('table').first().getByRole('row')).toHaveCount(7);
-  await expect(panel.getByRole('row', { name: /Unclassified Unclassified: BHD 80\.00; currency BHD; company S001; basis DOCUMENT; status Partial data: Coverage is partial for this figure\.; effective 2026-01-01 to 2026-01-31; exact source 80\.000000$/ })).toBeVisible();
-  const unclassifiedBar = panel.getByRole('button', { name: /^Unclassified BHD 80\.00, supplier class, S001, Document basis\. Unclassified: BHD 80\.00; currency BHD; company S001; basis DOCUMENT; status Partial data: Coverage is partial for this figure\.; effective 2026-01-01 to 2026-01-31; exact source 80\.000000 Filter rows by this company and currency\.$/ });
+  await expect(panel.getByRole('row', { name: /Unclassified Unclassified: BHD 80\.00; currency BHD; company S001; basis DOCUMENT; status Partial data: Coverage is partial for this figure\.; effective 1 Jan 2026 to 31 Jan 2026; exact source 80\.000000$/ })).toBeVisible();
+  const unclassifiedBar = panel.getByRole('button', { name: /^Unclassified BHD 80\.00, supplier class, S001, Document basis\. Unclassified: BHD 80\.00; currency BHD; company S001; basis DOCUMENT; status Partial data: Coverage is partial for this figure\.; effective 1 Jan 2026 to 31 Jan 2026; exact source 80\.000000 Filter rows by this company and currency\.$/ });
   await expect(unclassifiedBar).toBeVisible();
   await unclassifiedBar.focus();
   await expect(unclassifiedBar).toBeFocused();

@@ -43,7 +43,7 @@ const REQUIRED_FIELDS = [
   'filters', 'dateSemantics', 'asOf', 'currencyModes', 'snapshot', 'grain', 'pagingSort',
   'coverage', 'drill', 'exportFormats',
 ];
-const DATE_SEMANTICS = new Set(['posting-date', 'event-month', 'po-document-date', 'as-of', 'none']);
+const DATE_SEMANTICS = new Set(['posting-date', 'event-month', 'po-document-date', 'as-of', 'data-load', 'none']);
 const CURRENCY_MODES = new Set(['DOCUMENT', 'LOCAL']);
 const EXPORT_FORMATS = new Set(['csv', 'xlsx']);
 

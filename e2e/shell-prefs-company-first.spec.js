@@ -70,7 +70,7 @@ async function waitSettled(page) {
 async function openHomeWithScope(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
   await expect(page.getByRole('region', { name: 'Company overview' })).toBeVisible();
   await waitSettled(page);
@@ -145,7 +145,7 @@ test('partial or absent myAccess tokens stay unscoped, write no number-format ke
 
   // The in-tab applied draft still reaches mounted display screens.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160,00');
   expect(await numberFormatStorage(page)).toEqual({});
@@ -211,7 +211,7 @@ test('scoped Save persists and applies to Home, Compare and Area without refetch
 
   // Save applied across the mounted app: Home, Compare and Area show the new format.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160,000 EUR');
   await expect(trendPanel(page)).not.toContainText('EUR 160.00');
@@ -246,7 +246,7 @@ test('scoped Save persists and applies to Home, Compare and Area without refetch
     [ALICE_KEY]: JSON.stringify(STORED_DEFAULTS),
   });
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160.00');
   expect(state.requests.length).toBeGreaterThan(0);
@@ -358,7 +358,7 @@ test('changing myAccess tokens resets preferences for the new user, partial toke
   expect(state.requests.length).toBeGreaterThan(0);
 
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160.00');
 });
@@ -406,11 +406,11 @@ test('saved format survives reload for the same real userKey/workspaceKey and ap
 
   // Home applies the saved format, and keeps applying it after a reload on Home.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160,000 EUR');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160,000 EUR');
   const countAfterLoad = requests.length;
@@ -447,7 +447,7 @@ test('a different userKey on the same device reloads only their own saved format
   tokens = { userKey: BOB.user, workspaceKey: WORKSPACE };
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160.00');
   await expect(trendPanel(page)).not.toContainText('160,000 EUR');
@@ -480,7 +480,7 @@ test('a different userKey on the same device reloads only their own saved format
   // Bob's format remains after reload and applies to Home.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160 EUR');
   await expect(trendPanel(page)).not.toContainText('160,000 EUR');
@@ -488,7 +488,7 @@ test('a different userKey on the same device reloads only their own saved format
   // Back to Alice: reload shows only Alice's original format, not Bob's.
   tokens = { userKey: ALICE.user, workspaceKey: WORKSPACE };
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160,000 EUR');
   await expect(trendPanel(page)).not.toContainText('160 EUR');
@@ -538,13 +538,13 @@ test('missing, null or blank userKey or workspaceKey saves in-tab only, writes n
     await expect(card.locator('.settings-number-sample').filter({ hasText: 'Positive amount · AED' }).locator('output'))
       .toHaveText('AED 4.307.094,840');
     await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-    await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
     await waitSettled(page);
     await expect(trendPanel(page)).toContainText('EUR 160,000');
 
     // Reload on Home restores the displayed defaults and still stores no key.
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
     await waitSettled(page);
     await expect(trendPanel(page)).toContainText('EUR 160.00');
     expect(await numberFormatStorage(page), entry.label).toEqual({});

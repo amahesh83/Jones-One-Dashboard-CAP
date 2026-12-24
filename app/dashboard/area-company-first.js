@@ -10,6 +10,7 @@ import {
   formatNumber,
 } from './number-format.js';
 import { normalizeNumberPreferences } from './preferences.js';
+import { summaryRowsForCompany } from './home-company-first.js';
 
 // Fields the shared preference payload validates. Passing no preferences uses
 // the approved NUMBER_FORMAT_DEFAULTS (grouped exact, 2 dp, ISO prefix,
@@ -238,13 +239,11 @@ function summaryCell(result, companyCode, iso, label) {
       reason: `No ${label} row was returned for ${companyCode}. Absence is not zero.`,
     };
   }
-  const documentRows = rows.filter((row) => row.basis === 'DOCUMENT');
-  if (documentRows.length) rows = documentRows;
-  if (iso) {
-    const sameCurrency = rows.filter((row) => !row.currency || row.currency === iso);
-    if (sameCurrency.length) rows = sameCurrency;
-  }
-  if (rows.length > 1) {
+  // AUD-64: the same choice as Home. Company-currency (Local) rows first, so a
+  // company that orders in several currencies still has one figure here.
+  const selected = summaryRowsForCompany(payload.data, { code: companyCode, currency: iso });
+  if (selected.rows.length) rows = selected.rows;
+  if (selected.ambiguous || rows.length > 1) {
     return {
       state: 'unsupported', kind: 'money', iso: iso || undefined,
       reason: `${rows.length} ${label} rows were returned for ${companyCode}; no single value is chosen or summed here. Open the report.`,
@@ -364,14 +363,12 @@ export function procurementCompanyRows({
     ...summaryCodes(committed),
     ...summaryCodes(openCommitment),
   ])].sort();
-  const committedBasisOmitted = committed?.status === 'ready'
-    && Array.isArray(committed.payload?.data?.totals)
-    && committed.payload.data.totals.some((row) => row.basis === 'DOCUMENT')
-    && committed.payload.data.totals.some((row) => row.basis && row.basis !== 'DOCUMENT');
-  const openBasisOmitted = openCommitment?.status === 'ready'
-    && Array.isArray(openCommitment.payload?.data?.totals)
-    && openCommitment.payload.data.totals.some((row) => row.basis === 'DOCUMENT')
-    && openCommitment.payload.data.totals.some((row) => row.basis && row.basis !== 'DOCUMENT');
+  const bothBases = (result) => result?.status === 'ready'
+    && Array.isArray(result.payload?.data?.totals)
+    && result.payload.data.totals.some((row) => row.basis === 'DOCUMENT')
+    && result.payload.data.totals.some((row) => row.basis === 'LOCAL');
+  const committedBasisOmitted = bothBases(committed);
+  const openBasisOmitted = bothBases(openCommitment);
 
   return codes.map((code) => {
     const po = poCountsFor(poCounts, code);
@@ -409,8 +406,8 @@ export function procurementCompanyRows({
       openCommitment?.status === 'ready' && openCommitment.payload?.meta?.version != null ? `Open commitment v${openCommitment.payload.meta.version}` : null,
     ].filter(Boolean);
     const notes = [];
-    if (committedBasisOmitted) notes.push('Committed shows Document-basis rows where Local-basis rows also exist; Local basis is in the report.');
-    if (openBasisOmitted) notes.push('Open commitment shows Document-basis rows where Local-basis rows also exist; Local basis is in the report.');
+    if (committedBasisOmitted) notes.push('Committed is shown in company currency (Local basis); amounts by document currency are in the report.');
+    if (openBasisOmitted) notes.push('Open commitment is shown in company currency (Local basis); amounts by document currency are in the report.');
     return {
       code,
       iso,

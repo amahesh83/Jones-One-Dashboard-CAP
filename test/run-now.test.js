@@ -22,6 +22,7 @@ import { failedCondition } from '../srv/open-commitment-detail-check.ts';
 import { startServer } from './server.js';
 import { PLANS } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
+import { setSetting } from '../srv/admin-settings.ts';
 
 const { SELECT } = cds.ql;
 const model = await cds.load('db');
@@ -1064,6 +1065,57 @@ test('PO counts are built from the ledger and checked against the source\'s line
   const stopped = await run(bad2, await set(bad2, off2));
   assert.equal(stopped.measures[0].status, 'build-failed');
   assert.match(stopped.measures[0].problem, /F07 source row count does not match canonical input/);
+});
+
+test('People is checked against every order header the source holds, not only orders with an eligible line', async () => {
+  const { withFactor, figures } = await purchasingSetup();
+  // One more order, with no line at all: PO counts has no header for it, People does.
+  const source = async () => {
+    const db = await withFactor();
+    await db.run("INSERT INTO SRC_EKKO (MANDT, EBELN, BUKRS, BSTYP, WAERS, BEDAT) VALUES ('300','4500000099','S001','F','BHD','20260301')");
+    return db;
+  };
+  // The control as CTL_PEOPLE_ORDERS reads it: the source's headers by company, month and currency, with the value of
+  // their lines not marked for deletion.
+  const probe = await source();
+  const headers = (await probe.run("SELECT k.BUKRS AS B, SUBSTR(k.BEDAT,1,6) AS P, k.WAERS AS C, COUNT(DISTINCT k.EBELN) AS H, COALESCE(SUM(CASE WHEN TRIM(COALESCE(p.LOEKZ,''))='' THEN p.NETWR ELSE 0 END),0) AS A FROM SRC_EKKO k LEFT JOIN SRC_EKPO p ON p.MANDT=k.MANDT AND p.EBELN=k.EBELN WHERE k.MANDT='300' AND k.BSTYP='F' GROUP BY k.BUKRS, SUBSTR(k.BEDAT,1,6), k.WAERS"))
+    .map((r) => [r.B ?? r.b, r.P ?? r.p, r.C ?? r.c, Number(r.H ?? r.h), Number(r.A ?? r.a)]);
+  const eligible = figures.po_counts.reduce((sum, r) => sum + r[1], 0);
+  assert.ok(headers.filter((r) => r[1].startsWith('2026')).reduce((sum, r) => sum + r[3], 0) > eligible, 'the source has more orders than PO counts');
+  const run = async (rows, shown = false) => {
+    const db = await source();
+    if (shown) {
+      await setSetting(db, 'root', 'people.show_creator', 'true');
+      await db.run("UPDATE SRC_EKKO SET ERNAM = 'USER_A'");
+    }
+    await addRelation(db, 'PEOPLE_H', ['BUKRS', 'PERIOD', 'CUR', 'H', 'AMOUNT'], rows);
+    const controls = configuredControls({ people_orders: { relation: 'PEOPLE_H', columns: { company_code: 'BUKRS', period: 'PERIOD', currency: 'CUR', po_headers: 'H', total: 'AMOUNT' } } });
+    const result = await runNow(db, 'admin1', { load: { year: '2026', source: 'qas-extract' }, measures: ['people'], controls });
+    return [result.measures[0], await activeVersion(db, 'people')];
+  };
+
+  // Another year's orders are in the control's relation and are left out by its month.
+  const [published, live] = await run([...headers, ['S001', '202512', 'BHD', 7, 70]]);
+  assert.deepEqual([published.status, published.problem, live], ['published', '', 1]);
+
+  // Exact: one order short in one company, or a whole company missing from the control, keeps the version off.
+  const short = headers.map((r, i) => (i ? r : [r[0], r[1], r[2], r[3] - 1, r[4]]));
+  for (const rows of [short, headers.filter((r) => r[0] !== 'S002')]) {
+    const [refused, none] = await run(rows);
+    assert.deepEqual([refused.status, none], ['not-published', null]);
+    assert.match(refused.problem, /Control totals differ/);
+  }
+
+  // With creators listed the amounts are built too, and have to equal the source's in every company and currency.
+  const [listed] = await run(headers, true);
+  assert.deepEqual([listed.status, listed.problem], ['published', '']);
+  const [other, none] = await run(headers.map((r, i) => (i ? r : [r[0], r[1], r[2], r[3], r[4] + 1])), true);
+  assert.deepEqual([other.status, none], ['not-published', null]);
+  assert.match(other.problem, /Control totals differ/);
+
+  const [unbuilt] = await run([]);
+  assert.equal(unbuilt.status, 'build-failed');
+  assert.match(unbuilt.problem, /No order headers from the source for People/);
 });
 
 test('the run id reaches every ledger build, so each measure\'s exception rows are stored under the run', async () => {

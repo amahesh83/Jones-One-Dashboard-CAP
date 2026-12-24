@@ -28,12 +28,15 @@ import {
   CompanyFirstHome, useHomeCompanyUi, useHomeNumberPreferences,
 } from './home-company-first.jsx';
 import { isSignInFailure, sanitizeServiceError } from './service-state.js';
+import { ReportStatePanel } from './report-status.jsx';
 import {
   CompanyDrawer, CoverageDialog, CurrencyHelpDialog, DisplaySettingsDialog, ThresholdsDialog,
 } from './compare-dialogs.jsx';
 import { JoDialog } from './compare-common.jsx';
 import styles from './home-styles.js';
 import { originText, useDataOrigin } from './data-origin.js';
+import { datedText } from './date-format.js';
+import { useCompleteTrend } from './home-trend.js';
 
 const SECTION_LABELS = {
   indicators: 'Business indicators',
@@ -63,7 +66,7 @@ function browserStorage() {
 }
 
 function periodText(view) {
-  return view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  return view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
 }
 
 // --- Home data with per-source refresh --------------------------------------
@@ -363,8 +366,9 @@ function useHomeOverviewData(view) {
   };
 }
 
+// AUD-62: 401 is an ended session and asks for sign-in; only 403 is a refusal of access.
 function isAccessDeniedError(error) {
-  return error?.status === 401 || error?.status === 403
+  return error?.status === 403
     || error?.code === 'AccessDenied' || error?.code === 'Forbidden';
 }
 
@@ -420,7 +424,7 @@ function SourceErrorNotices({ sources, onRetry }) {
         return (
           <div className="jo-source-error" key={key} role="alert" data-home-error={key}>
             <span>{message}</span>
-            {typeof onRetry === 'function' && (
+            {!signIn && typeof onRetry === 'function' && (
               <button type="button" className="jo-btn"
                 onClick={() => onRetry(retryKey ?? key)}>
                 {version ? `Refresh ${label}` : `Retry ${label}`}
@@ -526,6 +530,12 @@ export function HomePage({
   const selectedCurrency = groups.some((group) => group.currency === currency)
     ? currency : initialCurrency(companies, groups);
   const singleCompany = Boolean(view?.companies) && companies.length === 1;
+  // AUD-71: when one page does not hold the history, Business activity reads the server's complete answer itself.
+  const activityCodes = useMemo(
+    () => (panel.fiscal.data?.more ? companies.map((company) => company.code).filter(Boolean) : []),
+    [panel.fiscal.data, companies],
+  );
+  const activityFiscal = useCompleteTrend(panel.fiscal, activityCodes);
   const singleLocalCurrency = groups.length === 1 && groups[0].currency !== 'UNSPECIFIED';
   const effectiveOrder = singleLocalCurrency
     ? singleCurrencyOrder(order, persistedOrder)
@@ -561,6 +571,7 @@ export function HomePage({
   );
   const selectedCodes = explicitCodes(view);
   const companyListDenied = isAccessDeniedError(data.companies?.error) && !data.companies.loading;
+  const companyListSignIn = isSignInFailure(data.companies?.error) && !data.companies.loading;
   const financialErrorSources = [
     { key: 'invoiced', label: 'Invoiced', state: panel.invoiced },
     { key: 'committed', label: 'Committed', state: panel.committed },
@@ -675,7 +686,7 @@ export function HomePage({
         <div data-home-section="activity" key={id}>
           <div className="jo-charts">
             <BusinessActivityPanel
-              fiscalState={panel.fiscal}
+              fiscalState={activityFiscal}
               view={view}
               companies={companies}
               selectedCurrency={selectedCurrency}
@@ -788,7 +799,7 @@ export function HomePage({
     if (!customizeOpen) return null;
     return (
       <JoDialog
-        title="Customize Home"
+        title="Customise Home"
         onClose={closeCustomize}
         footer={(
           <>
@@ -836,20 +847,22 @@ export function HomePage({
     return (
       <>
         <style>{styles}</style>
-        <section className="home" aria-label="Business overview">
+        <section className="home" aria-label="Home">
           <header className="jo-title">
             <div>
-              <h1>Business overview</h1>
+              <h1>Home</h1>
               <p className="jo-muted">Select a company scope to see published indicators, activity and financials.</p>
             </div>
             <div className="jo-actions">
               <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-                Customize Home
+                Customise Home
               </button>
             </div>
           </header>
           {filterBar}
-          {companyListDenied ? (
+          {companyListSignIn ? (
+            <ReportStatePanel state="sign-in" />
+          ) : companyListDenied ? (
             <AccessDeniedPanel onRetry={() => data.refreshKeys(HOME_SOURCE_KEYS)} />
           ) : (
             <section className="jo-panel" aria-label="Choose a scope">
@@ -869,10 +882,10 @@ export function HomePage({
   return (
     <>
       <style>{styles}</style>
-      <section className="home" aria-label="Business overview">
+      <section className="home" aria-label="Home">
         <header className="jo-title">
           <div>
-            <h1>Business overview</h1>
+            <h1>Home</h1>
             <p className="jo-muted">
               Period {periodText(view)} · Project forecast as-of: not published · Company code currency only
             </p>
@@ -883,12 +896,14 @@ export function HomePage({
               <Icon name="tune" /> Display settings
             </button>
             <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-              Customize Home
+              Customise Home
             </button>
           </div>
         </header>
         {filterBar}
-        {companyListDenied ? (
+        {companyListSignIn ? (
+          <ReportStatePanel state="sign-in" />
+        ) : companyListDenied ? (
           <AccessDeniedPanel onRetry={() => data.refreshKeys(HOME_SOURCE_KEYS)} />
         ) : (
           <>

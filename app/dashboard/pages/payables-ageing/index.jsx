@@ -1,6 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
+import { RowPartPager, useRowPart } from '../../row-parts.jsx';
 import { resolveReportValue } from '../../report-values.js';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import {
@@ -22,6 +23,7 @@ import {
   valueText,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, searchable } from '../../date-format.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
 // age-bucket groups on Rows, and an honest unsupported state on Exports (the service has no
@@ -389,8 +391,12 @@ function sameSlice(filters, slice) {
   return Boolean(slice) && SLICE_KEYS.every((key) => clean[key] === slice[key]);
 }
 
+// AUD-67: one block per company, basis and currency; a long selection is drawn in parts.
+const CHART_SERIES = 10;
+
 function AgeingChart({ groups, filters, onSlice }) {
   const preferences = useReportNumberPreferences();
+  const [drawn, setDrawn] = useState(CHART_SERIES);
   if (!groups.length) {
     return (
       <section className="report-chart panel" aria-label="Open amount by age bucket chart">
@@ -409,7 +415,7 @@ function AgeingChart({ groups, filters, onSlice }) {
           <p className="muted">Open since posting date (invoice age), not a due date. Exact published open amounts by company, basis, currency and age bucket. Each company, basis and currency group uses its own relative scale; currencies and amount bases are never combined.</p>
         </div>
       </div>
-      {series.map((item) => {
+      {series.slice(0, drawn).map((item) => {
         const scale = Math.max(0, ...item.rows.map((row) => String(row.total_text ?? '').split('.')[1]?.length ?? 0));
         const magnitudes = item.rows.map((row) => exactMagnitude(row.total_text ?? '0', scale));
         const max = magnitudes.reduce((largest, value) => {
@@ -457,6 +463,10 @@ function AgeingChart({ groups, filters, onSlice }) {
           </div>
         );
       })}
+      {series.length > drawn && <div className="jo-row-parts">
+        <span role="status">{drawn} of {series.length} company, basis and currency groups drawn</span>
+        <button type="button" onClick={() => setDrawn(drawn + CHART_SERIES)}>Show {Math.min(CHART_SERIES, series.length - drawn)} more</button>
+      </div>}
       <p className="report-chart-note muted">Exact aggregate totals stay separate by company, basis, currency and age bucket. Age is invoice posting age and is never labelled overdue. Select a bucket to filter Coverage and Groups on the server by the complete supported slice; Coverage has no age-bucket field, so the bucket applies to Groups only. With an age-bucket slice active, the chart keeps the loaded pre-bucket groups so another bar replaces the slice.</p>
     </section>
   );
@@ -612,6 +622,8 @@ function Page({ view, routeTab = null, onRouteState }) {
           ? { ...current, coverage: [...current.coverage, ...next.rows], coverageMore: next.more }
           : { ...current, groups: [...current.groups, ...next.rows], groupsMore: next.more };
       });
+      // Show the part where the rows just loaded begin.
+      if (!controller.signal.aborted) (isCoverage ? coveragePart : groupsPart).showRow(rows.length);
     } catch (failure) {
       if (!controller.signal.aborted) handleFailure(failure);
     } finally {
@@ -649,7 +661,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const failureInfo = ageingFailureInfo(error, error ? failureMessageFor(error, 'Payables Ageing') : null);
   const companies = companyScopeText(view.companies);
   const sliceDescription = describeSlice(filters);
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const status = failureInfo ? (
     <ReportStatePanel
       {...failureInfo}
@@ -686,7 +698,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       row.company_code, row.basis, row.currency, row.bucket, row.age_basis, row.as_of,
       row.source_rows, row.open_rows, row.cleared_rows, row.eligible_rows, row.zero_open_rows,
       row.total_text, row.line_count,
-    ].some((value) => String(value ?? '').toLowerCase().includes(searchNeedle));
+    ].some((value) => searchable(value).includes(searchNeedle));
   };
   const sortedCoverage = hasData
     ? sortRows(data.coverage, coverageSort, COVERAGE_FIELD_TYPES, COVERAGE_TIE_BREAKERS) : [];
@@ -694,6 +706,9 @@ function Page({ view, routeTab = null, onRouteState }) {
     ? sortRows(data.groups, groupSort, GROUP_FIELD_TYPES, GROUP_TIE_BREAKERS) : [];
   const shownCoverage = sortedCoverage.filter(matchSearch);
   const shownGroups = sortedGroups.filter(matchSearch);
+  const partKey = [data?.version, searchNeedle, JSON.stringify(filters)].join('|');
+  const coveragePart = useRowPart(shownCoverage, `${partKey}|${coverageSortChoice}`);
+  const groupsPart = useRowPart(shownGroups, `${partKey}|${groupSortChoice}`);
   const chartSource = chartGroups ?? data?.groups ?? null;
   const sortedChartGroups = chartSource
     ? sortRows(chartSource, groupSort, GROUP_FIELD_TYPES, GROUP_TIE_BREAKERS) : null;
@@ -758,11 +773,12 @@ function Page({ view, routeTab = null, onRouteState }) {
           options={COVERAGE_SORT_OPTIONS}
         />
         <p className="payables-ageing-table-hint">Age basis and as-of date are shown exactly as each published row returned them. When no age basis is published the row shows Finance basis decision pending; no age basis is assumed or filled in. Coverage is published by company, basis and currency; {hasFilters ? coverageSliceSentence(filters) : 'age buckets are only in Groups.'}</p>
-        <CoverageTable rows={shownCoverage} emptyMessage={data.coverage.length > 0 && searchNeedle
+        <CoverageTable rows={coveragePart.rows} emptyMessage={data.coverage.length > 0 && searchNeedle
           ? 'No loaded coverage rows match this loaded-row search.'
           : hasFilters
             ? 'No coverage rows were returned for the applied slice. Empty rows do not establish a zero open position or a published age basis.'
             : undefined} />
+        <RowPartPager part={coveragePart} noun="Coverage rows" />
         {loading && <p role="status" className="payables-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
       </section>}
     </>
@@ -789,11 +805,12 @@ function Page({ view, routeTab = null, onRouteState }) {
           </p>
         )}
         <p className="payables-ageing-table-hint">Groups by company, basis, currency and bucket. Exact published total_text and line_count are shown as returned; rows are not summed, netted, converted or combined across currencies or buckets. Age basis and as-of date appear verbatim as published.</p>
-        <GroupsTable rows={shownGroups} emptyMessage={data.groups.length > 0 && searchNeedle
+        <GroupsTable rows={groupsPart.rows} emptyMessage={data.groups.length > 0 && searchNeedle
           ? 'No loaded age-bucket groups match this loaded-row search.'
           : hasFilters
             ? 'No age-bucket groups were returned for the applied slice. Empty rows do not establish a zero open amount or line count.'
             : undefined} />
+        <RowPartPager part={groupsPart} noun="Age-bucket groups" />
         {loading && <p role="status" className="payables-ageing-status">Loading more {loading.toLowerCase()} rows…</p>}
       </section>}
     </>
@@ -853,6 +870,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   if (failureInfo?.state === 'unpublished') serviceState = 'unpublished';
   else if (failureInfo?.state === 'stale') serviceState = 'version-changed';
   else if (failureInfo?.state === 'denied') serviceState = 'access-denied';
+  else if (failureInfo?.state === 'sign-in') serviceState = 'sign-in';
   else if (failureInfo) serviceState = 'error';
   else if (!data) serviceState = 'loading';
   else if (data.version === null) serviceState = 'unknown';
@@ -862,7 +880,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <div className="payables-ageing-figure">
       <p className="eyebrow">Invoice age · open since posting date</p>
       <p className="payables-ageing-figure-value">{ageBasisDescription}</p>
-      <p className="muted">As of: {asOfDescription}</p>
+      <p className="muted">As of: {datedText(asOfDescription)}</p>
       <p className="muted">Aggregate groups only; no due-date implication. Due-date ageing is unavailable and age is never labelled overdue. Normal vendor items match FBL1N; standard SAP special G/L items stay separate and are never Jones down-payment chains. Amounts and bases are never combined.</p>
     </div>
   ) : null;

@@ -9,7 +9,8 @@ export default defineConfig({
   testDir: './e2e',
   // One server and one data version, shared: a test that publishes must not run beside another.
   workers: 1,
-  use: { baseURL: `http://localhost:${port}`, httpCredentials: { username: 'demo', password: '' } },
+  // Screens write clock times in the reader's local time, so the tests fix the reader's zone. A test of another zone sets its own.
+  use: { baseURL: `http://localhost:${port}`, httpCredentials: { username: 'demo', password: '' }, timezoneId: 'UTC' },
   webServer: {
     command: 'node e2e/server.js',
     wait: { stdout: /ready/ },

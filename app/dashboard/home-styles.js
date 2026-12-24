@@ -163,6 +163,7 @@ export default `
 .jo-moneycard small.jo-period { color: var(--jo-ink); font-weight: 600; }
 .jo-company-table small.jo-period { display: block; margin-top: 2px; font-size: .74rem; font-weight: 400; color: var(--jo-sub); }
 .jo-company-table td small.jo-period { white-space: normal; max-width: 10rem; margin-left: auto; }
+.jo-company-table td small.jo-period > span { white-space: nowrap; }
 .jo-moneycard:hover, .jo-moneycard.picked { border-color: var(--jo-blue); background: var(--jo-shade); }
 .jo-coverage-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; font-size: .8rem; color: var(--jo-sub); }
 .jo-coverage-list strong { color: var(--jo-ink); font-weight: 600; }

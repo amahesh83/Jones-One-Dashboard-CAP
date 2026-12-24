@@ -340,6 +340,8 @@ test('unpublished selection shows the 424 not-published state and no rows', asyn
   await openPayablesAgeing(page);
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.getByText('Not published for this selection', { exact: true })).toBeVisible();
+  // AUD-72: said once, not repeated in the sentence under the heading.
+  await expect(panel.getByText(/Not published for this selection/)).toHaveCount(1);
   await expect(panel.getByText(/SourceNotPublished/)).toHaveCount(0);
   // AUD-26: plain wording; no code or status on a business screen.
   await expect(panel).toContainText('Ask your dashboard administrator');

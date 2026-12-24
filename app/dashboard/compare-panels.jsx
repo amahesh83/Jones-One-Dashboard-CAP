@@ -486,6 +486,12 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
 }
 
 // --- Financials ------------------------------------------------------------
+// Each date stays whole, so a narrow column breaks only before 'to' (AUD-72).
+function PeriodLines({ period }) {
+  const [from, to] = period.split(' to ');
+  return <small className="jo-period"><span>{from}</span>{to ? <> <span>to {to}</span></> : null}</small>;
+}
+
 function figureText(figures) {
   if (!Array.isArray(figures) || figures.length === 0) return '—';
   return figures.map((figure) => figure.text).join(' · ');
@@ -576,7 +582,7 @@ export function CompanyAmountsTable({
                   <IdentityButton company={company} onClick={() => onOpenCompany?.(company)}
                     label={`Open company details for ${row.code}`} />
                 </th>
-                <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}{row.poPeriod ? <small className="jo-period">{row.poPeriod}</small> : null}</td>
+                <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}{row.poPeriod ? <PeriodLines period={row.poPeriod} /> : null}</td>
                 {[['invoicedPo', row.invoicedPo, row.invoicedBasis, 'invoiced'], ['invoicedNonPo', row.invoicedNonPo, row.invoicedBasis, 'invoiced'],
                   ['paid', row.paid, row.paidBasis, 'paid'], ['committed', row.committed, row.committedBasis, 'committed'],
                   ['open', row.open, row.openBasis, 'open']].map(([key, figures, basis, measure]) => {

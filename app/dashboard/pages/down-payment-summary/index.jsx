@@ -550,7 +550,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         <ReportStatePanel
           state="unpublished"
           title="Not published for this selection"
-          reason="Not published for this selection. Missing publication is not an empty result and does not mean zero. Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List."
+          reason="Missing publication is not an empty result and does not mean zero. Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List."
           source={{ id: sourceFacts.id }}
         />
         {errorScope !== 'load' && <button type="button" onClick={refresh}>Refresh summary</button>}

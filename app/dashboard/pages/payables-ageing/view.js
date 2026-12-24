@@ -35,7 +35,7 @@ export function ageingFailureInfo(error, safeMessage) {
     return {
       state: 'unpublished',
       title: 'Not published for this selection',
-      reason: 'Not published for this selection. Missing publication is not an empty result and does not mean zero.',
+      reason: 'Missing publication is not an empty result and does not mean zero.',
     };
   }
   if (status === 409 || code === 'VersionChanged') {

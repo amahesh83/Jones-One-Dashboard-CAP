@@ -141,3 +141,11 @@ test('each answer leaves one audit row with no order number in it, and without i
   assert.equal(unrecorded.status, 500);
   assert.doesNotMatch(JSON.stringify(unrecorded.body), /S001\/A|100\.00/);
 });
+
+test('a proof lost while the audit row is being written leaves the line out of the answer', async (t) => {
+  const { document, app } = await server(t);
+  assert.equal((await document()).body.row_key, 'S001/A/00010');
+  app.db.before('CREATE', 'jod.audit.Events', () => forgetProofs());
+  const { body } = await document();
+  assert.deepEqual([body.state, 'row_key' in body, 'amounts' in body], ['WAITING', false, false]);
+});

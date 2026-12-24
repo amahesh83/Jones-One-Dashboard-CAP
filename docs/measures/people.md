@@ -93,14 +93,13 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
 
 ## Reconciliation
 
-The only control today is the existing per-company PO header count from the PO-count measure
-(`po_headers`). Source-aware People staging builds expected `COVERAGE` markers from those PO counts
-and compares them with CORE `PeopleCoverage.documents` (distinct `EKKO` standard-PO headers on the
-document-date basis). A matching count stages `checked`; a differing count stages `failed` and a
-failed version can never move `jod.mart.Active`. The existing PO-count control (F07 `po_headers`)
-counts distinct `EBELN` over eligible `TR_LINE_EXP` lines (`ACTIVE`/`DELETED`), not distinct `EKKO`
-header rows, so the two populations can differ and the control is a cross-check, not an
-independent `EKKO` extract. No SAP reconciliation is claimed.
+The control (`people_orders`) is the source's own count of standard-PO headers (`EKKO`, `BSTYP = 'F'`, `BEDAT` in the
+load year) per company, read from the reference copy (`CTL_PEOPLE_ORDERS` in
+`docs/runbooks/oracle-control-views.sql`). It is compared with CORE `PeopleCoverage.documents`: an exact match stages
+`checked`; any difference, including a company the control leaves out, stages `failed`, and a failed version can never
+move `jod.mart.Active`. It is not the PO-count control: PO counts shows orders with an eligible line (`ACTIVE` or
+`DELETED`), People every order created, so the two screens can differ by the held, blocked, unreleased, unvaluable and
+empty orders. No SAP reconciliation is claimed.
 
 There is no independent PR control yet; `EBAN` is now loaded, but no per-company requisition
 control is built yet. An independent PR control would need `EBAN` loaded (company, `BANFN`/`BNFPO`,

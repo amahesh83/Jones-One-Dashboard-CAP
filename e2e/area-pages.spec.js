@@ -1209,3 +1209,43 @@ test('AUD-48: Group finance opens on the company currency and its newest year, n
   await expect(trend).toContainText('EUR 33.00');
   await expect(trend).not.toContainText('AED 11.00');
 });
+
+const bigPeriods = (company) => Array.from({ length: 12 }, (_, index) => ({
+  version: 7, company_code: company, fiscal_year: '2026', fiscal_period: index + 1, basis: 'DOCUMENT', currency: 'BHD',
+  origin: 'PO', total: '123456789012.345', lines: 1,
+}));
+
+test('AUD-63: long amounts under the fiscal columns do not overlap, at wide and narrow widths', async ({ page }) => {
+  await routes(page, { fiscalPeriods: { value: bigPeriods('S001') } });
+  await openArea(page, 'group-finance');
+  const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
+  await expect(fiscal.locator('.area-column')).toHaveCount(12);
+  for (const width of [1920, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const overflowing = await fiscal.locator('.area-column').evaluateAll((columns) => columns.filter((column) => {
+      const box = column.getBoundingClientRect();
+      const value = column.querySelector('.area-column-value').getBoundingClientRect();
+      return value.left < box.left - 0.5 || value.right > box.right + 0.5;
+    }).length);
+    expect(overflowing, `amounts wider than their column at ${width}px`).toBe(0);
+  }
+});
+
+test('AUD-65: the invoice trend opens on a company with data, lists each amount once and keeps its labels inside', async ({ page }) => {
+  const rows = [{ version: 7, company_code: 'S002', fiscal_year: '2026', fiscal_period: 2, basis: 'DOCUMENT', currency: 'BHD', origin: 'PO', total: '200.00', lines: 1 }];
+  await routes(page, {
+    fiscalPeriods: { value: [{ ...rows[0], company_code: 'S001', origin: 'NON_PO' }, ...rows] },
+  });
+  await page.goto('/#/area/payables');
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'S001' }).check();
+  await page.getByRole('checkbox', { name: 'S002' }).check();
+  await page.getByLabel('Posted from').fill('2026-01-01');
+  await page.getByLabel('Posted to').fill('2026-03-31');
+  await page.getByRole('button', { name: 'Show' }).click();
+  const trend = page.getByRole('region', { name: 'PO invoice trend', exact: true });
+  await expect(trend.getByRole('combobox', { name: 'Invoice trend company' })).toHaveValue('S002');
+  await expect(trend.getByRole('button', { name: '2026 / 02: BHD 200.00. Open the Fiscal Trend report.' })).toHaveText('2026 / 02');
+  await expect(trend).not.toContainText('Exact values below');
+  await expect(trend.getByRole('table')).toContainText('BHD 200.00');
+});

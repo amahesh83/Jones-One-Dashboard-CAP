@@ -34,6 +34,7 @@ import {
 } from './ui.jsx';
 import { initialsFrom } from './initials.js';
 import { signInAgain } from './sign-in.js';
+import { identityFrom } from './identity.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -614,7 +615,7 @@ function App({ pages }) {
       // No trailing period: the hub alert adds its own sentence break.
       if (!Array.isArray(mine?.roles)) throw new Error('The service returned invalid access roles');
       const scope = scopeFromAccessPayload(mine);
-      setAccess({ roles: mine.roles, initials: initialsFrom(mine), scope, error: null });
+      setAccess({ roles: mine.roles, initials: initialsFrom(mine), identity: identityFrom(mine), scope, error: null });
       return { ok: true, roles: mine.roles };
     } catch (failure) {
       const denied = failure.status === 401 || failure.status === 403 || failure.requiresSignIn === true;
@@ -1495,7 +1496,7 @@ function App({ pages }) {
         )}
         <div className="bottom">
           <BridgeArtwork />
-          <div className="sidebar-foot foot"><span className="environment-dot" /> Development workspace<br />
+          <div className="sidebar-foot foot">{access.identity?.environment && <><span className="environment-dot" /> {access.identity.environment} workspace<br /></>}
             <small>Scope and data version appear on each report</small></div>
         </div>
       </aside>
@@ -1597,7 +1598,7 @@ function App({ pages }) {
           <div className="status-banner" role="note">
             <span className="banner-icon" aria-hidden="true">i</span>
             <p><strong>Unaudited management information</strong><span>Figures are for review until reconciled with SAP.</span></p>
-            <span className="banner-tag">DEVELOPMENT</span>
+            {access.identity?.environment && <span className="banner-tag">{access.identity.environment.toUpperCase()}</span>}
           </div>
 
           {showScope && !showInlineFilter && !scopeOpen && !view && <button className="scope-prompt panel" type="button" onClick={openScopePopover}>
@@ -1724,6 +1725,10 @@ function App({ pages }) {
       {profileOpen && (
         <Modal title="My workspace" onClose={() => setProfileOpen(false)} returnFocusRef={profileButtonRef}>
           <p className="muted">Connected workspace preferences, downloads and help.</p>
+          {(access.identity?.shownName || access.identity?.role) && <p className="profile-who">
+            {access.identity.shownName && <strong>{access.identity.shownName}</strong>}
+            {access.identity.role && <span>{access.identity.role}</span>}
+          </p>}
           <div className="profile-menu">
             <button type="button" className="item profile-item" onClick={() => {
               setProfileOpen(false);
@@ -1750,6 +1755,12 @@ function App({ pages }) {
               <span>Help<small>Definitions, date rules and examples</small></span>
               <Icon name="right" />
             </button>
+            {/* A plain link: the sign-out is a full page load that the app router answers. */}
+            <a className="item profile-item" href="/do/logout">
+              <Icon name="user" />
+              <span>Sign out<small>End this session</small></span>
+              <Icon name="right" />
+            </a>
           </div>
         </Modal>
       )}

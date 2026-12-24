@@ -330,7 +330,7 @@ const FETCHERS = {
         asOf: null,
         notPublished: [],
         readiness: null,
-        note: 'Age buckets shown as returned · first 200 returned rows only · buckets are partial when more exist',
+        note: 'Unpaid invoices from before the loaded year are missing · age buckets shown as returned · first 200 returned rows only · buckets are partial when more exist',
       },
     };
   },

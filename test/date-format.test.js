@@ -1,7 +1,7 @@
 // AUD-52: one date format on the screens. Clock times are the reader's own; plain dates never move.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dated } from '../app/dashboard/date-format.js';
+import { dated, datedText, listed, listText } from '../app/dashboard/date-format.js';
 
 // Node reads TZ again each time it is set.
 function inZone(zone, check) {
@@ -42,4 +42,24 @@ test('a value that is not a date is shown as it came, never guessed', () => {
   for (const value of ['', 'not yet', 'Not available', '2026-13-01', '2026-02-30', '2026-12-23 13:35:00', '2026-12-23T13:35:00', '2026-12', 20261223, null, undefined]) {
     assert.equal(dated(value), value);
   }
+});
+
+test('every date and moment inside a sentence is written the same way, and nothing else moves', () => {
+  for (const zone of ['Europe/Dublin', 'Pacific/Pago_Pago']) {
+    inZone(zone, () => assert.equal(datedText('Posting date · 2026-01-01 to 2026-12-31 inclusive'), 'Posting date · 1 Jan 2026 to 31 Dec 2026 inclusive', zone));
+  }
+  inZone('Europe/Dublin', () => assert.equal(datedText('Loaded 2026-07-23T13:35:00Z. Version 8.'), 'Loaded 23 Jul 2026, 14:35. Version 8.'));
+  for (const value of ['export_2026-01-01.csv', 'run-2026-01-01-a', 'date_from=2026-01-01Z9', '2026-02-30 is not a day', 'no date here']) {
+    assert.equal(datedText(value), value);
+  }
+  for (const value of [null, undefined, 7]) assert.equal(datedText(value), value);
+});
+
+// AUD-53: the server sends some lists written as text.
+test('a list written as text is shown as a list', () => {
+  assert.equal(listText('["PO"]'), 'PO');
+  assert.equal(listText('["end-of-job","retention"]'), 'end-of-job, retention');
+  assert.equal(listText('PO,SCHEDULING_AGREEMENT'), 'PO, SCHEDULING_AGREEMENT');
+  assert.deepEqual(listed('OPEN'), ['OPEN']);
+  for (const value of ['', '[]', null, undefined]) assert.equal(listText(value), 'Not returned');
 });

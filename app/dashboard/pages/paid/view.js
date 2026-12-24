@@ -3,6 +3,7 @@
 // nothing is parsed, summed or inferred here.
 
 import { isSignInFailure } from '../../service-state.js';
+import { datedText } from '../../date-format.js';
 
 export function basisLabel(basis) {
   if (basis === 'LOCAL') return 'Local';
@@ -41,7 +42,7 @@ export function isWholeMonthRange(view) {
 export function partialMonthNotice(view, period) {
   if (!period || period.invalid || isWholeMonthRange(view)) return null;
   return `Payment events are grouped by event month; a partial month cannot be represented. `
-    + `The selected dates ${view.from} to ${view.to} are applied to whole months ${period.from} through ${period.to}.`;
+    + `The selected dates ${datedText(view.from)} to ${datedText(view.to)} are applied to whole months ${period.from} through ${period.to}.`;
 }
 
 // Typed Lines columns: exact canonical decimal strings with explicit currency,
@@ -115,4 +116,4 @@ export function paidFailureInfo(error) {
 
 export const PAID_EXPORT_DISCLOSURE = 'Exports cover the company scope and event months shown above, pinned to the shown data version. '
   + 'Amounts are exported as exact source values (not display-rounded) in their own currency and basis; '
-  + 'the server limit is 5,000 rows and a larger scope is refused rather than truncated. A Rows slice does not narrow the export.';
+  + 'the server limit is 500,000 rows for CSV and 5,000 for Excel, and a larger scope is refused rather than truncated. A Rows slice does not narrow the export.';

@@ -24,9 +24,9 @@ async function openHome(page, other) {
 
 test('Home says the dates of the figures it shows', async ({ page }) => {
   const dates = await openHome(page);
-  await expect(dates.locator('summary')).toHaveText('Data dates: Invoiced, posting date 2026-01-05 to 2026-12-01, published 2026-12-20');
+  await expect(dates.locator('summary')).toHaveText('Data dates: Invoiced, posting date 5 Jan 2026 to 1 Dec 2026, published 20 Dec 2026');
   await dates.locator('summary').click();
-  await expect(dates.locator('li')).toContainText('loaded 2026-12-19; source synthetic practice data');
+  await expect(dates.locator('li')).toContainText('loaded 19 Dec 2026; source synthetic practice data');
 });
 
 test('Home gives no dates for another version than the one it shows', async ({ page }) => {

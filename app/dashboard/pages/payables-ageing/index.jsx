@@ -23,6 +23,7 @@ import {
   valueText,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, searchable } from '../../date-format.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
 // age-bucket groups on Rows, and an honest unsupported state on Exports (the service has no
@@ -660,7 +661,7 @@ function Page({ view, routeTab = null, onRouteState }) {
   const failureInfo = ageingFailureInfo(error, error ? failureMessageFor(error, 'Payables Ageing') : null);
   const companies = companyScopeText(view.companies);
   const sliceDescription = describeSlice(filters);
-  const dashboardDates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const status = failureInfo ? (
     <ReportStatePanel
       {...failureInfo}
@@ -697,7 +698,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       row.company_code, row.basis, row.currency, row.bucket, row.age_basis, row.as_of,
       row.source_rows, row.open_rows, row.cleared_rows, row.eligible_rows, row.zero_open_rows,
       row.total_text, row.line_count,
-    ].some((value) => String(value ?? '').toLowerCase().includes(searchNeedle));
+    ].some((value) => searchable(value).includes(searchNeedle));
   };
   const sortedCoverage = hasData
     ? sortRows(data.coverage, coverageSort, COVERAGE_FIELD_TYPES, COVERAGE_TIE_BREAKERS) : [];
@@ -879,7 +880,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <div className="payables-ageing-figure">
       <p className="eyebrow">Invoice age · open since posting date</p>
       <p className="payables-ageing-figure-value">{ageBasisDescription}</p>
-      <p className="muted">As of: {asOfDescription}</p>
+      <p className="muted">As of: {datedText(asOfDescription)}</p>
       <p className="muted">Aggregate groups only; no due-date implication. Due-date ageing is unavailable and age is never labelled overdue. Normal vendor items match FBL1N; standard SAP special G/L items stay separate and are never Jones down-payment chains. Amounts and bases are never combined.</p>
     </div>
   ) : null;

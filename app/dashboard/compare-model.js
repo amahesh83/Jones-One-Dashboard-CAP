@@ -16,11 +16,12 @@ import {
 } from './home-drill.js';
 import { parseSlice, serializeSlice, sliceMonthRange } from './report-slice.js';
 import {
-  NUMBER_FORMAT_DEFAULTS,
+  savedNumberFormat,
   formatNumber,
   parseExactDecimal,
 } from './number-format.js';
 import { normalizeNumberPreferences } from './preferences.js';
+import { datedText } from './date-format.js';
 
 export const THRESHOLDS = Object.freeze({
   overduePct: 8,
@@ -65,7 +66,7 @@ export function parseExact(value) {
 // the unrounded source value all come from the typed shared renderer. Display
 // mode follows the caller's preferences (default exact grouped, two decimals).
 export function compareNumberPreferences(preferences) {
-  return normalizeNumberPreferences(preferences ?? NUMBER_FORMAT_DEFAULTS);
+  return normalizeNumberPreferences(preferences ?? savedNumberFormat());
 }
 
 export function formatMoneyResult(value, options = {}) {
@@ -84,7 +85,6 @@ export function formatMoney(value, exact = false, options = {}) {
   const result = formatMoneyResult(value, {
     ...options,
     exact,
-    preferences: options.preferences ?? NUMBER_FORMAT_DEFAULTS,
     currencyDisplay: options.currencyDisplay ?? 'plain',
   });
   return result.ok ? result.text : null;
@@ -97,7 +97,7 @@ export function formatCompactMoney(value) {
 
 export function formatCompactMoneyResult(value) {
   return formatNumber(value, {
-    ...NUMBER_FORMAT_DEFAULTS,
+    ...savedNumberFormat(),
     role: 'amount',
     display: 'compact',
     currencyDisplay: 'plain',
@@ -163,8 +163,11 @@ export function countOf(value) {
 
 export function countText(value) {
   const count = countOf(value);
-  return count === null ? '—' : count.toString();
+  return count === null ? '—' : grouped(count);
 }
+
+// A count inside a sentence, with the reader's separators.
+const grouped = (count) => formatCountDisplay(count.toString()) ?? count.toString();
 
 // One-decimal percentage text from two counts over the same population.
 // Returns null when there is no denominator; never invents 0%.
@@ -596,7 +599,7 @@ export function noPoIndicator(invoicedState, selectedCodesList) {
         denominator: group.denominator.toString(),
         rate: ratioPercent(group.numerator, group.denominator),
         codes: group.codes.sort(),
-        text: `${group.numerator.toString()} of ${group.denominator.toString()} invoice lines`,
+        text: `${grouped(group.numerator)} of ${grouped(group.denominator)} invoice lines`,
       })),
       text: 'Companies report on different invoice bases',
       reason: 'Selected companies report invoice lines on different bases (Local and Document); no combined rate is calculated. Each company row names its own basis.',
@@ -613,7 +616,7 @@ export function noPoIndicator(invoicedState, selectedCodesList) {
     denominator: only.denominator.toString(),
     rate,
     basis: only.basis,
-    text: `${only.numerator.toString()} of ${only.denominator.toString()} invoice lines`,
+    text: `${grouped(only.numerator)} of ${grouped(only.denominator)} invoice lines`,
     partial: notPublished.length > 0 || data.readiness === 'partial' || counts.invalid,
     notPublished,
     invalid: counts.invalid,
@@ -777,7 +780,7 @@ export function poCountsCoverage(state, groupCodes) {
     ? `No PO counts returned · 0 of ${total}`
     : `${covered.length} of ${total} with published PO counts${partial ? ' · Partial coverage' : ''}`;
   const detail = [
-    ranges.length ? `Service coverage ${ranges.join(' · ')}` : 'Service coverage dates unavailable',
+    ranges.length ? datedText(`Service coverage ${ranges.join(' · ')}`) : 'Service coverage dates unavailable',
     `Version ${data.version}`,
     zero.length ? `Published zero PO counts: ${zero.join(', ')}` : null,
     missing.length ? `No PO counts returned for: ${missing.join(', ')}` : null,
@@ -803,7 +806,7 @@ function summaryChipPresentation(key, measure, coverage, state, dateBasis) {
   const versionText = state?.data?.version !== null && state?.data?.version !== undefined
     ? `Version ${state.data.version}` : null;
   const covered = state?.data?.covered_from && state?.data?.covered_to
-    ? `Coverage ${state.data.covered_from} to ${state.data.covered_to}` : null;
+    ? `Coverage ${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : null;
   let statusKey = coverage.status === 'ready' && coverage.noActivity ? 'empty'
     : coverage.status === 'ready' && coverage.partial ? 'partial'
       : coverage.status;
@@ -1128,7 +1131,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · PO header total unavailable (publication version missing)`,
+      text: `${grouped(poCount)} POs · PO header total unavailable (publication version missing)`,
       reason: 'The supplier PO counts or company PO counts response did not include a publication version, so no PO count share is calculated. PO count only.',
     };
   }
@@ -1137,7 +1140,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · PO header total withheld (versions differ)`,
+      text: `${grouped(poCount)} POs · PO header total withheld (versions differ)`,
       reason: `Supplier PO counts (version ${vendorVersion}) and company PO counts (version ${companyVersion}) come from different publications, so no PO count share is calculated. PO count only.`,
     };
   }
@@ -1146,7 +1149,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · company PO total unavailable`,
+      text: `${grouped(poCount)} POs · company PO total unavailable`,
       reason: `Company PO headers are not published for ${top.company_code} in this version, so no PO count share is calculated. PO count only.`,
     };
   }
@@ -1155,7 +1158,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · company PO headers report zero`,
+      text: `${grouped(poCount)} POs · company PO headers report zero`,
       reason: 'The supplier PO count cannot be divided by zero company PO headers; no share is shown.',
     };
   }
@@ -1164,7 +1167,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
       ...base,
       state: 'count-only',
       rate: null,
-      text: `${poCount.toString()} POs · exceeds ${headers.toString()} company PO headers`,
+      text: `${grouped(poCount)} POs · exceeds ${grouped(headers)} company PO headers`,
       reason: 'The supplier PO count exceeds the published company PO headers, so the populations are not compatible and no share is shown.',
     };
   }
@@ -1173,7 +1176,7 @@ export function topSupplier({ vendorState, poCompaniesState, selectedCodesList }
     ...base,
     state: 'ready',
     rate,
-    text: `${poCount.toString()} of ${headers.toString()} POs for ${top.company_code}`,
+    text: `${grouped(poCount)} of ${grouped(headers)} POs for ${top.company_code}`,
     shareNote: 'PO count share of the company’s eligible PO headers, not spend or spend share.',
   };
 }
@@ -1320,7 +1323,8 @@ export function orderVolumeModel({ companies, poState }) {
     status: 'ready',
     rows,
     version: poState.data.version,
-    coverageText: ranges.size ? [...ranges].sort().join(' · ') : null,
+    // Sorted as stored, then written: as written text, April would come before February.
+    coverageText: ranges.size ? datedText([...ranges].sort().join(' · ')) : null,
   };
 }
 
@@ -1412,7 +1416,9 @@ export function activityModel({
   if (allRows.length === 0) {
     return { status: 'empty', rows: [], reason: 'No fiscal-period rows were returned for this scope. Counts are unknown, not zero.', ordersUnavailable };
   }
-  const wanted = selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
+  // The server's complete answer for several companies is already added up and names no company per row.
+  const summed = Boolean(fiscalState.data?.summed);
+  const wanted = !summed && selectedCodesList && selectedCodesList.length ? new Set(selectedCodesList) : null;
   const inScope = allRows.filter((row) => row && (!wanted || wanted.has(row.company_code))
     && (!selectedCurrency || selectedCurrency === 'UNSPECIFIED' || row.currency === selectedCurrency));
   if (inScope.length === 0) {
@@ -1470,7 +1476,7 @@ export function activityModel({
     if (lines === null) invalidLines = true;
     else { entry.total += lines; entry.hasValue = true; }
     entry.periods.add(String(row.fiscal_period));
-    if (typeof row.company_code === 'string') entry.companies.add(row.company_code);
+    if (!summed && typeof row.company_code === 'string') entry.companies.add(row.company_code);
     buckets.set(month, entry);
   }
   const months = [...buckets.keys()].sort();
@@ -1541,7 +1547,7 @@ export function buildActivityDrill({
   const from = typeof view?.from === 'string' ? view.from : '';
   const to = typeof view?.to === 'string' ? view.to : '';
   if ((from || to) && !monthWithinRange(month, from, to)) {
-    const range = from && to ? `${from} to ${to}` : from ? `from ${from}` : `to ${to}`;
+    const range = from && to ? `${datedText(from)} to ${datedText(to)}` : from ? `from ${datedText(from)}` : `to ${datedText(to)}`;
     return { ok: false, reason: `${monthLabel(month)} is outside the applied posting-date range ${range}, so Invoiced rows are not opened.` };
   }
   const slice = {};

@@ -7,6 +7,7 @@
 // population. Missing data is an explicit unavailable state, never zero.
 import { useEffect, useState } from 'react';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
+import { quietCodes } from './no-invoices.js';
 import {
   CompanyIdentity, Icon, IdentityButton, PanelState, Segmented, ThresholdsButton, goHash,
 } from './compare-common.jsx';
@@ -19,18 +20,33 @@ import {
   noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
   scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
-import { NUMBER_FORMAT_DEFAULTS } from './number-format.js';
+import { savedNumberFormat } from './number-format.js';
 import { GROUP_DATES_NOTE, companyPeriod, countPeriod, figurePeriod } from './figure-period.js';
 import {
   axisTicks, barGeometry, compactTickLabel, hasDrawableValues, lineSegments, pointPositions,
 } from './home-chart.js';
 import { MonthDetailDialog } from './compare-dialogs.jsx';
+import { datedText } from './date-format.js';
 
 const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
 
 function shortMonth(label) {
   const match = /^([A-Za-z]+)\s+(\d{4})$/.exec(label ?? '');
   return match ? `${match[1].slice(0, 3)} ${match[2]}` : (label ?? '');
+}
+
+// One label per month would run into the next on a narrow card or a long history, so at most twelve are
+// written, counted back from the newest, with the year only where it changes (AUD-71).
+function axisLabels(list) {
+  const step = Math.max(1, Math.ceil(list.length / 12));
+  let shownYear = '';
+  return list.map((row, index) => {
+    if ((list.length - 1 - index) % step !== 0) return null;
+    const [month, year = ''] = shortMonth(row.label).split(' ');
+    const newYear = year !== shownYear;
+    shownYear = year;
+    return <em>{month}{newYear && year ? <small>{year}</small> : null}</em>;
+  });
 }
 
 // --- Business activity chart (counts, gap-aware) ---------------------------
@@ -45,6 +61,7 @@ export function ActivityChart({ rows, mode = 'line', seriesLabel, onSelect }) {
   const bars = barGeometry(list);
   const segments = lineSegments(points);
   const tickEntries = [['max', ticks.max], ['half', ticks.half], ['zero', ticks.zero]];
+  const labels = axisLabels(list);
   return (
     <div className="jo-gframe" data-mode={isBars ? 'bars' : 'line'}>
       {tickEntries.map(([key, tick]) => (
@@ -70,14 +87,14 @@ export function ActivityChart({ rows, mode = 'line', seriesLabel, onSelect }) {
         ) : null))}
       </svg>
       <div className="jo-ghit">
-        {list.map((row) => (row.gap ? (
+        {list.map((row, index) => (row.gap ? (
           <span key={row.key} className="jo-ghit-gap" aria-hidden="true">
-            <em>{shortMonth(row.label)}</em>
+            {labels[index]}
           </span>
         ) : (
           <button type="button" key={row.key}
             onClick={() => onSelect?.(row)}>
-            <em>{shortMonth(row.label)}</em>
+            {labels[index]}
             <span className="jo-tooltip" role="presentation">
               {row.label}<br />{seriesLabel} · {row.value}
             </span>
@@ -119,6 +136,14 @@ export function BusinessActivityPanel({
   }) : null;
   // Nothing is charted until every page of fiscal periods is loaded (AUD-04).
   const incomplete = !fiscalState.loading && !fiscalState.error && Boolean(fiscalState.data?.more);
+  // AUD-04: the complete answer names the companies it lacks. One in the shown currency would silently be left
+  // out of a combined chart, so none is drawn.
+  const inView = companies.filter((company) => !selectedCurrency || selectedCurrency === 'UNSPECIFIED'
+    || company.currency === selectedCurrency).map((company) => company.code);
+  const lacking = fiscalState.data?.summed ? inView.filter((code) => fiscalState.data.notPublished?.includes(code)) : [];
+  const quiet = quietCodes(fiscalState.data, lacking);
+  const unpublished = lacking.filter((code) => !quiet.includes(code));
+  const withheld = unpublished.length > 0 && lacking.length < inView.length;
   const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${selectedCurrency ?? ''}`;
   useEffect(() => {
     setSelectedMonth('');
@@ -170,15 +195,20 @@ export function BusinessActivityPanel({
           <strong>{TREND_WITHHELD_TITLE}.</strong> {TREND_WITHHELD_REASON} Load more periods to complete it.
         </p>
       )}
-      {!incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
+      {withheld && (
+        <p role="status" className="jo-state jo-empty">
+          <strong>{TREND_WITHHELD_TITLE}.</strong> Monthly figures are not published for {unpublished.join(', ')}, so no combined trend is drawn.
+        </p>
+      )}
+      {!withheld && !incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'empty' && (
         <p role="status" className="jo-state jo-empty">{model.reason}</p>
       )}
-      {!incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
+      {!withheld && !incomplete && !fiscalState.loading && !fiscalState.error && model.status === 'ready' && (
         <>
           <p className="jo-meta jo-space">
             Basis {basisLabel(model.basis)} · Currency view {model.currency && model.currency !== 'UNSPECIFIED' ? model.currency : 'all selected'}
             {model.version !== null && model.version !== undefined ? ` · Fiscal periods version ${model.version}` : ''}
-            {view?.from && view?.to ? ` · Months overlapping ${view.from} to ${view.to}` : ''}
+            {view?.from && view?.to ? ` · Months overlapping ${datedText(view.from)} to ${datedText(view.to)}` : ''}
           </p>
           {model.specialExcluded > 0 && (
             <p className="jo-note" role="note">
@@ -245,7 +275,7 @@ export function BusinessActivityPanel({
 // --- Indicators ------------------------------------------------------------
 export function IndicatorCards({
   invoicedState, vendorState, poCompaniesState, selectedCodes, onOpen, onOpenSupplier,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS,
+  numberPreferences = savedNumberFormat(),
 }) {
   const prefs = compareNumberPreferences(numberPreferences);
   const noPo = noPoIndicator(invoicedState, selectedCodes);
@@ -456,6 +486,12 @@ export function NeedsAttentionPanel({ needsYouCount, gaps, onOpenNeeds, onOpenCo
 }
 
 // --- Financials ------------------------------------------------------------
+// Each date stays whole, so a narrow column breaks only before 'to' (AUD-72).
+function PeriodLines({ period }) {
+  const [from, to] = period.split(' to ');
+  return <small className="jo-period"><span>{from}</span>{to ? <> <span>to {to}</span></> : null}</small>;
+}
+
 function figureText(figures) {
   if (!Array.isArray(figures) || figures.length === 0) return '—';
   return figures.map((figure) => figure.text).join(' · ');
@@ -546,7 +582,7 @@ export function CompanyAmountsTable({
                   <IdentityButton company={company} onClick={() => onOpenCompany?.(company)}
                     label={`Open company details for ${row.code}`} />
                 </th>
-                <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}{row.poPeriod ? <small className="jo-period">{row.poPeriod}</small> : null}</td>
+                <td className="jo-right">{row.poCount === null ? '—' : (formatCountDisplay(row.poCount.toString()) ?? row.poCount.toString())}{row.poPeriod ? <PeriodLines period={row.poPeriod} /> : null}</td>
                 {[['invoicedPo', row.invoicedPo, row.invoicedBasis, 'invoiced'], ['invoicedNonPo', row.invoicedNonPo, row.invoicedBasis, 'invoiced'],
                   ['paid', row.paid, row.paidBasis, 'paid'], ['committed', row.committed, row.committedBasis, 'committed'],
                   ['open', row.open, row.openBasis, 'open']].map(([key, figures, basis, measure]) => {
@@ -641,7 +677,7 @@ export function TopBusinessExceptions({
             <li key={row.code} className="jo-between">
               <span>
                 <strong>{row.code}</strong> · {String(row.name || '').trim() || 'Name withheld for your role'} ·{' '}
-                {row.nonPo} of {row.total} invoice lines without PO · basis {basisLabel(row.basis)}
+                {formatCountDisplay(row.nonPo) ?? row.nonPo} of {formatCountDisplay(row.total) ?? row.total} invoice lines without PO · basis {basisLabel(row.basis)}
               </span>
               <button type="button" className="jo-textbtn"
                 onClick={() => goHash(sliceHashForInvoiced({ company: row.code, origin: 'NON_PO' }))}>
@@ -779,7 +815,7 @@ function SupplierClassDetails({
         invoicedState.spendError.code === 'TooManyRows' ? (
           <>
             <p role="note" className="jo-state">
-              The supplier-class breakdown exceeds the service row limit: {invoicedState.spendError.message}.
+              The supplier-class breakdown is too large for these dates.
               Narrow the supported Invoiced posting-date range and retry.
             </p>
             {narrowSuggestion && (!narrow || narrow.month !== narrowSuggestion.month) && (
@@ -796,7 +832,7 @@ function SupplierClassDetails({
       )}
       {narrow && (
         <p role="note" className="jo-state">
-          Supplier classes narrowed to {narrow.label} ({narrow.from} to {narrow.to}).{' '}
+          Supplier classes narrowed to {narrow.label} ({datedText(narrow.from)} to {datedText(narrow.to)}).{' '}
           <button type="button" className="jo-linkish" onClick={onClearNarrow}>Show full selected range</button>
         </p>
       )}
@@ -898,7 +934,7 @@ function ExactMeasuresDetails({
               <p className="jo-meta">
                 {data ? `Version ${data.version ?? 'unknown'} · ` : ''}
                 {noDates ? 'No date range applies' : data?.covered_from && data?.covered_to
-                  ? `Coverage ${data.covered_from} to ${data.covered_to}` : 'Coverage unavailable'}
+                  ? `Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'Coverage unavailable'}
                 {notPublished.length > 0 ? ` · Not published: ${notPublished.join(', ')}` : ''}
                 {data?.readiness ? ` · Readiness ${data.readiness}` : ''}
               </p>
@@ -921,7 +957,7 @@ function ExactMeasuresDetails({
                           <td>{row.currency}</td>
                           {origin && <td>{originLabel(row.origin)}</td>}
                           <td className="jo-right">{row.total}</td>
-                          <td className="jo-right">{row.lines ?? '—'}</td>
+                          <td className="jo-right">{formatCountDisplay(String(row.lines ?? '')) ?? row.lines ?? '—'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -960,7 +996,7 @@ export function FinancialsPanel({
   exact, onExactChange, onOpen, onOpenCompany, onOpenScope, onOpenCoverage,
   onOpenCurrencyHelp, onRefresh, invoicedState, narrow, narrowSuggestion,
   onNarrow, onClearNarrow, variant = 'home', singleCompany = false, heading: headingProp = null,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, display: displayProp = null, view,
+  numberPreferences = savedNumberFormat(), display: displayProp = null, view,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
   const prefs = compareNumberPreferences(numberPreferences);
@@ -1077,7 +1113,7 @@ export function FinancialsPanel({
     }
     const version = state?.data?.version;
     const covered = state?.data?.covered_from && state?.data?.covered_to
-      ? `${state.data.covered_from} to ${state.data.covered_to}` : null;
+      ? `${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : null;
     return {
       ...metric,
       index, coverage, value, small, exactTitle, spoken, singleGroupCompany, version, covered,
@@ -1293,7 +1329,7 @@ export function PerformancePanel({
   showCompareAll = false, compareAllExpanded = false, onCompareAllToggle,
   onOpen, onOpenCompany, onOpenCoverage, onOpenThresholds,
   singleCompany = false, examineAll = false,
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, showColumnControls = false,
+  numberPreferences = savedNumberFormat(), showColumnControls = false,
 }) {
   const prefs = compareNumberPreferences(numberPreferences);
   const [showOverdueColumn, setShowOverdueColumn] = useState(false);
@@ -1452,7 +1488,7 @@ export function PerformancePanel({
 export function SingleCompanyDetail({
   company, states, poState, exact = true, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
   sectionLabel = 'Company detail', panelId = 'company-detail',
-  numberPreferences = NUMBER_FORMAT_DEFAULTS, display: displayProp = null,
+  numberPreferences = savedNumberFormat(), display: displayProp = null,
 }) {
   if (!company) return null;
   const prefs = compareNumberPreferences(numberPreferences);
@@ -1495,7 +1531,7 @@ export function SingleCompanyDetail({
       </div>
       <div className="jo-field jo-between">
         <span>PO counts coverage dates</span>
-        <b>{poRow?.date_from && poRow?.date_to ? `${poRow.date_from} to ${poRow.date_to}` : '—'}</b>
+        <b>{poRow?.date_from && poRow?.date_to ? `${datedText(poRow.date_from)} to ${datedText(poRow.date_to)}` : '—'}</b>
       </div>
       {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open balance', states.open, true]].map(([label, state, noDates]) => {
         const rows = rowsFor(state);
@@ -1508,7 +1544,7 @@ export function SingleCompanyDetail({
               <span className="jo-muted">
                 {state?.data?.version !== undefined && state?.data?.version !== null ? `Version ${state.data.version}` : ''}
                 {state?.data?.covered_from && state?.data?.covered_to && !noDates
-                  ? ` · Coverage ${state.data.covered_from} to ${state.data.covered_to}` : noDates ? ' · No date range applies' : ''}
+                  ? ` · Coverage ${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : noDates ? ' · No date range applies' : ''}
               </span>
             </div>
             {figures && figures.length > 0 ? (
@@ -1565,7 +1601,7 @@ export function SelectionScopeBand({
 }) {
   const summary = scopeSummary({ companies, groups, view, companyList });
   const desc = summary.desc;
-  const period = view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  const period = view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   return (
     <div className="jo-scopeband scopeband" role="note" aria-label="Scope and currency">
       <div className="jo-scopeband-main">
@@ -1659,7 +1695,7 @@ export function PublicationCoveragePanel({
               <span>
                 <strong>{label}</strong> · {basisText}
                 {data?.version !== undefined && data?.version !== null ? ` · Version ${data.version}` : ''}
-                {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${data.covered_from} to ${data.covered_to}` : ''}
+                {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : ''}
                 {missingCodes.length > 0 ? ` · Not published: ${missingCodes.join(', ')}` : ''}
               </span>
               <span className={`jo-tag ${status === 'Published' ? 'good' : status === 'Loading…' || status === 'Unknown' ? '' : 'warn'}`}>{status}</span>

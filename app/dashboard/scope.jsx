@@ -16,6 +16,7 @@ import {
 } from './contracts.js';
 import { reportingSummaryLabel } from './company-first/model.js';
 import { resolveTabTarget } from './focus-trap.js';
+import { datedText } from './date-format.js';
 
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
@@ -232,7 +233,7 @@ export function currencySummary(view, meta, companies = null) {
 
 export function periodSummary(view, meta) {
   const hasDates = Boolean(view?.from && view?.to);
-  const range = hasDates ? `${view.from} to ${view.to}` : null;
+  const range = hasDates ? `${datedText(view.from)} to ${datedText(view.to)}` : null;
   const context = meta?.context ?? 'general';
   if (context === 'home') {
     return hasDates
@@ -278,11 +279,11 @@ export function periodSummary(view, meta) {
       'po-document-date': 'PO document date',
     }[semantics] ?? 'Period';
     return hasDates
-      ? { value: `${label} · ${range} (inclusive)`, note: `Exact applied dates: ${view.from} to ${view.to}.` }
+      ? { value: `${label} · ${range} (inclusive)`, note: `Exact applied dates: ${range}.` }
       : { value: `${label} · All dates`, note: 'No date range selected; no date filter is sent.' };
   }
   return hasDates
-    ? { value: `${range} (inclusive)`, note: `Exact applied dates: ${view.from} to ${view.to}.` }
+    ? { value: `${range} (inclusive)`, note: `Exact applied dates: ${range}.` }
     : { value: 'All dates (no date range applied)', note: 'No date range selected.' };
 }
 
@@ -606,7 +607,7 @@ function FilterDialog({
                 </select>
               </label>
               {period === 'FY2025' && (
-                <p className="filter-hint">{FY2025_FROM} to {FY2025_TO} (inclusive)</p>
+                <p className="filter-hint">{datedText(FY2025_FROM)} to {datedText(FY2025_TO)} (inclusive)</p>
               )}
               {period === 'Custom' && (
                 <div className="date-options filter-dialog-dates">

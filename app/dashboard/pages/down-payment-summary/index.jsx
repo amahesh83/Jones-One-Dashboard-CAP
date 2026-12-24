@@ -17,6 +17,9 @@ import {
 } from './present.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText, searchable } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
@@ -230,8 +233,8 @@ function CoverageTable({ rows }) {
         {COVERAGE_COUNTS.map(([, label]) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.company_code}>
         <th scope="row"><IdValue value={row.company_code} /></th>
-        <td><TextValue value={row.period_from} /></td><td><TextValue value={row.period_through} /></td>
-        <td><TextValue value={row.running_from} /></td><td><TextValue value={row.running_through} /></td>
+        <td><TextValue value={datedText(row.period_from)} /></td><td><TextValue value={datedText(row.period_through)} /></td>
+        <td><TextValue value={datedText(row.running_from)} /></td><td><TextValue value={datedText(row.running_through)} /></td>
         {COVERAGE_COUNTS.map(([key, label]) => <td className="dpc-number" key={key}>
           <CountValue value={row[key]} label={label} />
         </td>)}
@@ -371,25 +374,30 @@ function CertifiedChart({ groups, coverageRows, slice, onSlice }) {
 }
 
 function Exports({ companies, version, generation, onError }) {
+  const exporting = useExportRun();
   async function download(entity, format) {
     const startedGeneration = generation;
     const functionName = entity === 'Coverage' ? 'exportCoverage' : 'exportGroups';
     try {
       const response = await request(`${SERVICE}${functionName}(companies=${text(companies)},format='${format}',expected_version=${version})`);
       await save(response, `jod_down-payment-chains-${entity.toLowerCase()}_v${version}.${format}`);
-    } catch (failure) { onError(failure, startedGeneration); }
+    } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
+      onError(failure, startedGeneration);
+    }
   }
   return <div className="dpc-exports">
     {['Coverage', 'Groups'].map((entity) => <div role="group" aria-label={`Export Down Payment Chains ${entity.toLowerCase()}`} key={entity}>
-      <span>{entity}</span><button type="button" onClick={() => download(entity, 'csv')}>CSV</button>
-      <button type="button" onClick={() => download(entity, 'xlsx')}>Excel</button>
+      <span>{entity}</span><button type="button" disabled={exporting.running([entity, 'csv'])} onClick={() => exporting.run([entity, 'csv'], () => download(entity, 'csv'))}>CSV</button>
+      <button type="button" disabled={exporting.running([entity, 'xlsx'])} onClick={() => exporting.run([entity, 'xlsx'], () => download(entity, 'xlsx'))}>Excel</button>
     </div>)}
+    {exporting.status}
   </div>;
 }
 
 function rowMatchesSearch(row, needle) {
   if (!needle) return true;
-  return Object.values(row).some((value) => String(value ?? '').toLowerCase().includes(needle));
+  return Object.values(row).some((value) => searchable(value).includes(needle));
 }
 
 function groupSliceFromRoute(routeSlice) {
@@ -506,7 +514,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const unpublished = isUnpublishedFailure(error);
   const failureKind = error ? classifyServiceFailure(error) : null;
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
-  const dates = view.from && view.to ? `${view.from} to ${view.to}` : 'none selected';
+  const dates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionLine = data ? <p className="dpc-version">{data.version === null
     ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
     : `Data version ${data.version}`}</p> : null;
@@ -530,7 +538,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     version: data?.version ?? undefined,
     dateBasis: DPC_ACTIVITY_LABEL,
     coverage: data && data.coverage.length
-      ? `${data.coverage[0]?.period_from ?? '?'} to ${data.coverage[0]?.period_through ?? '?'}`
+      ? `${datedText(data.coverage[0]?.period_from ?? '?')} to ${datedText(data.coverage[0]?.period_through ?? '?')}`
       : undefined,
   };
   const denied = failureKind === 'access-denied' || failureKind === 'sign-in';
@@ -542,7 +550,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         <ReportStatePanel
           state="unpublished"
           title="Not published for this selection"
-          reason="Not published for this selection. Missing publication is not an empty result and does not mean zero. Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List."
+          reason="Missing publication is not an empty result and does not mean zero. Down Payment Chains has no active publication for this company scope. This publication status is shared with the Down Payment Chain List."
           source={{ id: sourceFacts.id }}
         />
         {errorScope !== 'load' && <button type="button" onClick={refresh}>Refresh summary</button>}
@@ -696,7 +704,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         state: row ? 'ready' : 'partial',
         stateLabel: row ? 'Published' : 'Coverage row not returned',
         detail: row
-          ? `Period ${row.period_from} to ${row.period_through} · Running ${row.running_from} to ${row.running_through}`
+          ? `Period ${datedText(row.period_from)} to ${datedText(row.period_through)} · Running ${datedText(row.running_from)} to ${datedText(row.running_through)}`
           : 'Measures returned; coverage windows unknown',
       };
     }),

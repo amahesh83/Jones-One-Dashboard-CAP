@@ -14,9 +14,10 @@ function need(row: Row, columns: string[], sql: string): void {
   }
 }
 
-/** SELECT whose aliases are written in lower case WITHOUT quotes (`AS k0`). Returns rows with lower-case keys, whatever the database does. */
-export async function selectRows(db: any, sql: string, columns: string[]): Promise<Row[]> {
-  const rows: Row[] = await db.run(sql);
+/** SELECT whose aliases are written in lower case WITHOUT quotes (`AS k0`). Returns rows with lower-case keys, whatever the database does.
+ *  `values` fill the `?` marks, for a value that should not stand in the SQL text. */
+export async function selectRows(db: any, sql: string, columns: string[], values?: unknown[]): Promise<Row[]> {
+  const rows: Row[] = values ? await db.run(sql, values) : await db.run(sql);
   return rows.map((row) => {
     const lower = Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]));
     need(lower, columns, sql);

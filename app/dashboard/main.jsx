@@ -14,6 +14,7 @@ import {
   applyPreferencesToDocument, normalizeNumberPreferences, preferenceFromStorageEvent,
   readPreferences, subscribeNumberPreferences, writePreference,
 } from './preferences.js';
+import { setSavedNumberFormat } from './number-format.js';
 import {
   acceptNumberPreferencesNotification, numberPreferencesFromStorageEventForScope,
   readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
@@ -35,6 +36,7 @@ import {
 import { initialsFrom } from './initials.js';
 import { signInAgain } from './sign-in.js';
 import { identityFrom } from './identity.js';
+import { datedText } from './date-format.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -118,7 +120,7 @@ function useReportAsOf(pageId, resetKey) {
 
 // Jones One workspace navigation. Every destination is wired to a route.
 const WORKSPACE_NAV = [
-  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
@@ -126,14 +128,14 @@ const WORKSPACE_NAV = [
 
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
-  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
   { id: 'reports', label: 'All reports', icon: 'folder' },
   { id: 'downloads', label: 'Downloads', icon: 'export' },
   { id: 'information', label: 'Information', icon: 'info' },
-  { id: 'settings', label: 'Preferences', icon: 'tune' },
+  { id: 'settings', label: 'Settings', icon: 'tune' },
 ];
 
 const DRAWER_QUERY = '(max-width: 825px)';
@@ -223,7 +225,7 @@ function reportAllowedForRoles(page, roles) {
 }
 
 // Rail status dots: distinct shape and colour per readiness, paired with the legend text
-// and each dot's accessible name. A working screen is "Report available" (a filled
+// and each dot's accessible name. A working screen is "Screen ready" (a filled
 // circle), Held a filled square and Upcoming a hollow dashed ring, so the states differ
 // without relying on colour alone. Data availability for the selected scope is not
 // known here; each report states it, so the rail never invents a live data state.
@@ -424,6 +426,8 @@ function App({ pages }) {
   const [numberPreferences, setNumberPreferences] = useState(
     () => readShellNumberPreferences(browserStorage(), null),
   );
+  // Every screen below formats with the saved format, whether or not it is handed it.
+  setSavedNumberFormat(numberPreferences);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -588,7 +592,7 @@ function App({ pages }) {
     : routeArea ? areaLabel(routeArea) : selectedUpcoming?.title
       || (route.name === 'admin' && (gateLoading || access.error) ? 'Administration'
         : adminLanding && adminBreadcrumbReady ? 'Admin home' : selectedPage?.title)
-      || navItems.find((item) => item.id === route.name)?.label || 'Overview';
+      || navItems.find((item) => item.id === route.name)?.label || 'Home';
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
@@ -1374,7 +1378,7 @@ function App({ pages }) {
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .map(({ item }) => item);
 
-  const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${view.from} to ${view.to}` : ''}` : 'No scope selected';
+  const scopeLabel = view ? `${view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ')}${view.from && view.to ? ` · ${datedText(view.from)} to ${datedText(view.to)}` : ''}` : 'No scope selected';
   const PageComponent = selectedPage?.Page;
   const filterBar = showInlineFilter ? (
     <FilterBar
@@ -1656,7 +1660,7 @@ function App({ pages }) {
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
-            numberPreferences={numberPreferences}
+            numberPreferences={numberPreferences} companies={companies ?? undefined}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}
@@ -1683,7 +1687,7 @@ function App({ pages }) {
           ) : selectedPage && <div className="report-page" ref={reportPageRef}>{filterBar}<div className="report-page-heading"><div><p className="eyebrow">{pageEyebrow}</p>
             <div className="report-title-line">
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
-              {asOfPageId && <span className="report-asof" role="status">{reportAsOf ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
+              {asOfPageId && <span className="report-asof" role="status">{datedText(reportAsOf) ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
             </div>
             <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p>
               <DataDates key={selectedPage.id} pageId={selectedPage.id} companies={view?.companies} /></div></div>
@@ -1703,8 +1707,8 @@ function App({ pages }) {
 
           {isNotFound && <section className="page-panel panel not-found-panel">
             <p className="eyebrow">WORKSPACE</p><h1>Page not found</h1>
-            <p className="muted">This page is not registered. Use Overview to return to the dashboard.</p>
-            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Overview</button>
+            <p className="muted">This page is not registered. Use Home to return to the dashboard.</p>
+            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Home</button>
           </section>}
 
           <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{isNotFound ? 'Unknown page' : selectedPage?.scopeFree ? 'Global reference · no company scope' : selectedUpcoming ? 'Upcoming destination' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
@@ -1735,7 +1739,7 @@ function App({ pages }) {
               navigateTo({ name: 'settings', section: 'appearance' }, true);
             }}>
               <Icon name="tune" />
-              <span>Preferences<small>Display, appearance and home layout</small></span>
+              <span>Settings<small>Display, appearance and home layout</small></span>
               <Icon name="right" />
             </button>
             <button type="button" className="item profile-item" onClick={() => {

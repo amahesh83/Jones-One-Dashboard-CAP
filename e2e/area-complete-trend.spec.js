@@ -9,7 +9,7 @@ const row = (company_code, year, period) => ({
 });
 // S001 fills the first page of 200 by itself, so S002 is not on it at all.
 const ROWS = Array.from({ length: 250 }, (_, index) => row('S001', 2000 + Math.floor(index / 12), (index % 12) + 1));
-// Two fiscal years: the chart draws one of them, the first returned.
+// Two fiscal years: the chart draws one of them, the newest (AUD-48).
 const history = ['2025', '2026'].flatMap((fiscal_year) => [1, 2, 3].map((period) => ({
   fiscal_year, fiscal_period: period, basis: 'LOCAL', currency: 'EUR', origin: 'PO', total: '25.00', lines: 2,
 })));
@@ -38,11 +38,11 @@ test('the PO trend reads a company the first page does not hold', async ({ page 
   const asked = await open(page, '#/area/payables', answer);
   const trend = page.getByRole('region', { name: 'PO invoice trend', exact: true });
   await trend.getByRole('combobox', { name: 'Invoice trend company' }).selectOption('S002');
-  await expect(trend.getByRole('group', { name: 'PO invoice trend periods' })).toContainText('2025 / 03');
-  await expect(trend.getByRole('group', { name: 'PO invoice trend periods' })).not.toContainText('2026 /');
+  await expect(trend.getByRole('group', { name: 'PO invoice trend periods' })).toContainText('2026 / 03');
+  await expect(trend.getByRole('group', { name: 'PO invoice trend periods' })).not.toContainText('2025 /');
   await expect(trend).not.toContainText('Trend not shown');
   await expect(trend).toContainText('Read from the complete history of the charted company; one fiscal year on one basis is charted');
-  await expect(trend).toContainText('Only the first returned basis, currency and fiscal-year group');
+  await expect(trend).toContainText('Only one basis, currency and fiscal-year group');
   await expect(trend).not.toContainText('First 200 returned rows only');
   const button = await trend.getByRole('button', { name: 'View invoice rows' }).boundingBox();
   expect(button.height).toBeLessThan(50);
@@ -63,6 +63,6 @@ test('Group finance draws the complete history of a company the page cut short',
   await open(page, '#/area/group-finance', answer);
   await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'EUR' }).click();
   const fiscal = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
-  await expect(fiscal.getByRole('button', { name: /^2025 \/ 03:/ })).toBeVisible();
+  await expect(fiscal.getByRole('button', { name: /^2026 \/ 03:/ })).toBeVisible();
   await expect(fiscal).not.toContainText('Trend not shown');
 });

@@ -23,3 +23,15 @@ export const PAGE_MEASURES = {
 
 // Home is not a report; these are the measures its figures come from.
 export const HOME_MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment', 'fiscal-periods', 'po-counts'];
+
+// Compare reads the same overview figures as Home.
+export const COMPARE_MEASURES = HOME_MEASURES;
+
+// The measures each area page reads its figures from, keyed by the area's id.
+export const AREA_MEASURES = {
+  procurement: ['committed', 'open-commitment', 'po-counts', 'commitment-ageing'],
+  payables: ['invoiced', 'paid', 'fiscal-periods', 'payables-ageing', 'invoice-timing', 'incomplete-origin'],
+  projects: ['down-payment-chains'],
+  suppliers: ['invoiced', 'po-counts'],
+  'group-finance': ['invoiced', 'fiscal-periods', 'allocation'],
+};

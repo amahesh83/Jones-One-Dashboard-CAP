@@ -118,6 +118,8 @@ export default `
   background: transparent; color: var(--ap-ink); font-size: .84rem; text-align: left;
 }
 a.area-bar-row { text-decoration: none; }
+.area-month-group + .area-month-group { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--ap-line); }
+.area-month-group summary { min-height: 32px; cursor: pointer; font-size: .8rem; font-weight: 700; overflow-wrap: anywhere; }
 .area-bar-row:hover { background: var(--ap-mist); }
 .area-bar-label { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
 .area-bar-track { position: relative; display: block; height: 9px; overflow: hidden; border-radius: 5px; background: var(--ap-mist); }

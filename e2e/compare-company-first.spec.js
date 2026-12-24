@@ -84,7 +84,7 @@ async function applyHomeScope(page, options = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await applyScopeOnPage(page, options);
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
 }
 
 async function openCompare(page) {
@@ -127,7 +127,7 @@ test('Compare opens with per-measure coverage chips, mixed-basis rows and never 
   await expect(invoicedChip).toContainText('Invoiced');
   await expect(invoicedChip).toContainText('Partial · 2 of 3 reporting');
   await expect(invoicedChip).toContainText('Version 21');
-  await expect(invoicedChip).toContainText('Coverage 2026-01-01 to 2026-03-31');
+  await expect(invoicedChip).toContainText('Coverage 1 Jan 2026 to 31 Mar 2026');
   await expect(invoicedChip).toContainText('Not published: EU04');
 
   const paidChip = coverage.locator('[data-measure="paid"]');
@@ -144,7 +144,7 @@ test('Compare opens with per-measure coverage chips, mixed-basis rows and never 
   const poChip = coverage.locator('[data-measure="po"]');
   await expect(poChip).toContainText('PO counts');
   await expect(poChip).toContainText('Partial · 2 of 3 with published PO counts');
-  await expect(poChip).toContainText('Service coverage 2026-01-01 to 2026-03-31');
+  await expect(poChip).toContainText('Service coverage 1 Jan 2026 to 31 Mar 2026');
   await expect(poChip).toContainText('Version 8');
 
   // No overall Complete badge/status anywhere on Compare.
@@ -406,11 +406,11 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   await expect(page.getByRole('heading', { name: 'Allocation', exact: true, level: 1 })).toBeVisible();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toContain('#/report/allocation');
 
-  // Back to Overview keeps the scope; Compare reload keeps scope and values.
+  // Back to Home keeps the scope; Compare reload keeps scope and values.
   await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Overview' }).click();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   // Company First Home shows the applied scope in its own summary region rather
   // than the legacy Compare scope band.
   const homeApplied = page.getByRole('region', { name: 'Applied scope and filters' });

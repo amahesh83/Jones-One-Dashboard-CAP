@@ -65,7 +65,8 @@ the setting off no creator ID is stored in CORE or returned by the service.
 | Standard PO eligibility | `EKKO-BSTYP = 'F'` | Loaded | None (existing PO eligibility rule) |
 | Distinct PO header | `EKKO-EBELN` | Loaded | None |
 | PO currency and line value (future amounts) | `EKKO-WAERS`, `EKPO-NETWR`, `EKPO-EBELP` | Loaded | None |
-| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). When classification runs (an approved identity map / creator list is supplied) and the setting is on, shown as `creator_id` in People groups. | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
+| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). While the setting is on, listed row by row in `People/Creators` (classified where an identity map / creator list is supplied, else unclassified). | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
+| Creator name | `V_USR_NAME` (`BNAME`, `NAME_TEXT`), client 300 | Read when People is built, only for the listed creator IDs and only while the setting is on; see "Creator names" | Owner approved the read on 23 December 2026 |
 | Purchasing group | `EKKO-EKGRP` | Loaded | Owner instructed loading |
 | Purchasing-group description | `T024` (`EKNAM`) | Loaded (`T024` whole table, client-filtered) | Owner confirmed SAP grant; metadata export 2026-12-21 |
 | Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | Loaded (all requisitions with `ERDAT` in the load year, client 300) | Owner confirmed SAP grant; metadata export 2026-12-21 |
@@ -95,9 +96,11 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
 ## Reconciliation
 
 The control (`people_orders`) is the source's own count of standard-PO headers (`EKKO`, `BSTYP = 'F'`, `BEDAT` in the
-load year) per company, read from a table of counts kept with the reference copy (`CTL_PEOPLE_ORDERS` in
-`docs/runbooks/oracle-control-views.sql`). It is compared with CORE `PeopleCoverage.documents`: an exact match stages
-`checked`; any difference, including a company the control leaves out, stages `failed`, and a failed version can never
+load year) and the value of their lines not marked for deletion (`EKPO-NETWR`), per company and document currency, read
+from a table of totals kept with the reference copy (`CTL_PEOPLE_ORDERS` in `docs/runbooks/oracle-control-views.sql`).
+The counts are compared with CORE `PeopleCoverage.documents` and, where creators are classified or listed, the counts and
+amounts with CORE `PeopleGroups` per company and currency. An exact match stages `checked`; any difference,
+including a company the control leaves out, stages `failed`, and a failed version can never
 move `jod.mart.Active`. It is not the PO-count control: PO counts shows orders with an eligible line (`ACTIVE` or
 `DELETED`), People every order created, so the two screens can differ by the held, blocked, unreleased, unvaluable and
 empty orders. No SAP reconciliation is claimed.
@@ -105,6 +108,12 @@ empty orders. No SAP reconciliation is claimed.
 Scope rule: an order with a blank company code is left out of the control. The load reads orders company by company
 (`T001`), so it can never hold one. In the FY2025 copy this leaves out **1 order** (found 2026-12-23); every company is
 still matched exactly. It is a scope rule, not a tolerance.
+
+An order with no currency (`EKKO-WAERS` blank) is **not counted and has no amount**: owner decision D4
+(`docs/blank-source-values.md`, section 12: they are test documents). Each is listed in the exception report
+(`blank_po_currency`), the page shows their number per company, and the control has to match that number exactly. In the
+FY2025 copy these are 3 orders (IE01 2, IE02 1; type `ZB`, category `F`). D4 names 4: the fourth also has a blank
+company code, is in the reference copy only (2025, category `F`), and is already outside by the scope rule above.
 
 There is no independent PR control yet; `EBAN` is now loaded, but no per-company requisition
 control is built yet. An independent PR control would need `EBAN` loaded (company, `BANFN`/`BNFPO`,
@@ -128,7 +137,28 @@ stage PO and PR counts side by side.
 Keep the supplied sign and exact decimal precision; do not invert, round, convert, or add across
 currencies. Amounts use document currency. SAP stores amounts with two decimals, so the source build
 shifts each by the currency's own places (`TCURX`) before adding; a currency whose places cannot be
-told stops the build. The amounts have no outside control yet: only the order counts do.
+told stops the build. **The amounts are to be confirmed**: the build compares them with the source
+order lines, but Finance has not agreed the definition, and the page says so.
+
+## Creator rows
+
+While `people.show_creator` is on, the service serves one row per creator and group (`People/Creators`), with its
+own counts and paging, and the page lists them by company and creator ID; no sort by count or amount is offered.
+While it is off the entity is refused and the page neither asks for nor shows creator IDs. `People/Groups` carries
+totals by class and never a creator ID.
+
+## Creator names
+
+A People build that lists creators also reads their display names from SAP (`V_USR_NAME` through the virtual table
+`SRC_V_USR_NAME`): the user ID and the name, for the creator IDs of that load and no one else, client 300. Nothing else
+about a person is read (no e-mail, telephone, address or HR data). The names are kept in `jod.core.PeopleCreatorNames`,
+outside RAW, and joined to `People/Creators` when it is read.
+
+A name is served only while `people.show_creator` is on **and** to a role that may see names (`names_roles`, the same
+permission as company names): for any other role the column is left out, and a read that asks for, filters or sorts by
+it is refused. Logs carry counts only. If the names cannot be read (for example the SAP user of the connection lacks the
+authorisation for `V_USR_NAME`), People is still published with creators listed by ID, and the log says why. Turning the
+setting on after a build lists no one: creators and names appear with the next build.
 
 ## Parity and reconciliation
 
@@ -141,7 +171,7 @@ refuse the split. No SAP reconciliation is claimed.
 ## Open points
 
 - Verify the creator field before real-data use. Owner maintains the list and identity map; real keys and mappings stay out of fixtures and audit.
-- With `people.show_creator` off (default), publication stores only aggregate groups and per-company coverage and returns no creator ID; when on, `creator_id` is shown in People groups. Real creator-source mapping for requisitions, role-restricted serving beyond that, requester display, release timing, per-person reports, cycle times and fiscal periods remain out of scope; no technical key means unavailable, not zero.
+- With `people.show_creator` off (default), publication stores only aggregate groups and per-company coverage and returns no creator ID; when on, creators are listed in `People/Creators`. Real creator-source mapping for requisitions, role-restricted serving beyond that, requester display, release timing, per-person reports, cycle times and fiscal periods remain out of scope; no technical key means unavailable, not zero.
 
 ## Reference-sheet correction
 

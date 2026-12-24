@@ -94,19 +94,19 @@ test('supplier class date narrowing is local, keeps the full scope visible and R
   await form.getByLabel('Supplier-class dates from').fill('2025-12-10');
   await form.getByLabel('Supplier-class dates to').fill('2025-12-20');
   await form.getByRole('button', { name: 'Apply' }).click();
-  await expect(panel.getByText('Supplier classes show 2025-12-10 to 2025-12-20 (panel only). The dashboard scope and Invoiced summary still cover the full selection.')).toBeVisible();
-  await expect(panel.getByText(/Posting date . 2025-12-01 to 2025-12-31 inclusive/)).toBeVisible();
+  await expect(panel.getByText('Supplier classes show 10 Dec 2025 to 20 Dec 2025 (panel only). The dashboard scope and Invoiced summary still cover the full selection.')).toBeVisible();
+  await expect(panel.getByText(/Posting date . 1 Dec 2025 to 31 Dec 2025 inclusive/)).toBeVisible();
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_from=2025-12-10');
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_to=2025-12-20');
   await expect(table.getByRole('row', {
-    name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD \(125\.25\).*effective 2025-12-10 to 2025-12-20.*exact source -125\.2500/,
+    name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD \(125\.25\).*effective 10 Dec 2025 to 20 Dec 2025.*exact source -125\.2500/,
   })).toBeVisible();
   await panel.getByRole('button', { name: 'Restore full range' }).click();
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_from=2025-12-01');
   await expect.poll(() => record.supplierUrls.at(-1)).toContain('date_to=2025-12-31');
   await expect(panel.getByText(/Supplier classes show/)).toHaveCount(0);
   await expect(table.getByRole('row', {
-    name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD \(125\.25\).*effective 2025-12-01 to 2025-12-31.*exact source -125\.2500/,
+    name: /^S001 DOCUMENT BHD Creditor .*Creditor: BHD \(125\.25\).*effective 1 Dec 2025 to 31 Dec 2025.*exact source -125\.2500/,
   })).toBeVisible();
 });
 
@@ -124,9 +124,9 @@ test('supplier PO count ranks full-population highest groups first with stable t
   await expect(panel.getByText(/The service returns the full returned population highest PO count first before paging/)).toBeVisible();
   await expect(panel.getByText(/the sort control changes display order only/)).toBeVisible();
   await expect(panel.getByText(/Counts are never spend or share claims/)).toBeVisible();
-  await expect(table.getByRole('row', { name: /^S001 V001 EUR 2025-12-01 – 2025-12-31 Distinct ORDERED POs: 50; status Published; exact source 50/ })).toBeVisible();
+  await expect(table.getByRole('row', { name: /^S001 V001 EUR 1 Dec 2025 – 31 Dec 2025 Distinct ORDERED POs: 50; status Published; exact source 50/ })).toBeVisible();
   await panel.getByLabel('Search loaded rows').fill('V011');
-  await expect(table.getByRole('row', { name: /^S001 V011 EUR 2025-12-01 – 2025-12-31 Distinct ORDERED POs: No value was returned for this figure\. This is not zero\./ })).toBeVisible();
+  await expect(table.getByRole('row', { name: /^S001 V011 EUR 1 Dec 2025 – 31 Dec 2025 Distinct ORDERED POs: No value was returned for this figure\. This is not zero\./ })).toBeVisible();
   await panel.getByRole('button', { name: 'Clear', exact: true }).click();
   await expect(panel.getByRole('button', { name: 'USD', exact: true })).toBeVisible();
 });

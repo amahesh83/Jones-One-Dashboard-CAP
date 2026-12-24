@@ -35,6 +35,8 @@ import {
 import { JoDialog } from './compare-common.jsx';
 import styles from './home-styles.js';
 import { originText, useDataOrigin } from './data-origin.js';
+import { datedText } from './date-format.js';
+import { useCompleteTrend } from './home-trend.js';
 
 const SECTION_LABELS = {
   indicators: 'Business indicators',
@@ -64,7 +66,7 @@ function browserStorage() {
 }
 
 function periodText(view) {
-  return view?.from && view?.to ? `${view.from} to ${view.to}` : 'All dates';
+  return view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
 }
 
 // --- Home data with per-source refresh --------------------------------------
@@ -528,6 +530,12 @@ export function HomePage({
   const selectedCurrency = groups.some((group) => group.currency === currency)
     ? currency : initialCurrency(companies, groups);
   const singleCompany = Boolean(view?.companies) && companies.length === 1;
+  // AUD-71: when one page does not hold the history, Business activity reads the server's complete answer itself.
+  const activityCodes = useMemo(
+    () => (panel.fiscal.data?.more ? companies.map((company) => company.code).filter(Boolean) : []),
+    [panel.fiscal.data, companies],
+  );
+  const activityFiscal = useCompleteTrend(panel.fiscal, activityCodes);
   const singleLocalCurrency = groups.length === 1 && groups[0].currency !== 'UNSPECIFIED';
   const effectiveOrder = singleLocalCurrency
     ? singleCurrencyOrder(order, persistedOrder)
@@ -678,7 +686,7 @@ export function HomePage({
         <div data-home-section="activity" key={id}>
           <div className="jo-charts">
             <BusinessActivityPanel
-              fiscalState={panel.fiscal}
+              fiscalState={activityFiscal}
               view={view}
               companies={companies}
               selectedCurrency={selectedCurrency}
@@ -791,7 +799,7 @@ export function HomePage({
     if (!customizeOpen) return null;
     return (
       <JoDialog
-        title="Customize Home"
+        title="Customise Home"
         onClose={closeCustomize}
         footer={(
           <>
@@ -839,15 +847,15 @@ export function HomePage({
     return (
       <>
         <style>{styles}</style>
-        <section className="home" aria-label="Business overview">
+        <section className="home" aria-label="Home">
           <header className="jo-title">
             <div>
-              <h1>Business overview</h1>
+              <h1>Home</h1>
               <p className="jo-muted">Select a company scope to see published indicators, activity and financials.</p>
             </div>
             <div className="jo-actions">
               <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-                Customize Home
+                Customise Home
               </button>
             </div>
           </header>
@@ -874,10 +882,10 @@ export function HomePage({
   return (
     <>
       <style>{styles}</style>
-      <section className="home" aria-label="Business overview">
+      <section className="home" aria-label="Home">
         <header className="jo-title">
           <div>
-            <h1>Business overview</h1>
+            <h1>Home</h1>
             <p className="jo-muted">
               Period {periodText(view)} · Project forecast as-of: not published · Company code currency only
             </p>
@@ -888,7 +896,7 @@ export function HomePage({
               <Icon name="tune" /> Display settings
             </button>
             <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-              Customize Home
+              Customise Home
             </button>
           </div>
         </header>

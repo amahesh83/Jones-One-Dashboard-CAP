@@ -43,10 +43,10 @@ test('a report shows the date basis, coverage, publication, load and source of i
     row('invoiced', '2026-12-19T08:00:00.000Z'), row('paid', '2026-12-18T08:00:00.000Z'),
   ]);
 
-  await expect(dates.locator('summary')).toHaveText('Data dates: order date 2026-01-05 to 2026-12-01, published 2026-12-20');
+  await expect(dates.locator('summary')).toHaveText('Data dates: order date 5 Jan 2026 to 1 Dec 2026, published 20 Dec 2026');
   await dates.locator('summary').click();
   await expect(dates.locator('li')).toHaveCount(1);
-  await expect(dates.locator('li')).toContainText('loaded 2026-12-19; source synthetic practice data');
+  await expect(dates.locator('li')).toContainText('loaded 19 Dec 2026; source synthetic practice data');
   expect(asked.at(-1)).toContain("dating(companies='all')");
 });
 
@@ -64,8 +64,8 @@ test('a report on several loads says so, and invents no date where none is store
   await expect(dates.locator('summary')).toHaveText('Data dates: these figures come from different loads');
   await dates.locator('summary').click();
   await expect(dates.locator('li')).toHaveCount(3);
-  await expect(dates.locator('li').nth(1)).toContainText('Open commitment: no date stored; published 2026-12-20; loaded 2026-12-18; source qas-extract.');
-  await expect(dates.locator('li').nth(2)).toContainText('Commitment ageing: as of 2026-12-10;');
+  await expect(dates.locator('li').nth(1)).toContainText('Open commitment: no date stored; published 20 Dec 2026; loaded 18 Dec 2026; source qas-extract.');
+  await expect(dates.locator('li').nth(2)).toContainText('Commitment ageing: as of 10 Dec 2026;');
 });
 
 test('a failed read says the dates are not available', async ({ page }) => {
@@ -106,14 +106,14 @@ test('a refresh to a new version reads the dates again', async ({ page }) => {
   const summary = page.locator('.data-dates summary');
   // Wait by selector first: a missed text check reads all 200 rows for its
   // failure message and uses up its own time (AUD-25).
-  await summary.filter({ hasText: 'Data dates: certified period 2026-01-01 to 2026-06-30, published 2026-07-01' }).waitFor({ timeout: 20000 });
-  await expect(summary).toHaveText('Data dates: certified period 2026-01-01 to 2026-06-30, published 2026-07-01');
+  await summary.filter({ hasText: 'Data dates: certified period 1 Jan 2026 to 30 Jun 2026, published 1 Jul 2026' }).waitFor({ timeout: 20000 });
+  await expect(summary).toHaveText('Data dates: certified period 1 Jan 2026 to 30 Jun 2026, published 1 Jul 2026');
 
   const panel = page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
   await panel.getByRole('tab', { name: 'Rows' }).click();
   await panel.getByRole('button', { name: 'More chains' }).click();
   await panel.getByRole('button', { name: 'Refresh list' }).click();
   await page.locator('.dpcl-version', { hasText: 'Data version 4' }).waitFor({ timeout: 20000 });
-  await summary.filter({ hasText: 'Data dates: certified period 2026-01-01 to 2026-11-30, published 2026-12-20' }).waitFor({ timeout: 20000 });
-  await expect(summary).toHaveText('Data dates: certified period 2026-01-01 to 2026-11-30, published 2026-12-20');
+  await summary.filter({ hasText: 'Data dates: certified period 1 Jan 2026 to 30 Nov 2026, published 20 Dec 2026' }).waitFor({ timeout: 20000 });
+  await expect(summary).toHaveText('Data dates: certified period 1 Jan 2026 to 30 Nov 2026, published 20 Dec 2026');
 });

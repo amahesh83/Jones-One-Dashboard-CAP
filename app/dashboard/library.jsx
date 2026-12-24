@@ -14,7 +14,7 @@
 // Honest status grouping: registered pages of kind 'report' are split by the readiness of
 // their registry entry. Only readiness 'ready' entries appear as available reports; 'held'
 // and 'upcoming' entries are listed in their own labelled groups with the registry reason,
-// never under Report available. A working screen is "Report available", not live data:
+// never under Screen ready. A working screen is "Screen ready", not live data:
 // data availability depends on the chosen scope and is shown by the report itself.
 //
 // The target order below is the approved seven/four/two/two/two order, independent of the
@@ -566,7 +566,7 @@ export function ReportsLibrary({
                 </div>
                 <span className="library-area-count">{reports.length} report{reports.length === 1 ? '' : 's'}</span>
               </header>
-              <h3 className="library-status-heading" id={`library-available-${area.id}`}>Report available</h3>
+              <h3 className="library-status-heading" id={`library-available-${area.id}`}>Screen ready</h3>
               {reports.length ? (
                 <ul className="library-report-list" aria-labelledby={`library-available-${area.id}`}>
                   {reports.map((page) => {

@@ -129,6 +129,9 @@ export default `
 .jo-cf .cf-panel { background: var(--cf-paper); border: 1px solid var(--cf-line); border-radius: 17px; box-shadow: var(--cf-shadow); min-width: 0; }
 .jo-cf .cf-pad { padding: 21px 24px; }
 .jo-cf .cf-aside { display: flex; flex-direction: column; min-width: 0; }
+/* AUD-73: a chart that is still loading keeps the height it will have, so what is below it does not jump. */
+.jo-cf .cf-panels .cf-trend-wait { min-height: 425px; }
+.jo-cf .cf-panels .cf-mix-wait { min-height: 405px; }
 .jo-cf .cf-charthead { gap: 10px; flex-wrap: wrap; }
 .jo-cf .cf-plot { position: relative; margin-top: 8px; min-width: 0; }
 .jo-cf .cf-plot-surface { position: relative; width: 100%; height: 188px; min-width: 0; }
@@ -318,6 +321,8 @@ export default `
   .jo-cf .cf-canvas { width: 93%; }
   .jo-cf .cf-panels { grid-template-columns: minmax(0, 1fr); }
   .jo-cf .cf-pad { padding: 16px; }
+  .jo-cf .cf-panels .cf-trend-wait { min-height: 403px; }
+  .jo-cf .cf-panels .cf-mix-wait { min-height: 347px; }
   .jo-cf .cf-mix { justify-content: center; }
   .jo-cf .cf-legend { max-width: 300px; }
   .jo-cf .cf-tablehead, .jo-cf .cf-inside-head { flex-wrap: wrap; }
@@ -338,6 +343,8 @@ export default `
 }
 @container (max-width: 590px) {
   .jo-cf .cf-pad { padding: 15px; }
+  .jo-cf .cf-panels .cf-trend-wait { min-height: 453px; }
+  .jo-cf .cf-panels .cf-mix-wait { min-height: 386px; }
   .jo-cf h1 { font-size: 26px; }
   .jo-cf h2 { font-size: 16px; }
   .jo-cf .cf-pair, .jo-cf .cf-actions, .jo-cf .cf-tablehead, .jo-cf .cf-charthead, .jo-cf .cf-filter-draft { flex-wrap: wrap; }

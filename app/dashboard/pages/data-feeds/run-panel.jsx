@@ -227,7 +227,7 @@ function RunOutcome({ runs, feeds }) {
             <h3>Last good version</h3>
             <p>{publishedRun
               ? `${publishedRun.run_id} · finished ${when(publishedRun.finished_at)}`
-              : checkedLoadAt ? `Checked load at ${checkedLoadAt}` : 'No published run or checked load is on record.'}</p>
+              : checkedLoadAt ? `Checked load at ${dated(checkedLoadAt)}` : 'No published run or checked load is on record.'}</p>
           </div>
         </div>
       </div>
@@ -247,7 +247,7 @@ function RunOutcome({ runs, feeds }) {
     : latest.status === 'failed' ? 'Failed; no detail was reported.' : 'None reported';
   const lastGood = publishedRun
     ? `Run ${publishedRun.run_id} · finished ${when(publishedRun.finished_at)}`
-    : checkedLoadAt ? `Checked load at ${checkedLoadAt}` : 'No published run or checked load is on record.';
+    : checkedLoadAt ? `Checked load at ${dated(checkedLoadAt)}` : 'No published run or checked load is on record.';
   const lastGoodLabel = publishedRun ? 'Published run' : checkedLoadAt ? 'Checked load' : 'Last good';
   return (
     <div className="run-summary" role="region" aria-label="Latest run outcome">

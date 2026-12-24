@@ -292,7 +292,7 @@ export function TrendChart({
 
   if (!readyish) {
     return (
-      <PanelFrame titleId={titleId}>
+      <PanelFrame titleId={titleId} className={state === 'loading' ? 'cf-trend-wait' : undefined}>
         <ChartHeader titleId={titleId} title={title || data.title || 'Trend'} metaInfo={metaInfo} subtitle={data.subtitle} />
         <StatePanel state={state} title={data.stateTitle} reason={data.reason} hint={data.hint} source={data.source} onRetry={onRetry} skeleton="panel" />
       </PanelFrame>
@@ -542,7 +542,7 @@ export function CompositionChart({
 
   if (!readyish) {
     return (
-      <PanelFrame titleId={titleId} className="cf-aside">
+      <PanelFrame titleId={titleId} className={state === 'loading' ? 'cf-aside cf-mix-wait' : 'cf-aside'}>
         <ChartHeader titleId={titleId} title={chartTitle} metaInfo={metaInfo} subtitle={data.subtitle} />
         <StatePanel state={state} reason={data.reason} hint={data.hint} source={data.source} onRetry={onRetry} skeleton="panel" />
       </PanelFrame>

@@ -28,7 +28,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   });
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
 
   // Enabled workspace destinations navigate to their routes and show the
   // current-page state; with no name returned the avatar is a person icon, never
@@ -36,7 +36,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   const primaryNav = page.getByRole('navigation', { name: 'Primary' });
   const compareNav = primaryNav.getByRole('button', { name: 'Compare companies', exact: true });
   const favouritesNav = primaryNav.getByRole('button', { name: 'My favourites', exact: true });
-  const overviewNav = primaryNav.getByRole('button', { name: 'Overview', exact: true });
+  const overviewNav = primaryNav.getByRole('button', { name: 'Home', exact: true });
   for (const destination of [compareNav, favouritesNav]) {
     await expect(destination).toBeEnabled();
     await expect(destination).not.toHaveAttribute('aria-disabled', 'true');
@@ -56,7 +56,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await overviewNav.click();
   await expect(page).toHaveURL(/#\/home$/);
   await expect(overviewNav).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
 
   // Home has one filter entry: the compact filter bar, not a top-bar trigger.
   const filterBar = page.getByRole('region', { name: 'Report filters' });
@@ -188,7 +188,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Overview' }).click();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Home' }).click();
 
   const searchButton = page.getByRole('button', { name: /Search/ });
   await searchButton.click();
@@ -215,7 +215,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await page.getByRole('button', { name: /Profile and preferences/ }).click();
   const profileDialog = page.getByRole('dialog', { name: 'My workspace' });
   await expect(profileDialog).toBeVisible();
-  await profileDialog.getByRole('button', { name: /Preferences/ }).click();
+  await profileDialog.getByRole('button', { name: /Settings/ }).click();
   // Bare #/settings defaults to the Appearance section at #/settings/appearance.
   await expect(page).toHaveURL(/#\/settings\/appearance$/);
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
@@ -305,7 +305,7 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
 test('hash routes support Back, the area toggle, recent reports and not-found', async ({ page }) => {
   await mockMyAccess(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
   expect(page.url()).not.toContain('#/');
 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
@@ -377,8 +377,8 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await page.evaluate(() => { globalThis.location.hash = '#/no-such-page'; });
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
-  await page.locator('.not-found-panel').getByRole('button', { name: 'Overview' }).click();
-  await expect(page.getByRole('heading', { name: 'Business overview' })).toBeVisible();
+  await page.locator('.not-found-panel').getByRole('button', { name: 'Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
   await expect(page).toHaveURL(/#\/home$/);
 
   // The Reports route is the grouped library (UI-6): one heading, the five
@@ -670,7 +670,7 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
     await menuButton.click();
     await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
     const primaryNav = page.getByRole('navigation', { name: 'Primary' });
-    for (const name of ['Overview', 'Action centre']) {
+    for (const name of ['Home', 'Action centre']) {
       await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
     }
     await expect(primaryNav.getByRole('link', { name: 'All reports' })).toBeVisible();
@@ -799,7 +799,7 @@ test('area rail tree persists opened groups, expands the active area and fits sm
   expect(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Open navigation' }).click();
   const primaryNav = page.getByRole('navigation', { name: 'Primary' });
-  await expect(primaryNav.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
+  await expect(primaryNav.getByRole('button', { name: 'Home', exact: true })).toBeFocused();
   await expect(reportsNav).toBeVisible();
   await primaryNav.getByRole('button', { name: /^Action centre/ }).focus();
   await page.keyboard.press('Tab');
@@ -816,10 +816,10 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   await expect(page.getByText('Unaudited management information')).toBeVisible();
 
   // A short legend sits with the rail tree where the dots appear. A ready route is
-  // "Report available" (screen exists); data availability is shown in each report.
+  // "Screen ready" (screen exists); data availability is shown in each report.
   const legend = page.getByRole('group', { name: 'Report status legend' });
   await expect(legend).toBeVisible();
-  for (const label of ['Report available', 'Held report', 'Upcoming report']) {
+  for (const label of ['Screen ready', 'Held report', 'Upcoming report']) {
     await expect(legend.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(legend.getByText('Data status is shown in the report.', { exact: true })).toBeVisible();
@@ -849,7 +849,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   const reportsNav = page.getByRole('navigation', { name: 'Registered reports' });
   const invoiced = reportsNav.getByRole('button', { name: 'Invoiced', exact: true });
   await expect(invoiced).toBeVisible();
-  const invoicedDot = reportsNav.getByRole('img', { name: 'Report available: Invoiced', exact: true });
+  const invoicedDot = reportsNav.getByRole('img', { name: 'Screen ready: Invoiced', exact: true });
   await expect(invoicedDot).toBeVisible();
   await expect(invoicedDot).toHaveClass(/dot-available/);
   await expect(invoicedDot).toHaveAttribute('data-readiness', 'ready');
@@ -859,7 +859,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   await expect(page.getByRole('heading', { name: 'Invoiced', exact: true })).toBeVisible();
   const pinned = page.getByRole('navigation', { name: 'Pinned and recent reports' });
   await expect(pinned.getByRole('button', { name: 'Invoiced', exact: true })).toBeVisible();
-  await expect(pinned.getByRole('img', { name: 'Report available: Invoiced', exact: true })).toBeVisible();
+  await expect(pinned.getByRole('img', { name: 'Screen ready: Invoiced', exact: true })).toBeVisible();
 });
 
 test('scope picker and company list add no nested scroll and keep opaque surfaces in both themes', async ({ page }) => {

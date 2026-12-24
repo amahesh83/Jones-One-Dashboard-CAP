@@ -9,6 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import { datedText } from '../../date-format.js';
+import { useExportRun } from '../../export-run.jsx';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
 // version, the company/currency filter options and the document-date scope;
@@ -122,6 +125,7 @@ function rowsFilterFields(probe, view, slice) {
 }
 
 function Exports({ view, period, version, generationRef, onError }) {
+  const exporting = useExportRun();
   async function download(format) {
     const startedGeneration = generationRef.current;
     try {
@@ -136,12 +140,14 @@ function Exports({ view, period, version, generationRef, onError }) {
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
+      if (isExportBusy(failure)) throw failure;
       if (generationRef.current === startedGeneration) onError(failure, startedGeneration);
     }
   }
   return <div className="committed-exports" aria-label="Export Committed rows">
-    <button type="button" onClick={() => download('csv')}>Export CSV</button>
-    <button type="button" onClick={() => download('xlsx')}>Export Excel</button>
+    <button type="button" disabled={exporting.running('csv')} onClick={() => exporting.run('csv', () => download('csv'))}>Export CSV</button>
+    <button type="button" disabled={exporting.running('xlsx')} onClick={() => exporting.run('xlsx', () => download('xlsx'))}>Export Excel</button>
+    {exporting.status}
   </div>;
 }
 
@@ -256,7 +262,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const appliedDates = period?.invalid ? 'Invalid range'
-    : period ? `${period.from} to ${period.to} inclusive`
+    : period ? `${datedText(period.from)} to ${datedText(period.to)} inclusive`
       : 'All available PO document dates (no dashboard date range selected)';
   const companyOptions = view.companies === 'all'
     ? (probe?.companies ?? [])
@@ -356,7 +362,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {status}
       {probe && !period && <p className="committed-export-note">Select a complete dashboard date range to enable CSV and Excel exports; exports require both PO document-date boundaries.</p>}
       {probe && probe.version !== null && period && !period.invalid && <>
-        <p className="committed-table-hint">Exports cover the full company and document-date scope above. Rows filters, sort and slice do not change the export. The service caps exports at 5,000 rows; a larger result is refused.</p>
+        <p className="committed-table-hint">Exports cover the full company and document-date scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
         <Exports view={view} period={period} version={probe.version} generationRef={generationRef} onError={handleError} />
       </>}
       {probe && period && !period.invalid && probe.version === null && <p role="status" className="committed-status">Exports are available when a row version is returned for this scope.</p>}

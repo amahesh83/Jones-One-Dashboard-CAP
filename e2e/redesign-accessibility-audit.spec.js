@@ -223,7 +223,7 @@ test.describe('Redesign shared accessibility audit', () => {
     await page.keyboard.press('Tab');
     await expect(skip).toBeFocused();
     await page.keyboard.press('Tab');
-    await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Overview', exact: true }), 'Overview nav');
+    await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Home', exact: true }), 'Home nav');
     await page.keyboard.press('Tab');
     await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Compare companies', exact: true }), 'Compare companies nav');
     await page.keyboard.press('Tab');
@@ -233,7 +233,7 @@ test.describe('Redesign shared accessibility audit', () => {
     await page.keyboard.press('Tab');
     await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Procurement', exact: true }), 'Procurement nav');
 
-    await expect(primary.getByRole('button', { name: 'Overview', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(primary.getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(primary.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
 
     // Toggle semantics: collapsed area toggle omits aria-controls, expands
@@ -252,7 +252,7 @@ test.describe('Redesign shared accessibility audit', () => {
 
     for (const theme of THEMES) {
       await setTheme(page, theme);
-      await assertLandmarks(page, { heading: 'Business overview' });
+      await assertLandmarks(page, { heading: 'Home' });
       await audit(page, `Overview shell (${theme})`);
     }
   });
@@ -449,7 +449,7 @@ test.describe('Redesign shared accessibility audit', () => {
       await menuButton.click();
       await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
       const primary = page.getByRole('navigation', { name: 'Primary' });
-      await expect(primary.getByRole('button', { name: 'Overview', exact: true })).toBeFocused();
+      await expect(primary.getByRole('button', { name: 'Home', exact: true })).toBeFocused();
       await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
       await settleTransitions(page);
       await audit(page, `Mobile navigation drawer (${theme})`);

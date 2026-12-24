@@ -18,3 +18,26 @@ export function dated(value) {
   if (Number.isNaN(at.getTime())) return value;
   return `${written(at.getDate(), at.getMonth(), at.getFullYear())}, ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
+
+// The same, for every date or moment inside a sentence. A date that is part of a longer word is left alone.
+const IN_TEXT = /(?<![\w-])\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?(?![\w-])/g;
+export const datedText = (text) => (typeof text === 'string' ? text.replace(IN_TEXT, (found) => dated(found)) : text);
+
+// What a search over loaded rows looks through: a value as it is stored and as the screen writes it.
+export function searchable(value) {
+  const stored = String(value ?? '');
+  const shown = datedText(stored);
+  return (shown === stored ? stored : `${stored} ${shown}`).toLowerCase();
+}
+
+// The server sends some lists written as text, for example ["PO"] (AUD-53). They are written as a list.
+export function listed(value) {
+  const text = String(value ?? '');
+  try {
+    const list = JSON.parse(text);
+    if (Array.isArray(list)) return list.map(String);
+  } catch { /* plain text, such as PO,SCHEDULING_AGREEMENT */ }
+  return text.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+export const listText = (value) => listed(value).join(', ') || 'Not returned';

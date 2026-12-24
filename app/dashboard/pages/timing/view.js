@@ -6,7 +6,7 @@ import { isSignInFailure } from '../../service-state.js';
 
 export const TIMING_EXPORT_DISCLOSURE = 'Exports cover the company scope shown above and are pinned to the shown publication version; '
   + 'the dashboard date range is not applied. Coverage and Results are exported separately with exact values as published '
-  + '(no display rounding). The server limit is 5,000 rows and a larger scope is refused rather than truncated. A Rows slice does not narrow the export.';
+  + '(no display rounding). The server limit is 500,000 rows for CSV and 5,000 for Excel, and a larger scope is refused rather than truncated. A Rows slice does not narrow the export.';
 
 export function timingFailureInfo(error) {
   if (!error) return null;

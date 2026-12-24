@@ -158,7 +158,7 @@ async function openHome(page, { companies = ['IE01'], all = false, from = '2026-
   }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Company overview' })).toBeVisible();
 }
 
@@ -384,7 +384,7 @@ test('company breakdown expands with keyboard, shows source truth/actions and re
   await expect(page.getByRole('region', { name: 'Company overview' })).toBeVisible();
   await waitSettled(page);
   await expect(appliedScope(page)).toContainText('2 companies selected · IE01, EU02');
-  await expect(appliedScope(page)).toContainText('2026-01-01 to 2026-03-31');
+  await expect(appliedScope(page)).toContainText('1 Jan 2026 to 31 Mar 2026');
   await expect(page.locator('#home-cf-row-IE01')).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('searchbox', { name: 'Find company' })).toHaveValue('IE01');
   await expect(trendPanel(page).getByRole('button', { name: /Jan 2026/ })).toHaveAttribute('aria-pressed', 'true');

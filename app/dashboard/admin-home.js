@@ -75,7 +75,7 @@ export const ADMIN_HOME_CARDS = Object.freeze([
       'roles', 'company access', 'grants', 'downloads', 'personal information',
       'permissions', 'access',
     ]),
-    note: 'Users, roles and company access are available here. Downloads and personal information stay in Preferences.',
+    note: 'Users, roles and company access are available here. Downloads and personal information stay in Settings.',
     action: Object.freeze({ label: 'Review access', href: '#/admin/users-access' }),
     availability: 'available',
     availabilityLabel: 'Available',

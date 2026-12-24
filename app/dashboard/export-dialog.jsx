@@ -7,6 +7,7 @@
 // dialog cancels an in-flight request and no file is saved on failure.
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './ui.jsx';
+import { EXPORT_BUSY_TEXT, isExportBusy, rowLimitText } from './export-limits.js';
 
 const DIALOG_STYLES = `
 .export-dialog-lead { margin: 0; line-height: 1.55; }
@@ -48,21 +49,25 @@ export function ExportDialog({
   appliedFilters = [],
   exclusions = [],
   rowCount = null,
-  rowLimit = 5000,
   initialFormat = 'csv',
   onDownload,
   onError,
+  // The server refused as busy after the dialog was closed, so the page has to say it.
+  onBusyAfterClose,
   onClose,
 }) {
   const controllerRef = useRef(null);
+  // Set when the dialog is closed while the server is still making the file: the download goes on.
+  const keptRef = useRef(false);
   const mountedRef = useRef(true);
   const formatName = useId();
   const [format, setFormat] = useState(initialFormat === 'xlsx' ? 'xlsx' : 'csv');
   const [busy, setBusy] = useState(null);
+  const [refusedBusy, setRefusedBusy] = useState(false);
 
   useEffect(() => () => {
     mountedRef.current = false;
-    controllerRef.current?.abort();
+    if (!keptRef.current) controllerRef.current?.abort();
     controllerRef.current = null;
   }, []);
 
@@ -78,12 +83,22 @@ export function ExportDialog({
     const controller = new AbortController();
     controllerRef.current = controller;
     setBusy(format);
+    setRefusedBusy(false);
     try {
       await onDownload(format, controller.signal);
       if (controller.signal.aborted || !mountedRef.current) return;
       onClose?.();
     } catch (error) {
-      if (controller.signal.aborted || error?.name === 'AbortError' || !mountedRef.current) return;
+      if (controller.signal.aborted || error?.name === 'AbortError') return;
+      if (!mountedRef.current) {
+        if (keptRef.current) (isExportBusy(error) ? onBusyAfterClose : onError)?.(error);
+        return;
+      }
+      // Another large export is in hand: the dialog stays, says so, and the person can try again.
+      if (isExportBusy(error)) {
+        setRefusedBusy(true);
+        return;
+      }
       onError?.(error);
       onClose?.();
     } finally {
@@ -92,6 +107,12 @@ export function ExportDialog({
     }
   }
 
+  function keepPreparing() {
+    keptRef.current = true;
+    onClose?.();
+  }
+
+  const rowLimit = rowLimitText(format);
   const versionText = Number.isInteger(version) || (typeof version === 'string' && version !== '')
     ? `Data version ${version} (v${version})`
     : 'Unknown';
@@ -150,7 +171,7 @@ export function ExportDialog({
         Rows shown on screen may be a slice or one page and do not limit the file.
       </p>
       <p className="export-dialog-note">
-        Full company scope · Row limit {rowLimit.toLocaleString('en-GB')} rows maximum · Read-only server export.
+        Full company scope · Row limit {rowLimit} rows maximum · Read-only server export.
       </p>
       <dl className="export-dialog-facts">
         <div>
@@ -212,16 +233,19 @@ export function ExportDialog({
         <div>
           <dt>Row limit</dt>
           <dd>
-            {rowLimit.toLocaleString('en-GB')} rows maximum. If more than {rowLimit.toLocaleString('en-GB')} rows match,
+            {rowLimit} rows maximum. If more than {rowLimit} rows match,
             the server refuses the export and asks you to narrow the company or date scope. It never truncates silently.
           </dd>
         </div>
       </dl>
       {busy && (
         <p role="status" className="export-dialog-status">
-          Preparing {busy === 'xlsx' ? 'Excel' : 'CSV'} export from the server…
+          Preparing {busy === 'xlsx' ? 'Excel' : 'CSV'} export from the server… A large file can take a few
+          minutes; the download starts when it is ready.{' '}
+          <button type="button" className="btn ghost sm" onClick={keepPreparing}>Close and keep preparing</button>
         </p>
       )}
+      {refusedBusy && <p role="status" className="export-dialog-status">{EXPORT_BUSY_TEXT}</p>}
     </Modal>
   );
 }

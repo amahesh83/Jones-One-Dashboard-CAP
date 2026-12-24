@@ -155,7 +155,7 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   // Open January from the Business activity chart, once Home has finished loading. The figure cards name their period
   // ("1 Jan 2026 to 28 Feb 2026") and are drawn before the chart, so the month is matched by the chart's own label.
   await expect(page.getByText('1 of 1 companies reporting')).toBeVisible();
@@ -219,11 +219,11 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
     await page.goBack();
   }
   await expect.poll(atHomeHash).toBe(true);
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const barText = await page.getByRole('region', { name: /Report filters/i }).or(page.locator('.scopeband')).first().innerText();
   expect(barText).toMatch(/IE01/);
-  expect(barText).toMatch(/2026-01-01/);
-  expect(barText).toMatch(/2026-02-28/);
+  expect(barText).toMatch(/1 Jan 2026/);
+  expect(barText).toMatch(/28 Feb 2026/);
 });
 
 test('Report navigation: rows/exports/slice deep links resolve, malformed routes and retired paths stay not-found, alias canonicalises', async ({ page }) => {

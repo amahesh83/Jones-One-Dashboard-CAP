@@ -228,7 +228,7 @@ async function explore(req: any): Promise<Record<string, unknown>> {
     }
 
     const head = await recorded(tx, req, pin, 'explore', selection.used);
-    // Still proven now: a result that expired or was contradicted meanwhile proves nothing.
+    // Still proven now, with nothing left to wait for: a result that expired or was contradicted proves nothing.
     const ties = !!page && proof!.outcome() === 'PASSED';
     const total = (sum: any) => text(sum.total, currency);
     return {

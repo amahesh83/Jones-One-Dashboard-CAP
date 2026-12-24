@@ -124,6 +124,25 @@ test('a proof lost while the answer is being made leaves it WAITING', async (t) 
   assert.deepEqual(totals(answer.body), ['WAITING', '270.00', null, null, null, null, false]);
 });
 
+test('a proof lost while the audit row is being written leaves the answer WAITING', async (t) => {
+  const { explore, app } = await server(t);
+  app.db.before('CREATE', 'jod.audit.Events', () => forgetProofs());
+  assert.deepEqual(totals((await explore()).body), ['WAITING', '270.00', null, null, null, null, false]);
+});
+
+test('a person without access to what is asked starts no proof', async (t) => {
+  const { explore, earlier, app } = await server(t, { before: ORDERS });
+  const ran = [];
+  t.mock.method(cds.log('drill-down'), 'info', (line) => ran.push(line));
+  for (const [over, user, status] of [[{}, 'stranger', 403], [{}, null, 401], [{ company_code: 'S009' }, 'viewer', 403],
+    [{ companies: 'S002' }, 'viewer', 403], [{ companies: 'S001,S009' }, 'viewer', 403]]) {
+    assert.equal((await explore(over, user)).status, status);
+  }
+  // Proofs run one at a time in the order they were asked for, so one of theirs would have ended before this one.
+  await (await proofFor(app.db, earlier.clicked)).done;
+  assert.equal(ran.length, 1);
+});
+
 test('each answer leaves one audit row with names only, and without it no data is sent', async (t) => {
   const { explore, app, version } = await server(t);
   await explore();

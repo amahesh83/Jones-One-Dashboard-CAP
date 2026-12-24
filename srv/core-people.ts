@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { settingValue } from './admin-settings.ts';
-import { sapDate, tcurxCompleteForLoad } from './source-values.ts';
+import { sapBlank, sapDate, tcurxCompleteForLoad } from './source-values.ts';
+import { dataNotes, type ProblemRecord } from './run-problems.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import {
@@ -23,6 +24,7 @@ export type PeopleCreatorGroup = PeopleGroup & { creator_id: string };
 export type PeopleCoverage = {
   company_code: string; date_from: string; date_to: string; state: 'available' | 'not_available';
   documents: number; unclassified_documents: number | null; reason: string; ruleset: string;
+  unvalued_documents?: number;
 };
 export type PeoplePublication = { groups: PeopleGroup[]; coverage: PeopleCoverage[] };
 
@@ -39,20 +41,15 @@ const EMPTY_CREATOR_LIST = (): CreatorList => ({ technical: new Set(), business:
 
 const within = (row: CreatorRow, input: PeopleInput) => input.companies.has(row.company_code) &&
   row.created_on >= input.start && row.created_on <= input.end;
-const collectIdentityKeys = (identities: IdentityMap, creatorList: CreatorList) => [
-  ...identities.technicalUsers,
-  ...identities.requesterAliases.keys(), ...identities.requesterAliases.values(),
-  ...creatorList.technical, ...creatorList.business,
-];
-const identityKeys = (input: PeopleInput) => collectIdentityKeys(input.identities, input.creatorList);
+// The published totals hold these fields and no other: a creator ID has none. Nothing is refused for how an ID reads,
+// so a real user is never left out, or able to stop a build, by being called like a code.
+const GROUP_KEYS = new Set(['company_code', 'document_kind', 'currency_code', 'classification', 'amount_text', 'documents', 'basis', 'label', 'ruleset']);
+const COVERAGE_KEYS = new Set(['company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ruleset']);
 
-function assertNoDimensionCollisions(output: PeoplePublication, identifiers: Iterable<string>): void {
-  const dimensions = new Set([
-    ...output.groups.flatMap((row) => [row.company_code, row.document_kind, row.currency_code, row.classification, row.basis]),
-    ...output.coverage.flatMap((row) => [row.company_code, row.state, row.ruleset]),
-  ]);
-  if ([...identifiers].some((id) => dimensions.has(id))) {
-    throw new Error('People aggregates cannot expose a creator identifier as a dimension');
+function assertAggregateFields(output: PeoplePublication): void {
+  const only = (rows: readonly object[], keys: ReadonlySet<string>) => rows.every((row) => Object.keys(row).every((key) => keys.has(key)));
+  if (!only(output.groups, GROUP_KEYS) || !only(output.coverage, COVERAGE_KEYS)) {
+    throw new Error('People aggregates may hold only their listed fields');
   }
 }
 
@@ -140,7 +137,7 @@ export async function buildPeople(db: any, load_id: string, input: PeopleInput):
     };
   });
   const publication = { groups, coverage };
-  assertNoDimensionCollisions(publication, [...inScope.map((row) => row.creator_id), ...identityKeys(input)]);
+  assertAggregateFields(publication);
 
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
@@ -177,7 +174,9 @@ async function creatorGroupsFor(
 const NO_LIST_NOTE = 'no technical-creator list, all unclassified';
 
 /** SAP stores two decimals; the amount shown is shifted by the currency's own places (TCURX). */
-async function externalAmounts(db: any, load_id: string, rows: CreatorRow[]): Promise<CreatorRow[]> {
+export async function externalAmounts<T extends { company_code: string; currency_code: string; amount: string }>(
+  db: any, load_id: string, rows: T[],
+): Promise<T[]> {
   const { SELECT } = (cds as any).ql;
   const currencies = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
   const places = new Map<string, unknown>(currencies.map((row: any) => [String(row.CURRKEY), row.CURRDEC]));
@@ -265,6 +264,9 @@ export function buildPrCreatorRows(requisitions: RawItem[], companies: ReadonlyS
     const key = `${company}\u0000${document}`;
     const entry = documents.get(key) ?? { company, document, created, creator, currencies: new Map<string, string[]>() };
     const amounts = entry.currencies.get(currency) ?? [];
+    // NOT A LINE VALUE: PREIS is the price per price unit. Before requisition creators are ever loaded this must
+    // become quantity times PREIS over the price unit (MENGE * PREIS / PEINH), with a control of its own. The path
+    // does not run today: the loaded EBAN has no ERNAM.
     amounts.push(String(row.PREIS ?? '0'));
     entry.currencies.set(currency, amounts);
     documents.set(key, entry);
@@ -307,7 +309,7 @@ function requisitionNote(available: Set<string>): string {
  */
 export async function buildPeopleFromLoad(
   db: any, load_id: string, options: PeopleSourceOptions,
-): Promise<PeoplePublication> {
+): Promise<PeoplePublication & { excluded: ProblemRecord[] }> {
   const { SELECT, INSERT } = (cds as any).ql;
   const companies = options?.companies;
   if (!(companies instanceof Set) || !companies.size ||
@@ -322,11 +324,18 @@ export async function buildPeopleFromLoad(
   const headerRows: RawHeader[] = await db.run(
     SELECT.from('jod.raw.EKKO').where({ load_id, source: load.source, MANDT: load.client }),
   );
-  const headers = headerRows.filter((row) => {
+  const inPeriod = headerRows.filter((row) => {
     if (!companies.has(row.BUKRS) || row.BSTYP !== 'F') return false;
     const documentDate = sapDate(row.BEDAT);
     return documentDate !== null && documentDate >= start && documentDate <= end;
   });
+  // An order with no currency cannot be valued. Owner decision D4 (docs/blank-source-values.md, section 12): it is a
+  // test document, so it is not counted; it is listed, and its number is shown per company.
+  const headers = inPeriod.filter((row) => !sapBlank(row.WAERS));
+  const excluded: ProblemRecord[] = inPeriod.filter((row) => sapBlank(row.WAERS)).map((row) => ({
+    company_code: String(row.BUKRS), table_name: 'EKKO', field_name: 'WAERS', document: String(row.EBELN ?? ''), value: '',
+  }));
+  const unvalued = (company: string) => excluded.filter((record) => record.company_code === company).length;
   const documentKeys = new Map<string, Set<string>>();
   for (const company of companies) documentKeys.set(company, new Set());
   for (const header of headers) {
@@ -364,6 +373,8 @@ export async function buildPeopleFromLoad(
       await tx.run(INSERT.into('jod.core.PeopleCoverage').entries(
         publication.coverage.map((row) => ({ load_id, ...row })),
       ));
+      const notes = dataNotes(load_id, 'people', 'blank_po_currency', 'LIST', excluded);
+      if (notes.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(notes));
     });
   };
 
@@ -374,11 +385,11 @@ export async function buildPeopleFromLoad(
       coverage: sortedCompanies.map((company_code) => ({
         company_code, date_from: start, date_to: end, state: 'not_available',
         documents: documentKeys.get(company_code)!.size, unclassified_documents: null,
-        reason, ruleset: PEOPLE_RULESET,
+        unvalued_documents: unvalued(company_code), reason, ruleset: PEOPLE_RULESET,
       })),
     };
     await write(publication);
-    return publication;
+    return { ...publication, excluded };
   }
 
   const itemRows: RawItem[] = await db.run(
@@ -417,22 +428,20 @@ export async function buildPeopleFromLoad(
         company_code, date_from: start, date_to: end, state: 'available', documents,
         unclassified_documents: companyGroups.filter((group) => group.classification === 'UNCLASSIFIED')
           .reduce((sum, group) => sum + group.documents, 0),
-        reason: note, ruleset: split.ruleset,
+        unvalued_documents: unvalued(company_code), reason: note, ruleset: split.ruleset,
       };
     }
     return {
       company_code, date_from: start, date_to: end, state: 'not_available',
       documents: documentKeys.get(company_code)!.size, unclassified_documents: null,
-      reason: split.reason, ruleset: split.ruleset,
+      unvalued_documents: unvalued(company_code), reason: split.reason, ruleset: split.ruleset,
     };
   });
   const publication = { groups, coverage };
-  assertNoDimensionCollisions(publication, [
-    ...inScopeRows.map((row) => row.creator_id), ...collectIdentityKeys(identities, creatorList),
-  ]);
+  assertAggregateFields(publication);
   const creatorGroups = await creatorGroupsFor(db, rows, {
     identities, creatorList, companies, start, end, listUnclassified,
   }, split.state);
   await write(publication, creatorGroups);
-  return publication;
+  return { ...publication, excluded };
 }

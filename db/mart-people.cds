@@ -55,6 +55,7 @@ view PeopleCoverage as
         coverage.state,
         coverage.documents,
         coverage.unclassified_documents,
+        coverage.unvalued_documents,
         coverage.reason,
         coverage.ruleset,
         // Filled by the service at read time: whether creator display is on now.

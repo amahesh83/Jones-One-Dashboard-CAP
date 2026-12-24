@@ -284,10 +284,16 @@ function classificationFor(creator: string, identities: IdentityMap, list: Creat
   return UNCLASSIFIED;
 }
 
-function assertCreatorFree(payload: unknown, creators: readonly string[]): void {
-  const text = JSON.stringify(payload);
-  if (creators.some((creator) => !/^\d+$/.test(creator) && text.includes(creator))) {
-    refuse('A creator aggregate must never carry a creator ID');
+// The only fields an aggregate of creator classes holds. A creator ID has no field, and each dimension must come from
+// its own list. Nothing is searched for by its text, so a user called like a company, a currency or "PO" is counted
+// like anyone else.
+const AGGREGATE_FIELDS = new Set(['company', 'kind', 'currency', 'classification', 'amount', 'documents', 'basis', 'label', 'ruleset']);
+
+function assertCreatorFree(groups: readonly CreatorGroup[], companies: ReadonlySet<string>, currencies: ReadonlySet<string>): void {
+  if (groups.some((group) => Object.keys(group).some((field) => !AGGREGATE_FIELDS.has(field)) ||
+    !companies.has(group.company) || !KINDS.has(group.kind) || !currencies.has(group.currency) ||
+    ![TECHNICAL, BUSINESS, UNCLASSIFIED].includes(group.classification))) {
+    refuse('A creator aggregate may hold only its listed fields');
   }
 }
 
@@ -371,6 +377,6 @@ export function creatorSplit(
     business_label: BUSINESS_FLOOR_LABEL,
     ruleset: PEOPLE_RULESET,
   };
-  if (!splitByCreator) assertCreatorFree(split, inScope.map((row) => row.creator));
+  if (!splitByCreator) assertCreatorFree(groups, companies, new Set(inScope.map((row) => row.currency)));
   return split;
 }

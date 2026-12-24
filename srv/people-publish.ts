@@ -3,6 +3,7 @@ import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './pu
 import { sumExactAmounts } from './measures/people.ts';
 import type { ControlTotal } from './invoiced.ts';
 import type { PeopleGroup, PeoplePublication } from './core-people.ts';
+import { externalAmounts } from './core-people.ts';
 
 const MEASURE = 'people';
 const GROUP_FIELDS = ['company_code', 'document_kind', 'currency_code', 'classification', 'amount_text',
@@ -90,7 +91,7 @@ export async function stagePeople(db: any, load_id: string, expected: PeoplePubl
 export const publishPeople = (db: any, version: number): Promise<void> => publishMeasure(db, 'people', version);
 export const rollbackPeople = (db: any): Promise<number> => rollbackMeasure(db, MEASURE);
 
-type CoverageRow = { company_code: string; state: string; documents: number | string };
+type CoverageRow = { company_code: string; state: string; documents: number | string; unvalued_documents?: number | string | null };
 type GroupRow = { company_code: string; currency_code: string; documents: number | string; amount_text: string };
 
 /** Exact DOCUMENT-basis controls for the allowed creator groups, grouped by company and currency. */
@@ -114,7 +115,8 @@ function valuedControls(groups: GroupRow[], availableCompanies: ReadonlySet<stri
     })) as unknown as ControlTotal[];
 }
 
-export interface PeopleOrderCount { company_code: string; po_headers: number }
+/** `currency` and `amount` come together: the source's stored line value of those orders, in that currency. */
+export interface PeopleOrderCount { company_code: string; po_headers: number; currency?: string; amount?: string }
 
 /**
  * Stage source-based People coverage against the source's own order headers per company.
@@ -132,6 +134,19 @@ export async function stagePeopleFromSource(
     !Number.isSafeInteger(row.po_headers) || row.po_headers < 0)) {
     throw new Error('People source order counts are required');
   }
+  const withAmounts = expectedOrders.some((row) => row.currency !== undefined || row.amount !== undefined);
+  if (withAmounts && expectedOrders.some((row) => typeof row.currency !== 'string' || !row.amount)) {
+    throw new Error('People source amounts need a currency and a total on every row');
+  }
+  // The control has a row per currency; coverage counts a company's orders in one. Its row with a blank currency is
+  // the orders the build leaves out (D4): their number is compared too, and they have no amount.
+  const blank = (row: PeopleOrderCount) => row.currency !== undefined && !row.currency.trim();
+  const orders = new Map<string, number>();
+  const unvalued = new Map<string, number>();
+  for (const row of expectedOrders) {
+    orders.set(row.company_code, (orders.get(row.company_code) ?? 0) + (blank(row) ? 0 : row.po_headers));
+    if (blank(row)) unvalued.set(row.company_code, (unvalued.get(row.company_code) ?? 0) + row.po_headers);
+  }
   const [coverage, groups] = await Promise.all([
     db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id })),
     db.run(SELECT.from('jod.core.PeopleGroups').where({ load_id })),
@@ -148,12 +163,21 @@ export async function stagePeopleFromSource(
     .map((row: CoverageRow) => row.company_code));
   // A not_available count mismatch reaches the control comparison as a different COVERAGE
   // line count (expected po_headers vs actual CORE coverage.documents) and stages as failed.
+  // With source amounts, the amounts built are compared with the source's, shifted by the currency places the same way.
+  // Without them (no run takes this path: the control requires both) only the counts have an outside check.
+  const valued = withAmounts
+    ? (await externalAmounts(db, load_id, expectedOrders.filter((row) => !blank(row)).map((row) => ({
+      company_code: row.company_code, currency_code: row.currency!, amount: row.amount!, documents: row.po_headers,
+    })))).map(({ amount, ...row }) => ({ ...row, amount_text: amount }))
+    : groups as GroupRow[];
   const expectedMarkers = [
-    ...expectedOrders.map((row) => ({
-      company_code: row.company_code, period: 'ALL', basis: 'COVERAGE', currency: 'XXX',
-      lines: row.po_headers, total: '0',
+    ...[...orders].map(([company_code, lines]) => ({
+      company_code, period: 'ALL', basis: 'COVERAGE', currency: 'XXX', lines, total: '0',
     })),
-    ...valuedControls(groups as GroupRow[], available),
+    ...[...unvalued].map(([company_code, lines]) => ({
+      company_code, period: 'ALL', basis: 'UNVALUED', currency: 'XXX', lines, total: '0',
+    })),
+    ...valuedControls(valued, available),
   ] as unknown as ControlTotal[];
 
   return stageMeasure(db, MEASURE, load_id, expectedMarkers, async () => {
@@ -168,6 +192,10 @@ export async function stagePeopleFromSource(
       ...actualCoverage.map((row: CoverageRow) => ({
         company_code: row.company_code, period: 'ALL', basis: 'COVERAGE', currency: 'XXX',
         lines: Number(row.documents), total: '0',
+      })),
+      ...actualCoverage.filter((row: CoverageRow) => Number(row.unvalued_documents ?? 0) > 0).map((row: CoverageRow) => ({
+        company_code: row.company_code, period: 'ALL', basis: 'UNVALUED', currency: 'XXX',
+        lines: Number(row.unvalued_documents), total: '0',
       })),
       ...valuedControls(actualGroups as GroupRow[], actualAvailable),
     ] as unknown as ControlTotal[];

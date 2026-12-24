@@ -277,9 +277,14 @@ export const JOBS: Job[] = [
         .where({ load_id, source: load.source, MANDT: load.client, BSTYP: 'F',
           BEDAT: { between: `${c.year}0101`, and: `${c.year}1231` } }).groupBy('BUKRS'));
       const companies = new Set([...headers.map((row) => String(row.company_code)), ...loaded.map((row: any) => String(row.BUKRS))]);
-      await buildPeopleFromLoad(db, load_id, { companies, start: `${c.year}-01-01`, end: `${c.year}-12-31` });
+      const built = await buildPeopleFromLoad(db, load_id, { companies, start: `${c.year}-01-01`, end: `${c.year}-12-31` });
+      // The orders left out are listed in this run's exception report.
+      if (c.run_id && built.excluded.length) {
+        await persistRunProblems(db, c.run_id, 'people', new RunProblem('blank_po_currency', built.excluded, 'LIST', 'build'));
+      }
       return stagePeopleFromSource(db, load_id, headers.map((row) => ({
         company_code: String(row.company_code), po_headers: Number(row.po_headers),
+        currency: String(row.currency), amount: String(row.total),
       })));
     },
   },

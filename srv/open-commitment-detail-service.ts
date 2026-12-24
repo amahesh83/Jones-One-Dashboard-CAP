@@ -1,16 +1,19 @@
 // The drill-down below an Open Commitment total (docs/drill-down-pilot-contract.md, sections 4 and 5): `explore` gives
-// the totals and a page of order lines, `document` one line. The order of checks is that of section 5.1.
+// the totals and a page of order lines, `document` one line, `history` its receipts and invoices. The order of checks
+// is that of section 5.1.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
 import { checkStillAllowed, noStore } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { failedCondition, proofFor, type ClickedGroup, type Proof } from './open-commitment-detail-check.ts';
-import { badRequest, changed, inOrder, markerAfter, matching, rowAfter, selectionOf,
-  type Selection, type View } from './open-commitment-detail-query.ts';
+import { badRequest, changed, historyInOrder, historyMarkerAfter, historySelectionOf, inOrder, markerAfter, matching,
+  rowAfter, selectionOf, type HistorySelection, type Selection, type View } from './open-commitment-detail-query.ts';
 import { openOfLine } from './measures/commitmentAgeing.ts';
-import { compareDecimal, parseDecimal } from './measures/decimal.ts';
+import { compareDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { poLedgerLines } from './po-ledger.ts';
+import { loadYearFor, parseRawAmount, rawCurrencyPlaces } from './problem-values.ts';
 import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
+import { tcurxCompleteForLoad } from './source-values.ts';
 
 const LINES = 'jod.mart.CommitmentAgeingLines';
 const GROUPS = 'jod.mart.OpenCommitmentGroups';
@@ -306,6 +309,82 @@ async function detail(req: any): Promise<Record<string, unknown>> {
   });
 }
 
+// The value of one record as SAP posted it: the stored amount shifted to the currency's places, with the record's debit
+// or credit sign applied once. `null` when the amount, its currency or the sign is not usable: never a zero.
+function postedValue(stored: unknown, currency: unknown, indicator: unknown, places: Record<string, unknown>,
+  complete: boolean): string | null {
+  if (!/^[A-Z]{3}$/.test(String(currency ?? '')) || !['S', 'H'].includes(String(indicator))) return null;
+  const context = { table_name: 'EKBE', field_name: 'WRBTR' };
+  try {
+    const scale = rawCurrencyPlaces(String(currency), places, complete, context);
+    const amount = shiftDecimal(parseRawAmount(stored, context), 2 - scale);
+    const signed = indicator === 'H' ? { coefficient: -amount.coefficient, scale: amount.scale } : amount;
+    return toFixedDecimal(signed, scale);
+  } catch {
+    return null;
+  }
+}
+
+// Step 2 of `history`.
+function historyInput(data: any): HistorySelection {
+  lineInput(data);
+  return historySelectionOf(data);
+}
+
+async function history(req: any): Promise<Record<string, unknown>> {
+  const { SELECT } = (cds as any).ql;
+  let selection!: HistorySelection;
+  const pin = await pinned(req, (data) => { selection = historyInput(data); });
+  const { companies, open, ageing, group, proof } = pin;
+  const { company_code, basis, currency, category } = group;
+
+  return (cds as any).db.tx(async (tx: any) => {
+    let found: Record<string, unknown> | null = null;
+    if (proof?.outcome() === 'PASSED') {
+      const stored = await lineOfFigure(tx, pin, selection.document_key, selection.line_key);
+      const [load] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id: ageing!.load_id }));
+      const rawKey = { load_id: load.load_id, source: load.source, MANDT: load.client };
+      const [order] = await tx.run(SELECT.from('jod.raw.EKKO').columns('EBELN')
+        .where({ ...rawKey, BUKRS: company_code, EBELN: stored.document_key }));
+      if (!order) proof.contradict();
+      else {
+        const of = { ...rawKey, EBELN: stored.document_key, EBELP: stored.line_key };
+        // The same two types that the ledger counts.
+        const records = (types: string[]) => SELECT.from('jod.raw.EKBE').where({ ...of, VGABE: { in: types } });
+        const chosen = selection.type ? [selection.type] : ['1', '2'];
+        const count = async (types: string[]) => Number((await tx.run(records(types)
+          .columns({ func: 'count', args: [{ val: 1 }], as: 'all' })))[0].all);
+        const total = await count(['1', '2']);
+        const view: View = { versions: [open.version, ageing!.version], companies, company_code, basis, currency, category };
+        // One record more than the page, to know whether another page follows.
+        const read: any[] = await tx.run(historyInOrder(records(chosen), view, selection).limit(selection.top + 1));
+        const shown = read.slice(0, selection.top);
+        const years: any[] = await tx.run(records(['1', '2']).columns('GJAHR').groupBy('GJAHR'));
+        const tcurx: any[] = await tx.run(SELECT.from('jod.raw.TCURX').where({ load_id: load.load_id, source: load.source }));
+        const places = Object.fromEntries(tcurx.map((row) => [row.CURRKEY, row.CURRDEC]));
+        const complete = await tcurxCompleteForLoad(tx, load.load_id);
+        const loadYear = await loadYearFor(tx, load.load_id);
+        found = {
+          total_rows: total,
+          filtered_rows: selection.type ? await count(chosen) : total,
+          fiscal_years: [...new Set([...(loadYear ? [loadYear] : []), ...years.map((row) => row.GJAHR)])].sort(),
+          rows: shown.map((row) => ({
+            type: row.VGABE, posting_date: sapDate(row.BUDAT), fiscal_year: row.GJAHR, document_number: row.BELNR,
+            currency_document: row.WAERS, value_document: postedValue(row.WRBTR, row.WAERS, row.SHKZG, places, complete),
+            currency_local: row.HSWAE, value_local: postedValue(row.DMBTR, row.HSWAE, row.SHKZG, places, complete),
+          })),
+          next_marker: read.length > shown.length ? historyMarkerAfter(view, selection, shown[shown.length - 1]) : null,
+        };
+      }
+    }
+
+    const head = await recorded(tx, req, pin, 'history', selection.type ? ['type'] : []);
+    const ready = !!found && proof!.outcome() === 'PASSED';
+    const state = !ready ? 'WAITING' : (found!.total_rows ? 'READY' : 'NO_ROWS');
+    return { state, ...head, ...(ready ? found : {}) };
+  });
+}
+
 export default class OpenCommitmentDetailService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     const answer = (action: (req: any) => Promise<unknown>) => (req: any) => {
@@ -315,6 +394,7 @@ export default class OpenCommitmentDetailService extends (cds as any).Applicatio
     };
     (this as any).on('explore', answer(explore));
     (this as any).on('document', answer(detail));
+    (this as any).on('history', answer(history));
     return super.init();
   }
 }

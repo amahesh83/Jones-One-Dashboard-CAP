@@ -198,21 +198,24 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     return found;
   };
   // The invoices a payment cleared (AUGBL), or names for a part payment (REBZG).
-  const invoices = new Map<string, Item[]>();
-  for (const item of items.filter(isInvoice)) addTo(invoices, `${item.company}|${item.side}|${sapNumber(item.partner)}`, item);
+  // Indexed once: one partner can have thousands of invoices and payments.
+  const byClearing = new Map<string, Item[]>();
+  const byNumber = new Map<string, Item[]>();
+  const holder = (item: Item) => `${item.company}|${item.side}|${sapNumber(item.partner)}`;
+  for (const item of items.filter(isInvoice)) {
+    if (item.clearing_document) addTo(byClearing, `${holder(item)}|${item.clearing_document}`, item);
+    addTo(byNumber, `${holder(item)}|${item.document}`, item);
+  }
   const paymentNatureOf = (payment: Item): LineNature => {
-    const own = invoices.get(`${payment.company}|${payment.side}|${sapNumber(payment.partner)}`) ?? [];
+    const cleared = payment.clearing_document ? byClearing.get(`${holder(payment)}|${payment.clearing_document}`) ?? [] : [];
     // The load holds no year for the named invoice: the payment's own year first, else the only year with the number.
-    const named = own.filter((invoice) => invoice.document === payment.invoice_reference);
+    const named = byNumber.get(`${holder(payment)}|${payment.invoice_reference}`) ?? [];
     const sameYear = named.filter((invoice) => invoice.year === payment.year);
-    const referred = new Set(sameYear.length ? sameYear : new Set(named.map((invoice) => invoice.year)).size === 1 ? named : []);
-    return paymentNature(own
-      .filter((invoice) => (payment.clearing_document && invoice.clearing_document === payment.clearing_document) ||
-        referred.has(invoice))
-      .flatMap((invoice) => {
-        const header = headers.get(documentKey(invoice));
-        return header ? [natureOf(invoice, header)] : [];
-      }));
+    const referred = sameYear.length ? sameYear : new Set(named.map((invoice) => invoice.year)).size === 1 ? named : [];
+    return paymentNature([...new Set([...cleared, ...referred])].flatMap((invoice) => {
+      const header = headers.get(documentKey(invoice));
+      return header ? [natureOf(invoice, header)] : [];
+    }));
   };
 
   const lines: Line[] = [];

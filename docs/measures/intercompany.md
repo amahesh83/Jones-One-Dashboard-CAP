@@ -135,13 +135,14 @@ worked out (see below: one partner line, no special G/L line, net plus VAT equal
 | # | Case | Nature |
 |---|---|---|
 | N0 | The document type (`BLART`) is on the migration list | Migration entry, whatever the accounts say |
-| N1 | Reversal of a document that is in the load (`STBLG`) | That of the reversed document |
+| N1 | Reversal of a document that is in the load (`STBLG`; the earlier of the two is the reversed one) | That of the reversed document |
 | N2 | All other lines of the document without VAT are on the list, with one nature | That nature; VAT follows it |
 | N3 | They have different natures | Not known: "Several natures in one document" |
 | N4 | Some of these accounts are not on the list | Not known: "Account not on the list" |
 | N5 | Subcontract chain, purchase order invoice, timesheet labour or cost reposting with no usable account: none on the document, or only clearing accounts | Goods and services, "from the booking route" (PROPOSED) |
 | N6 | Everything else: several parties in one document, account could not be worked out, field not copied in this load | Not known, with that reason |
 
+- A clearing account says nothing by itself: beside an account with a nature, that nature holds.
 - An account listed as dividend or loan always beats the booking route.
 - The account decides, never the text.
 - A nature from a proposed account says "proposed" beside it.
@@ -231,7 +232,7 @@ partner conflict; flag not set on a supplier that its number or trading partner 
 than `Y`; `IC` number with no company (with count and amount); books differ or one side only; no partner
 document; linked documents in different months, or with different natures; no order (goods and services or
 not known; 100,000 or more and a multiple of 50,000 first, PROPOSED); booked as an invoice but not a
-purchase; nature not known, by reason; account not confirmed; reference or text says dividend, div, loan or
+purchase; nature not known, by reason; account not confirmed (one for each account that gave a nature); reference or text says dividend, div, loan or
 interest while the nature is goods and services or not known (shown as "Text says ..."); migration entries,
 by company, partner and currency; chain without an order; own supplier or customer.
 

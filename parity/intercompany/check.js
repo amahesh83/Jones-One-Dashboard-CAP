@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal } from '../../srv/measures/decimal.ts';
-import { recognise } from './calculate.js';
+import { calculate, recognise, shaped } from './calculate.js';
 import { readCase } from './read.js';
 
 const sum = (amounts) => amounts.reduce((total, amount) => addDecimal(total, amount), parseDecimal('0'));
@@ -79,9 +79,29 @@ export default async function check() {
   const migrated = expected.figures.filter((figure) => figure.nature === 'MIGRATION').flatMap((figure) => figure.rows);
   assert.deepEqual([...expected.unlinked.MIGRATION].sort(), [...migrated].sort(), 'no migration entry is matched');
   compareRecognition(input, expected);
+  compareCalculation(input, expected);
   const paired = expected.figures.filter((figure) => ['BOUGHT', 'SOLD'].includes(figure.figure) && figure.partner)
     .flatMap((figure) => figure.rows);
   assert.deepEqual([...labelled].sort(), [...paired].sort(), 'every line of a pair has exactly one match label');
+}
+
+// Figures, accounts, exclusions and the points about lines and accounts, as the code works them out.
+function compareCalculation(input, expected) {
+  const actual = shaped(calculate(input));
+  const sorted = (rows) => rows.map((row) => JSON.stringify(row, Object.keys(row).sort())).sort();
+  assert.deepEqual(sorted(actual.figures), sorted(expected.figures.map((row) => ({ ...row, rows: [...row.rows].sort() }))),
+    'calculated figures');
+  for (const account of expected.accounts) {
+    const head = [account.figure, account.company, account.partner, account.state, account.currency].join('|');
+    assert.deepEqual(sorted(actual.accounts.get(head) ?? []), sorted(account.groups), `calculated accounts ${head}`);
+  }
+  assert.deepEqual(sorted(actual.excluded), sorted(expected.excluded), 'calculated exclusions');
+  // Partner points are compared with the recognition, and the months of linked documents with the matching.
+  const codes = new Set(['OWN_PARTNER', 'TEXT_SAYS', 'NO_ORDER_LARGE_ROUND', 'CHAIN_WITHOUT_ORDER', 'BOOKED_NOT_PURCHASE',
+    'NATURE_NOT_KNOWN', 'MIGRATION_ENTRY', 'ACCOUNT_NOT_CONFIRMED']);
+  assert.deepEqual(actual.points.sort(),
+    expected.points.filter((point) => codes.has(point.code)).map((point) => `${point.code} ${point.key}`).sort(),
+    'calculated points');
 }
 
 // Who is a group company, and the points about partners, as the code works them out.

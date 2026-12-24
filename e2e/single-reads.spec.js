@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 
 const SCREENS = [
-  'home', 'report/invoiced', 'report/invoiced-by-company', 'report/supplier-classes', 'report/paid',
+  'home', 'compare', 'report/invoiced', 'report/invoiced-by-company', 'report/supplier-classes', 'report/paid',
   'report/supplier-po-counts', 'report/po-overview', 'report/down-payment-summary', 'report/dpc-chain-list',
   'report/fiscal-trend', 'report/invoice-timing', 'report/payables-ageing',
 ];

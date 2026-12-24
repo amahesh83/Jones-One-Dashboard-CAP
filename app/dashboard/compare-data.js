@@ -10,6 +10,7 @@
 // scope response is aborted and discarded.
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
+import { readMyCompanies } from './my-companies.js';
 import { isUnpublishedError, isVersionError, supplierRankUrl } from './compare-model.js';
 import { sanitizeServiceError } from './service-state.js';
 
@@ -19,7 +20,6 @@ const COMMITTED = 'odata/v4/committed/';
 const OPEN_COMMITMENT = 'odata/v4/open-commitment/';
 const FISCAL = 'odata/v4/fiscal-periods/';
 const PO_COUNTS = 'odata/v4/po-counts/';
-const COMPANIES = 'odata/v4/companies/';
 const FISCAL_COLUMNS = ['version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines'];
 const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
 const FISCAL_PAGE = 200;
@@ -76,8 +76,8 @@ async function readEntity(url, signal) {
   return { rows, version: rowVersion };
 }
 
-async function readCompanies(signal) {
-  const data = await read(`${COMPANIES}myCompanies()`, signal);
+async function readCompanies(fresh) {
+  const data = await readMyCompanies({ fresh, current: true });
   return Array.isArray(data?.value) ? data.value : [];
 }
 
@@ -123,7 +123,7 @@ export function useOverviewData(view) {
     // Keep the already-loaded authorised company list visible during a refresh
     // so panels are not unmounted; replace it when the fresh read settles.
     setCompanies((current) => ({ loading: true, rows: current.rows, error: null }));
-    readCompanies(controller.signal)
+    readCompanies(reload > 0)
       .then((rows) => { if (active && !controller.signal.aborted) setCompanies({ loading: false, rows, error: null }); })
       .catch((error) => { if (active && !controller.signal.aborted) setCompanies({ loading: false, rows: [], error }); });
     return () => { active = false; controller.abort(); };

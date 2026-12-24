@@ -1225,7 +1225,8 @@ export function FinancialsPanel({
                 <button type="button" key={card.key} className="jo-moneycard"
                   onClick={() => onOpen?.(card.report)}>
                   {content}
-                  <span className="visually-hidden">View the {card.label} report for {company.code}.</span>
+                  {/* "Open Open balance report" read as a stutter; only that card needs the other verb. */}
+                  <span className="visually-hidden">{card.label.startsWith('Open') ? 'View' : 'Open'} {card.label} report for {company.code}.</span>
                 </button>
               );
             })}

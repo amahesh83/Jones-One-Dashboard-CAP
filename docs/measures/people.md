@@ -26,8 +26,9 @@ and is not done by this change; loading EKKO-ERNAM does not complete it.
 For explicit companies and inclusive creation dates, count PR/PO documents and sum exact
 document-currency amounts by company, document kind, creator class and currency. Classes are
 technical, business and unclassified. Business is a floor; unmatched creators stay unclassified.
-Without a technical key in the identity map or A65 list, return only an unavailable state and the
-in-scope document count.
+Without a technical key in the identity map or A65 list, make no technical or business split: with
+creator display on, list every creator as unclassified; with it off, return only an unavailable
+state and the in-scope document count.
 
 Tooltip: “PR and PO documents created in the selected period, grouped by technical, business and unclassified creator. Business figures are a floor. Amounts stay in document currency.”
 
@@ -94,12 +95,16 @@ never used as one; PO activity stays on the `EKKO-BEDAT` document date.
 ## Reconciliation
 
 The control (`people_orders`) is the source's own count of standard-PO headers (`EKKO`, `BSTYP = 'F'`, `BEDAT` in the
-load year) per company, read from the reference copy (`CTL_PEOPLE_ORDERS` in
+load year) per company, read from a table of counts kept with the reference copy (`CTL_PEOPLE_ORDERS` in
 `docs/runbooks/oracle-control-views.sql`). It is compared with CORE `PeopleCoverage.documents`: an exact match stages
 `checked`; any difference, including a company the control leaves out, stages `failed`, and a failed version can never
 move `jod.mart.Active`. It is not the PO-count control: PO counts shows orders with an eligible line (`ACTIVE` or
 `DELETED`), People every order created, so the two screens can differ by the held, blocked, unreleased, unvaluable and
 empty orders. No SAP reconciliation is claimed.
+
+Scope rule: an order with a blank company code is left out of the control. The load reads orders company by company
+(`T001`), so it can never hold one. In the FY2025 copy this leaves out **1 order** (found 2026-12-23); every company is
+still matched exactly. It is a scope rule, not a tolerance.
 
 There is no independent PR control yet; `EBAN` is now loaded, but no per-company requisition
 control is built yet. An independent PR control would need `EBAN` loaded (company, `BANFN`/`BNFPO`,
@@ -114,14 +119,16 @@ stage PO and PR counts side by side.
 | 1 | Require company scope and ordered inclusive dates; preserve printable, unpadded company/document keys exactly and treat `r1` and `R1` as distinct. Bound and validate the complete ledger and reject duplicates/invalid values. | `backend/creator_overview.py:282–305,429–438`; `datastore/imports.py:54–65` |
 | 2 | Limit A65 text to 256 KiB of UTF-8 with no row-count cap; accept CR, LF or CRLF. Audit stores counts only. Invalid/duplicate rows are count-rejected; conflicting classes for one key are refused. | `backend/creator_list.py:32–35,100–115,137–218` |
 | 3 | Technical comes from the A65 technical list or identity-map technical users. Business comes from the A65 business list or requester-alias targets. Input disagreement in either direction is refused. | `backend/creator_overview.py:151–210` |
-| 4 | Keep unmatched creators separate. Without any technical key, report state, reason and document count only; do not emit zero class figures. | `backend/creator_overview.py:20–38,445–473` |
+| 4 | Keep unmatched creators separate. Without any technical key, make no technical or business split and emit no zero class figures. With `people.show_creator` on, the source build lists every creator as unclassified with its document count and amounts, and coverage says that no list was supplied; with it off, report state, reason and document count only. (Project decision, to revisit once a list exists; the synthetic contract keeps the unavailable state.) | `backend/creator_overview.py:20–38,445–473` |
 | 5 | Group by company, kind, currency and class; add exact decimals only within a group, supporting 80-digit operands and bounded exponents. Parse Decimal-compatible whitespace/Unicode digits and serialize like Python Decimal. Business is a floor; other class totals are exact. | `backend/creator_overview.py:211–237,317–417` |
 | 6 | With `people.show_creator` off (default), creator keys never enter aggregate, published report or audit output; when on, `creator_id` appears only in People groups per admin opt-in. A collision with an output dimension fails closed. | `backend/creator_overview.py:381–427`; `backend/creator_list.py:12–20` |
 
 ## Sign and currency
 
 Keep the supplied sign and exact decimal precision; do not invert, round, convert, or add across
-currencies. Amounts use document currency.
+currencies. Amounts use document currency. SAP stores amounts with two decimals, so the source build
+shifts each by the currency's own places (`TCURX`) before adding; a currency whose places cannot be
+told stops the build. The amounts have no outside control yet: only the order counts do.
 
 ## Parity and reconciliation
 

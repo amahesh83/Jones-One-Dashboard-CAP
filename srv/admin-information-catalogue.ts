@@ -91,7 +91,7 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "sheet": "people",
     "title": "People (B11)",
     "status": "synthetic contract (`parity/people`) plus real-source PO activity build, publisher and `people` run-now job in code; SAP source mapping unverified; not reconciled to SAP; no live publication evidenced; creator display is admin-controlled (`people.show_creator`, default false).",
-    "definition": "For explicit companies and inclusive creation dates, count PR/PO documents and sum exact document-currency amounts by company, document kind, creator class and currency. Classes are technical, business and unclassified. Business is a floor; unmatched creators stay unclassified. Without a technical key in the identity map or A65 list, return only an unavailable state and the in-scope document count.",
+    "definition": "For explicit companies and inclusive creation dates, count PR/PO documents and sum exact document-currency amounts by company, document kind, creator class and currency. Classes are technical, business and unclassified. Business is a floor; unmatched creators stay unclassified. Without a technical key in the identity map or A65 list, make no technical or business split: with creator display on, list every creator as unclassified; with it off, return only an unavailable state and the in-scope document count.",
     "tooltip": "PR and PO documents created in the selected period, grouped by technical, business and unclassified creator. Business figures are a floor. Amounts stay in document currency."
   },
   {

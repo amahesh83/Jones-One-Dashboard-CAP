@@ -65,7 +65,8 @@ the setting off no creator ID is stored in CORE or returned by the service.
 | Standard PO eligibility | `EKKO-BSTYP = 'F'` | Loaded | None (existing PO eligibility rule) |
 | Distinct PO header | `EKKO-EBELN` | Loaded | None |
 | PO currency and line value (future amounts) | `EKKO-WAERS`, `EKPO-NETWR`, `EKPO-EBELP` | Loaded | None |
-| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). When classification runs (an approved identity map / creator list is supplied) and the setting is on, shown as `creator_id` in People groups. | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
+| Creator ID | `EKKO-ERNAM` | Loaded; hidden by default through `people.show_creator` (off). While the setting is on, listed row by row in `People/Creators` (classified where an identity map / creator list is supplied, else unclassified). | Owner instructed loading; formal D7 privacy documentation (purpose, retention, DPIA, jurisdictions) remains an owner step. |
+| Creator name | `V_USR_NAME` (`BNAME`, `NAME_TEXT`), client 300 | Read when People is built, only for the listed creator IDs and only while the setting is on; see "Creator names" | Owner approved the read on 23 December 2026 |
 | Purchasing group | `EKKO-EKGRP` | Loaded | Owner instructed loading |
 | Purchasing-group description | `T024` (`EKNAM`) | Loaded (`T024` whole table, client-filtered) | Owner confirmed SAP grant; metadata export 2026-12-21 |
 | Requisition document and item | `EBAN-BANFN`, `EBAN-BNFPO` | Loaded (all requisitions with `ERDAT` in the load year, client 300) | Owner confirmed SAP grant; metadata export 2026-12-21 |
@@ -146,6 +147,19 @@ own counts and paging, and the page lists them by company and creator ID; no sor
 While it is off the entity is refused and the page neither asks for nor shows creator IDs. `People/Groups` carries
 totals by class and never a creator ID.
 
+## Creator names
+
+A People build that lists creators also reads their display names from SAP (`V_USR_NAME` through the virtual table
+`SRC_V_USR_NAME`): the user ID and the name, for the creator IDs of that load and no one else, client 300. Nothing else
+about a person is read (no e-mail, telephone, address or HR data). The names are kept in `jod.core.PeopleCreatorNames`,
+outside RAW, and joined to `People/Creators` when it is read.
+
+A name is served only while `people.show_creator` is on **and** to a role that may see names (`names_roles`, the same
+permission as company names): for any other role the column is left out, and a read that asks for, filters or sorts by
+it is refused. Logs carry counts only. If the names cannot be read (for example the SAP user of the connection lacks the
+authorisation for `V_USR_NAME`), People is still published with creators listed by ID, and the log says why. Turning the
+setting on after a build lists no one: creators and names appear with the next build.
+
 ## Parity and reconciliation
 
 `parity/people/input/ledger.csv` uses synthetic identifiers and reference commit
@@ -157,7 +171,7 @@ refuse the split. No SAP reconciliation is claimed.
 ## Open points
 
 - Verify the creator field before real-data use. Owner maintains the list and identity map; real keys and mappings stay out of fixtures and audit.
-- With `people.show_creator` off (default), publication stores only aggregate groups and per-company coverage and returns no creator ID; when on, `creator_id` is shown in People groups. Real creator-source mapping for requisitions, role-restricted serving beyond that, requester display, release timing, per-person reports, cycle times and fiscal periods remain out of scope; no technical key means unavailable, not zero.
+- With `people.show_creator` off (default), publication stores only aggregate groups and per-company coverage and returns no creator ID; when on, creators are listed in `People/Creators`. Real creator-source mapping for requisitions, role-restricted serving beyond that, requester display, release timing, per-person reports, cycle times and fiscal periods remain out of scope; no technical key means unavailable, not zero.
 
 ## Reference-sheet correction
 

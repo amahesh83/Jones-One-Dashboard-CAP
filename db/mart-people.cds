@@ -28,6 +28,8 @@ view PeopleCreators as
   select from core.PeopleCreatorGroups as detail
   inner join Versions as batch
     on batch.load_id = detail.load_id and batch.measure = 'people' and batch.status = 'checked'
+  left join core.PeopleCreatorNames as named
+    on named.load_id = detail.load_id and named.creator_id = detail.creator_id
   {
     key batch.version,
     key detail.company_code,
@@ -35,6 +37,7 @@ view PeopleCreators as
     key detail.currency_code,
     key detail.classification,
     key detail.creator_id,
+        named.creator_name,
         detail.amount_text,
         detail.documents,
         detail.basis,
@@ -59,5 +62,7 @@ view PeopleCoverage as
         coverage.reason,
         coverage.ruleset,
         // Filled by the service at read time: whether creator display is on now.
-        cast(null as Boolean) as ids_shown
+        cast(null as Boolean) as ids_shown,
+        // Also filled at read time: whether this reader can be shown who each ID is.
+        cast(null as Boolean) as labels_shown
   };

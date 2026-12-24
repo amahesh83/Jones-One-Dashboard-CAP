@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { settingValue } from './admin-settings.ts';
+import { namesAllowed } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
 
 export default class PeopleService extends (cds as any).ApplicationService {
@@ -12,10 +13,13 @@ export default class PeopleService extends (cds as any).ApplicationService {
       if (!(await creatorDisplay(req))) req.reject(403, 'Creator display is switched off');
     });
     (this as any).after('READ', 'Coverage', async (rows: any, req: any) => {
-      const list = (Array.isArray(rows) ? rows : [rows]).filter((row: any) => row && 'ids_shown' in row);
+      const list = (Array.isArray(rows) ? rows : [rows]).filter((row: any) => row && ('ids_shown' in row || 'labels_shown' in row));
       if (!list.length) return;
       const shown = await creatorDisplay(req);
-      for (const row of list) row.ids_shown = shown;
+      for (const row of list) {
+        if ('ids_shown' in row) row.ids_shown = shown;
+        if ('labels_shown' in row) row.labels_shown = shown && namesAllowed(req.user);
+      }
     });
     // Groups are totals by class: they never carry a creator ID. The IDs are read from Creators, row by row,
     // so that pages and counts are of the rows shown.

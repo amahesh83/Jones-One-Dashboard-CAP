@@ -49,7 +49,7 @@ const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.la
     text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
   }
   : line));
-const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ids_shown'];
+const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ids_shown', 'labels_shown'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
 // The creator rows: read only while an administrator has creator display switched on (Coverage says so).
 const CREATOR_SELECT = ['version', 'company_code', 'creator_id', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
@@ -77,6 +77,13 @@ const CREATOR_FIELDS = [
   GROUP_FIELDS[0],
   { key: 'creator_id', label: 'Creator ID' },
   ...GROUP_FIELDS.slice(1),
+];
+// With the reader allowed to see names (Coverage says so), the name stands beside the ID. Asking for it otherwise
+// is refused by the service.
+const NAMED_CREATOR_FIELDS = [
+  ...CREATOR_FIELDS.slice(0, 2),
+  { key: 'creator_name', label: 'Creator name' },
+  ...CREATOR_FIELDS.slice(2),
 ];
 
 // Server-side sort allow-lists: real OData fields only, with the old default order kept as
@@ -368,6 +375,7 @@ function Page({ view }) {
   });
   const [groupVersionError, setGroupVersionError] = useState(false);
   const [idsShown, setIdsShown] = useState(false);
+  const [labelsShown, setLabelsShown] = useState(false);
   const [retry, setRetry] = useState(0);
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState('overview');
@@ -421,7 +429,10 @@ function Page({ view }) {
           key: coverageUrl, status: 'ready', rows: value, total, more: value.length === pageSize, error: null,
         });
         setLoaded(true);
-        if (value.length) setIdsShown(value[0].ids_shown === true);
+        if (value.length) {
+          setIdsShown(value[0].ids_shown === true);
+          setLabelsShown(value[0].labels_shown === true);
+        }
         if (rowVersion !== null && version === null) setVersion(rowVersion);
       } catch (error) {
         if (error?.name === 'AbortError' || controller.signal.aborted || seq !== seqRef.current) return;
@@ -468,6 +479,7 @@ function Page({ view }) {
     setPinCoverage(false);
     setGroupVersionError(false);
     setIdsShown(false);
+    setLabelsShown(false);
     setPageState({ key: null, page: 0, size: pageSize });
     setCoverageState({ key: null, status: 'loading', rows: [], total: null, more: false, error: null });
     setRetry(0);
@@ -518,14 +530,17 @@ function Page({ view }) {
   if (version !== null) groupParams.push(['expected_version', version]);
   const groupsBlocked = groupVersionError;
   const columns = rowColumns(GROUP_FIELDS, handleGroupVersion);
-  const creatorParams = [['companies', view.companies], ['$select', CREATOR_SELECT.join(',')]];
+  const creatorSelect = labelsShown ? [...CREATOR_SELECT, 'creator_name'] : CREATOR_SELECT;
+  const creatorParams = [['companies', view.companies], ['$select', creatorSelect.join(',')]];
   if (version !== null) creatorParams.push(['expected_version', version]);
 
   const overview = (
     <>
       <p className="people-note" role="note">
         <span className="people-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</span>
-        {' '}PR and PO documents are counted separately by document kind and never added into one count. Creator classifications are technical, business and unclassified: business is a floor, unmatched creators stay unclassified, and unknowns remain visible. Amounts stay in the document currency and are never converted or summed here. Date basis: PO activity uses PO document dates (EKKO-BEDAT), not a creation date; PR activity and creator detail beyond PO headers are not published in this scope. Privacy: {idsShown ? 'creator IDs are shown because an administrator has switched creator display on; no names are requested or shown' : 'no creator IDs or names are requested or shown'}; purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; and no individual performance ranking is shown or inferred.
+        {' '}PR and PO documents are counted separately by document kind and never added into one count. Creator classifications are technical, business and unclassified: business is a floor, unmatched creators stay unclassified, and unknowns remain visible. Amounts stay in the document currency and are never converted or summed here. Date basis: PO activity uses PO document dates (EKKO-BEDAT), not a creation date; PR activity and creator detail beyond PO headers are not published in this scope. Privacy: {idsShown ? labelsShown
+          ? 'creator IDs and names are shown because an administrator has switched creator display on and your role may see names'
+          : 'creator IDs are shown because an administrator has switched creator display on; no names are requested or shown' : 'no creator IDs or names are requested or shown'}; purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; and no individual performance ranking is shown or inferred.
       </p>
       {status}
       {loading}
@@ -564,7 +579,7 @@ function Page({ view }) {
           heading={null}
           tableLabel="People creators table"
           tableClassName="people-table"
-          columns={rowColumns(CREATOR_FIELDS, handleGroupVersion)}
+          columns={rowColumns(labelsShown ? NAMED_CREATOR_FIELDS : CREATOR_FIELDS, handleGroupVersion)}
           rowKey={(row) => `${row.company_code}|${row.creator_id}|${row.document_kind}|${row.currency_code}|${row.classification}`}
           service={SERVICE}
           entity="Creators"
@@ -592,7 +607,7 @@ function Page({ view }) {
             retryLabel="Refresh report"
           />
         )}
-        <p className="people-legend">Amounts are shown exactly as published in the document currency. Rows are not rounded, converted, or summed across rows or currencies; no combined total is shown. Business classification figures are a floor: creators the identity map does not name as a person stay unclassified and are not counted in business. PR and PO document counts stay separate by document kind. Purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; {idsShown ? 'names are not requested or displayed' : 'creator IDs and names are not requested or displayed'}, and no individual performance ranking is offered.</p>
+        <p className="people-legend">Amounts are shown exactly as published in the document currency. Rows are not rounded, converted, or summed across rows or currencies; no combined total is shown. Business classification figures are a floor: creators the identity map does not name as a person stay unclassified and are not counted in business. PR and PO document counts stay separate by document kind. Purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; {labelsShown ? 'this table carries no creator IDs or names' : idsShown ? 'names are not requested or displayed' : 'creator IDs and names are not requested or displayed'}, and no individual performance ranking is offered.</p>
         <ReportRows
           ariaLabel="People groups rows"
           heading={null}

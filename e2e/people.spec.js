@@ -412,6 +412,31 @@ test('with creator display on, the creators are listed with their IDs, counted a
     .violations.map(({ id, help }) => ({ id, help })))).toEqual([]);
 });
 
+test('a reader allowed to see names gets the name beside each creator ID', async ({ page }) => {
+  const coverage = [coverageRow('S001', { documents: 2, unclassified_documents: 2, unvalued_documents: 0, ids_shown: true, labels_shown: true })];
+  const groups = [groupRow('S001', 'PO', 'UNCLASSIFIED', 'EUR', '20.00', 2)];
+  const creators = [
+    groupRow('S001', 'PO', 'UNCLASSIFIED', 'EUR', '10.00', 1, { creator_id: 'USER001', creator_name: 'Test Person One' }),
+    groupRow('S001', 'PO', 'UNCLASSIFIED', 'EUR', '10.00', 1, { creator_id: 'USER002', creator_name: null }),
+  ];
+  const mock = await mockPeople(page, { coverage, groups, creators });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  await expect(panel.getByText(/creator IDs and names are shown because an administrator has switched creator display on and your role may see names/)).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+
+  const table = panel.getByRole('region', { name: 'People creators table' });
+  await expect(table.getByRole('columnheader', { name: 'Creator name' })).toBeVisible();
+  await expect(table.getByRole('row', { name: /USER001.*Test Person One.*PO/ })).toBeVisible();
+  await expect(table.getByRole('row', { name: /USER002.*Not available.*PO/ })).toBeVisible();
+  const reads = mock.requests.filter(({ path }) => path.endsWith('/Creators'));
+  expect(reads[0].query.get('$select')).toContain('creator_name');
+  // Totals by class never ask for a person.
+  for (const { query } of mock.requests.filter(({ path }) => path.endsWith('/Groups'))) {
+    expect(query.get('$select')).not.toMatch(/name|creator/i);
+  }
+});
+
 test('with creator display off, no creator row is asked for and the page says IDs are not displayed', async ({ page }) => {
   const coverage = [coverageRow('S001', { documents: 1, unclassified_documents: 0, ids_shown: false })];
   const groups = [groupRow('S001', 'PO', 'BUSINESS', 'EUR', '10.00', 1)];

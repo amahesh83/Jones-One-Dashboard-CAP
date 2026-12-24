@@ -716,3 +716,35 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
   await expect(rows.getByRole('row', { name: /VENDOR_PAYMENT DOCUMENT BHD/ }).first()).toBeVisible();
   expect(requests.some(({ path }) => path.includes('/summary('))).toBe(true);
 });
+
+// AUD-77: the report shows the Paid figure Home shows, from the service's own totals, and says it is not net.
+const totalsSummary = (version) => ({
+  version, readiness: 'ready', covered_from: '2026-01', covered_to: '2026-02', not_published: [],
+  totals: [
+    { company_code: 'S001', basis: 'DOCUMENT', currency: 'BHD', total: '110.000000', lines: 2 },
+    { company_code: 'S001', basis: 'LOCAL', currency: 'JPY', total: '1100.000000', lines: 1 },
+  ],
+});
+
+test('Paid shows the service total in the chosen currency, with its definition and Net Paid withheld', async ({ page }) => {
+  await mockPaid(page, { rows: createPaidRows(3), summary: totalsSummary(9) });
+  await openPaid(page);
+  const figure = page.getByRole('region', { name: 'Paid report' }).locator('.paid-figure');
+  const totals = figure.getByRole('list', { name: 'Paid by company and currency' });
+  await expect(totals.getByRole('listitem')).toHaveCount(1);
+  await expect(totals).toContainText('S001 · Local');
+  await expect(totals).toContainText(/JPY 1,100/);
+  await expect(figure).toContainText('Gross vendor payment amounts');
+  await expect(figure).toContainText('the same figure as Paid on Home');
+  await expect(figure).toContainText('Net Paid is withheld');
+});
+
+test('Paid shows no total from a summary of another version', async ({ page }) => {
+  await mockPaid(page, { rows: createPaidRows(3), summary: totalsSummary(8) });
+  await openPaid(page);
+  const panel = page.getByRole('region', { name: 'Paid report' });
+  await expect(panel.getByText('3 payment event rows in this selection')).toBeVisible();
+  const figure = panel.locator('.paid-figure');
+  await expect(figure.getByRole('listitem')).toHaveCount(0);
+  await expect(figure).toContainText('Paid is shown when the Paid summary matches the row version.');
+});

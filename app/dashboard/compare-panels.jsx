@@ -14,11 +14,11 @@ import {
 import {
   THRESHOLDS,
   activityModel, basisLabel, buildActivityDrill, canonicalCodes, compareDescThenCode,
-  compareNumberPreferences, countOf, exactBarWidth, explicitCodes, figureOfRows,
+  compareNumberPreferences, countOf, coverageGapText, exactBarWidth, explicitCodes, figureOfRows,
   formatCountDisplay, formatMoneyResult, formatRateDisplay,
   invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
   noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
-  scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
+  scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, splitNotPublished, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
 import { savedNumberFormat } from './number-format.js';
 import { GROUP_DATES_NOTE, companyPeriod, countPeriod, figurePeriod } from './figure-period.js';
@@ -511,7 +511,7 @@ function figureSpoken(figures) {
 
 function statusTone(status) {
   if (status === 'PO + Invoiced' || status === 'Published zero') return 'good';
-  if (status === 'Checking') return '';
+  if (status === 'Checking' || status === 'No invoices') return '';
   return 'warn';
 }
 
@@ -920,7 +920,7 @@ function ExactMeasuresDetails({
         {defs.map(([key, label, state, noDates, origin]) => {
           const data = state?.data;
           const rows = Array.isArray(data?.totals) ? data.totals : [];
-          const notPublished = canonicalCodes(data?.not_published);
+          const gapText = coverageGapText(splitNotPublished(data));
           const status = state?.loading ? 'Loading…'
             : isUnpublishedError(state?.error) ? 'Not published yet'
               : state?.error ? (isVersionError(state.error) ? 'Version changed' : 'Could not be loaded')
@@ -936,7 +936,7 @@ function ExactMeasuresDetails({
                 {data ? `Version ${data.version ?? 'unknown'} · ` : ''}
                 {noDates ? 'No date range applies' : data?.covered_from && data?.covered_to
                   ? `Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'Coverage unavailable'}
-                {notPublished.length > 0 ? ` · Not published: ${notPublished.join(', ')}` : ''}
+                {gapText ? ` · ${gapText}` : ''}
                 {data?.readiness ? ` · Readiness ${data.readiness}` : ''}
               </p>
               {rows.length > 0 ? (
@@ -1028,9 +1028,11 @@ export function FinancialsPanel({
     const totalLines = countEntry ? countEntry.total : null;
     const nonPoLines = countEntry ? countEntry.nonPo : null;
     const poCount = poRow ? countOf(poRow.po_headers) : null;
-    const invoicesMissing = Boolean(states.invoiced?.error && !isVersionError(states.invoiced.error))
+    // AUD-18: read by the load with no invoices is not the same as not published.
+    const quietInvoices = quietCodes(invoicedData ?? states.invoiced?.error, [company.code]).length > 0;
+    const invoicesMissing = !quietInvoices && (Boolean(states.invoiced?.error && !isVersionError(states.invoiced.error))
       || canonicalCodes(invoicedData?.not_published).includes(company.code)
-      || invoicedData?.readiness === 'wrong-period';
+      || invoicedData?.readiness === 'wrong-period');
     const poMissing = Boolean(poState?.error) || !poRow;
     const invoiceVersionMissing = Boolean(invoicedData
       && (invoicedData.version === null || invoicedData.version === undefined));
@@ -1048,6 +1050,10 @@ export function FinancialsPanel({
       status = 'Partial';
       statusDetail = poMissing ? 'PO counts are not published for this company; invoices are available.'
         : 'Invoices are not published for this company; PO counts are available.';
+    } else if (quietInvoices) {
+      const words = splitNotPublished(invoicedData, [company.code]).quietText;
+      status = poMissing ? 'Partial' : 'No invoices';
+      statusDetail = `${words} for this company; ${poMissing ? 'PO counts are not published.' : 'PO counts are available.'}`;
     } else if (invoiceVersionMissing || poVersionMissing) {
       status = 'Refresh required';
       statusDetail = 'A source did not return a publication version; refresh before relying on these figures.';
@@ -1093,7 +1099,8 @@ export function FinancialsPanel({
     let spoken;
     if (state?.loading) value = '…';
     else if (state?.error) {
-      small = isUnpublishedError(state.error) ? 'Not published yet'
+      small = coverage.status === 'empty' ? coverage.label
+        : isUnpublishedError(state.error) ? 'Not published yet'
         : isVersionError(state.error) ? 'Version changed · refresh required'
           : 'Could not be loaded';
     } else if (singleGroupCompany) {
@@ -1106,11 +1113,13 @@ export function FinancialsPanel({
         spoken = figures.map((figure) => figure.accessibleText ?? figure.text).join(', ');
         small = `${basisLabel(rows.basis)} · ${group.currency} · ${metric.dateBasis}`
           + (coverage.partial ? ` · ${coverage.label}` : '');
+      } else if (coverage.quiet?.length) {
+        small = coverage.quietText;
       } else if (state?.data?.readiness === 'no-data') {
         small = 'No activity in published data';
       }
     } else {
-      small = `${coverage.label}${coverage.missing?.length ? ` · Not published: ${coverage.missing.join(', ')}` : ''}`;
+      small = [coverage.label, coverageGapText(coverage)].filter(Boolean).join(' · ');
     }
     const version = state?.data?.version;
     const covered = state?.data?.covered_from && state?.data?.covered_to
@@ -1236,7 +1245,7 @@ export function FinancialsPanel({
             {cards.map((card) => (
               <li key={card.key}>
                 <strong>{card.label}</strong> {card.coverage.label}
-                {card.coverage.missing?.length ? ` · Not published: ${card.coverage.missing.join(', ')}` : ''}
+                {coverageGapText(card.coverage) ? ` · ${coverageGapText(card.coverage)}` : ''}
                 {card.version !== null && card.version !== undefined ? ` · Version ${card.version}` : ''}
                 {card.covered ? ` · Coverage ${card.covered}` : ''}
               </li>
@@ -1557,6 +1566,7 @@ export function SingleCompanyDetail({
             ) : (
               <p className="jo-muted">
                 {state?.loading ? 'Loading…'
+                  : coverage.quiet?.length ? `${coverage.quietText} for ${company.code}.`
                   : isUnpublishedError(state?.error) ? 'Not published for this selection.'
                     : state?.error ? (isVersionError(state.error) ? 'Version changed; refresh required.' : 'Could not be loaded.')
                       : state?.data ? `No rows returned for this company on the published basis${rows.basis ? ` (${basisLabel(rows.basis)})` : ''}.` : 'Status unavailable.'}
@@ -1642,7 +1652,7 @@ export function PublicationCoveragePanel({
   const missing = new Set();
   for (const state of [states.invoiced, states.paid, states.committed, states.open]) {
     if (state?.data) {
-      for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
+      for (const code of splitNotPublished(state.data).missing) missing.add(code);
     }
   }
   if (gaps?.checking) {
@@ -1682,7 +1692,7 @@ export function PublicationCoveragePanel({
       <div className="jo-coverage-list jo-space" role="list">
         {sources.map(([label, state, noDates, basisText]) => {
           const data = state?.data;
-          const missingCodes = canonicalCodes(data?.not_published);
+          const gapText = coverageGapText(splitNotPublished(data));
           const status = state?.loading ? 'Loading…'
             : isUnpublishedError(state?.error) ? 'Not published'
               : isVersionError(state?.error) ? 'Version changed'
@@ -1698,7 +1708,7 @@ export function PublicationCoveragePanel({
                 <strong>{label}</strong> · {basisText}
                 {data?.version !== undefined && data?.version !== null ? ` · Version ${data.version}` : ''}
                 {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : ''}
-                {missingCodes.length > 0 ? ` · Not published: ${missingCodes.join(', ')}` : ''}
+                {gapText ? ` · ${gapText}` : ''}
               </span>
               <span className={`jo-tag ${status === 'Published' ? 'good' : status === 'Loading…' || status === 'Unknown' ? '' : 'warn'}`}>{status}</span>
             </div>

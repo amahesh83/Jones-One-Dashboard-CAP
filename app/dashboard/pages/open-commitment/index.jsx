@@ -13,6 +13,7 @@ import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-sli
 import { buildHash } from '../../router.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { usePinned } from '../../use-pinned.js';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -350,6 +351,7 @@ export function selectionAddress(slice) {
 }
 
 function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+  const [pinned, togglePinned] = usePinned('open-commitment');
   const origin = useDataOrigin('open-commitment');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -586,6 +588,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       <style>{styles}</style>
       <ReportFrame
         ariaLabel="Open Commitment report"
+        reportTitle="Open Commitment"
+        pinned={pinned}
+        onTogglePin={togglePinned}
+        backLabel="Procurement"
+        backHref="#/area/procurement"
         eyebrow="Procurement / report"
         definition={OPEN_COMMITMENT_NOTES.definition}
         question="What value is still outstanding?"

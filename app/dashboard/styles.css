@@ -58,6 +58,7 @@
   --purple: #714ab2;
   --good: var(--safe);
   --warn: var(--held);
+  --warning: var(--amber);
   --bad: var(--error);
   /* Chart hues (approved palette starts at these five) */
   --chart-1: #3669ee;
@@ -153,6 +154,7 @@
   --purple: #cdb2fa;
   --good: var(--safe);
   --warn: var(--held);
+  --warning: var(--amber);
   --bad: var(--error);
   --chart-1: #6f97ff;
   --chart-2: #53dec4;

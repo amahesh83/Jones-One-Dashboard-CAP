@@ -1,7 +1,7 @@
 # Group currency EUR
 
 Status: **rules agreed to build from; not implemented; not reconciled to SAP.** Every point marked "to be confirmed by
-Finance" is built as written here until Finance says otherwise (decision 37).
+Finance" is built as written here until Finance says otherwise (decisions 37 and 38).
 
 ## Definition
 
@@ -38,11 +38,11 @@ rule 8).
 | 1 | **Source amount.** A company with books in EUR uses its company currency amount; nothing is converted. Every other company uses the document currency amount. One shared function answers this for every report. To be confirmed by Finance |
 | 2 | Down-payment chains and intercompany convert the document currency amount for every company |
 | 3 | `C` = EUR: the amount is already EUR. No rate is used or shown; it is not a rate of 1 |
-| 4 | **Type used, `U`.** If the newest `TCURF` row of `T`, `C` to EUR, valid on `D`, names another type in `ABWCT`, and `D` is on or after `ABWGA`, then `U` is that type; otherwise `U` = `T`. Followed once. `T` is not tried again when `U` has no rate |
+| 4 | **Type used, `U`.** If the newest `TCURF` row of `T`, `C` to EUR, valid on `D`, names another type in `ABWCT`, and `D` is on or after `ABWGA`, then `U` is that type; otherwise `U` = `T`. An empty `ABWGA` means the alternative applies from the date of its `TCURF` row; one that cannot be read as a date means the rate is missing, with that reason. `ABWGA` is expected to be stored inverted like `GDATU` (to be checked). Followed once. `T` is not tried again when `U` has no rate |
 | 5 | The newest `TCURR` row of `U`, `C` to EUR, valid on or before `D` and at most 366 days old |
 | 6 | Only if step 5 finds nothing and `TCURV-XINVR` is set for `U`: the newest row of `U`, EUR to `C`, under the same age limit |
 | 7 | Otherwise the rate is **missing**, with its reason: no rate, rate too old, first rate is from a later date, or only a rate from EUR exists |
-| 8 | Factors come from the newest `TCURF` row of `U` and the direction used; if there is none, from the `TCURR` row when both are above zero; otherwise the rate is missing. They are never assumed to be 1 |
+| 8 | Factors come from the newest `TCURF` row of `U` and the direction used; if there is none, from the `TCURR` row when both are above zero; otherwise the rate is missing. They are never assumed to be 1. If both hold factors and they differ, `TCURF` is used and the difference is listed for the administrator |
 | 9 | A rate more than 31 days old is used with a warning; one more than 366 days old is not used. To be confirmed by Finance |
 | 10 | Never a later rate, a rate through a third currency, the rate on the document, `BKPF-KURS2` or `DMBE2` as input |
 

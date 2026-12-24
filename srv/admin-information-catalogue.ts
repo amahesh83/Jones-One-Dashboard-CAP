@@ -48,7 +48,7 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
   {
     "sheet": "group-currency",
     "title": "Group currency EUR",
-    "status": "rules agreed to build from; not implemented; not reconciled to SAP. Every point marked \"to be confirmed by Finance\" is built as written here until Finance says otherwise (decision 37).",
+    "status": "rules agreed to build from; not implemented; not reconciled to SAP. Every point marked \"to be confirmed by Finance\" is built as written here until Finance says otherwise (decisions 37 and 38).",
     "definition": "With group currency EUR selected, every report that shows money shows it in EUR. The server works out the EUR amount of each line when the report is built, rounds it to 2 decimals and stores it once for each of the rate types EURX, M and P. A total is the sum of these stored line amounts. The browser never converts or adds.",
     "tooltip": "Group currency EUR. Companies with books in EUR show their books amount. Other companies are converted from the document currency with SAP's exchange rates. The rate type is set by an administrator."
   },

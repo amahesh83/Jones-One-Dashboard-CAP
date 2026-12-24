@@ -73,8 +73,8 @@ Each HANA Cloud instance has its own DP Agent and Cloud Connector location (conf
    (decision 29).
 6. **Unknown is never shown as zero.**
 7. **No total across currencies** in the document and company currency views. In the group currency
-   EUR view every amount is EUR, so totals are allowed there (decision 37,
-   `docs/measures/group-currency.md`).
+   EUR view, once built and its checks pass, every amount is EUR, so totals are allowed there
+   (decisions 37 and 38, `docs/measures/group-currency.md`).
 8. **No SAP field enters code without evidence** in `docs/field-evidence.md`.
 9. **No business data in the repository**, including fixtures, logs, screenshots and PR text.
 

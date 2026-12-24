@@ -1,6 +1,6 @@
 # Currency contract: existing support and additive Group EUR proposal
 
-**Superseded for Group EUR by decision 37 (2026-12-24)** and `docs/measures/group-currency.md`: where this page
+**Superseded for Group EUR by decisions 37 and 38 (2026-12-24)** and `docs/measures/group-currency.md`: where this page
 says that Group EUR stays off, or proposes its rates, those two now apply. The description of what exists in document
 and company currency still holds until each report is changed.
 

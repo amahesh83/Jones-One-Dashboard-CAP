@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DataDates } from './data-dates.jsx';
 import { json } from './api.js';
+import { readMyCompanies } from './my-companies.js';
 import { installFetchGuard, subscribeAuthRequired } from './request-guard.js';
 import {
   clearStoredScope, inspectStoredScope, scopeAccessError, validateStoredScope, writeStoredScope,
@@ -687,10 +688,10 @@ function App({ pages }) {
         : 'Your saved scope is no longer valid. Choose a scope to continue.');
   }, []);
 
-  const loadCompanies = useCallback(async () => {
+  const loadCompanies = useCallback(async ({ fresh = false } = {}) => {
     setError(null);
     try {
-      const result = await json('odata/v4/companies/myCompanies()');
+      const result = await readMyCompanies({ fresh });
       setCompanies(result.value);
       // The admin gate, once, after the companies fetch has succeeded.
       const outcome = await loadAccess();
@@ -746,7 +747,7 @@ function App({ pages }) {
       // present its own denial state; the host still sends a plain event to
       // request a full access re-read.
       if (Array.isArray(event?.detail?.roles)) return;
-      loadCompanies();
+      loadCompanies({ fresh: true });
     };
     window.addEventListener('jod:access-changed', onAccessChanged);
     return () => window.removeEventListener('jod:access-changed', onAccessChanged);

@@ -15,6 +15,7 @@ import { ReportNumber, useReportNumberPreferences } from '../../report-values.js
 // counts are never summed here. Exports always cover the full company scope.
 import { useEffect, useRef, useState } from 'react';
 import { json, request, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
@@ -124,7 +125,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

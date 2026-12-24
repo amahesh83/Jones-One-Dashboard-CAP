@@ -12,6 +12,7 @@ import { ReportNumber } from '../../report-values.jsx';
 // unsupported state on Exports (the summary service declares no export).
 import { useEffect, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, sortRows, sortValue } from '../../custom-sort.js';
 import { companyAmount, companyCount, groupByCompany } from './present.js';
@@ -121,7 +122,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

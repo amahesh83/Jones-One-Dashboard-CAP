@@ -10,6 +10,7 @@
 // ranking for a single company.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dated, text } from './api.js';
+import { readMyCompanies } from './my-companies.js';
 import { Icon, openScopeDialog } from './compare-common.jsx';
 import {
   OVERVIEW_DEFAULT_ORDER, clearOverviewOrder, loadOverviewOrder, moveOverviewSection,
@@ -80,7 +81,6 @@ const HOME_COMMITTED = 'odata/v4/committed/';
 const HOME_OPEN_COMMITMENT = 'odata/v4/open-commitment/';
 const HOME_FISCAL = 'odata/v4/fiscal-periods/';
 const HOME_PO_COUNTS = 'odata/v4/po-counts/';
-const HOME_COMPANIES = 'odata/v4/companies/';
 const HOME_FISCAL_COLUMNS = ['version', 'company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin', 'total', 'lines'];
 const HOME_FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', 'currency', 'origin'];
 const HOME_FISCAL_PAGE = 200;
@@ -140,8 +140,8 @@ async function homeReadEntity(url, signal) {
   return { rows, version: rowVersion };
 }
 
-async function homeReadCompanies(signal) {
-  const data = await homeRead(`${HOME_COMPANIES}myCompanies()`, signal);
+async function homeReadCompanies(fresh) {
+  const data = await readMyCompanies({ fresh, current: true });
   return Array.isArray(data?.value) ? data.value : [];
 }
 
@@ -200,7 +200,7 @@ function useHomeOverviewData(view) {
   useEffect(() => {
     const controller = new globalThis.AbortController();
     setCompanies((current) => ({ loading: true, rows: current.rows, error: null }));
-    homeReadCompanies(controller.signal)
+    homeReadCompanies(versions.companies > HOME_EMPTY_VERSIONS.companies)
       .then((rows) => { if (!controller.signal.aborted) setCompanies({ loading: false, rows, error: null }); })
       .catch((error) => { if (!controller.signal.aborted) setCompanies({ loading: false, rows: [], error }); });
     return () => controller.abort();

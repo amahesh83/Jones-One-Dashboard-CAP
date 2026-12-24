@@ -9,6 +9,7 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
 import styles from './styles.js';
@@ -145,7 +146,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

@@ -131,6 +131,13 @@ test('a figure opens exactly its own lines, page by page, and they add up to it'
   assert.deepEqual(next.rows.map((row) => row.line_no), all.slice(1, 26));
 });
 
+test('a pair with no invoice to compare and the held back lines open too', async () => {
+  const loan = await linesOf('both', { currency: 'CHF', nature: 'LOAN' });
+  assert.deepEqual([loan.state, loan.total_lines > 0], ['READY', true]);
+  const held = await linesOf('both', { figure: 'SPECIAL_GL', nature: null });
+  assert.ok(held.rows.length && held.rows.every((row) => row.figure === 'SPECIAL_GL'));
+});
+
 test('the lines of a book a person does not hold are refused, and one book alone names no partner document', async () => {
   const refused = await act('one', 'lines', { ...figure, figure: 'SOLD' });
   assert.deepEqual([refused.status, refused.body.error.message], [403, 'You do not have access to this company']);

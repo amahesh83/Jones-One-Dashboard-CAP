@@ -236,8 +236,9 @@ async function figureOf(db: any, held: string[], at: Clicked, expected: unknown)
   const companies = new Set(live.published);
   const rows = byPair(lines).get(lineKey(at.seller, at.buyer, at.currency, at.state)) ?? [];
   const { SELECT } = (cds as any).ql;
-  const [stored] = await db.run(SELECT.from(core('Pairs'))
-    .where({ load_id: live.load_id, seller: at.seller, buyer: at.buyer, currency_code: at.currency, state: at.state }));
+  const [stored] = withUnstored(await db.run(SELECT.from(core('Pairs'))
+    .where({ load_id: live.load_id, seller: at.seller, buyer: at.buyer, currency_code: at.currency, state: at.state })),
+    new Map(rows.length ? [[lineKey(at.seller, at.buyer, at.currency, at.state), rows]] : []));
   const figure = rows.filter((line) => line.figure === at.figure && (!at.nature || line.nature === at.nature));
   if (!stored || !figure.length) refuse(404, NOT_THERE);
   return { live, companies, lines, text, figure, ties: pairRow(stored, rows, companies, text).ties,
@@ -286,7 +287,7 @@ async function documentOf(db: any, user: any, held: string[], at: Clicked, data:
 
 const COMPANY = /^[A-Za-z0-9]{1,4}$/;
 const SIZES = [25, 50, 100];
-const FIGURES = ['BOUGHT', 'SOLD', 'PAID'];
+const FIGURES = ['BOUGHT', 'SOLD', 'PAID', 'ON_ACCOUNT', 'SPECIAL_GL'];
 
 export default class IntercompanyService extends (cds as any).ApplicationService {
   init(): Promise<void> {
@@ -326,8 +327,9 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       }
       const all = await chosenCompanies(db, req.user.id, 'all');
       const held = [seller, buyer].filter((code: string) => all.includes(code));
-      // A sale is in the seller's book, a purchase or a payment in the buyer's.
-      if (!held.includes(name === 'SOLD' ? seller : buyer)) return req.reject(403, 'You do not have access to this company');
+      // A sale is in the seller's book, a purchase or a payment in the buyer's; the held back figures are in either.
+      const book = name === 'SOLD' ? [seller] : name === 'BOUGHT' || name === 'PAID' ? [buyer] : [seller, buyer];
+      if (!book.some((code: string) => held.includes(code))) return req.reject(403, 'You do not have access to this company');
       const at = { seller, buyer, currency, state, figure: name, nature: nature ?? '' };
       const named = Object.entries({ currency, state, figure: name, nature }).filter(([, value]) => value).map(([key]) => key);
       return answer(req, action, held, () => read(db, req.user, held, at, req.data), named);

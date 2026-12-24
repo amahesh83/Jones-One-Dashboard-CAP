@@ -70,7 +70,7 @@ service IntercompanyService {
     pairs        : many PairRow;      // each currency and state
     blocks       : many Block;        // the person's books, document currency
     matches      : many Count;        // bought and sold lines by how the partner document was found
-    held_back    : many Count;        // lines in no figure above: ON_ACCOUNT and SPECIAL_GL
+    held_back    : many Block;        // lines in no figure above, by currency and state: ON_ACCOUNT and SPECIAL_GL
   }
 
   // The part of a line's amount booked on an account, or on the accounts of its order.

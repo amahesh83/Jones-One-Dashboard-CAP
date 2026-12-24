@@ -181,7 +181,8 @@ async function pair(db: any, held: string[], seller: string, buyer: string, expe
     blocks: grouped(invoices(own), {
       currency: 'currency_code', state: 'state', figure: 'figure', nature: 'nature', direction: 'nature_direction', reason: 'nature_reason',
     }, 'amount', 'currency_code', text),
-    held_back: counted(own.filter((line: any) => ['ON_ACCOUNT', 'SPECIAL_GL'].includes(line.figure)).map((line: any) => line.figure)),
+    held_back: grouped(own.filter((line: any) => ['ON_ACCOUNT', 'SPECIAL_GL'].includes(line.figure)),
+      { currency: 'currency_code', state: 'state', figure: 'figure' }, 'amount', 'currency_code', text),
     // How partner documents were found tells whether the other book has them.
     matches: companies.has(seller) && companies.has(buyer) ? counted(invoices(own).map((line) => line.match_label).filter(Boolean)) : [],
   };

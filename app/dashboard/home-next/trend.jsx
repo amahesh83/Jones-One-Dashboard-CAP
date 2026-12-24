@@ -6,7 +6,7 @@ import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
 import { moneyText } from './money.js';
 import { highest, monthsMessage, plot, trendView } from './trend-model.js';
 
-export function Trend({ state, onRetry, onReload, figure, companies, missing, exactFirst, preferences }) {
+export function Trend({ state, onRetry, onReload, figure, companies, missing, exactFirst, preferences, bars }) {
   const [chosen, setChosen] = useState(null);
   const [active, setActive] = useState(null);
   const [list, setList] = useState(false);
@@ -14,7 +14,10 @@ export function Trend({ state, onRetry, onReload, figure, companies, missing, ex
   const currencyOf = Object.fromEntries(companies.map((company) => [company.code, company.currency]));
   const money = (total, currency, display) => moneyText({ total, currency }, preferences, display);
   // A company the chart leaves out is named next to it, the same ones the figure above leaves out.
-  const without = missing.map((code) => [code, companies.find((company) => company.code === code)?.name]
+  // When the figure could not be read, the months' own answer says which companies it leaves out.
+  const quiet = state.data?.no_activity ?? [];
+  const left = missing ?? codes.filter((code) => (state.data?.not_published ?? []).includes(code) && !quiet.includes(code));
+  const without = left.map((code) => [code, companies.find((company) => company.code === code)?.name]
     .filter(Boolean).join(' ')).join(', ');
 
   const waiting = monthsMessage(figure, state);
@@ -75,12 +78,20 @@ export function Trend({ state, onRetry, onReload, figure, companies, missing, ex
             </span>
           )}
           <span className="hn-grid" style={{ bottom: `${drawing.zero}%` }}><span>0</span></span>
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            {lines.map((line) => <polyline key={line[0]} points={line.join(' ')} />)}
-          </svg>
-          {drawing.points.map((point) => point.y !== null && (
+          {/* Line or bars, as the saved display choice says. */}
+          {!bars && (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              {lines.map((line) => <polyline key={line[0]} points={line.join(' ')} />)}
+            </svg>
+          )}
+          {drawing.points.map((point) => point.y !== null && (bars ? (
+            <i key={point.month} className="hn-bar" aria-hidden="true" style={{
+              left: `${point.x - 30 / drawing.points.length}%`, width: `${60 / drawing.points.length}%`,
+              bottom: `${Math.min(point.y, drawing.zero)}%`, height: `${Math.abs(point.y - drawing.zero)}%`,
+            }} />
+          ) : (
             <i key={point.month} className="hn-dot" aria-hidden="true" style={{ left: `${point.x}%`, bottom: `${point.y}%` }} />
-          ))}
+          )))}
           {drawing.points.map((point) => (
             <button type="button" key={point.month} className="hn-month"
               // The name starts with the month as it is written under the chart.
@@ -104,7 +115,7 @@ export function Trend({ state, onRetry, onReload, figure, companies, missing, ex
           <button type="button" className="hn-link" onClick={() => setList(true)}>See the monthly amounts</button>
         </div>
       )}
-      {months && missing.length > 0 && (
+      {months && left.length > 0 && (
         <p className="hn-text">Without {without}: not published</p>
       )}
       {list && months && (

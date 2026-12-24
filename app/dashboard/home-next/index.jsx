@@ -148,7 +148,7 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
 // The parts that show figures. They share one read per measure, so a figure and its column can never differ.
 const MONTHLY = Object.freeze({ url: 'odata/v4/invoiced/monthly', periodic: true });
 
-function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies }) {
+function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies }) {
   const history = useCompanyHistory(view, onChooseCompanies);
   const invoiced = useMeasure(HOME_FIGURES[0], view);
   const paid = useMeasure(HOME_FIGURES[1], view);
@@ -167,7 +167,7 @@ function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavi
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
       <Trend state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
         figure={figures[0].result}
-        missing={figures[0].result.missing ?? []}
+        missing={figures[0].result.missing} bars={chartMode === 'bars'}
         companies={companies.filter((company) => chosen.includes(company.code))}
         exactFirst={amountMode === 'exact'} preferences={numberPreferences} />
       {chosen.length === 1 && (
@@ -185,7 +185,7 @@ function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavi
 
 export function HomeNextPage({
   view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onChooseCompanies,
-  amountMode, numberPreferences,
+  amountMode, chartMode, numberPreferences,
 }) {
   const origin = useDataOrigin(...MEASURES);
   const chosen = chosenCodes(view, companies);
@@ -219,7 +219,7 @@ export function HomeNextPage({
     );
   } else {
     body = (
-      <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode}
+      <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
         onChooseCompanies={onChooseCompanies} />
     );

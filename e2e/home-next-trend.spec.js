@@ -13,18 +13,18 @@ const month = (index, extra = {}) => ({
 });
 const base = { readiness: 'ready', covered_from: '2025-01-01', covered_to: '2025-12-31', not_published: [] };
 
-async function serve(page, { monthlyVersion = 1, monthTotals, notPublished = [] } = {}) {
+async function serve(page, { monthlyVersion = 1, monthTotals, notPublished = [], figureFails = false } = {}) {
   const answers = { monthlyVersion };
   await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: companies } }));
   for (const [index, path] of ['invoiced/headline', 'paid/summary', 'committed/summary', 'open-commitment/summary'].entries()) {
-    await page.route(`**/odata/v4/${path}**`, (route) => route.fulfill({
+    await page.route(`**/odata/v4/${path}**`, (route) => route.fulfill(figureFails && index === 0 ? { status: 500, json: {} } : {
       json: { ...base, not_published: index === 0 ? notPublished : [], version: index + 1, totals: [{ company_code: 'T001', basis: 'LOCAL', currency: 'DKK', total: '600.00', lines: 6 }] },
     }));
   }
   await page.route('**/odata/v4/invoiced/monthly**', (route) => {
     return route.fulfill({
       json: {
-        ...base, version: answers.monthlyVersion,
+        ...base, version: answers.monthlyVersion, ...(figureFails ? { not_published: notPublished } : {}),
         months: [month(1), month(2), month(3), month(5)], ...(monthTotals ? { month_totals: monthTotals } : {}),
       },
     });
@@ -89,4 +89,23 @@ test('months of another version than the figure are not drawn until refreshed', 
   answers.monthlyVersion = 1;
   await trend(page).getByRole('button', { name: 'Refresh' }).click();
   await expect(trend(page).locator('.hn-plot')).toBeVisible();
+});
+
+test('a company the months leave out is named even when the figure above could not be read', async ({ page }) => {
+  await serve(page, {
+    figureFails: true, notPublished: ['T002'],
+    monthTotals: [{ month: '2025-01', basis: 'LOCAL', currency: 'DKK', total: '4321.00', lines: 9 }],
+  });
+  await page.goto('/#/home-next');
+  await page.getByRole('button', { name: 'Show all companies' }).click();
+  await expect(trend(page).locator('.hn-plot')).toBeVisible();
+  await expect(trend(page)).toContainText('Without T002 Test Company Two: not published');
+});
+
+test('the chart is drawn as bars when that is the saved choice', async ({ page }) => {
+  await page.addInitScript(() => globalThis.localStorage.setItem('jod-chart-mode', 'bars'));
+  await serve(page);
+  await openOne(page);
+  await expect(trend(page).locator('.hn-bar')).toHaveCount(4);
+  await expect(trend(page).locator('polyline, .hn-dot')).toHaveCount(0);
 });

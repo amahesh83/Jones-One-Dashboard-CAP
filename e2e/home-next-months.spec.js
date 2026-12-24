@@ -58,12 +58,14 @@ test('one company has its months and the server’s total, and the way back', as
 test('the browser’s Back and Forward do the same, also for a choice of two companies', async ({ page }) => {
   await serve(page);
   await page.goto('/#/home-next');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'All 3 companies' }).or(
-    page.getByRole('region', { name: 'Report filters' }).getByRole('button').first()).first().click();
+  await page.getByRole('button', { name: 'Show all companies' }).click();
+  await page.getByRole('button', { name: 'Companies: All 3 companies' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
-  await dialog.getByRole('radio', { name: /Choose companies|Selected companies/ }).check();
-  await dialog.getByRole('checkbox', { name: 'T001', exact: true }).check();
-  await dialog.getByRole('checkbox', { name: 'T002', exact: true }).check();
+  await dialog.getByRole('radio', { name: 'Selected companies' }).check();
+  // All three start ticked; the third is taken off.
+  const third = dialog.getByRole('checkbox', { name: /^T003/ });
+  if (await third.isChecked()) await third.uncheck();
+  for (const code of ['T001', 'T002']) await dialog.getByRole('checkbox', { name: new RegExp(`^${code}`) }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(companyTable(page).locator('tbody tr')).toHaveCount(2);
   await companyTable(page).getByRole('button', { name: /Test Company Two/ }).click();

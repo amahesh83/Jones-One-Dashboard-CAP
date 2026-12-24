@@ -1,4 +1,5 @@
 // AUD-74: an export that fails after the reader left its report is still said.
+/* global Response, ReadableStream, DOMException, setImmediate */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

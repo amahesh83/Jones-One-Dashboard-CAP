@@ -1,0 +1,62 @@
+// The parts every page with a group currency EUR view shares: the currency switch, the label with rate type and
+// date rule, and the states of an amount. The words are in eur-view.js. No screen uses them yet.
+import { useId } from 'react';
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, EUR_NO_LINE_RATE, eurLabel } from './eur-view.js';
+
+export const eurPartStyles = `
+.eur-switch { display: inline-flex; flex-wrap: wrap; gap: 3px; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 10px; }
+.eur-switch button { min-height: 32px; padding: 5px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.eur-switch button[aria-pressed="true"] { background: var(--panel); color: var(--accent); box-shadow: 0 1px 4px #152b5118; }
+.eur-switch button:disabled { cursor: not-allowed; opacity: .55; }
+.eur-switch button:focus-visible, .eur-state button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.eur-label { margin: 0; color: var(--muted); font-size: 12px; }
+.eur-amount { display: inline-flex; flex-direction: column; min-width: 0; font-variant-numeric: tabular-nums; }
+.eur-state { color: var(--status-text); font-size: 12px; font-weight: 600; }
+.eur-state button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+@media (pointer: coarse) { .eur-switch button { min-height: 44px; } }
+`;
+
+// `value` is 'eur', 'company' or 'document'. Group EUR can be chosen only when the caller says the server has it.
+export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT_AVAILABLE, allowDocument = false }) {
+  const reasonId = useId();
+  const options = [
+    ['eur', 'Group EUR', !available],
+    ['company', 'Company currency', false],
+    ...(allowDocument ? [['document', 'Document currency', false]] : []),
+  ];
+  return (
+    <div className="eur-switch" role="group" aria-label="Currency">
+      {options.map(([key, text, off]) => (
+        <button type="button" key={key} disabled={off} aria-pressed={value === key}
+          aria-describedby={off ? reasonId : undefined} title={off ? reason : undefined}
+          onClick={() => onChange?.(key)}>{text}</button>
+      ))}
+      {!available && <span id={reasonId} className="visually-hidden">{reason}</span>}
+    </div>
+  );
+}
+
+export function EurLabelLine(props) {
+  const text = eurLabel(props);
+  return text ? <p className="eur-label">{text}</p> : null;
+}
+
+// `amount` is formatted EUR text from the caller and nothing else: no other currency is ever shown in its place.
+// state: ready | incomplete | no-rate | not-available | held-back. `onWhy` opens the reason, where there is one.
+export function EurAmount({ state = 'ready', amount = null, onWhy = null }) {
+  if (state === 'not-available' || state === 'held-back') {
+    return <span className="eur-state">{state === 'held-back' ? EUR_HELD_BACK : EUR_NOT_AVAILABLE}</span>;
+  }
+  const why = (text) => (onWhy
+    ? <span className="eur-state"><button type="button" onClick={onWhy}>{text}</button></span>
+    : <span className="eur-state">{text}</span>);
+  if (state === 'no-rate') return why(EUR_NO_LINE_RATE);
+  // An amount that is missing, or a state not listed here, is a dash and never a figure.
+  const known = (state === 'ready' || state === 'incomplete') && amount !== null && amount !== '';
+  return (
+    <span className="eur-amount">
+      <span>{known ? amount : '—'}</span>
+      {state === 'incomplete' ? why('Incomplete') : null}
+    </span>
+  );
+}

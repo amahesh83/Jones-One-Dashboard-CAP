@@ -1,6 +1,7 @@
 // Keeps one load's intercompany report, after checking that its totals tie to its own lines
 // (docs/measures/intercompany.md). Nothing is kept when they do not.
 import cds from '@sap/cds';
+import { addTo } from './group.ts';
 import type { RateBook } from './group-currency.ts';
 import { eurColumns } from './measures/intercompany-eur.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, type Decimal } from './measures/decimal.ts';
@@ -19,7 +20,7 @@ export function tieProblems(result: IntercompanyResult): string[] {
   const { lines } = result;
 
   const parts = new Map<number, IntercompanyResult['accounts']>();
-  for (const part of result.accounts) parts.set(part.line, [...(parts.get(part.line) ?? []), part]);
+  for (const part of result.accounts) addTo(parts, part.line, part);
   lines.forEach((line, index) => {
     if (line.figure !== 'BOUGHT' && line.figure !== 'SOLD') return;
     const own = parts.get(index) ?? [];

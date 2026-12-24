@@ -146,6 +146,13 @@ async function routes(page, overrides = {}) {
     }
     return route.fulfill({ json: fallback });
   };
+  // AUD-48: a chart opens on the company's own currency. S001's is BHD, as its PO counts below say.
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, value: body.value.map((company) => (
+      company.code === 'S001' ? { ...company, currency: 'BHD' } : company)) } });
+  });
   await page.route('**/odata/v4/invoiced/summary**', json('invoiced', 'invoicedUrl', invoicedSummary));
   await page.route('**/odata/v4/invoiced/supplierSpend**', json('supplierSpend', 'supplierSpendUrl', supplierSpend));
   await page.route('**/odata/v4/paid/summary**', json('paid', 'paidUrl', paidSummary));
@@ -1183,6 +1190,24 @@ test('all five area dashboards fit 1440/390/320 without overflow and pass axe', 
     });
     expect(violations, `${id} axe dark at 1440px`).toEqual([]);
   }
+});
+
+test('AUD-48: Group finance opens on the company currency and its newest year, not the first returned', async ({ page }) => {
+  const period = (fiscal_year, fiscal_period, currency, total) => ({
+    version: 7, company_code: 'S001', fiscal_year, fiscal_period, basis: 'DOCUMENT', currency, origin: 'PO', total, lines: 1,
+  });
+  await routes(page, {
+    fiscalPeriods: (route) => route.fulfill({ json: { value: [
+      period('2025', 1, 'AED', '11.00'), period('2025', 1, 'EUR', '22.00'), period('2026', 2, 'EUR', '33.00'),
+    ] } }),
+  });
+  // Registered after routes(), so this company's own currency is the one answered.
+  await page.route(/\/odata\/v4\/companies\/myCompanies\(\)/, (route) => route.fulfill({ json: { value: [{ code: 'S001', name: null, currency: 'EUR' }] } }));
+  await openArea(page, 'group-finance');
+  const trend = page.getByRole('region', { name: 'Fiscal Trend by fiscal period' });
+  await expect(trend).toContainText('amount in EUR · fiscal year 2026');
+  await expect(trend).toContainText('EUR 33.00');
+  await expect(trend).not.toContainText('AED 11.00');
 });
 
 const bigPeriods = (company) => Array.from({ length: 12 }, (_, index) => ({

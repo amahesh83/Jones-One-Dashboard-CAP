@@ -67,6 +67,10 @@ export function documentNature(input: {
   };
 }
 
+// Where the cleared lines give different reasons, the payment shows the first of these, whatever their order.
+const REASONS: NatureReason[] = ['SEVERAL_NATURES', 'ACCOUNT_NOT_LISTED', 'SEVERAL_PARTIES', 'NOT_WORKED_OUT', 'NOT_COPIED',
+  'NOTHING_CLEARED'];
+
 /** A payment takes the nature of the invoices it cleared: several natures, or none cleared, is not known. */
 export function paymentNature(cleared: LineNature[]): LineNature {
   if (!cleared.length) return nature('NOT_KNOWN', '', 'NOTHING_CLEARED');
@@ -77,7 +81,7 @@ export function paymentNature(cleared: LineNature[]): LineNature {
   return {
     nature: cleared[0].nature,
     nature_from: froms.size === 1 ? cleared[0].nature_from : '',
-    nature_reason: reasons.size === 1 ? cleared[0].nature_reason : '',
+    nature_reason: REASONS.find((reason) => reasons.has(reason)) ?? '',
     direction: directions.size === 1 ? cleared[0].direction : '',
     proposed: cleared.some((row) => row.proposed),
   };

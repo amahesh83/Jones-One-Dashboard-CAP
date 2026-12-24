@@ -1,12 +1,12 @@
 // The nature of an intercompany line: one test for each row of the rule. Synthetic accounts only.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bookingRoute, documentNature, paymentNature } from '../srv/measures/intercompany-nature.ts';
+import { bookingRoute, documentNature, migrationNature, paymentNature } from '../srv/measures/intercompany-nature.ts';
 
 const entry = (account, nature, direction = '', state = 'CONFIRMED') => [account, { account, nature, direction, state }];
 const accounts = new Map([
   entry('400000', 'GOODS_SERVICES'), entry('410000', 'GOODS_SERVICES', '', 'PROPOSED'),
-  entry('700000', 'DIVIDEND', 'PAYABLE'), entry('900000', 'CLEARING'),
+  entry('700000', 'DIVIDEND', 'PAYABLE'), entry('710000', 'DIVIDEND', 'RECEIVABLE'), entry('900000', 'CLEARING'),
 ]);
 const net = (account) => ({ kind: 'NET', account });
 const run = (parts, route = 'DIRECT_NO_ORDER', onlyPartnerLine = false) => documentNature({ parts, accounts, route, onlyPartnerLine });
@@ -54,4 +54,44 @@ test('a payment takes the nature of what it cleared', () => {
   assert.equal(paymentNature([goods, run([net('410000')])]).proposed, true);
   assert.equal(paymentNature([goods, run([net('700000')])]).nature_reason, 'SEVERAL_NATURES');
   assert.equal(paymentNature([]).nature_reason, 'NOTHING_CLEARED');
+});
+
+test('the direct document types are direct only when posted as accounting documents', () => {
+  for (const type of ['KR', 'KG', 'KA', 'DR', 'DG', 'DA']) {
+    assert.equal(bookingRoute('BKPF', type), 'DIRECT_NO_ORDER', type);
+    assert.equal(bookingRoute('MADEUP', type), 'JOURNAL', type);
+  }
+});
+
+test('several natures are reported before an account that is not on the list', () => {
+  assert.equal(run([net('799999'), net('400000'), net('700000')]).nature_reason, 'SEVERAL_NATURES');
+});
+
+test('two directions give none, in a document and in a payment', () => {
+  const paid = run([net('700000')]);
+  const received = run([net('710000')]);
+  assert.equal(run([net('700000'), net('710000')]).direction, '');
+  assert.equal(paymentNature([paid, paid]).direction, 'PAYABLE');
+  assert.equal(paymentNature([paid, received]).direction, '');
+});
+
+test('a payment keeps the source and the reason that all its lines share', () => {
+  const byAccount = run([net('400000')]);
+  const byRoute = run([net('900000')], 'PURCHASE_ORDER');
+  assert.equal(paymentNature([byAccount, byAccount]).nature_from, 'ACCOUNTS');
+  assert.equal(paymentNature([byRoute, byRoute]).nature_from, 'ROUTE');
+  assert.equal(paymentNature([byAccount, byRoute]).nature_from, '');
+  const notListed = run([net('799999')]);
+  assert.deepEqual(short(paymentNature([notListed, notListed])), ['NOT_KNOWN', '', 'ACCOUNT_NOT_LISTED']);
+});
+
+test('a payment of lines that are not known for different reasons still shows one, whatever their order', () => {
+  const notListed = run([net('799999')]);
+  const notCopied = run([{ kind: 'NOT_COPIED' }]);
+  assert.equal(paymentNature([notListed, notCopied]).nature_reason, 'ACCOUNT_NOT_LISTED');
+  assert.equal(paymentNature([notCopied, notListed]).nature_reason, 'ACCOUNT_NOT_LISTED');
+});
+
+test('a migration entry says that its document type gave it', () => {
+  assert.deepEqual(short(migrationNature()), ['MIGRATION', 'MIGRATION_TYPE', '']);
 });

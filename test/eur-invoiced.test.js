@@ -13,7 +13,7 @@ const { db, call, stop } = await startServer({
   alice: viewer, bob: viewer, root: { roles: ['DASH_Viewer', 'DASH_Admin'] },
 });
 after(stop);
-const { SELECT, INSERT, UPDATE } = cds.ql;
+const { SELECT, INSERT, UPDATE, DELETE } = cds.ql;
 await grant(db, 'alice', 'S001');
 await grant(db, 'bob', 'S001', 'S002');
 
@@ -291,4 +291,32 @@ test('migration entries stay in Invoiced, and each company that has them is told
   const open = (await inEur('bob', 'summary')).body.migration_entries.at(-1);
   assert.deepEqual([open.company_code, open.total ?? null, open.lines_without_rate], ['S002', null, 1]);
   assert.equal((await set('EURX')).status, 204);
+});
+
+test('the readiness, the days of a month and the named rates follow the chosen dates', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  // JPY quoted from EUR here, and only the line posted on the 5th is in JPY.
+  const at = await publish({
+    prepare: async (load_id) => {
+      await db.run(DELETE.from('jod.raw.TCURR').where({ load_id, KURST: 'EURX', FCURR: 'JPY' }));
+      await db.run(INSERT.into('jod.raw.TCURR').entries({
+        load_id, source: 'synthetic', MANDT: '300', KURST: 'EURX', FCURR: 'EUR', TCURR: 'JPY', GDATU: gdatu('20260101'),
+        UKURS: '160', FFACT: 1, TFACT: 1,
+      }));
+      await db.run(INSERT.into('jod.raw.TCURV').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'EURX', XINVR: 'X' }));
+    },
+  });
+  const dates = (date_from, date_to) => `,date_from=${date_from},date_to=${date_to}`;
+  const month = (from, to) => inEur('bob', 'monthly', `${dates(from, to)},expected_version=${at}`);
+  const whole = (await inEur('bob', 'headline')).body;
+  assert.deepEqual([whole.readiness, whole.eur.from_eur, whole.eur.oldest_rate], ['ready', ['JPY'], '2026-01-01']);
+  const inner = (await month('2026-01-03', '2026-01-04')).body;
+  assert.deepEqual([inner.readiness, inner.eur.from_eur, inner.eur.oldest_rate], ['ready', [], '2026-01-03']);
+  assert.deepEqual(inner.months.map((row) => [row.month, row.company_code, row.date_from, row.date_to]),
+    [['2026-01', 'S001', '2026-01-03', '2026-01-04']]);
+  for (const answer of [
+    await inEur('bob', 'summary', dates('2026-01-03', '2026-02-28')),
+    await inEur('bob', 'headline', dates('2025-12-01', '2026-01-04')),
+    await month('2026-01-03', '2026-02-28'),
+  ]) assert.equal(answer.body.readiness, 'partial');
 });

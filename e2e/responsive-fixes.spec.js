@@ -9,7 +9,7 @@ test.describe.configure({ timeout: 180_000 });
 async function openOverview(page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
   await bar.getByRole('button', { name: 'Edit filters' }).click();

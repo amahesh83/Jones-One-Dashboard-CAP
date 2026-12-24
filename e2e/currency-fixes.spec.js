@@ -76,7 +76,7 @@ async function applyHomeScope(page, { codes = [], all = false, from = '', to = '
   }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
 }
 
 function financeRegion(page) {

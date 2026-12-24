@@ -240,20 +240,20 @@ function AppearanceSection({
         </select></label>
       <div className="settings-option-row">
         <span><strong>Amounts</strong><small>Show compact figures or exact returned amounts.{amountModeWired
-          ? ' Overview and Compare companies apply this choice.'
+          ? ' Home and Compare companies apply this choice.'
           : ' Saved on this device; report figures apply it once the shared shell connects this preference.'}</small></span>
         <SegmentedControl label="Amounts" value={amountMode} onChange={onAmountMode}
           options={[{ value: 'compact', label: 'Compact' }, { value: 'exact', label: 'Exact' }]} />
       </div>
       <div className="settings-option-row">
         <span><strong>Charts</strong><small>Choose lines or bars.{chartModeWired
-          ? ' Overview applies this choice.'
+          ? ' Home applies this choice.'
           : ' Saved on this device; charts apply it once the shared shell connects this preference.'}</small></span>
         <SegmentedControl label="Charts" value={chartMode} onChange={onChartMode}
           options={[{ value: 'line', label: 'Line' }, { value: 'bars', label: 'Bars' }]} />
       </div>
       <div className="settings-option-row">
-        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing. Applies immediately in Preferences, All reports, My favourites and the Action centre.</small></span>
+        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing. Applies immediately in Settings, All reports, My favourites and the Action centre.</small></span>
         <SegmentedControl label="Spacing" value={density} onChange={onDensity}
           options={[{ value: 'relaxed', label: 'Relaxed' }, { value: 'compact', label: 'Compact' }]} />
       </div>
@@ -730,7 +730,7 @@ export function SettingsPage({
       aria-label="Settings" data-density={density}>
       <header className="page-head">
         <div>
-          <p className="eyebrow">Preferences</p>
+          <p className="eyebrow">Settings</p>
           <h1>Settings</h1>
           <p>Appearance, your access and your company codes for this workspace.</p>
         </div>

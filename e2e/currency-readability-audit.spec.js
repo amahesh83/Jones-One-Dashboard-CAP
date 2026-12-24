@@ -61,7 +61,7 @@ async function applyHomeScope(page, { codes = [], all = false, from = '', to = '
   }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
 }
 
 function financeRegion(page) {
@@ -84,7 +84,7 @@ test('Home filter keeps company-code currency, offers no Group EUR conversion an
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
 
-  const home = page.getByRole('region', { name: 'Business overview' });
+  const home = page.getByRole('region', { name: 'Home' });
   await expect(home).toBeVisible();
   await expect(page.getByRole('region', { name: 'Report filters' }).locator('.filter-segment-button').nth(2))
     .toContainText('Company currency');
@@ -165,7 +165,7 @@ test('named single company shows a concise summary and exact compact/normal figu
   await expect(bar).toContainText('S001');
   await expect(bar).toContainText('1 Jan 2026 to 31 Jan 2026 (inclusive)');
   await expect(bar.locator('.filter-segment-button').nth(2)).toContainText('Company currency');
-  await expect(page.getByRole('region', { name: 'Business overview' }))
+  await expect(page.getByRole('region', { name: 'Home' }))
     .toContainText('Period 1 Jan 2026 to 31 Jan 2026 · Project forecast as-of: not published · Company code currency only');
   const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
   await expect(appliedScope).toContainText('S001');
@@ -454,7 +454,7 @@ test('role-based scope reads only granted companies and refuses a forbidden comp
   await expect(dialog.getByRole('checkbox', { name: 'S004' })).toHaveCount(0);
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
 
   const finance = financeRegion(page);
   const chips = finance.locator('.jo-moneytabs button');

@@ -119,7 +119,7 @@ function useReportAsOf(pageId, resetKey) {
 
 // Jones One workspace navigation. Every destination is wired to a route.
 const WORKSPACE_NAV = [
-  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
@@ -127,14 +127,14 @@ const WORKSPACE_NAV = [
 
 // Destinations reachable from the palette and breadcrumb fallback.
 const NAV = [
-  { id: 'home', label: 'Overview', icon: 'home' },
+  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
   { id: 'reports', label: 'All reports', icon: 'folder' },
   { id: 'downloads', label: 'Downloads', icon: 'export' },
   { id: 'information', label: 'Information', icon: 'info' },
-  { id: 'settings', label: 'Preferences', icon: 'tune' },
+  { id: 'settings', label: 'Settings', icon: 'tune' },
 ];
 
 const DRAWER_QUERY = '(max-width: 825px)';
@@ -589,7 +589,7 @@ function App({ pages }) {
     : routeArea ? areaLabel(routeArea) : selectedUpcoming?.title
       || (route.name === 'admin' && (gateLoading || access.error) ? 'Administration'
         : adminLanding && adminBreadcrumbReady ? 'Admin home' : selectedPage?.title)
-      || navItems.find((item) => item.id === route.name)?.label || 'Overview';
+      || navItems.find((item) => item.id === route.name)?.label || 'Home';
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
 
@@ -1704,8 +1704,8 @@ function App({ pages }) {
 
           {isNotFound && <section className="page-panel panel not-found-panel">
             <p className="eyebrow">WORKSPACE</p><h1>Page not found</h1>
-            <p className="muted">This page is not registered. Use Overview to return to the dashboard.</p>
-            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Overview</button>
+            <p className="muted">This page is not registered. Use Home to return to the dashboard.</p>
+            <button type="button" className="button button-primary" onClick={() => navigateById('home')}>Home</button>
           </section>}
 
           <footer className="page-footer"><span>Jones One Dashboard</span><span>Read only · subject to reconciliation</span><span>{isNotFound ? 'Unknown page' : selectedPage?.scopeFree ? 'Global reference · no company scope' : selectedUpcoming ? 'Upcoming destination' : view ? `Scope: ${scopeLabel}` : 'No company scope selected'}</span></footer>
@@ -1736,7 +1736,7 @@ function App({ pages }) {
               navigateTo({ name: 'settings', section: 'appearance' }, true);
             }}>
               <Icon name="tune" />
-              <span>Preferences<small>Display, appearance and home layout</small></span>
+              <span>Settings<small>Display, appearance and home layout</small></span>
               <Icon name="right" />
             </button>
             <button type="button" className="item profile-item" onClick={() => {

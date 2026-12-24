@@ -60,7 +60,7 @@ async function mockServices(page, companies = COMPANIES) {
 
 async function openHome(page) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
   return bar;

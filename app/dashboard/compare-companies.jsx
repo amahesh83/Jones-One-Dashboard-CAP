@@ -261,7 +261,7 @@ export default function CompareCompaniesPage({
             </div>
             {typeof onBack === 'function' && (
               <div className="jo-actions">
-                <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+                <button type="button" className="jo-textbtn" onClick={onBack}>Back to Home</button>
               </div>
             )}
           </header>
@@ -292,7 +292,7 @@ export default function CompareCompaniesPage({
           </div>
           <div className="jo-actions">
             {typeof onBack === 'function' && (
-              <button type="button" className="jo-textbtn" onClick={onBack}>Back to Overview</button>
+              <button type="button" className="jo-textbtn" onClick={onBack}>Back to Home</button>
             )}
             <button type="button" className="jo-btn" onClick={openScope}>
               <Icon name="bank" /> {companySelectionText(companies, view, data.companies)} <Icon name="down" />

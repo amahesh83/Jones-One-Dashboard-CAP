@@ -19,7 +19,7 @@ async function waitSettled(page) {
 
 async function openArea(page, areaId, scope = { companies: ['IE01'] }) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, scope);
   await page.evaluate((hash) => { globalThis.location.hash = hash; }, `#/area/${areaId}`);
   await expect(page.locator('.area-page')).toBeVisible();

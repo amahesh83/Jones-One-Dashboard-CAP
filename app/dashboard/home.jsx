@@ -792,7 +792,7 @@ export function HomePage({
     if (!customizeOpen) return null;
     return (
       <JoDialog
-        title="Customize Home"
+        title="Customise Home"
         onClose={closeCustomize}
         footer={(
           <>
@@ -840,15 +840,15 @@ export function HomePage({
     return (
       <>
         <style>{styles}</style>
-        <section className="home" aria-label="Business overview">
+        <section className="home" aria-label="Home">
           <header className="jo-title">
             <div>
-              <h1>Business overview</h1>
+              <h1>Home</h1>
               <p className="jo-muted">Select a company scope to see published indicators, activity and financials.</p>
             </div>
             <div className="jo-actions">
               <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-                Customize Home
+                Customise Home
               </button>
             </div>
           </header>
@@ -875,10 +875,10 @@ export function HomePage({
   return (
     <>
       <style>{styles}</style>
-      <section className="home" aria-label="Business overview">
+      <section className="home" aria-label="Home">
         <header className="jo-title">
           <div>
-            <h1>Business overview</h1>
+            <h1>Home</h1>
             <p className="jo-muted">
               Period {periodText(view)} · Project forecast as-of: not published · Company code currency only
             </p>
@@ -889,7 +889,7 @@ export function HomePage({
               <Icon name="tune" /> Display settings
             </button>
             <button type="button" className="jo-btn" ref={customizeTrigger} onClick={openCustomize}>
-              Customize Home
+              Customise Home
             </button>
           </div>
         </header>

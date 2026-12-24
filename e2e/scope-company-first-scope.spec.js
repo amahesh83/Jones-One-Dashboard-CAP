@@ -47,7 +47,7 @@ test('opening filters while saved-scope restore resolves never replaces or close
     json: { value: COMPANIES },
   }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await savedScope(page, 'S002');
 
   let releaseAccess;
@@ -95,7 +95,7 @@ test('revoked saved scope during delayed myCompanies fails closed and keeps an o
     json: { roles: ['DASH_Viewer'] },
   }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await savedScope(page, 'S002');
 
   let releaseCompanies;
@@ -149,7 +149,7 @@ test('revoking companies refresh fails closed without replacing an open edited p
     json: { roles: ['DASH_Viewer'] },
   }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 
   // Apply S002, then move to a route with the top-bar scope popover.
   const { bar, dialog } = await openFilters(page);
@@ -199,7 +199,7 @@ test('revoking companies refresh fails closed without replacing an open edited p
 test('filter dialog blocks empty and invalid dates, discards on Escape and Cancel, and applies inclusive presets', async ({ page }) => {
   await mockCompaniesAccess(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 
   const { bar, edit, dialog } = await openFilters(page);
@@ -282,7 +282,7 @@ test('applied summary keeps working company currencies separate and the currency
   await mockCompaniesAccess(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 
   let { bar, dialog } = await openFilters(page);
   await dialog.getByRole('checkbox', { name: /S001/ }).check();
@@ -329,7 +329,7 @@ test('filter dialog stays inside phone viewports without page overflow', async (
   for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
     const overflow = () => page.evaluate(() => {
       const doc = globalThis.document;
       return Math.max(

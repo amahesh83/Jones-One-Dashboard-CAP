@@ -146,7 +146,7 @@ async function openHome(page) {
   await dialog.getByLabel('Posted to').fill('2026-03-31');
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
 }
 
 async function reapplyScope(page) {
@@ -192,7 +192,7 @@ test('Financials 503 offers an accessible retry that re-requests only the failed
   const retry = notice.getByRole('button', { name: /retry/i });
   await expect(retry).toBeVisible();
   await page.addScriptTag({ content: axe.source });
-  const home = page.getByRole('region', { name: 'Business overview' });
+  const home = page.getByRole('region', { name: 'Home' });
   const violations = await home.evaluate(async (el) => (await axe.run(el)).violations
     .map(({ id, impact, help }) => ({ id, impact, help })));
   expect(violations).toEqual([]);
@@ -290,7 +290,7 @@ test('403 access denial shows a role-safe denied state without stale values and 
   await expect(main).not.toContainText('EUR 100.00');
 
   await page.addScriptTag({ content: axe.source });
-  const deniedViolations = await page.getByRole('region', { name: 'Business overview' }).evaluate(async (el) => (
+  const deniedViolations = await page.getByRole('region', { name: 'Home' }).evaluate(async (el) => (
     await axe.run(el)
   ).violations.map(({ id, impact, help }) => ({ id, impact, help })));
   expect(deniedViolations).toEqual([]);

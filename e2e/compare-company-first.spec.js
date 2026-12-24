@@ -84,7 +84,7 @@ async function applyHomeScope(page, options = {}) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await applyScopeOnPage(page, options);
-  await expect(page.getByRole('region', { name: 'Business overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
 }
 
 async function openCompare(page) {
@@ -406,11 +406,11 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   await expect(page.getByRole('heading', { name: 'Allocation', exact: true, level: 1 })).toBeVisible();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash)).toContain('#/report/allocation');
 
-  // Back to Overview keeps the scope; Compare reload keeps scope and values.
+  // Back to Home keeps the scope; Compare reload keeps scope and values.
   await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
-  await page.getByRole('button', { name: 'Back to Overview' }).click();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   // Company First Home shows the applied scope in its own summary region rather
   // than the legacy Compare scope band.
   const homeApplied = page.getByRole('region', { name: 'Applied scope and filters' });

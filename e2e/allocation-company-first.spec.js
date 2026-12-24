@@ -32,7 +32,7 @@ async function expectNoPageOverflow(page, label) {
 
 async function openAllocation(page, { companies = ['IE01'], hash = '#/report/allocation' } = {}) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies });
   await page.goto(`/${hash}`);
   await expect(page.getByRole('heading', { name: 'Allocation', exact: true, level: 1 })).toBeVisible();
@@ -352,7 +352,7 @@ test('Allocation unpublished state is honest on every tab with no values or fake
   });
   // Open the direct hash after a scope is selected.
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/report/allocation'; });
   await expect(page.getByRole('heading', { name: 'Allocation', exact: true, level: 1 })).toBeVisible();

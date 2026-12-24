@@ -40,7 +40,7 @@ test('Overview All: four indicators, activity, priorities, grouped money, compan
   await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { all: true });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const text = await mainText(page);
   for (const label of ['Overdue orders', 'Invoices without PO', 'Margin at risk', 'Top supplier share']) {
     expect(text, `indicator ${label}`).toContain(label);
@@ -68,7 +68,7 @@ test('Overview single: IE01 then AE01 with the same period changes ISO and data;
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-01-31' });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await expect.poll(() => state.requests.some((request) => decodeURIComponent(request.url).includes("companies='IE01'") || decodeURIComponent(request.url).includes('companies=IE01'))).toBe(true);
   await expect(page.getByText(/100(?:\.00)?/).first(), 'IE01 invoiced amount loads').toBeVisible();
   let text = await mainText(page);
@@ -110,7 +110,7 @@ test('Same ISO: two additive EUR publishers plus one unpublished show coverage 2
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['EU02', 'EU03', 'EU04'] });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await expect(page.getByText(/100(?:\.00)?/).first(), 'EU02 invoiced amount loads').toBeVisible();
   await expect(page.getByText(/200(?:\.00)?/).first(), 'EU03 invoiced amount loads').toBeVisible();
   await expect(page.getByText(/EU04/).first(), 'EU04 listed as not published').toBeVisible();
@@ -129,7 +129,7 @@ test('Mixed: EUR 100 and AED 200 never render a combined 300; ISO chips change o
   const state = await installAcceptanceRoutes(page);
   await openHome(page);
   await chooseScope(page, { companies: ['IE01', 'AE01'] });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await expect(page.getByText(/100(?:\.00)?/).first(), 'IE01 invoiced amount loads').toBeVisible();
   // Currency readability isolates the company amounts table to one ISO group at a time.
   const companyAmounts = page.getByRole('region', { name: 'Company amounts by currency' });
@@ -267,7 +267,7 @@ test('Document: select Document inside Invoiced then return Home; basis, scope a
   await expect(page.getByRole('button', { name: /Export Excel/i })).toBeVisible();
   // Returning Home restores the dashboard (local) basis; no document basis control on Home.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Business overview', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const homeText = await mainText(page);
   expect(homeText).not.toMatch(/Document currency\s*·/);
   const picker = await openScopePicker(page);

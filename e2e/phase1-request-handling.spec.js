@@ -17,7 +17,7 @@ const PROXY_HTML = '<html><body><h1>Proxy page</h1>'
 async function openOverview(page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Report filters' })).toBeVisible();
 }
 
@@ -138,7 +138,7 @@ test('HTML login page on reload fails safely, preserves saved scope and hash, an
 test('Reload and sign in forces a fresh navigation with _auth, preserving query, hash and scope after recovery', async ({ page }) => {
   await page.goto('/?view=keep', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await applyScope(page, { companies: ['S001'], from: '2026-01-01', to: '2026-03-31' });
   const expectedScope = await storedScope(page);
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced/rows?slice=month%3D2026-01'; });
@@ -389,7 +389,7 @@ test('scope survives Back and Forward navigation and is restored on reload from 
   await expect(filterBar(page).locator('.filter-segment-value').first()).toContainText('S001');
 
   await page.goBack();
-  await expect(page.getByRole('heading', { name: 'Business overview', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await expect(filterBar(page).locator('.filter-segment-value').first()).toContainText('S001');
   await page.goForward();
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();

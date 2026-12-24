@@ -27,12 +27,14 @@ import { ReportNumber, useReportNumberPreferences } from '../../report-values.js
 // honest no-match state instead of widening the scope.
 import { useEffect, useRef, useState } from 'react';
 import { dated, json, save, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import { clearSliceKey, parseSlice, serializeSlice, sliceMonthRange } from '../../report-slice.js';
 import SupplierSpendWindowControls from '../../supplier-spend-window.jsx';
 import {
   classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
 } from '../../supplier-spend-window.js';
 import styles from './styles.js';
+import { orderSupplierGroups } from './group-order.js';
 import {
   basisLabel,
   cardEffectiveDates,
@@ -113,7 +115,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -296,7 +298,7 @@ function SupplierClassGroup({ group, onSlice, dates, valueState = 'ready' }) {
   });
 
   return (
-    <article className="supplier-class-group">
+    <article className="supplier-class-group" tabIndex={-1}>
       <h3>{group.company_code} <span aria-hidden="true">·</span> {basisLabel(group.basis)} · {group.currency}</h3>
       <div className="supplier-class-chart" role="group"
         aria-label={`Supplier class amounts for ${group.company_code}, ${basisLabel(group.basis)} basis, ${group.currency}. Activate a bar to filter rows by this company and currency.`}>
@@ -345,6 +347,9 @@ function SupplierClassGroup({ group, onSlice, dates, valueState = 'ready' }) {
     </article>
   );
 }
+
+// AUD-59: drawing every company and currency made the page over 100 screens tall.
+const SUPPLIER_GROUP_STEP = 6;
 
 function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, localRange, onLocalRangeChange, valueState = 'ready' }) {
   const origin = useDataOrigin('invoiced');
@@ -404,7 +409,22 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
   }, [view.companies, windowRange.from, windowRange.to, version]);
 
   const allGroups = Array.isArray(result?.groups) ? result.groups : [];
-  const groups = allGroups.filter((group) => !basisFilter || group.basis === basisFilter);
+  const groups = orderSupplierGroups(allGroups.filter((group) => !basisFilter || group.basis === basisFilter));
+  // How far the list is opened belongs to the selection it was opened for.
+  const listKey = `${scopeKey}|${basisFilter ?? ''}|${windowRange.from}|${windowRange.to}|${version}`;
+  const [opened, setOpened] = useState({ key: listKey, count: SUPPLIER_GROUP_STEP });
+  const shown = opened.key === listKey ? opened.count : SUPPLIER_GROUP_STEP;
+  const listRef = useRef(null);
+  const focusAt = useRef(null);
+  useEffect(() => {
+    if (focusAt.current === null) return;
+    listRef.current?.children[focusAt.current]?.focus();
+    focusAt.current = null;
+  }, [shown]);
+  function showGroups(count) {
+    focusAt.current = shown;
+    setOpened({ key: listKey, count });
+  }
   const errorInfo = error ? classifySupplierSpendError(error) : null;
   const tooManyRows = errorInfo?.kind === 'too-many-rows';
 
@@ -494,15 +514,31 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
           reason={allGroups.length > 0 ? 'No supplier class amounts in this basis.' : 'No supplier class amounts in this scope.'}
         />
       )}
-      {groups.map((group) => (
-        <SupplierClassGroup
-          key={`${group.company_code}|${group.basis}|${group.currency}`}
-          group={group}
-          onSlice={onSlice}
-          dates={windowRange.from && windowRange.to ? `${datedText(windowRange.from)} to ${datedText(windowRange.to)}` : undefined}
-          valueState={valueState}
-        />
-      ))}
+      {groups.length > SUPPLIER_GROUP_STEP && (
+        <p className="supplier-class-status" role="status">
+          Showing {Math.min(shown, groups.length)} of {groups.length} company and currency groups. Company currency comes
+          first, then each currency&apos;s largest; amounts in different currencies are not compared.
+        </p>
+      )}
+      <div ref={listRef}>
+        {groups.slice(0, shown).map((group) => (
+          <SupplierClassGroup
+            key={`${group.company_code}|${group.basis}|${group.currency}`}
+            group={group}
+            onSlice={onSlice}
+            dates={windowRange.from && windowRange.to ? `${datedText(windowRange.from)} to ${datedText(windowRange.to)}` : undefined}
+            valueState={valueState}
+          />
+        ))}
+      </div>
+      {shown < groups.length && (
+        <div className="supplier-class-more">
+          <button type="button" className="btn ghost sm" onClick={() => showGroups(shown + SUPPLIER_GROUP_STEP)}>
+            Show {Math.min(SUPPLIER_GROUP_STEP, groups.length - shown)} more
+          </button>
+          <button type="button" className="btn ghost sm" onClick={() => showGroups(groups.length)}>Show all {groups.length}</button>
+        </div>
+      )}
       {result?.not_published?.length > 0 && <p role="note" className="supplier-class-status">Not published for: {result.not_published.join(', ')}.</p>}
     </section>
   );

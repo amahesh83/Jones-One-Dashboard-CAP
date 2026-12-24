@@ -36,6 +36,8 @@ test('reports and Home show BHD with three decimals and yen with none once saved
   await expect(shown(page).filter({ hasText: /JPY [\d,]+\.\d|BHD [\d,]+\.\d\d(?!\d)/ })).toHaveCount(0);
 
   await open(page, '#/report/invoiced-by-company');
+  // AUD-69: the report opens on company currency; these figures are the document ones.
+  await page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Document', exact: true }).click();
   await expect(page.locator('.invoiced-by-company-bar-value').filter({ hasText: 'BHD 80.000' })).toBeVisible();
   await expect(shown(page).filter({ hasText: /BHD [\d,]+\.\d\d(?!\d)/ })).toHaveCount(0);
 

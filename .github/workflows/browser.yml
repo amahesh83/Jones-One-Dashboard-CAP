@@ -1,0 +1,42 @@
+# The browser tests, split over three machines. Not a required check.
+#
+# They cost the most GitHub minutes, so they run only for a pull request with the label "browser" (adding the
+# label starts them, and later pushes to that pull request run them again), or when started by hand:
+#   gh workflow run browser.yml --ref main
+# Start them by hand on main before a DEV version.
+name: browser tests
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Adding some other label gets a group of its own, so that it cannot cancel a run in progress.
+  group: ${{ github.workflow }}-${{ github.event.action == 'labeled' && github.event.label.name != 'browser' && github.run_id || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'browser') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'browser'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:app
+      - run: npx playwright test --shard=${{ matrix.part }}/3

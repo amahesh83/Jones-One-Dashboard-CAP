@@ -7,6 +7,7 @@ import { ReportNumber } from '../../report-values.jsx';
 import { fiscalCompanyComplete, TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from '../../fiscal-complete.js';
 import { useEffect, useRef, useState } from 'react';
 import { json, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import {
   FISCAL_VARIANT_LABEL, periodAmount, periodCount, periodLinesLabel,
 } from './present.js';
@@ -136,7 +137,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };

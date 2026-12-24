@@ -12,6 +12,7 @@ import { ReportNumber } from '../../report-values.jsx';
 // unsupported state on Exports (the summary service declares no export).
 import { useEffect, useState } from 'react';
 import { dated, json, text } from '../../api.js';
+import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, sortRows, sortValue } from '../../custom-sort.js';
 import { companyAmount, companyCount, groupByCompany } from './present.js';
@@ -122,7 +123,7 @@ function useAccessibleTotal(companies) {
       return undefined;
     }
     let alive = true;
-    json('odata/v4/companies/myCompanies()').then((result) => {
+    readMyCompanies().then((result) => {
       if (alive && Array.isArray(result?.value)) setTotal(result.value.length);
     }).catch(() => { if (alive) setTotal(null); });
     return () => { alive = false; };
@@ -351,7 +352,9 @@ function Page({ view, routeTab = null, onRouteState }) {
   const filteredTotals = needle ? allTotals.filter((item) => totalMatchesSearch(item, needle)) : allTotals;
   const totals = sortRows(filteredTotals, sort, SORT_FIELD_TYPES, SORT_TIE_BREAKERS);
   const combos = combosOf(totals);
-  const combo = combos.find((entry) => entry.key === selection) ?? combos[0] ?? null;
+  // AUD-69: opens on company currency, as the filter says.
+  const combo = combos.find((entry) => entry.key === selection)
+    ?? combos.find((entry) => entry.basis === 'LOCAL') ?? combos[0] ?? null;
   const currencies = [...new Set(allTotals.map((item) => item.currency))];
   const chosen = combo ? combo.rows.find((item) => keyOf(item) === chosenKey) ?? null : null;
   const covered = data?.covered_from && data?.covered_to ? `${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'unavailable';

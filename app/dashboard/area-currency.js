@@ -21,6 +21,13 @@ export function openingCurrency(available, preferred) {
 }
 
 // Stable: the returned order is kept inside one year.
+// Company-currency figures are shown first when there are any (AUD-64, AUD-69);
+// document-currency figures only when there is nothing else.
+export function companyBasisFirst(rows) {
+  const local = rows.filter((row) => row.basis === 'LOCAL');
+  return local.length ? local : rows;
+}
+
 export function newestYearFirst(rows) {
   return [...rows].sort((left, right) => String(right.fiscal_year ?? '').localeCompare(String(left.fiscal_year ?? '')));
 }

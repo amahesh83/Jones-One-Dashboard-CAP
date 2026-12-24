@@ -4,13 +4,9 @@ import { useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
 import { moneyText } from './money.js';
-import { highest, plot, trendView } from './trend-model.js';
+import { highest, monthsMessage, plot, trendView } from './trend-model.js';
 
-const WORDS = {
-  unpublished: 'Not published yet', 'no-invoices': 'No amounts in this period', 'no-amounts': 'No amounts in this period',
-};
-
-export function Trend({ state, onRetry, onReload, figure, figureVersion, companies, missing, exactFirst, preferences }) {
+export function Trend({ state, onRetry, onReload, figure, companies, missing, exactFirst, preferences }) {
   const [chosen, setChosen] = useState(null);
   const [active, setActive] = useState(null);
   const [list, setList] = useState(false);
@@ -21,22 +17,15 @@ export function Trend({ state, onRetry, onReload, figure, figureVersion, compani
   const without = missing.map((code) => [code, companies.find((company) => company.code === code)?.name]
     .filter(Boolean).join(' ')).join(', ');
 
+  const waiting = monthsMessage(figure, state);
+  let { message } = waiting;
+  const action = waiting.action === 'retry' ? ['Try again', onRetry]
+    : waiting.action === 'reload' ? ['Refresh', onReload] : null;
   let view = null;
-  let message = null;
-  let action = null;
-  if (figure.kind === 'unpublished' || figure.kind === 'no-invoices') message = WORDS[figure.kind];
-  else if (state.loading || figure.kind === 'loading') message = null;
-  else if (state.error) {
-    message = 'The monthly amounts could not be loaded';
-    action = ['Try again', onRetry];
-  } else if (figureVersion !== null && state.data.version !== figureVersion) {
-    // The months have to add up to the figure above them, so two versions are never shown together.
-    message = 'Data was updated.';
-    action = ['Refresh', onReload];
-  } else {
+  if (!message && !state.loading && figure.kind !== 'loading') {
     view = trendView(state.data, codes, currencyOf, chosen);
     if (view.kind === 'one-company-only') message = 'Choose one company to see the months';
-    else if (view.kind === 'no-amounts') message = WORDS['no-amounts'];
+    else if (view.kind === 'no-amounts') message = 'No amounts in this period';
   }
   const months = view?.kind === 'months' ? view : null;
   const drawing = months ? plot(months.months) : null;

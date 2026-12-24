@@ -92,6 +92,12 @@ ${eurPartStyles}
   .hn-plot { margin-left: 64px; }
   .hn-month:nth-of-type(even) > span { visibility: hidden; }
 }
+.hn-month-table { width: 100%; margin-top: 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.hn-month-table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--jo-line); text-align: right; overflow-wrap: break-word; }
+.hn-month-table :is(th, td):first-child { text-align: left; font-weight: 400; }
+.hn-month-table thead th, .hn-month-table tfoot :is(th, td) { font-weight: 600; }
+.hn-month-table a { color: var(--jo-blue); }
+@media (pointer: coarse) { .hn-month-table a { display: inline-block; min-height: 44px; line-height: 44px; } }
 @container (max-width: 900px) {
   .hn-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hn-figure:nth-child(odd) { border-left: 0; }

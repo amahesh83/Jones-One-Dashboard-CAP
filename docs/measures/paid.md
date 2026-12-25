@@ -40,6 +40,11 @@ Amounts are exact decimal strings. Vendor payment is positive; a reversal is neg
 
 Owner decision recorded in issue #58, comment posted 2026-12-17T02:44:42Z UTC: the fiscal-year view attributes every event by its **event date** (payment posting date for down payments and explicit partial payments, clearing date for ordinary cleared payments, reversal date for a reversal), never by the source document year. Cash vendor payments stay in `VENDOR_PAYMENT`; posting-key-21 and other cleared lines stay in `NON_CASH_21` and `UNCLASSIFIED`; down payments stay in `DOWN_PAYMENT` and out of the Paid total. Signs are as above: `VENDOR_PAYMENT`/`DOWN_PAYMENT` are positive and a reversal is negative on its own date; `NON_CASH_21` is debit plus, credit minus; `UNCLASSIFIED` is credit plus, debit minus. The independent oracle restatement is `docs/test-evidence/sql/apply/CTL_PAID_FOUR_CLASSES.sql` (event-month `PERIOD` from `EVT_DATE`, same four classes and signs). Missing reference coverage (no class rows for a class) is reported, never zero-filled; absent or differing class controls hold Paid off.
 
+## By month
+
+`monthly` gives the card month by month and adds each month over the chosen companies, one sum for each basis and
+currency. It counts the same entry classes as the card. Every month of the chosen dates counts in full.
+
 ## Parity cases
 
 `parity/paid/input/ledger.csv` and `expected.json` adapt the canonical payment fixture and reference rule cases. Expected groups include the contributing payment and line keys. The case covers ZP and KZ, ZR exclusion, a reversal in its own month, settlement/key-21-only months with observed zero Paid, down-payment-only month without a Paid total, three-decimal BHD, zero-decimal JPY and separate local currency.

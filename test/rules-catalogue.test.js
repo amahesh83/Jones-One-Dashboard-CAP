@@ -36,11 +36,12 @@ test('it holds the 127 approved IDs, the eight existing settings among them', ()
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.class === 'E')).sort(), REGISTRY.map((def) => def.name).sort());
 });
 
-test('only the four verified settings are editable, and the four unused ones say so', () => {
+test('only the five verified settings are editable, and the three unused ones say so', () => {
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.editable)).sort(), [
-    'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'people.show_creator', 'snapshots.rollback_steps']);
+    'currency.eur_rate_type', 'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'people.show_creator',
+    'snapshots.rollback_steps']);
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.consumer_status === 'no_active_consumer')).sort(), [
-    'committed.categories', 'committed.included_states', 'currency.eur_rate_type', 'timing.overdue_tolerance_days']);
+    'committed.categories', 'committed.included_states', 'timing.overdue_tolerance_days']);
   for (const [className, status] of [['G', 'gated'], ['C', 'not_implemented'], ['L', 'verified'], ['U', 'verified']]) {
     for (const rule of DEFINITIONS.filter((each) => each.class === className)) {
       assert.equal(rule.consumer_status, status, rule.id);

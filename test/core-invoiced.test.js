@@ -13,15 +13,16 @@ db.model = cds.compile.for.nodejs(model);
 const { SELECT, INSERT } = cds.ql;
 
 const lines = (load_id) => db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
+// What a stored line holds beside the invoice row: its load, its supplier and its EUR side.
+const storedOnly = (row) => {
+  for (const name of Object.keys(row)) if (name === 'load_id' || name === 'supplier_key' || name.startsWith('eur_')) delete row[name];
+};
 const notes = async (load_id) => (await db.run(SELECT.from('jod.core.InvoiceNotes').where({ load_id })))
   .map((n) => `${n.company_code} ${n.kind} ${n.items} ${n.reason}`).sort();
 
 async function invoiced(load_id, options, dates = {}) {
   const rows = await lines(load_id);
-  for (const row of rows) {
-    delete row.load_id;
-    delete row.supplier_key;
-  }
+  for (const row of rows) storedOnly(row);
   return calculateInvoiced(rows, { ...options, ...dates }).groups;
 }
 
@@ -79,8 +80,7 @@ test('supplier classes built from CORE Invoiced rows reconcile by basis, company
     const classes = calculateSupplierClasses(inputs).groups;
     const invoiceRows = stored.map((row) => {
       const invoiceRow = { ...row };
-      delete invoiceRow.load_id;
-      delete invoiceRow.supplier_key;
+      storedOnly(invoiceRow);
       return invoiceRow;
     });
     const invoiceGroups = calculateInvoiced(invoiceRows, eur).groups;

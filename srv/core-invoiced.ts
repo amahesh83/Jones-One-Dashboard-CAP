@@ -1,6 +1,7 @@
 // CORE Invoiced from one RAW load (docs/measures/invoiced.md). Joins and selects here;
 // every sign, tax and exclusion rule stays in invoiced.ts.
 import cds from '@sap/cds';
+import { eurBuild, eurLine, loadRates, translationDate } from './eur.ts';
 import { calculateInvoiced, normalizeSourceRows, type InvoiceOptions, type SourceRow } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
@@ -279,7 +280,29 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
     const invoiced = invoicedByClassGroup.get(key);
     return !invoiced || compareDecimal(parseDecimal(group.invoiced), invoiced) !== 0;
   })) throw new Error('Supplier classes do not reconcile to Invoiced');
-  const storedRows = rows.map((row) => ({ ...row, supplier_key: supplierByLine.get(sourceKey(row)) ?? null }));
+  // Group currency EUR (decision 37). A supplier invoice has no translation date of its own: it is that of the
+  // accounting document SAP made from it (BKPF with AWTYP RMRP and AWKEY = invoice number and year).
+  const rates = await loadRates(db, load_id);
+  const eur = rates && eurBuild(rates, load_id, 'invoiced');
+  const fromInvoice = new Map<string, string>();
+  for (const header of rates ? bkpf.filter((r) => r.AWTYP === 'RMRP') : []) {
+    const key = `${header.BUKRS}\0${header.AWKEY}`;
+    const before = fromInvoice.get(key);
+    // Two documents that disagree give no date: the posting date is used, and counted.
+    fromInvoice.set(key, before === undefined || before === header.WWERT ? String(header.WWERT ?? '') : '');
+  }
+  const wwertOf = ({ company_code, document_key }: { company_code: string; document_key: string }) => {
+    const [kind, year, number] = document_key.split('-');
+    return kind === 'FI' ? documents.get(`${company_code}-${year}-${number}`)?.WWERT
+      : fromInvoice.get(`${company_code}\0${number}${year}`);
+  };
+  const storedRows = rows.map((row) => ({
+    ...row, supplier_key: supplierByLine.get(sourceKey(row)) ?? null,
+    ...(eur ? eurLine(eur, row.company_code, {
+      local: row.net_local, currency_local: row.currency_local, document: row.net_document,
+      currency_document: row.currency_document,
+    }, translationDate(wwertOf(row), row.posting_date)) : {}),
+  }));
   const notes = [
     ...[...exclusions, ...skipped.values()].map((n) => ({ ...n, kind: 'excluded' })),
     ...diagnostics.map((n) => ({ ...n, kind: 'flagged' })),
@@ -287,6 +310,10 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
   await db.tx(async (tx: any) => {
     if (storedRows.length) await tx.run(INSERT.into('jod.core.InvoiceLines').entries(storedRows.map((row) => ({ load_id, ...row }))));
     if (notes.length) await tx.run(INSERT.into('jod.core.InvoiceNotes').entries(notes));
+    const used = eur?.ratesUsed() ?? [];
+    const gaps = eur?.gaps() ?? [];
+    if (used.length) await tx.run(INSERT.into('jod.core.EurRatesUsed').entries(used));
+    if (gaps.length) await tx.run(INSERT.into('jod.core.EurGaps').entries(gaps));
   });
   return { exceptions: [...normalized.exceptions, ...extraExceptions, ...orphanExceptions] };
 }

@@ -7,6 +7,8 @@ using { jod.mart } from '../db/mart';
 @impl    : './invoiced-service.ts'
 service InvoicedService {
   @readonly entity Lines as projection on mart.InvoiceLines;
+  // The same lines in group currency EUR, at the administrator's rate type (srv/eur-read.ts).
+  @readonly entity LinesEur as projection on mart.InvoiceLinesEur;
 
   type Total {
     company_code : String(4);
@@ -132,6 +134,11 @@ service InvoicedService {
   function exportLines(
     companies : String, date_from : Date, date_to : Date, format : String, expected_version : Integer
   ) returns @Core.MediaType: 'application/octet-stream' LargeBinary;
+  // The same file in EUR. `expected_rate_type` is the type on screen; another one is 409.
+  function exportLinesEur(
+    companies : String, date_from : Date, date_to : Date, format : String, expected_version : Integer,
+    expected_rate_type : String
+  ) returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }
 
 // What the export of these rows says and holds; the rules are in srv/export.ts.
@@ -148,3 +155,19 @@ annotate InvoicedService.Lines with @(
   net_document @jod.currency: 'currency_document';
   net_local    @jod.currency: 'currency_local';
 };
+
+annotate InvoicedService.LinesEur with @(
+  jod.export.measure   : 'invoiced',
+  jod.export.view      : 'Invoiced rows in EUR',
+  jod.export.definition: 'Signed, net of tax, credits and reversals netted, by posting date, converted to EUR. A line without a rate has no EUR amount.',
+  jod.export.date_rule : 'translation date; the posting date where a line has none (column eur_date_source)',
+  jod.export.file      : 'invoiced-eur',
+  jod.export.date      : 'posting_date',
+  jod.export.order     : ['company_code', 'posting_date', 'document_key', 'line_key'],
+  jod.export.columns   : ['company_code', 'posting_date', 'document_key', 'line_key', 'origin', 'event_kind',
+    'amount_eur', 'currency', 'eur_status', 'original_amount', 'original_currency', 'rate_type', 'eur_date',
+    'eur_date_source']
+) {
+  amount_eur      @jod.currency: 'currency';
+  original_amount @jod.currency: 'original_currency';
+}

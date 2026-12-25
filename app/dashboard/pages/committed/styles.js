@@ -24,6 +24,14 @@ export default `
   .committed-table th, .committed-table td { padding: 7px; }
 }
 
+.committed-eur-wrap { max-width: 100%; overflow-x: auto; }
+.committed-eur-table th, .committed-eur-table td { text-align: left; vertical-align: top; }
+.committed-eur-table .amount { text-align: right; }
+/* Inside its own scroll box a header that sticks would stand in the middle of the rows. */
+.report-frame .committed-eur-table thead th { position: static; }
+.committed-eur-table .eur-amount { align-items: flex-end; }
+.committed-currency { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+
 /* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
 .committed-report .report-rows-table-wrap, .committed-report .people-table-wrap, .committed-report .po-overview-table-wrap { position: relative; }
 .committed-report { min-width: 0; max-width: 100%; }

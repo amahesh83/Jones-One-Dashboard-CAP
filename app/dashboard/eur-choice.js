@@ -1,0 +1,42 @@
+// The one Group EUR choice of the app (decision 37): it stays from page to page in this browser tab, and is part of
+// the address of a page that shows EUR. Pages not listed here keep their own currencies and say so.
+export const EUR_PAGES = Object.freeze(['committed']);
+
+const KEY = 'jod-group-eur';
+const PARAM = 'currency=EUR';
+
+export const eurInAddress = (hash) => String(hash ?? '').split('?')[1]?.split('&').includes(PARAM) ?? false;
+
+export function readEurChoice(storage, hash) {
+  if (eurInAddress(hash)) return true;
+  try {
+    return storage?.getItem(KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeEurChoice(storage, chosen) {
+  try {
+    if (chosen) storage?.setItem(KEY, '1');
+    else storage?.removeItem(KEY);
+  } catch {
+    // Blocked storage: the choice lasts as long as the page is open.
+  }
+}
+
+// An address with the choice in it sets it where the entry is new: a link or a typed address. An entry reached again
+// with Back or Forward was marked when first shown, and keeps the reader's last choice.
+const SEEN = 'jodSeen';
+export const seenEntry = (history) => Boolean(history.state?.[SEEN]);
+export function markEntry(history) {
+  if (!seenEntry(history)) history.replaceState({ ...history.state, [SEEN]: true }, '');
+}
+
+/** The same address with the choice in it, or without it. */
+export function addressWithEur(hash, shown) {
+  const [path, query = ''] = String(hash ?? '').split('?');
+  const pairs = query.split('&').filter((pair) => pair && pair !== PARAM);
+  if (shown) pairs.push(PARAM);
+  return pairs.length ? `${path}?${pairs.join('&')}` : path;
+}

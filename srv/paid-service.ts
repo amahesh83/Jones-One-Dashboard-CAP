@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { currencyTotals } from './currency-totals.ts';
 import { eurAsked } from './eur-read.ts';
 import { exportRows } from './export.ts';
 import { formatAmount } from './invoiced.ts';
@@ -96,19 +97,20 @@ async function nothingPaid(db: any, live: { load_id: string; published: string[]
 // The Paid card: headline Paid totals per company, basis and currency from the live version.
 async function summarisePaid(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { live, answer, where, outside, partial } = await chosen(db, companies, date_from, date_to);
-  if (outside) return { ...answer, readiness: 'wrong-period', totals: [] };
+  if (outside) return { ...answer, readiness: 'wrong-period', totals: [], currency_totals: [] };
   const totals = [...await paidTotals(db, live.load_id, where, ['company_code']),
     ...await nothingPaid(db, live, where)];
   totals.sort((a: any, b: any) => [a.basis, a.company_code, a.currency].join().localeCompare([b.basis, b.company_code, b.currency].join()));
-  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
+  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals,
+    currency_totals: currencyTotals(totals as any) };
 }
 
 // The same figures in group currency EUR (decision 37), by company.
 async function summarisePaidEur(db: any, companies: string[], data: any) {
   const at = await chosen(db, companies, data.date_from, data.date_to);
-  const { totals = [], eur } = await paidEurFigures(db, at, data.expected_rate_type, false);
+  const { totals = [], currency_totals = [], eur } = await paidEurFigures(db, at, data.expected_rate_type, false);
   const readiness = at.outside ? 'wrong-period' : at.partial ? 'partial' : totals.length ? 'ready' : 'no-data';
-  return { ...at.answer, readiness, totals, eur };
+  return { ...at.answer, readiness, totals, currency_totals, eur };
 }
 
 async function monthlyPaidEur(db: any, companies: string[], data: any) {

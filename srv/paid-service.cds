@@ -1,3 +1,4 @@
+using { CurrencyTotal } from './currency-totals';
 using { jod.mart } from '../db/mart';
 using { EurFigures } from './eur-types';
 
@@ -35,6 +36,7 @@ service PaidService {
     company_dates : many CompanyDates; // the same two, per company shown
     not_published : many String; // chosen companies the live version does not hold
     totals        : many Total;
+    currency_totals : many CurrencyTotal; // over the chosen companies
     eur           : EurFigures; // in EUR only
   }
 

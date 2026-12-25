@@ -45,6 +45,9 @@ Owner decision recorded in issue #58, comment posted 2026-12-17T02:44:42Z UTC: t
 `monthly` gives the card month by month and adds each month over the chosen companies, one sum for each basis and
 currency. It counts the same entry classes as the card. Every month of the chosen dates counts in full.
 
+`summary` carries `currency_totals`: one sum for each basis and currency over the chosen companies, so the months of
+`month_totals` add up to it. Currencies and bases are never added together. In EUR it holds the one EUR figure.
+
 ## Group currency EUR
 
 - Each line is converted at the translation date (BKPF `WWERT`) of the document of its event: the payment for a cash

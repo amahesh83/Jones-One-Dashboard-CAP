@@ -1,6 +1,7 @@
 // Group currency EUR for Paid (decisions 37 and 38): each payment line at the translation date of the document that
 // paid, reversed or cleared it, or at the date of that event when the document has none. The EUR amounts stand on the
 // LOCAL row of a line, beside both of its amounts.
+import { eurTotals } from './currency-totals.ts';
 import cds from '@sap/cds';
 import { eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
 import { checkRateType, eurState, rateType } from './eur-read.ts';
@@ -118,7 +119,7 @@ export async function paidEurFigures(db: any, at: PaidSelection, expected_rate_t
   }
   const whole = counted.length ? paid(counted) : companies.length ? ZERO : eurCell([]);
   const eur = { ...note, date_rule: 'translation date', ...whole, companies };
-  if (!monthly) return { totals: companies.map((row) => ({ ...EUR_ROW, ...row })), eur };
+  if (!monthly) return { totals: companies.map((row) => ({ ...EUR_ROW, ...row })), currency_totals: eurTotals(eur), eur };
 
   const byMonth = (a: EurRow, b: EurRow) => `${a.month}${a.company_code}`.localeCompare(`${b.month}${b.company_code}`);
   const ordered = [...rows].sort(byMonth);

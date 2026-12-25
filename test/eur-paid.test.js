@@ -109,6 +109,8 @@ test('a company with nothing to convert shows 0.00, and one without a rate is in
   assert.deepEqual([shown(april), april.eur.total, april.eur.state],
     [[['S001', 'EUR', '0.00', 0, 'ready'], ['S002', 'EUR', '0.00', 0, 'ready']], '0.00', 'ready']);
   assert.deepEqual(april.eur.companies.map((row) => row.company_code), ['S001', 'S002']);
+  assert.deepEqual(april.currency_totals.map((row) => [row.basis, row.currency, row.total, row.lines, row.state]),
+    [['EUR', 'EUR', '0.00', 0, 'ready']]);
   const march = (await ask('bob', ",date_from=2026-03-01,date_to=2026-03-31")).body;
   assert.deepEqual([shown(march), march.eur.total], [[['S002', 'EUR', '0.00', 0, 'ready']], '0.00']);
   const own = (await call('bob', "paid/summary(companies='all',date_from=2026-03-01,date_to=2026-03-31)")).body;

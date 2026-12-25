@@ -16,7 +16,7 @@ const monthly = {
   committed: [month(1, '400.00')],
 };
 
-async function serve(page, { paidFails = false } = {}) {
+async function serve(page, { failing = [], status = 500 } = {}) {
   await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: companies } }));
   for (const [path, total] of [['invoiced/headline', '300.00'], ['paid/summary', '200.00'], ['committed/summary', '400.00'],
     ['open-commitment/summary', '10.00']]) {
@@ -25,8 +25,8 @@ async function serve(page, { paidFails = false } = {}) {
     }));
   }
   for (const [measure, months] of Object.entries(monthly)) {
-    await page.route(`**/odata/v4/${measure}/monthly**`, (route) => route.fulfill(measure === 'paid' && paidFails
-      ? { status: 500, json: {} } : { json: { ...base, months } }));
+    await page.route(`**/odata/v4/${measure}/monthly**`, (route) => route.fulfill(failing.includes(measure)
+      ? { status, json: {} } : { json: { ...base, months } }));
   }
 }
 
@@ -59,11 +59,33 @@ test('Invoiced and Paid are drawn together, Committed on its switch, and the tab
   await expect(trend(page).getByRole('button', { name: /^Jan 2025/ })).toHaveAccessibleName(/400.* committed/);
 });
 
-test('when Paid by month fails it says so, and Invoiced is still drawn', async ({ page }) => {
-  await serve(page, { paidFails: true });
+// 404 as well: the platform answers it when the app behind the address is stopped or restarting.
+for (const status of [500, 404]) {
+  test(`when Paid by month answers ${status} it says so, and Invoiced is still drawn`, async ({ page }) => {
+    await serve(page, { failing: ['paid'], status });
+    await openOne(page);
+    await expect(trend(page).getByRole('heading')).toHaveText('Invoiced and Paid by month');
+    await expect(trend(page)).toContainText('Paid: The monthly amounts could not be loaded');
+    await expect(trend(page).getByRole('button', { name: /\d invoiced/ })).toHaveCount(2);
+    await expect(byMonth(page)).toContainText('Paid: The monthly amounts could not be loaded');
+    await expect(byMonth(page).locator('thead th')).toHaveText(['Month', 'Invoiced, DKK', 'Committed, DKK']);
+  });
+}
+
+test('when all three month reads answer 404 the rest of the page stays and each part says so', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await serve(page, { failing: ['invoiced', 'paid', 'committed'], status: 404 });
   await openOne(page);
-  await expect(trend(page)).toContainText('Paid: The monthly amounts could not be loaded');
-  await expect(trend(page).getByRole('button', { name: /invoiced$/ })).toHaveCount(2);
+  for (const name of ['Invoiced', 'Paid']) {
+    await expect(trend(page)).toContainText(`${name}: The monthly amounts could not be loaded`);
+  }
+  await expect(trend(page).getByRole('button', { name: 'Try again' })).toHaveCount(2);
+  await expect(byMonth(page)).toContainText('Committed: The monthly amounts could not be loaded');
+  await expect(page.locator('[data-figure="invoiced"]')).toContainText('300');
+  await trend(page).getByRole('button', { name: 'Committed', exact: true }).click();
+  await expect(trend(page)).toContainText('The monthly amounts could not be loaded');
+  expect(errors).toEqual([]);
 });
 
 test('dates that cut a month say that Paid counts whole months', async ({ page }) => {

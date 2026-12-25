@@ -1,5 +1,5 @@
-// The monthly trend of the new Home: Invoiced and Paid, or Committed. A measure the server cannot yet give by month
-// (step H1) is not offered at all: no empty line and no switch to nothing.
+// The monthly trend of the new Home: Invoiced and Paid, or Committed. A month read that fails, whatever the reason,
+// is named; it never takes a measure off the page.
 import { useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
@@ -7,8 +7,6 @@ import { moneyText } from './money.js';
 import { chartView, highest, leftOut, monthsMessage, scaleOf } from './trend-model.js';
 
 const DATE_WORDS = { invoiced: 'invoiced', paid: 'paid', committed: 'committed' };
-
-export const offered = (series) => series.filter((item) => item.state.error?.status !== 404);
 
 // Each series with what it may draw, or why it may not.
 export function readSeries(series) {
@@ -36,12 +34,10 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
   const [chosen, setChosen] = useState(null);
   const [active, setActive] = useState(null);
   const [list, setList] = useState(false);
-  const all = offered(series);
-  const committed = all.find((item) => item.key === 'committed');
-  const flows = all.filter((item) => item.key !== 'committed');
-  const shownSeries = readSeries(mode === 'committed' && committed ? [committed] : flows);
-  const flowsName = flows.length > 1 ? 'Invoiced and Paid' : 'Invoiced';
-  const title = `${shownSeries[0].key === 'committed' ? 'Committed' : flowsName} by month`;
+  const flows = series.filter((item) => item.key !== 'committed');
+  const shownSeries = readSeries(mode === 'committed' ? series.filter((item) => item.key === 'committed') : flows);
+  const flowsName = flows.map((item) => item.label).join(' and ');
+  const title = `${mode === 'committed' ? 'Committed' : flowsName} by month`;
   const codes = companies.map((company) => company.code);
   const currencyOf = Object.fromEntries(companies.map((company) => [company.code, company.currency]));
   const money = (total, currency, display) => moneyText({ total, currency }, preferences, display);
@@ -76,12 +72,10 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
     <section className="hn-panel hn-trend" aria-label="Monthly trend">
       <div className="hn-panel-head">
         <h2>{title}</h2>
-        {committed && (
-          <div className="hn-currencies" role="group" aria-label="Figures in the chart">
-            <button type="button" aria-pressed={mode !== 'committed'} onClick={() => setMode('paid')}>{flowsName}</button>
-            <button type="button" aria-pressed={mode === 'committed'} onClick={() => setMode('committed')}>Committed</button>
-          </div>
-        )}
+        <div className="hn-currencies" role="group" aria-label="Figures in the chart">
+          <button type="button" aria-pressed={mode !== 'committed'} onClick={() => setMode('paid')}>{flowsName}</button>
+          <button type="button" aria-pressed={mode === 'committed'} onClick={() => setMode('committed')}>Committed</button>
+        </div>
         {months && months.currencies.length > 1 && (
           <div className="hn-currencies" role="group" aria-label="Currency of the chart">
             {months.currencies.map((currency) => (

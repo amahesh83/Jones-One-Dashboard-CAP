@@ -1,11 +1,11 @@
-// One company month by month: Invoiced, Paid and Committed, each as far as the server gives it by month.
+// One company month by month: Invoiced, Paid and Committed.
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
 import { moneyText } from './money.js';
-import { offered, readSeries } from './trend.jsx';
+import { readSeries } from './trend.jsx';
 import { chartView } from './trend-model.js';
 
 export function Months({ series, company, canGoBack, onBack, preferences, wholeMonths }) {
-  const shown = readSeries(offered(series));
+  const shown = readSeries(series);
   const loading = shown.some((item) => item.loading);
   const problems = shown.filter((item) => item.message);
   const drawable = shown.filter((item) => item.drawable);

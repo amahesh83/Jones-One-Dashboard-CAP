@@ -3,6 +3,7 @@
 // check of the store. What was loaded is checked by the load, and Paid by its own source totals.
 import cds from '@sap/cds';
 import type { ControlTotal } from './invoiced.ts';
+import { stageEurLines } from './eur-stage.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 
@@ -26,10 +27,13 @@ export function intercompanyTotals(rows: Row[]): ControlTotal[] {
 export async function stageIntercompany(db: any, load_id: string, calculated: ControlTotal[]): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   // A load with no group company gives a report with no line, which is what it is.
-  return stageMeasure(db, 'intercompany', load_id, calculated,
+  const staged = await stageMeasure(db, 'intercompany', load_id, calculated,
     async () => intercompanyTotals(await db.run(SELECT.from('jod.core.IntercompanyLines')
       .columns('company_code', 'month', 'figure', { ref: ['currency_code'], as: 'currency' }, 'amount').where({ load_id }))),
     { empty_explained: calculated.length === 0 });
+  await stageEurLines(db, { measure: 'intercompany', version: staged.version, load_id, table: 'jod.core.IntercompanyLines',
+    local: 'local_amount', localCurrency: 'local_currency', document: 'amount', documentCurrency: 'currency_code', fromDocument: true });
+  return staged;
 }
 
 export const publishIntercompany = (db: any, version: number): Promise<void> => publishMeasure(db, 'intercompany', version);

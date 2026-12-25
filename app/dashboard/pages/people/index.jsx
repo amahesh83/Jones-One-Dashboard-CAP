@@ -54,6 +54,11 @@ const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.la
     text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
   }
   : line));
+// What the frame says instead while the page is read in group currency EUR.
+const EUR_FRAME = {
+  definition: PEOPLE_EUR_DEFINITION,
+  calculation: PEOPLE_CALCULATION.map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)),
+};
 const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ids_shown', 'labels_shown'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
 // The creator rows: read only while an administrator has creator display switched on (Coverage says so).
@@ -709,10 +714,11 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
         backLabel="Procurement"
         backHref="#/area/procurement"
         eyebrow="Procurement / report"
-        definition={groupEur ? PEOPLE_EUR_DEFINITION : PEOPLE_DEFINITION}
+        definition={PEOPLE_DEFINITION}
         explanation="Orders without a counted line are included here, so there can be more orders than in PO counts."
         question="Who is creating the orders?"
-        calculation={groupEur ? PEOPLE_CALCULATION.map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)) : PEOPLE_CALCULATION}
+        calculation={PEOPLE_CALCULATION}
+        {...(groupEur ? EUR_FRAME : null)}
         scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : (
           <AppliedScope view={view} version={version} loaded={loaded}>
             {(loaded || groupEur) && <PeopleEurScope groupEur={groupEur} eur={eur} onChange={onGroupEurChange} />}

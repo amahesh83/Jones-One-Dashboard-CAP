@@ -144,6 +144,8 @@ test('each open line is converted at the key date from its document currency, at
         return [company, 'EUR', sumOf(held, column), held.length, 'ready'];
       }));
     assert.equal(body.eur.total, sumOf(lines, column));
+    assert.deepEqual(body.currency_totals.map((row) => [row.basis, row.currency, row.total, row.lines, row.state]),
+      [['EUR', 'EUR', body.eur.total, lines.length, 'ready']]);
     const groups = (await call('bob', 'open-commitment/GroupsEur?companies=all')).body.value;
     assert.equal(sumOf(groups, 'amount_eur'), sumOf(lines, column), rate_type);
     assert.deepEqual([...new Set(groups.map((row) => row.rate_type))], [rate_type]);

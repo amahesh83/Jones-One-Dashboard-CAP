@@ -58,6 +58,45 @@ export default function Field({
     );
   }
 
+  if (editor.kind === 'choice') {
+    return (
+      <div className="admin-setting-field">
+        <fieldset
+          className="admin-setting-choices"
+          aria-label={`New value for ${label}`}
+          aria-describedby={describedBy}
+          aria-invalid={invalid ? 'true' : undefined}
+          disabled={disabled}
+        >
+          <legend>New value</legend>
+          <div className="admin-setting-choice-list">
+            {editor.options.map((option, index) => (
+              <label key={option} className="admin-setting-choice">
+                <input
+                  id={index === 0 ? controlId : undefined}
+                  type="radio"
+                  name={controlId}
+                  value={option}
+                  checked={draft === option}
+                  aria-describedby={describedBy}
+                  onChange={() => onChange(option)}
+                />
+                <span>{optionLabel(setting.name, option)}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <p id={hintId} className="admin-setting-field-hint">{meta.rangeHint}</p>
+        {(meta.examples ?? []).length > 0 && (
+          <ul id={examplesId} className="admin-setting-examples">
+            {meta.examples.map((example) => <li key={example}>{example}</li>)}
+          </ul>
+        )}
+        {fieldError && <p id={errorId} className="admin-setting-field-error">{fieldError}</p>}
+      </div>
+    );
+  }
+
   if (editor.kind === 'list') {
     const draftList = parseList(draft);
     const focusOption = editor.options.find((option) => !editor.required.includes(option)) ?? editor.options[0];

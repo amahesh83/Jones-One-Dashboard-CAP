@@ -114,8 +114,14 @@ One record for each supplier or customer number. Evidence, in order:
   described its own rule; Finance confirms this choice later.
 - The report is built only when the Paid figure of the same load passed its check. A refused Paid build
   leaves its lines stored, so the lines alone are not enough.
+- The group currency amount of a line is its document currency amount for every company (rule 2 of
+  [group-currency.md](group-currency.md)), at the translation date, so that both sides of a pair start from the
+  same amount. A company with books in EUR can therefore show a slightly different EUR amount here than in
+  Invoiced, for an invoice in another currency. The amounts are worked out when the load is built, with the
+  rates used, the lines without a rate and the checks E1 to E5.
 - For its group currency amount a paid line is dated by its payment document. When that document is not in
-  the load, the line has no date and says so; it has no EUR amount unless it is already in EUR.
+  the load, the line has no date and says so; it has no EUR amount unless it is already in EUR, and it is
+  counted with the lines without a rate.
 - "Paid on account, not yet cleared" is shown as its own line in the detail and is never added to Paid.
 - Special G/L lines are shown in the detail and added to nothing.
 - A line without its header is left out and counted.

@@ -45,4 +45,6 @@
   .report-frame .report-chart-bar b { overflow-wrap: anywhere; }
 }
 .report-frame .report-number { position: relative; }
+.eur-panel { min-width: 0; margin-bottom: 12px; padding: 16px; }
+.eur-panel h2 { margin: 0 0 8px; }
 `;

@@ -3,7 +3,7 @@
 // converts nothing. In group EUR the same views show the service's EUR figures.
 import { useContext, useEffect, useRef, useState } from 'react';
 import { datedText } from '../../date-format.js';
-import { eurReason, eurRefused, eurTableStyles, usedTypes } from '../../eur-figures.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, eurTableStyles, usedTypes } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { eurRateTypeChanged } from '../../eur-view.js';
 import { ReportFrame } from '../../report-frame.jsx';
@@ -235,11 +235,13 @@ function Report({ companies, groupEur, onGroupEurChange, preferences }) {
   const eur = groupEur && head ? { rate_type: head.rate_type, preferences } : null;
   const currency = eur ? { currency_view: 'EUR', expected_rate_type: eur.rate_type } : {};
   const refused = groupEur && eurRefused(inEur.error);
+  // A 424 that is not about EUR: the report itself holds nothing for these companies.
+  const unchosen = inEur.error?.status === 424 && !eurRefused(inEur.error) ? EUR_NOTHING_PUBLISHED : inEur.error;
   return (
     <>
       <div className="eur-scope">
         <EurSwitch value={groupEur ? 'eur' : 'company'} companyText="Company and document currency"
-          available={Boolean(head)} reason={inEur.loading ? 'Checking whether EUR is available' : eurReason(inEur.error)}
+          available={Boolean(head)} reason={inEur.loading ? 'Checking whether EUR is available' : eurReason(unchosen)}
           onChange={(next) => onGroupEurChange?.(next === 'eur')} />
         {eur && <EurLabelLine reportId="intercompany" rateType={eur.rate_type} postingDateLines={head.posting_date_lines}
           usedTypes={usedTypes(head)} />}

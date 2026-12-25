@@ -32,6 +32,7 @@ import styles from './styles.js';
 import {
   PEOPLE_EUR_DEFINITION, PEOPLE_EUR_VALUATION, PeopleEurScope, PeopleEurTables, usePeopleEur,
 } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED } from '../../eur-figures.jsx';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { usePinned } from '../../use-pinned.js';
@@ -54,6 +55,11 @@ const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.la
     text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
   }
   : line));
+// What the frame says instead while the page is read in group currency EUR.
+const EUR_FRAME = {
+  definition: PEOPLE_EUR_DEFINITION,
+  calculation: PEOPLE_CALCULATION.map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)),
+};
 const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ids_shown', 'labels_shown'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
 // The creator rows: read only while an administrator has creator display switched on (Coverage says so).
@@ -393,9 +399,6 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
   }
   const seqRef = useRef(0);
   const groupVersionSeenRef = useRef(null);
-  const eur = usePeopleEur(view, version, loaded);
-  useEffect(() => { eur.forget(); }, [groupEur]);
-
   const sortKey = orderByClause(coverageSort, COVERAGE_SORT);
   const criteriaKey = JSON.stringify({ companies: view.companies, sort: sortKey });
   const pageSize = normalizePageSize(pageState.size, PAGE_SIZES);
@@ -461,6 +464,9 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
     ? coverageState
     : { key: coverageUrl, status: 'loading', rows: [], total: null, more: false, error: null };
   const initialError = !loaded ? activeCoverage.error : null;
+  const unasked = !initialError ? null : isUnpublishedFailure(initialError) ? EUR_NOTHING_PUBLISHED : initialError;
+  const eur = usePeopleEur(view, version, loaded, unasked);
+  useEffect(() => { eur.forget(); }, [groupEur]);
   const failurePanel = initialError
     ? panelStateForFailure(initialError, {
       subject: 'People',
@@ -709,10 +715,11 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
         backLabel="Procurement"
         backHref="#/area/procurement"
         eyebrow="Procurement / report"
-        definition={groupEur ? PEOPLE_EUR_DEFINITION : PEOPLE_DEFINITION}
+        definition={PEOPLE_DEFINITION}
         explanation="Orders without a counted line are included here, so there can be more orders than in PO counts."
         question="Who is creating the orders?"
-        calculation={groupEur ? PEOPLE_CALCULATION.map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)) : PEOPLE_CALCULATION}
+        calculation={PEOPLE_CALCULATION}
+        {...(groupEur ? EUR_FRAME : null)}
         scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : (
           <AppliedScope view={view} version={version} loaded={loaded}>
             {(loaded || groupEur) && <PeopleEurScope groupEur={groupEur} eur={eur} onChange={onGroupEurChange} />}

@@ -56,6 +56,7 @@ const open = async (page, answers = true) => {
 test('before a version is published the page says so', async ({ page }) => {
   await open(page, false);
   await expect(page.getByText('The intercompany report has not been published for these companies.')).toBeVisible();
+  await expect(page.getByText('Nothing is published for this selection, so there is no EUR view.')).toBeVisible();
 });
 
 test('the overview shows the pairs, hides what the person may not see, and opens a pair by keyboard', async ({ page }) => {

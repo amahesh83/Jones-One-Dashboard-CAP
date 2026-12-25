@@ -9,7 +9,7 @@ export default class PeopleService extends (cds as any).ApplicationService {
     const creatorDisplay = async (req: any): Promise<boolean> =>
       (await settingValue(req.db ?? (cds as any).db, 'people.show_creator')) === true;
 
-    (this as any).before('READ', 'Creators', async (req: any) => {
+    (this as any).before('READ', ['Creators', 'CreatorsEur'], async (req: any) => {
       if (!(await creatorDisplay(req))) req.reject(403, 'Creator display is switched off');
     });
     (this as any).after('READ', 'Coverage', async (rows: any, req: any) => {

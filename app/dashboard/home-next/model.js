@@ -1,0 +1,95 @@
+// What each of the four figures on the new Home may show. Pure, so Node tests can read it. It never converts
+// or adds amounts: a figure over several companies comes from the server or is not shown.
+import { compareDescThenCode, isUnpublishedError } from '../compare-model.js';
+
+export const HOME_FIGURES = Object.freeze([
+  {
+    key: 'invoiced', label: 'Invoiced', report: 'invoiced', periodic: true, dates: 'Posting dates',
+    url: 'odata/v4/invoiced/headline',
+  },
+  {
+    key: 'paid', label: 'Paid', report: 'paid', periodic: true, dates: 'Event month',
+    url: 'odata/v4/paid/summary',
+  },
+  {
+    key: 'committed', label: 'Committed', report: 'committed', periodic: true, dates: 'PO document date',
+    url: 'odata/v4/committed/summary',
+  },
+  {
+    key: 'open', label: 'Open Commitment', report: 'open-commitment', periodic: false, dates: 'No date range applies',
+    url: 'odata/v4/open-commitment/summary',
+  },
+]);
+
+// The chosen companies the user may see. A code outside that list is never counted or named.
+export function chosenCodes(view, companies) {
+  if (!view?.companies || !Array.isArray(companies)) return [];
+  const own = companies.map((company) => company.code);
+  if (view.companies === 'all') return own;
+  const chosen = new Set(String(view.companies).split(',').map((code) => code.trim()));
+  return own.filter((code) => chosen.has(code));
+}
+
+const listed = (codes, list) => codes.filter((code) => (Array.isArray(list) ? list : []).includes(code));
+
+export function figureView(state, codes) {
+  if (!state || state.loading) return { kind: 'loading' };
+  const total = codes.length;
+  const { error, data } = state;
+  if (error) {
+    if (isUnpublishedError(error)) {
+      const quiet = listed(codes, error.noActivity);
+      return {
+        kind: quiet.length === total ? 'no-invoices' : 'unpublished', total, reporting: quiet.length,
+        missing: codes.filter((code) => !quiet.includes(code)),
+      };
+    }
+    return { kind: error.status === 409 || error.code === 'VersionChanged' ? 'stale' : 'error' };
+  }
+  const notPublished = listed(codes, data?.not_published);
+  const quiet = listed(notPublished, data?.no_activity);
+  const missing = notPublished.filter((code) => !quiet.includes(code));
+  const base = {
+    total,
+    reporting: total - missing.length,
+    missing,
+    version: data?.version ?? null,
+    coveredFrom: data?.covered_from ?? null,
+    coveredTo: data?.covered_to ?? null,
+  };
+  if (quiet.length === total) return { ...base, kind: 'no-invoices' };
+  if (missing.length === total) return { ...base, kind: 'unpublished' };
+  const rows = (data?.totals ?? []).filter((row) => row.basis === 'LOCAL' && codes.includes(row.company_code));
+  if (!rows.length) return { ...base, kind: 'no-amounts' };
+  const amount = (row) => ({ currency: row.currency, total: row.total });
+  if (total === 1) return { ...base, kind: 'amounts', amounts: rows.map(amount) };
+
+  const companiesIn = new Map();
+  for (const row of rows) {
+    if (!companiesIn.has(row.currency)) companiesIn.set(row.currency, new Set());
+    companiesIn.get(row.currency).add(row.company_code);
+  }
+  // The server's sum for each currency. Until it sends one (step H3), several companies have no figure here.
+  const sums = (data.currency_totals ?? []).filter((row) => row.basis === 'LOCAL' && companiesIn.has(row.currency));
+  if (sums.length !== companiesIn.size) return { ...base, kind: 'several', currencies: companiesIn.size };
+  // Amounts in different currencies cannot be ranked, so the order is by the number of companies.
+  const amounts = sums.map(amount).sort((a, b) => companiesIn.get(b.currency).size - companiesIn.get(a.currency).size
+    || a.currency.localeCompare(b.currency));
+  return { ...base, kind: 'amounts', amounts };
+}
+
+// Companies without an amount come last: no amounts in the period, then no invoices, then not published.
+const RANK = { amounts: 0, loading: 1, error: 1, stale: 1, 'no-amounts': 2, 'no-invoices': 3, unpublished: 4 };
+
+// Company currency: companies stay together by currency, the currency with most companies first, because amounts in
+// different currencies cannot be ranked. Inside a currency the chosen column, highest first.
+export function orderCompanies(rows, sort) {
+  if (sort === 'code') return [...rows].sort((a, b) => a.code.localeCompare(b.code));
+  const size = new Map();
+  for (const row of rows) size.set(row.currency, (size.get(row.currency) ?? 0) + 1);
+  const value = (row) => (row.cells[sort].kind === 'amounts' ? row.cells[sort].amounts[0].total : null);
+  return [...rows].sort((a, b) => size.get(b.currency) - size.get(a.currency)
+    || String(a.currency ?? '').localeCompare(String(b.currency ?? ''))
+    || RANK[a.cells[sort].kind] - RANK[b.cells[sort].kind]
+    || compareDescThenCode(value(a), value(b), a.code, b.code));
+}

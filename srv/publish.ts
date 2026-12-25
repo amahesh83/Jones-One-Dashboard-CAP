@@ -312,7 +312,7 @@ export interface ListedStageOptions {
 export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[], listed: ListedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const markers = (listed.markers ?? []) as ControlTotal[];
-  return stageMeasure(db, 'committed', load_id, [...expected, ...markers], async () => {
+  const staged = await stageMeasure(db, 'committed', load_id, [...expected, ...markers], async () => {
     const rows = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id }));
     const coverage = await db.run(SELECT.from('jod.core.CommittedCoverage').where({ load_id }));
     const totals = new Map<string, any>();
@@ -337,4 +337,7 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
     }
     return [...totals.values()];
   }, { adjustments: listed.adjustments, mode: 'month', fields: COMMITTED_FIELDS, empty_explained: listed.empty_explained });
+  await stageEurLines(db, { measure: 'committed', version: staged.version, load_id, table: 'jod.core.CommittedLines',
+    local: 'amount_local', document: 'amount_document' });
+  return staged;
 }

@@ -58,6 +58,9 @@ export function parseHash(hash) {
       return segments.length === 1 ? { name: 'home' } : { name: 'notFound' };
     case 'needs':
       return segments.length === 1 ? { name: 'needs' } : { name: 'notFound' };
+    // The new Home while it is built beside the current one. It is not in the menu.
+    case 'home-next':
+      return segments.length === 1 ? { name: 'home-next' } : { name: 'notFound' };
     case 'reports':
       return segments.length === 1 ? { name: 'reports' } : { name: 'notFound' };
     case 'compare':
@@ -108,6 +111,8 @@ export function buildHash(route) {
   switch (route.name) {
     case 'home':
       return '#/home';
+    case 'home-next':
+      return '#/home-next';
     case 'needs':
       return '#/needs';
     case 'reports':

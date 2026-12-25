@@ -7,22 +7,22 @@ import cds from '@sap/cds';
 /** The CORE tables each measure fills for a load (all keyed by load_id). A test checks that every CORE table is listed once. */
 export const CORE_TABLES: Record<string, string[]> = {
   'invoiced': ['InvoiceLines', 'InvoiceNotes'],
-  'fiscal-periods': ['FiscalPeriodCalendar', 'FiscalPeriodTotals'],
+  'fiscal-periods': ['FiscalPeriodCalendar', 'FiscalPeriodTotals', 'FiscalPeriodTotalsEur'],
   'committed': ['CommittedLines', 'CommittedCoverage'],
   'received': ['ReceivedEvents'],
   'open-commitment': ['OpenCommitmentGroups'],
   'commitment-ageing': ['CommitmentAgeingCoverage', 'CommitmentAgeingGroups', 'CommitmentAgeingLines'],
   'po-counts': ['PoCountCoverage', 'PoCountGroups', 'VendorPoCountGroups'],
   'allocation': ['AllocationCoverage', 'AllocationGroups', 'AllocationLines'],
-  'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments', 'LifecycleLines'],
+  'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments', 'LifecycleLines', 'LifecycleStatusGroupsEur'],
   'invoice-timing': ['TimingCoverage', 'TimingGroups', 'TimingPairs'],
-  'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains', 'DpcGroupKeys', 'DpcChainKeys'],
+  'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains', 'DpcGroupKeys', 'DpcChainKeys', 'DpcChainsEur', 'DpcGroupsEur'],
   'paid': ['PaidLines'],
   'intercompany': ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
     'IntercompanyExcluded', 'IntercompanyPartners', 'IntercompanyBuilds'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],
-  'people': ['PeopleGroups', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
+  'people': ['PeopleGroups', 'PeopleEurLines', 'PeopleGroupsEur', 'PeopleCreatorGroupsEur', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
 };
 /** Tables shared by several measures, whose rows carry the measure name (cleared by measure, not by table). */
 export const SHARED_CORE_TABLES = ['LedgerNotes', 'DataNotes', 'EurRatesUsed', 'EurGaps'];

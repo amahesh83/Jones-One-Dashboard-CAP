@@ -2,6 +2,10 @@ import cds from '@sap/cds';
 import { sameAmount, type ControlTotal } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
+import { stageEurLines } from './eur-stage.ts';
+import { COLUMN, type EurFailure } from './eur.ts';
+import { RATE_TYPES } from './group-currency.ts';
+import { money } from './summary.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { LifecyclePublication } from './core-lifecycle.ts';
 import type { LifecycleResult } from './measures/lifecycle.ts';
@@ -136,7 +140,9 @@ async function checkLines(db: any, load_id: string, expected: LifecyclePublicati
   for (const group of expected.po_line_statuses) addTo(groups, slice(group.company_code, group.dimension), group);
   for (const [name, own] of groups) {
     const [company_code, dimension] = JSON.parse(name) as string[];
-    const rows = (await db.run(SELECT.from('jod.core.LifecycleLines').where({ load_id, company_code, dimension })))
+    // The calculated fields only: the EUR columns beside them have their own checks.
+    const rows = (await db.run(SELECT.from('jod.core.LifecycleLines').where({ load_id, company_code, dimension })
+      .columns('load_id', 'company_code', 'dimension', 'document_key', 'line_key', 'category', 'status', 'currency', 'document_net')))
       .map(canonicalLifecycleRow);
     const wanted = new Map((calculated.get(name) ?? []).map((line) => [lineId(line), JSON.stringify(canonicalLifecycleRow(line))]));
     if (rows.length !== wanted.size || rows.some((row: any) => wanted.get(lineId(row)) !== JSON.stringify(row))) {
@@ -152,7 +158,43 @@ async function checkLines(db: any, load_id: string, expected: LifecyclePublicati
   }
 }
 
-export function stageLifecycle(db: any, load_id: string, expected: LifecyclePublication): Promise<Staged> {
+// The stored EUR groups against the database's own sum of the stored lines, group by group.
+async function eurGroupFailures(db: any, load_id: string): Promise<EurFailure[]> {
+  const { SELECT } = (cds as any).ql;
+  const keys = ['company_code', 'category', 'dimension', 'status'];
+  const id = (row: any) => JSON.stringify(keys.map((key) => row[key]));
+  const sums = await db.run(SELECT.from('jod.core.LifecycleLines').where({ load_id })
+    .columns(...keys, { func: 'count', args: [{ val: 1 }], as: 'lines' }, ...RATE_TYPES.flatMap((type) => [
+      { func: 'sum', args: [{ ref: [COLUMN[type]] }], as: `sum_${type}`, cast: money },
+      { func: 'count', args: [{ ref: [COLUMN[type]] }], as: `count_${type}` },
+    ])).groupBy(...keys));
+  const groups = await db.run(SELECT.from('jod.core.LifecycleStatusGroupsEur').where({ load_id }));
+  const amount = (value: unknown) => (value === null || value === undefined ? null
+    : parseDecimal(typeof value === 'number' ? value.toFixed(6) : String(value)));
+  const failed: EurFailure[] = [];
+  for (const rate_type of RATE_TYPES) {
+    const stored = new Map<string, any>(groups.filter((row: any) => row.rate_type === rate_type).map((row: any) => [id(row), row]));
+    const wrong = new Set<string>();
+    for (const sum of sums) {
+      const group = stored.get(id(sum));
+      stored.delete(id(sum));
+      const lines = Number(sum.lines);
+      const without = lines - Number(sum[`count_${rate_type}`]);
+      const added = amount(sum[`sum_${rate_type}`]);
+      const kept = amount(group?.amount);
+      const differs = added === null || kept === null ? added !== kept
+        : !sameAmount(toFixedDecimal(added, added.scale), toFixedDecimal(kept, kept.scale));
+      if (!group || Number(group.line_count) !== lines || Number(group.lines_without_rate) !== without || differs) {
+        wrong.add(sum.company_code);
+      }
+    }
+    for (const group of stored.values()) wrong.add(group.company_code);
+    failed.push(...[...wrong].map((company_code) => ({ check: 'E3' as const, rate_type, company_code })));
+  }
+  return failed;
+}
+
+export async function stageLifecycle(db: any, load_id: string, expected: LifecyclePublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const expectedRows = [
     ...expected.po_line_statuses.map((group) => ({ group_kind: 'PO_LINE', company_code: group.company_code,
@@ -162,7 +204,7 @@ export function stageLifecycle(db: any, load_id: string, expected: LifecyclePubl
       category: group.origin, dimension: 'PAYMENT', status: group.status, currency: group.currency,
       line_count: group.invoice_count, document_net: group.document_net })),
   ];
-  return stageMeasure(db, 'lifecycle', load_id, expectedControls(expected) as unknown as ControlTotal[], async () => {
+  const staged = await stageMeasure(db, 'lifecycle', load_id, expectedControls(expected) as unknown as ControlTotal[], async () => {
     const rawRows = await db.run(SELECT.from('jod.core.LifecycleStatusGroups').where({ load_id }));
     const rawDownPayments = await db.run(SELECT.from('jod.core.LifecycleDownPayments').where({ load_id }));
     if (!lifecycleRowsMatch(rawRows, expectedRows)) {
@@ -194,6 +236,11 @@ export function stageLifecycle(db: any, load_id: string, expected: LifecyclePubl
     });
     return actual as unknown as ControlTotal[];
   }, { empty_explained: expected.empty_explained === true });
+  // A line stands on a DELIVERY row and on an INVOICE row with the same EUR: the lines are checked once.
+  await stageEurLines(db, { measure: 'lifecycle', version: staged.version, load_id, table: 'jod.core.LifecycleLines',
+    local: 'net_local', document: 'document_net', documentCurrency: 'currency', only: { dimension: 'DELIVERY' },
+    also: () => eurGroupFailures(db, load_id) });
+  return staged;
 }
 
 export const publishLifecycle = (db: any, version: number): Promise<void> => publishMeasure(db, 'lifecycle', version);

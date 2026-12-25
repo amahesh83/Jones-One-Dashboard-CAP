@@ -15,13 +15,13 @@ const DIALOG_STYLES = `
 .export-dialog-facts { display: grid; gap: 10px; margin: 0; }
 .export-dialog-facts > div { display: grid; grid-template-columns: minmax(130px, .42fr) minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .export-dialog-facts > div:last-child { border-bottom: 0; }
-.export-dialog-facts dt { margin: 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.export-dialog-facts dt { margin: 0; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .export-dialog-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .export-dialog-facts ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .export-dialog-status { margin: 0; color: var(--muted); font-size: .85rem; }
 .export-dialog-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .export-dialog-format { display: flex; align-items: center; gap: 10px; margin: 0 auto 0 0; padding: 0; border: 0; min-width: 0; }
-.export-dialog-format legend { padding: 0; margin-right: 2px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.export-dialog-format legend { padding: 0; margin-right: 2px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .export-dialog-format label { display: inline-flex; align-items: center; gap: 5px; font-size: .86rem; cursor: pointer; }
 .export-dialog-format input { margin: 0; }
 @media (max-width: 520px) {

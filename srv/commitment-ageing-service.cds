@@ -7,12 +7,20 @@ service CommitmentAgeingService {
   @readonly entity Coverage as projection on mart.CommitmentAgeingCoverage;
   @readonly entity Groups as projection on mart.CommitmentAgeingGroups;
   @readonly entity Lines as projection on mart.CommitmentAgeingLines;
+  // The same in group currency EUR, at the administrator's rate type (srv/eur-read.ts).
+  @readonly entity GroupsEur as projection on mart.CommitmentAgeingGroupsEur;
+  @readonly entity LinesEur as projection on mart.CommitmentAgeingLinesEur;
 
   function exportCoverage(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
   function exportGroups(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
   function exportLines(companies : String, format : String, expected_version : Integer)
+    returns @Core.MediaType: 'application/octet-stream' LargeBinary;
+  // The same files in EUR.
+  function exportGroupsEur(companies : String, format : String, expected_version : Integer, expected_rate_type : String)
+    returns @Core.MediaType: 'application/octet-stream' LargeBinary;
+  function exportLinesEur(companies : String, format : String, expected_version : Integer, expected_rate_type : String)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }
 
@@ -59,4 +67,41 @@ annotate CommitmentAgeingService.Lines with @(
   age_days @jod.number: true;
   open_document @jod.currency: 'currency_document';
   open_local @jod.currency: 'currency_local';
+};
+
+annotate CommitmentAgeingService.GroupsEur with @(
+  jod.export.measure   : 'commitment-ageing',
+  jod.export.view      : 'Open commitment by age bucket in EUR',
+  jod.export.definition: 'Signed open commitment by company, category and age bucket, converted to EUR at the rate of the business date. A bucket with lines without a rate holds the converted part only and says how many lines are missing.',
+  jod.export.date_rule : 'rate at key date',
+  jod.export.file      : 'commitment-ageing-groups-eur',
+  jod.export.order     : ['company_code', 'category', 'bucket'],
+  jod.export.columns   : ['company_code', 'category', 'bucket', 'amount_eur', 'currency', 'eur_status', 'lines', 'lines_without_rate', 'rate_type']
+) {
+  version @jod.number: true;
+  company_name @jod.name: true;
+  amount_eur @jod.currency: 'currency';
+  lines @jod.number: true;
+  lines_without_rate @jod.number: true;
+};
+
+annotate CommitmentAgeingService.LinesEur with @(
+  jod.export.measure   : 'commitment-ageing',
+  jod.export.view      : 'Commitment-ageing line list in EUR for one company',
+  jod.export.definition: 'The line list of the selected company, converted to EUR at the rate of the business date. A line without a rate has no EUR amount.',
+  jod.export.date_rule : 'rate at key date',
+  jod.export.file      : 'commitment-ageing-lines-eur',
+  jod.export.date      : 'document_date',
+  jod.export.order     : ['company_code', 'document_key', 'line_key'],
+  jod.export.columns   : ['company_code', 'document_key', 'line_key', 'category', 'document_date', 'age_days', 'bucket', 'amount_eur', 'currency', 'eur_status', 'original_amount', 'original_currency', 'rate_type', 'eur_date',
+    'rate', 'rate_valid_from', 'rate_type_used', 'rate_direction', 'rate_factor_from', 'rate_factor_to']
+) {
+  rate             @jod.number: true;
+  rate_factor_from @jod.number: true;
+  rate_factor_to   @jod.number: true;
+  version @jod.number: true;
+  company_name @jod.name: true;
+  age_days @jod.number: true;
+  amount_eur @jod.currency: 'currency';
+  original_amount @jod.currency: 'original_currency';
 };

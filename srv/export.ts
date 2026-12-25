@@ -396,8 +396,11 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
     ['status', 'unaudited management information'],
   ];
   if (eurType) {
-    const [open] = await db.run(SELECT.from(SELECT.from(source).where({ ...where, amount_eur: null })).columns('count(*) as total'));
-    about.push(['rate_type', eurType], ['date_rule', setting('date_rule')], ['lines_without_rate', String(Number(open.total))]);
+    // A row is a line, or a stored group that says how many of its lines have no rate.
+    const grouped = Boolean(entity.elements.lines_without_rate);
+    const [open] = await db.run(SELECT.from(SELECT.from(source).where(grouped ? where : { ...where, amount_eur: null }))
+      .columns(grouped ? 'sum(lines_without_rate) as total' : 'count(*) as total'));
+    about.push(['rate_type', eurType], ['date_rule', setting('date_rule')], ['lines_without_rate', String(Number(open.total ?? 0))]);
   }
 
   // A CSV file is written to disk page by page. A workbook is zipped as a whole, so its rows are kept until the end.

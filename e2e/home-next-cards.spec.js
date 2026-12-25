@@ -12,8 +12,10 @@ const origins = (code, po, nonPo) => [
   { company_code: code, basis: 'LOCAL', currency: 'DKK', origin: 'NON_PO', total: '1.00', lines: nonPo },
 ];
 
-async function serve(page, { missing = [], check = 'ok' } = {}) {
-  await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: companies } }));
+async function serve(page, { missing = [], check = 'ok', longName = false } = {}) {
+  const listed = longName ? companies.map((company) => (company.code === 'T002'
+    ? { ...company, name: 'Test Company Two With A Much Longer Legal Name Limited' } : company)) : companies;
+  await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: listed } }));
   for (const path of ['invoiced/headline', 'paid/summary', 'committed/summary', 'open-commitment/summary']) {
     await page.route(`**/odata/v4/${path}**`, (route) => route.fulfill({
       json: { ...base, not_published: path === 'paid/summary' ? missing : [], totals: [] },
@@ -74,7 +76,7 @@ test('a starred report is listed, and without one the page says how to add it', 
 });
 
 test('on a phone the cards stack and nothing scrolls sideways', async ({ page }) => {
-  await serve(page);
+  await serve(page, { longName: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -82,4 +84,9 @@ test('on a phone the cards stack and nothing scrolls sideways', async ({ page })
   // One line for each way, not side by side.
   const rows = card(page).locator('.hn-rows > div');
   expect((await rows.nth(1).boundingBox()).y).toBeGreaterThan((await rows.nth(0).boundingBox()).y + 10);
+  // A long company name wraps beside its share, which stays on the right.
+  const highest = card(page).getByRole('listitem').first();
+  const name = await highest.getByRole('link').boundingBox();
+  const share = await highest.locator('b').boundingBox();
+  expect(share.x).toBeGreaterThanOrEqual(name.x + name.width);
 });

@@ -4,8 +4,8 @@
 // parent applies the pure sort helper and never changes the underlying amounts or counts.
 const STYLES = `
 .sort-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 10px; min-width: 0; }
-.sort-control label { color: var(--muted); font-size: 11px; font-weight: 700; line-height: 1.4; }
-.sort-control select { min-height: 30px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--line-strong, var(--border)); border-radius: 7px; background: var(--surface, var(--panel)); color: var(--text); font: inherit; font-size: 11px; cursor: pointer; }
+.sort-control label { color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1.4; }
+.sort-control select { min-height: 30px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--line-strong, var(--border)); border-radius: 7px; background: var(--surface, var(--panel)); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .sort-control select:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 `;
 

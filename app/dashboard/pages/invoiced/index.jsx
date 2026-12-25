@@ -51,6 +51,7 @@ import {
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { noStop } from '../../sentence.js';
+import { ShortListToggle, shortList } from '../../short-list.jsx';
 
 const SERVICE = 'odata/v4/invoiced/';
 const INVOICED_NOTES = notesFor('invoiced');
@@ -568,6 +569,7 @@ function scrollTableWithKeyboard(event) {
 
 function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', partialReason }) {
   const preferences = useReportNumberPreferences();
+  const [allShown, setAllShown] = useState(false);
   if (!totals.length) {
     return (
       <section className="company-bars report-chart" aria-label="Invoiced by company">
@@ -596,7 +598,11 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
     label: 'Lines',
     preferences,
   });
-  const groups = Map.groupBy(totals, (item) => `${item.basis}|${item.currency}`);
+  // AUD-59: the chart and its table start with the first companies, the chosen one among them.
+  const companies = [...new Set(totals.map((item) => item.company_code))];
+  const listed = new Set(allShown ? companies : shortList(companies, (code) => code === slice?.company_code));
+  const shownTotals = totals.filter((item) => listed.has(item.company_code));
+  const groups = Map.groupBy(shownTotals, (item) => `${item.basis}|${item.currency}`);
   const unresolved = unresolvedOrigins(totals);
 
   return (
@@ -668,7 +674,7 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
           <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
           <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
           <tbody>
-            {totals.map((item) => {
+            {shownTotals.map((item) => {
               const result = valueFor(item);
               const count = countFor(item);
               return (
@@ -685,6 +691,7 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
           </tbody>
         </table>
       </div>
+      <ShortListToggle total={companies.length} expanded={allShown} onChange={setAllShown} />
     </section>
   );
 }

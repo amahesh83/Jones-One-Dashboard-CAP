@@ -19,6 +19,8 @@ export interface StoredLines {
   documentCurrency?: string;
   /** Only these rows, for a table that holds a line more than once. */
   only?: Record<string, string>;
+  /** For a measure built from another measure's lines: whose gap records count the lines without a rate. */
+  gapsOf?: string;
   /** Checks of what the measure stores beside those lines. */
   also?: (lines: CheckedLine[]) => Promise<EurFailure[]>;
 }
@@ -55,7 +57,7 @@ async function checkedStates(db: any, at: StoredLines) {
     company_code: row.company_code, local: text(row[at.local]), currency_local: row.currency_local,
     eur_eurx: valueOf(row.eur_eurx), eur_m: valueOf(row.eur_m), eur_p: valueOf(row.eur_p),
   }));
-  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ load_id: at.load_id, measure: at.measure }));
+  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ load_id: at.load_id, measure: at.gapsOf ?? at.measure }));
 
   const sums = RATE_TYPES.flatMap((type) => [
     { func: 'sum', args: [{ ref: [COLUMN[type]] }], as: `sum_${type}`, cast: money },

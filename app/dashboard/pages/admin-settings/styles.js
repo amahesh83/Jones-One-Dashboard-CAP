@@ -56,6 +56,17 @@ export default `
 .admin-settings-refusal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 11px 14px; border: 1px solid color-mix(in srgb, var(--ad-danger, #b42318) 35%, var(--ad-line, #e1e7f0)); border-radius: 10px; background: color-mix(in srgb, var(--ad-danger, #b42318) 8%, var(--ad-paper, #ffffff)); color: var(--ad-danger, #b42318); font-size: .86rem; line-height: 1.5; }
 .admin-settings-refusal .btn { min-height: 36px; }
 .admin-settings-handoff-notice { margin: 0; padding: 10px 12px; border: 1px solid var(--ad-line, #e1e7f0); border-radius: 10px; background: var(--ad-mist, #f0f4fb); color: var(--ad-ink, #142340); font-size: .86rem; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.admin-account-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 16px; }
+.admin-account-list p { margin: 0; color: var(--ad-sub, #556680); font-size: .84rem; line-height: 1.55; }
+.admin-account-list p strong { color: var(--ad-ink, #142340); }
+.admin-account-list .admin-setting-action-error { color: var(--ad-danger, #b42318); }
+.admin-account-list summary { cursor: pointer; font-weight: 560; }
+.admin-account-wrap { position: relative; max-width: 100%; max-height: 420px; overflow: auto; margin-top: 8px; }
+.admin-account-wrap:focus-visible { outline: 3px solid var(--focus, #5993fa); outline-offset: 2px; }
+.admin-account-file { display: grid; gap: 6px; min-width: 0; color: var(--ad-sub, #556680); font-size: .8rem; font-weight: 600; }
+.admin-account-file input { max-width: 100%; min-width: 0; }
+.admin-account-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.admin-account-confirm p { flex-basis: 100%; }
 @media (max-width: 630px) {
   .admin-settings-intro, .admin-settings-group { padding: 16px; }
   .admin-hub .admin-settings-page .admin-setting-card { padding: 13px 0; }

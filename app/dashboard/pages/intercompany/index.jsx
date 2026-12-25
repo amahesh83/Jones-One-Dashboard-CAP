@@ -1,66 +1,24 @@
-// The intercompany report: the overview of the companies in scope, and one pair. Which pair is open is held only in
-// this component's memory. Every amount shown is one the service added up; the page adds and converts nothing.
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { actionWithCsrf } from '../../api.js';
+// The intercompany report: the overview of the companies in scope, one pair, and the lines of a figure of it. What is
+// open is held only in this component's memory. Every amount shown is one the service added up; the page adds and
+// converts nothing.
+import { useEffect, useRef, useState } from 'react';
 import { datedText } from '../../date-format.js';
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { ReportStatePanel } from '../../report-status.jsx';
-import { ReportNumber } from '../../report-values.jsx';
 import { usePinned } from '../../use-pinned.js';
+import Items from './items.jsx';
+import { Answer, Money, Refresh, useAction } from './shared.jsx';
 import styles from './styles.js';
-import { HELD_BACK, NO_ACCESS, bookTables, directionWords, errorWords, holds, matchWords, outcomeWords, pairCounts,
-  pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
-
-const SERVICE = 'odata/v4/intercompany/';
-
-// One action, run again when `key` changes. A late answer changes nothing.
-export function useAction(name, body, key) {
-  const [state, setState] = useState({ loading: true, answer: null, error: null });
-  const [attempt, setAttempt] = useState(0);
-  const sent = useRef(body);
-  sent.current = body;
-  useEffect(() => {
-    const controller = new AbortController();
-    setState({ loading: true, answer: null, error: null });
-    actionWithCsrf(SERVICE, `${SERVICE}${name}`, sent.current, { signal: controller.signal })
-      .then((response) => response.json())
-      .then((answer) => { if (!controller.signal.aborted) setState({ loading: false, answer, error: null }); })
-      .catch((error) => { if (!controller.signal.aborted) setState({ loading: false, answer: null, error }); });
-    return () => controller.abort();
-  }, [name, key, attempt]);
-  return { ...state, retry: () => setAttempt((value) => value + 1) };
-}
-
-// Reads the overview again and goes back to it: what a view under it needs when a newer version was published.
-const Refresh = createContext(null);
-const isStale = (error) => error.status === 409 || error.code === 'VersionChanged';
-
-export function Answer({ result, children }) {
-  const refresh = useContext(Refresh);
-  if (result.loading) return <ReportStatePanel state="loading" skeleton="panel" />;
-  if (result.error) {
-    // Asking again with the old version would be refused again.
-    const stale = refresh && isStale(result.error);
-    return <ReportStatePanel state="error" reason={errorWords(result.error)} onRetry={stale ? refresh : result.retry}
-      retryLabel={stale ? 'Refresh' : 'Retry'} />;
-  }
-  if (result.answer.state === 'WAITING') {
-    return <ReportStatePanel state="error" reason="The totals do not agree with their lines, so nothing is shown."
-      onRetry={result.retry} retryLabel="Check again" />;
-  }
-  return children(result.answer);
-}
-
-export function Money({ value, currency, label }) {
-  if (value === null || value === undefined) return <span className="intercompany-none">—</span>;
-  return <ReportNumber value={value} role="amount" iso={currency} label={label} />;
-}
+import { HELD_BACK, NO_ACCESS, bookTables, directionWords, figureOfBlock, figureOfPair, holds, matchWords,
+  outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
 
 /** A figure of a pair: an amount, nothing, or that the other book is not the person's to see. */
-function Figure({ row, figure, value, label }) {
+function Figure({ row, figure, value, label, onFigure }) {
   if (!holds(row, figure)) return <span className="intercompany-none">{NO_ACCESS}</span>;
-  return <Money value={value} currency={row.currency} label={label} />;
+  const amount = <Money value={value} currency={row.currency} label={label} />;
+  if (!onFigure || value === null) return amount;
+  return <button type="button" className="linkish" aria-label={`${label}: show the lines`}
+    onClick={() => onFigure(figureOfPair(row, figure))}>{amount}</button>;
 }
 
 function Table({ label, head, children }) {
@@ -74,7 +32,7 @@ function Table({ label, head, children }) {
   );
 }
 
-function PairTable({ label, rows, onOpen }) {
+function PairTable({ label, rows, onOpen, onFigure }) {
   return (
     <Table label={label} head={['Pair', 'State', 'Sold (seller)', 'Bought (buyer)', 'Difference', 'Result', 'Paid']}>
       {rows.map((row) => (
@@ -84,11 +42,11 @@ function PairTable({ label, rows, onOpen }) {
               : `${row.seller} to ${row.buyer}`}
           </th>
           <td>{stateWords(row.state)}</td>
-          <td><Figure row={row} figure="SOLD" value={row.sold} label="Sold" /></td>
-          <td><Figure row={row} figure="BOUGHT" value={row.bought} label="Bought" /></td>
+          <td><Figure row={row} figure="SOLD" value={row.sold} label="Sold" onFigure={onFigure} /></td>
+          <td><Figure row={row} figure="BOUGHT" value={row.bought} label="Bought" onFigure={onFigure} /></td>
           <td><Money value={row.difference} currency={row.currency} label="Difference" /></td>
           <td>{outcomeWords(row)}</td>
-          <td><Figure row={row} figure="PAID" value={row.paid} label="Paid" /></td>
+          <td><Figure row={row} figure="PAID" value={row.paid} label="Paid" onFigure={onFigure} /></td>
         </tr>
       ))}
     </Table>
@@ -152,9 +110,13 @@ function Overview({ answer, onOpen }) {
 }
 
 function PairView({ pair, version, onBack }) {
+  const [figure, setFigure] = useState(null);
   const heading = useRef(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => { if (!figure) heading.current?.focus(); }, [figure]);
   const result = useAction('pair', { seller: pair.seller, buyer: pair.buyer, expected_version: version }, pairKey(pair));
+  if (figure) {
+    return <Items at={{ seller: pair.seller, buyer: pair.buyer, ...figure }} version={version} onBack={() => setFigure(null)} />;
+  }
   return (
     <section aria-labelledby="intercompany-pair">
       <button type="button" className="linkish" onClick={onBack}>Back to all pairs</button>
@@ -163,13 +125,13 @@ function PairView({ pair, version, onBack }) {
         <>
           <section className="panel" aria-label="Comparison">
             <h3>Goods and services compared</h3>
-            <PairTable label="This pair by currency" rows={answer.pairs} />
+            <PairTable label="This pair by currency" rows={answer.pairs} onFigure={setFigure} />
             {answer.pairs.some((row) => row.migration_count > 0) && <p>Migration entries are apart and not compared.</p>}
           </section>
           <section className="panel" aria-label="Every invoice of this pair">
             <h3>Everything booked as an invoice</h3>
             <p className="intercompany-note">Dividends and loans are not purchases and are never compared.</p>
-            <Table label="Booked invoices of this pair" head={['Currency', 'State', 'Book', 'What', 'Amount', 'Lines']}>
+            <Table label="Booked invoices of this pair" head={['Currency', 'State', 'Book', 'What', 'Amount', 'Lines', 'Open']}>
               {answer.blocks.map((block) => (
                 <tr key={Object.values(block).join('|')}>
                   <td>{block.currency}</td>
@@ -178,6 +140,9 @@ function PairView({ pair, version, onBack }) {
                   <th scope="row">{rowWords(block)}{block.direction ? `, ${directionWords(block.direction)}` : ''}</th>
                   <td><Money value={block.amount} currency={block.currency} label="Amount" /></td>
                   <td>{block.lines}</td>
+                  <td><button type="button" className="linkish" onClick={() => setFigure(figureOfBlock(block))}
+                    aria-label={`Show the lines: ${block.currency} ${stateWords(block.state)} ${block.figure} ${rowWords(block)}`}>
+                    Lines</button></td>
                 </tr>
               ))}
             </Table>
@@ -188,7 +153,12 @@ function PairView({ pair, version, onBack }) {
               : <p>Shown only with both books.</p>}
             {answer.held_back.length > 0 && <>
               <h3>Not in any figure above</h3>
-              <ul>{answer.held_back.map((row) => <li key={row.name}>{HELD_BACK[row.name] ?? row.name}: {row.lines} lines</li>)}</ul>
+              <ul>{answer.held_back.map((row) => (
+                <li key={Object.values(row).join('|')}>
+                  <button type="button" className="linkish" onClick={() => setFigure({ currency: row.currency, state: row.state, figure: row.figure })}>
+                    {HELD_BACK[row.figure] ?? row.figure}, {row.currency}, {stateWords(row.state)}: {row.lines} lines</button>
+                </li>
+              ))}</ul>
             </>}
           </section>
         </>

@@ -106,6 +106,40 @@ export const matchWords = (label) => MATCHES[label] ?? String(label);
 
 export const HELD_BACK = { ON_ACCOUNT: 'Paid on account', SPECIAL_GL: 'Awaiting release or retention (special G/L)' };
 
+// What a figure asks the service for. A pair's compared amounts are goods and services; paid is every nature.
+export const figureOfPair = (row, figure) => ({
+  currency: row.currency, state: row.state, figure, ...(figure === 'PAID' ? {} : { nature: 'GOODS_SERVICES' }),
+});
+// A row of a pair's blocks is one nature with one reason and direction, either of them empty.
+export const figureOfBlock = (block) => ({
+  currency: block.currency, state: block.state, figure: block.figure, nature: block.nature,
+  reason: block.reason ?? '', direction: block.direction ?? '',
+});
+
+const FIGURES = { BOUGHT: 'Bought', SOLD: 'Sold', PAID: 'Paid', ...HELD_BACK };
+export function figureWords(at) {
+  const what = [FIGURES[at.figure] ?? at.figure, at.nature && rowWords(at),
+    at.direction && directionWords(at.direction)].filter(Boolean).join(', ');
+  return `${at.seller} to ${at.buyer} · ${what} · ${at.currency} · ${stateWords(at.state)}`;
+}
+
+const ROUTES = {
+  MIGRATION: 'Migration', SUBCONTRACT_CHAIN: 'Subcontract chain', PURCHASE_ORDER: 'Purchase order', TIMESHEET: 'Timesheet',
+  COST_REPOSTING: 'Cost reposting', DIRECT_NO_ORDER: 'Direct invoice, no order', JOURNAL: 'Journal',
+};
+export const routeWords = (route) => ROUTES[route] ?? String(route);
+
+export const accountWords = (row) =>
+  [...new Set(row.accounts.map((part) => part.account).filter(Boolean))].join(', ') || 'Not available';
+
+// The nature of one line, and where it comes from when that is not Finance's confirmed account.
+export function natureOfLine(row) {
+  const nature = rowWords({ nature: row.nature, reason: row.nature_reason });
+  const direction = row.nature_direction ? `, ${directionWords(row.nature_direction)}` : '';
+  const from = row.nature_from === 'ROUTE' ? ', from the booking route' : '';
+  return `${nature}${direction}${row.nature_proposed ? ' (proposed)' : ''}${from}`;
+}
+
 export function errorWords(error) {
   const status = error?.status;
   if (status === 401 || error?.requiresSignIn) return 'Sign in again.';

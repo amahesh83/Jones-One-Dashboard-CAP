@@ -42,6 +42,40 @@ export function useEurRead(url, key) {
   return state.asked === asked ? state : waiting;
 }
 
+// For a report that pages grouped EUR rows: one row says whether EUR can be chosen and which rate type it holds.
+// `url` null reads nothing. A changed rate type reads again and is remembered, so the page can say so.
+export function useEurProbe(url) {
+  const [run, setRun] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const asked = `${run} ${url}`;
+  const [state, setState] = useState({ asked: null });
+  useEffect(() => {
+    if (!url) return undefined;
+    const controller = new AbortController();
+    json(url, { signal: controller.signal })
+      .then((data) => {
+        if (!Array.isArray(data?.value)) throw new Error('The service returned no EUR rows.');
+        if (!controller.signal.aborted) setState({ asked, rateType: data.value[0]?.rate_type ?? null, error: null });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setState({ asked, rateType: null, error });
+      });
+    return () => controller.abort();
+  }, [url, run]);
+  const current = state.asked === asked ? state : null;
+  return {
+    loading: !current,
+    ready: Boolean(current && !current.error),
+    rateType: current?.rateType ?? null,
+    error: current?.error ?? null,
+    run,
+    rateChanged,
+    reload: () => setRun((value) => value + 1),
+    onRateChanged: () => { setRateChanged(true); setRun((value) => value + 1); },
+    forget: () => setRateChanged(false),
+  };
+}
+
 export const eurRefused = (error) => error?.code === 'EurNotAvailable' || error?.code === 'EurHeldBack';
 
 export function eurReason(error) {
@@ -107,6 +141,15 @@ function lineAmount(row, preferences) {
   }
   if (row.eur_status === 'missing_rate') return <EurAmount state="no-rate" />;
   return money(row.amount_eur, 'EUR', preferences) ?? '—';
+}
+
+// A grouped row of a report: its EUR amount with the state, and the lines that have no rate.
+export function eurGroupAmount(row, preferences) {
+  const missing = Number(row.lines_without_rate) || 0;
+  return (
+    <EurAmount state={EUR_CELL_STATES[row.eur_status] ?? 'ready'} amount={money(row.amount_eur, 'EUR', preferences)}
+      detail={missing ? `${missing} ${missing === 1 ? 'line has' : 'lines have'} no EUR rate` : null} />
+  );
 }
 
 // The rate the line was converted at, as the server names it: none for an amount that was EUR already.

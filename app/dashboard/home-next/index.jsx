@@ -192,7 +192,8 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
           exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} />
       )}
-      <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={onNavigate} />
+      <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={onNavigate}
+        preferences={numberPreferences} />
     </>
   );
 }

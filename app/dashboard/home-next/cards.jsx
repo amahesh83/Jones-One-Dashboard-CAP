@@ -1,11 +1,17 @@
 // The cards of the new Home. Open Commitment by age joins when the server gives it as one answer (step H2); until
 // then the two others share the width.
+import { resolveReportValue } from '../report-values.js';
 import { withoutPoHref } from './attention.jsx';
 
 const PINS_SHOWN = 6;
-const lines = (count) => `${count} ${count === '1' ? 'line' : 'lines'}`;
+// A count in the user's number format.
+function counted(count, preferences) {
+  const result = resolveReportValue(count.toString(), { role: 'count', label: 'Invoice lines', preferences });
+  return `${result.ok ? result.display : count} ${count.toString() === '1' ? 'line' : 'lines'}`;
+}
 
-function WithoutPo({ mix, period, onRetry }) {
+function WithoutPo({ mix, period, onRetry, preferences }) {
+  const lines = (count) => counted(count, preferences);
   const shown = mix.state === 'ready' || mix.state === 'partial';
   return (
     <section className="hn-panel" aria-label="Invoices without a PO">
@@ -71,10 +77,10 @@ function Pins({ pins, onNavigate }) {
   );
 }
 
-export function Cards({ mix, period, onRetryMix, pins, onNavigate }) {
+export function Cards({ mix, period, onRetryMix, pins, onNavigate, preferences }) {
   return (
     <div className="hn-cards">
-      <WithoutPo mix={mix} period={period} onRetry={onRetryMix} />
+      <WithoutPo mix={mix} period={period} onRetry={onRetryMix} preferences={preferences} />
       <Pins pins={pins} onNavigate={onNavigate} />
     </div>
   );

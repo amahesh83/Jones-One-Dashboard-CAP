@@ -79,4 +79,7 @@ test('on a phone the cards stack and nothing scrolls sideways', async ({ page })
   await open(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect((await card(page).boundingBox()).width).toBeGreaterThan(330);
+  // One line for each way, not side by side.
+  const rows = card(page).locator('.hn-rows > div');
+  expect((await rows.nth(1).boundingBox()).y).toBeGreaterThan((await rows.nth(0).boundingBox()).y + 10);
 });

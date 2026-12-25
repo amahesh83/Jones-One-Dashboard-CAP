@@ -109,7 +109,7 @@ ${eurPartStyles}
 .hn-share { display: flex; height: 10px; margin: 12px 0; overflow: hidden; border-radius: 6px; background: var(--jo-line); }
 .hn-share i:first-child { background: var(--jo-blue); }
 .hn-share i:last-child { background: color-mix(in srgb, var(--jo-blue) 45%, var(--jo-paper)); }
-.hn-rows { margin: 0; font-variant-numeric: tabular-nums; }
+.hn-rows { display: block; margin: 0; font-variant-numeric: tabular-nums; }
 .hn-rows > div, .hn-top li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 4px 0; }
 .hn-rows dd { margin: 0; color: var(--jo-sub); }
 .hn-rows dd b { color: var(--jo-ink); }

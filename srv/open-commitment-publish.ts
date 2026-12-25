@@ -1,4 +1,5 @@
 import cds from '@sap/cds';
+import { stageOpenCommitmentEur } from './open-commitment-eur.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { OPEN_FIELDS, type ControlAdjustment } from './measures/reconcile.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
@@ -13,10 +14,10 @@ export interface OpenStageOptions {
   empty_explained?: boolean;
 }
 
-export function stageOpenCommitment(db: any, load_id: string, expected: ControlTotal[], listed: OpenStageOptions = {}): Promise<Staged> {
+export async function stageOpenCommitment(db: any, load_id: string, expected: ControlTotal[], listed: OpenStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const markers = listed.markers ?? [];
-  return stageMeasure(db, 'open-commitment', load_id, [...expected, ...markers] as ControlTotal[], async () => {
+  const staged = await stageMeasure(db, 'open-commitment', load_id, [...expected, ...markers] as ControlTotal[], async () => {
     const rows = await db.run(SELECT.from('jod.core.OpenCommitmentGroups').where({ load_id }));
     const totals = new Map<string, any>();
     for (const row of rows) {
@@ -29,6 +30,8 @@ export function stageOpenCommitment(db: any, load_id: string, expected: ControlT
     }
     return [...totals.values(), ...markers];
   }, { adjustments: listed.adjustments, mode: 'all', fields: OPEN_FIELDS, empty_explained: listed.empty_explained });
+  await stageOpenCommitmentEur(db, staged.version, load_id);
+  return staged;
 }
 
 export const publishOpenCommitment = (db: any, version: number): Promise<void> =>

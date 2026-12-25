@@ -25,5 +25,5 @@ test('an upload says what changed, and a refusal that nothing did', () => {
   assert.equal(refusedWords({ status: 400, message: 'Line 3: the state must be PROPOSED or CONFIRMED' }),
     'Line 3: the state must be PROPOSED or CONFIRMED. Nothing was changed.');
   assert.match(refusedWords({ status: 403 }), /permission.*Nothing was changed/);
-  assert.match(refusedWords({ status: 500, message: 'x' }), /Refresh the list to see whether it changed/);
+  assert.match(refusedWords({ status: 500, message: 'x' }), /Reload the page to see whether the list changed/);
 });

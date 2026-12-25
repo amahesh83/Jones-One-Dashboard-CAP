@@ -39,5 +39,5 @@ export function refusedWords(error) {
   if (error?.status === 413) return 'The file is too large. Nothing was changed.';
   // The service names the line that is wrong, never what the line holds.
   if (error?.status === 400 && error.message) return `${String(error.message).replace(/\.$/, '')}. Nothing was changed.`;
-  return 'No answer came back. Refresh the list to see whether it changed.';
+  return 'No answer came back. Reload the page to see whether the list changed.';
 }

@@ -1,4 +1,4 @@
-// Down Payment Chains in group currency EUR (decision 37). The EUR answers are made up and shaped as
+// Down Payment Chains and their list in group currency EUR (decision 37). The EUR answers are made up and shaped as
 // srv/dpc-service.cds gives them: the server alone converts and adds. Document currency comes from the test server.
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
@@ -133,4 +133,95 @@ test('the export asks for the shown version and rate type; a newer version withh
   await page.getByRole('button', { name: 'Refresh report' }).click();
   await report(page).getByRole('tab', { name: 'Overview' }).click();
   await expect(figure(page)).toContainText(/EUR\s?4,321\.00/);
+});
+
+const chain = (company_code, chain_id, amount, more = {}) => ({
+  version: 6, company_code, chain_id, original_currency: 'NOK', rate_type: 'EURX', purchase_order: '4500000001',
+  purchase_order_item: '00010', vendor_code: '900001', ...Object.fromEntries(FIGURES.map((field) => [field, amount])),
+  amount_eur: amount, currency: 'EUR', original_amount: '900.00', eur_status: 'converted', eur_date: '2025-12-31',
+  rate: '0.085000', rate_valid_from: '2025-12-01', rate_type_used: 'EURX', rate_direction: 'direct', rate_factor_from: 1,
+  rate_factor_to: 1, ...more,
+});
+
+async function serveRows(page, { seen = [], refuse } = {}) {
+  await page.route('**/odata/v4/down-payment-chains/ChainsEur**', (route) => {
+    seen.push(decodeURIComponent(route.request().url()));
+    if (refuse) return route.fulfill(refuse);
+    return route.fulfill({ json: { '@odata.count': 2, value: [
+      chain('S001', 'CH-1', '1234.50'),
+      chain('S002', 'CH-2', null, { eur_status: 'missing_rate', rate: null, rate_valid_from: null }),
+    ] } });
+  });
+}
+
+async function openList(page) {
+  await page.goto('/#/report/dpc-chain-list');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'All companies' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+}
+
+const list = (page) => page.getByRole('region', { name: 'Down Payment Chain List', exact: true });
+const chains = (page) => page.getByRole('table', { name: 'Down Payment Chain rows in EUR' });
+
+test('the chain list shows each chain in EUR with its original amount, and a chain without a rate has none', async ({ page }) => {
+  const seen = [];
+  await serve(page);
+  await serveRows(page, { seen });
+  await openList(page);
+  await choose(page, 'Group EUR');
+
+  await expect(page).toHaveURL(/#\/report\/dpc-chain-list\?currency=EUR$/);
+  await expect(page.getByText('EUR, rate type EURX, rate at period end', { exact: true })).toBeVisible();
+  const converted = chains(page).getByRole('row', { name: /CH-1/ });
+  await expect(converted).toContainText(/EUR\s?1,234\.50/);
+  await expect(converted).toContainText(/NOK\s?900\.00/);
+  const open = chains(page).getByRole('row', { name: /CH-2/ });
+  await expect(open).toContainText('No EUR rate');
+  await expect(open).not.toContainText(/EUR\s?0\.00/);
+  // The rows are pinned to the version and rate type of the totals; their parameters are not quoted.
+  expect(seen[0]).toContain('companies=all&expected_version=6&expected_rate_type=EURX&$orderby=still_to_pay desc');
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toHaveCount(0);
+
+  await page.addScriptTag({ content: axe.source });
+  const violations = await page.evaluate(async () => (await globalThis.axe.run(globalThis.document.querySelector('.report-frame'))).violations.map((v) => v.id));
+  expect(violations).toEqual([]);
+
+  await choose(page, 'Document currency');
+  await expect(chains(page)).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Applied scope' })).toBeVisible();
+});
+
+test('rows of a newer version withhold the list until it is refreshed', async ({ page }) => {
+  await serve(page);
+  await serveRows(page, { refuse: { status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } } });
+  await openList(page);
+  await choose(page, 'Group EUR');
+  await expect(list(page)).toContainText('Previous rows are withheld.');
+  await expect(page.getByText('Certified this period, group currency EUR', { exact: true })).toHaveCount(0);
+  await page.unroute('**/odata/v4/down-payment-chains/ChainsEur**');
+  await serveRows(page);
+  await page.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(chains(page).getByRole('row', { name: /CH-1/ })).toBeVisible();
+});
+
+test('the chain list exports the EUR file of the shown version and rate type', async ({ page }) => {
+  await serve(page);
+  await serveRows(page);
+  const asked = [];
+  await page.route('**/odata/v4/down-payment-chains/exportChainsEur**', (route) => {
+    asked.push(decodeURIComponent(route.request().url()));
+    return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: 'made up' });
+  });
+  await openList(page);
+  await choose(page, 'Group EUR');
+  await expect(chains(page)).toBeVisible();
+  await list(page).getByRole('tab', { name: 'Exports' }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('group', { name: 'Export Down Payment Chain List in EUR' }).getByRole('button', { name: 'CSV' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('jod_down-payment-chains-eur_v6.csv');
+  expect(asked[0]).toContain("companies='all',format='csv',expected_version=6,expected_rate_type='EURX'");
 });

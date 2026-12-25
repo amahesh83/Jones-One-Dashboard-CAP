@@ -34,6 +34,9 @@ async function addSource(db, scenario = 'invoiced') {
     const columns = Object.keys(db.model.definitions[`jod.raw.${table}`].elements).filter((c) => c !== 'load_id' && c !== 'source');
     await db.run(`CREATE TABLE SRC_${table} (${columns.join(', ')})`);
   }
+  await db.run('ALTER TABLE SRC_BSEG ADD COLUMN SGTXT'); // BSEG_TEXT reads it from BSEG
+  // A load without exchange rates fails, so every source has one made-up rate.
+  await db.run("INSERT INTO SRC_TCURR (MANDT, KURST, FCURR, TCURR, GDATU, UKURS) VALUES ('300', 'M', 'BHD', 'JPY', '79739898', 400)");
   for (const folder of ['masters', scenario]) {
     const url = new URL(`../load/synthetic/${folder}/`, import.meta.url);
     for (const file of readdirSync(url)) {

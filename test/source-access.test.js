@@ -90,7 +90,11 @@ test('virtual tables: exactly the tables the loader reads (loader list 14 Dec; a
   const expected = ['T001', 'TCURX', 'TCURF', 'TBSL', 'T074T', 'T024', 'BKPF', 'BSEG', 'RBKP', 'RSEG', 'RBCO', 'BSIK', 'BSAK', 'BSID', 'BSAD',
     'MSEG', 'SAPPCE_TDPC20', 'SAPPCE_TDPC21', 'SAPPCE_TDPC01', 'EKBE', 'EKKO', 'EKPO', 'EKKN', 'EKET', 'EBAN', 'LFA1',
     // Read by the People build for creator names (load/creator-names.ts), not by the loader's plan.
-    'V_USR_NAME'].map((t) => `SRC_${t}.hdbvirtualtable`);
+    'V_USR_NAME',
+    // Planner version 5 (intercompany and group currency). Line text has no relation of its own: it is read from BSEG.
+    'CABN', 'AUSP', 'KNA1', 'SKAT', 'TCURR', 'TCURV',
+    // Read by the People build for creator e-mail addresses (load/creator-names.ts).
+    'USR21', 'ADR6'].map((t) => `SRC_${t}.hdbvirtualtable`);
   assert.deepEqual([...virtualTables].sort(), expected.sort());
 });
 

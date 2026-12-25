@@ -21,6 +21,7 @@ aspect Loaded {
 entity T001 : Loaded {
   key MANDT : String(3); key BUKRS : String(4);
   BUTXT : String(25); WAERS : String(5); PERIV : String(4);
+  RCOMP : String(6); LAND1 : String(3); KTOPL : String(4);
 }
 
 entity TCURX : Loaded {
@@ -31,6 +32,19 @@ entity TCURX : Loaded {
 entity TCURF : Loaded {
   key MANDT : String(3); key KURST : String(4); key FCURR : String(5); key TCURR : String(5); key GDATU : String(8);
   FFACT : Decimal(9, 0); TFACT : Decimal(9, 0);
+  ABWCT : String(4); ABWGA : String(8); // an alternative rate type SAP points this pair to, and from when
+}
+
+// Exchange rates and rate types: the whole client, every type, year and direction. A rate stays in force until a newer
+// one, so a year filter would lose the rates in force on 1 January.
+entity TCURR : Loaded {
+  key MANDT : String(3); key KURST : String(4); key FCURR : String(5); key TCURR : String(5); key GDATU : String(8);
+  UKURS : Decimal(9, 5); FFACT : Decimal(9, 0); TFACT : Decimal(9, 0);
+}
+
+entity TCURV : Loaded {
+  key MANDT : String(3); key KURST : String(4);
+  XINVR : String(1); BWAER : String(5); XBWRL : String(1); GKUZU : String(4); BKUZU : String(4);
 }
 
 entity TBSL : Loaded {
@@ -59,6 +73,31 @@ entity EBAN : Loaded {
 entity LFA1 : Loaded {
   key MANDT : String(3); key LIFNR : String(10);
   NAME1 : String(35);
+  VBUND : String(6); LAND1 : String(3); KTOKK : String(4); KUNNR : String(10);
+}
+
+// Customers found in the year's customer items. Master data: today's values, not those of the loaded year.
+entity KNA1 : Loaded {
+  key MANDT : String(3); key KUNNR : String(10);
+  NAME1 : String(35); LAND1 : String(3); VBUND : String(6); KTOKD : String(4); LIFNR : String(10);
+}
+
+// G/L account names (English) for the charts of accounts of the loaded companies.
+entity SKAT : Loaded {
+  key MANDT : String(3); key SPRAS : String(1); key KTOPL : String(4); key SAKNR : String(10);
+  TXT50 : String(50);
+}
+
+// The internal-vendor classification: the characteristic's number, then its value for each supplier.
+entity CABN : Loaded {
+  key MANDT : String(3); key ATINN : String(10); key ADZHL : String(4);
+  ATNAM : String(30);
+}
+
+entity AUSP : Loaded {
+  key MANDT : String(3); key OBJEK : String(50); key ATINN : String(10); key ATZHL : String(3); key MAFID : String(1);
+  key KLART : String(3); key ADZHL : String(4);
+  ATWRT : String(30); LKENZ : String(1); DATUV : String(8);
 }
 
 entity RBKP : Loaded {
@@ -80,11 +119,21 @@ entity RBCO : Loaded {
 entity BKPF : Loaded {
   key MANDT : String(3); key BUKRS : String(4); key BELNR : String(10); key GJAHR : String(4);
   BLART : String(2); BUDAT : String(8); WAERS : String(5); AWTYP : String(5); AWKEY : String(20); STBLG : String(10);
+  XBLNR : String(16); BVORG : String(16); BKTXT : String(25); BLDAT : String(8); TCODE : String(20);
+  WWERT : String(8); // translation date: the rate date of accounting documents
+  HWAE2 : String(5); CURT2 : String(2); KURS2 : Decimal(9, 5); // second local currency, to check our EUR only
 }
 
 entity BSEG : Loaded {
   key MANDT : String(3); key BUKRS : String(4); key BELNR : String(10); key GJAHR : String(4); key BUZEI : String(3);
   KOART : String(1); SHKZG : String(1); WRBTR : Amount; DMBTR : Amount;
+  HKONT : String(10); VBUND : String(6); KTOSL : String(3);
+}
+
+// Line text of intercompany documents only (load/plan.ts chooses them), so that the text of all other lines is not copied.
+entity BSEG_TEXT : Loaded {
+  key MANDT : String(3); key BUKRS : String(4); key BELNR : String(10); key GJAHR : String(4); key BUZEI : String(3);
+  SGTXT : String(50);
 }
 
 // Open (BSIK) and cleared (BSAK) vendor items share one layout.
@@ -93,6 +142,7 @@ aspect VendorItem : Loaded {
   LIFNR : String(10); UMSKZ : String(1); AUGDT : String(8); AUGBL : String(10); BSCHL : String(2); SHKZG : String(1);
   WAERS : String(5); WRBTR : Amount; WMWST : Amount; DMBTR : Amount; MWSTS : Amount;
   EBELN : String(10); EBELP : String(5); MWSKZ : String(2); REBZG : String(10); WSKTO : Amount;
+  DMBE2 : Amount; MWST2 : Amount; // second local currency, to check our EUR only
 }
 
 entity BSIK : VendorItem {}

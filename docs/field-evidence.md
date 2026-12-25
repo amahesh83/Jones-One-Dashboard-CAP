@@ -393,3 +393,34 @@ SAP's remote catalog for `ECC_QAS` lists the view `ABAPTABLES.V_USR_NAME` with t
 `NAME_FIRST`, `NAME_LAST` and `NAME_TEXT` (`GET_REMOTE_SOURCE_COLUMNS`; no row was read). The app reads `BNAME` and
 `NAME_TEXT` only, client 300, for listed creator IDs. Whether the connection's SAP user may read its rows is **not yet
 checked**.
+
+## Intercompany and group-currency load, planner version 5 (2026-12-24)
+
+"Catalog" means: the table and column names and types were reported as checked in the SAP catalog on 24 December 2026
+by the thread that wrote the specification (metadata only; this change did not read SAP). "Recalled" means: a standard
+SAP name from memory, **not yet checked in this system**. The loader compares every column with the source before it
+copies anything: a wrong required name stops the load with nothing copied, and an optional one (`load/plan.ts`,
+`OPTIONAL_COLUMNS`) loads empty and is named in the load log. Neither can give wrong figures.
+
+| Table | Loaded fields | Load scope | Proves `exists` |
+|---|---|---|---|
+| `BKPF`, `BSEG`, `LFA1`, `T001` (new columns) | `XBLNR`, `BVORG`; `HKONT`, `VBUND`, `KTOSL`; `VBUND`, `LAND1`; `RCOMP`, `LAND1`, `KTOPL` | As today | Catalog |
+| `CABN` | `MANDT`, `ATINN`, `ADZHL`, `ATNAM` | Client, `ATNAM = 'Z_INTERNAL_VENDOR'` | Catalog |
+| `AUSP` | `MANDT`, `OBJEK`, `ATINN`, `ATZHL`, `MAFID`, `KLART`, `ADZHL`, `ATWRT`; `LKENZ`, `DATUV` | Client, class type `010`, object type `O`, the `ATINN` found in `CABN` | Catalog; `LKENZ`, `DATUV` from the design check |
+| `KNA1` | `MANDT`, `KUNNR`, `NAME1`, `LAND1`, `VBUND`, `KTOKD`, `LIFNR` | Customers in the loaded `BSID` and `BSAD` | Catalog |
+| `SKAT` | `MANDT`, `SPRAS`, `KTOPL`, `SAKNR`, `TXT50` | English names of the loaded companies' charts of accounts | Catalog |
+| `BKPF`, `LFA1` (extras) | `BKTXT`, `BLDAT`, `TCODE`; `KTOKK`, `KUNNR` | As today | Recalled |
+| `BSEG` as `BSEG_TEXT` | `SGTXT` with the `BSEG` key | Only documents of suppliers and customers that SAP or a listed account group marks as group companies | Recalled |
+| `TCURR` | `MANDT`, `KURST`, `FCURR`, `TCURR`, `GDATU`, `UKURS`, `FFACT`, `TFACT` | Whole client; must not be empty | Recalled |
+| `TCURV` | `MANDT`, `KURST`, `XINVR`, `BWAER`, `XBWRL`, `GKUZU`, `BKUZU` | Whole client | Recalled |
+| `TCURF` (new columns) | `ABWCT`, `ABWGA` | As today | Recalled |
+| `BKPF` (currency) | `WWERT` (required); `HWAE2`, `CURT2`, `KURS2` | As today | Recalled |
+| `BSIK`, `BSAK` (check only) | `DMBE2`, `MWST2` | As today | Recalled |
+| `USR21` | `MANDT`, `BNAME`, `PERSNUMBER`, `ADDRNUMBER` | Listed creator IDs only, in the People build, not in the load | Design check |
+| `ADR6` | `CLIENT`, `PERSNUMBER`, `ADDRNUMBER`, `CONSNUMBER`, `SMTP_ADDR`, `FLGDEFAULT` | The persons of those creators only | Design check; `CONSNUMBER` recalled |
+
+Before the load (owner, after the deploy): `cf run-task jod-srv --command "node load/check-new-tables.ts"` asks each new
+table for at most one row and prints only yes or no. Load only when `CABN`, `AUSP`, `KNA1`, `SKAT`, `TCURR` and `TCURV`
+say yes. A "no" for `USR21` or `ADR6` does not stop the load: creator e-mail addresses then stay empty.
+Then one canary load of one company (inline execution), then the full load. Line text is read from `BSEG` itself, so
+`BSEG_TEXT` has no source relation of its own.

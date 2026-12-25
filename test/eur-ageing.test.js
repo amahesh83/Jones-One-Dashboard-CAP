@@ -55,11 +55,23 @@ function sourceTotals(rows, base) {
   return { controls, open };
 }
 
-// S003 keeps its books in EUR; S004 keeps them and orders in BHD.
-async function publish({ rates = true, damage } = {}) {
+// S003 keeps its books in EUR; S004 keeps them in BHD and orders in BHD, or in `ordersIn`.
+async function publish({ rates = true, damage, ordersIn = 'BHD', more = [] } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
-  await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+  await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: ordersIn, ...(ordersIn === 'BHD' ? {} : { WKURS: '0.4' }) })
+    .where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+  // The order's own rate into company currency, which a line in a foreign currency needs.
+  if (ordersIn !== 'BHD') {
+    await db.run(INSERT.into('jod.raw.TCURF').entries({
+      load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: ordersIn, TCURR: 'BHD', GDATU: gdatu('20260101'), FFACT: 1, TFACT: 1,
+    }));
+  }
+  for (const [KURST, FCURR, UKURS] of more) {
+    await db.run(INSERT.into('jod.raw.TCURR').entries({
+      load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR', GDATU: gdatu('20260101'), UKURS, FFACT: 1, TFACT: 1,
+    }));
+  }
   // The made-up orders expect no invoice; an open line needs one.
   await db.run(UPDATE('jod.raw.EKPO').set({ REPOS: 'X' }).where({ load_id }));
   if (rates) {
@@ -195,4 +207,45 @@ test('one answer gives the bands of the chosen companies and their sums, in each
     assert.equal(Number(row.total), Number(toFixedDecimal(sumOf(held, 'amount_eur'), 2)), `${row.company_code} ${row.bucket}`);
   }
   assert.equal((await ask('bob', ",currency_view='EUR',expected_rate_type='M'")).status, 409);
+
+  // A reader's EUR sums hold their own companies only.
+  const alice = (await ask('alice', ",currency_view='EUR'")).body;
+  const s003 = eur.totals.find((row) => row.company_code === 'S003');
+  assert.deepEqual([...new Set([...alice.bands, ...alice.totals, ...alice.eur.companies].map((row) => row.company_code))], ['S003']);
+  assert.deepEqual(alice.currency_totals.map((row) => [row.total, row.lines]), [[s003.total, s003.lines]]);
+  assert.deepEqual(alice.band_totals.map((row) => [row.bucket, row.total]), alice.bands.map((row) => [row.bucket, row.total]));
+  assert.equal(alice.eur.total, s003.total);
+  assert.notEqual(eur.eur.total, s003.total, 'there is another company to leave out');
+
+  // Another rate type has its own figures: there is no M rate here, so S004 has no amount, never zero.
+  assert.equal((await set('M')).status, 204);
+  const other = (await ask('bob', ",currency_view='EUR',expected_rate_type='M'")).body;
+  assert.equal(other.eur.rate_type, 'M');
+  for (const list of [other.totals, other.bands, other.eur.companies]) {
+    for (const row of list.filter((row) => row.company_code === 'S004')) {
+      assert.deepEqual([row.total, row.state, row.lines_without_rate], [null, 'none', row.lines]);
+    }
+    assert.ok(list.some((row) => row.company_code === 'S004'));
+  }
+  assert.deepEqual(other.currency_totals.map((row) => [row.total, row.state]), [[s003.total, 'incomplete']]);
+  assert.deepEqual(other.band_totals.map((row) => row.state), ['incomplete']);
+  assert.deepEqual([...new Set(other.eur.not_converted.map((row) => `${row.currency} ${row.reason}`))], ['BHD no_rate']);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('a document in a third currency is converted from that currency, at the rate of the set type', async () => {
+  const { load_id } = await publish({ ordersIn: 'USD', more: [['EURX', 'USD', '0.8'], ['M', 'USD', '0.6'], ['P', 'USD', '0.7']] });
+  const stored = await db.run(SELECT.from('jod.core.CommitmentAgeingLines').where({ load_id, company_code: 'S004' }));
+  assert.ok(stored.length, 'S004 has an open line');
+  for (const [rate_type, rate] of [['P', 0.7], ['M', 0.6], ['EURX', 0.8]]) {
+    assert.equal((await set(rate_type)).status, 204);
+    const { body } = await call('bob', 'commitment-ageing/LinesEur?companies=S004');
+    assert.deepEqual(body.value.map((row) => [row.rate_type, row.original_currency, Number(row.original_amount), Number(row.amount_eur), Number(row.rate)]),
+      stored.map((line) => [rate_type, 'USD', Number(line.open_document), Math.round(Number(line.open_document) * rate * 100) / 100, rate]),
+      rate_type);
+    // The one answer of the Home page adds the same lines.
+    const sum = (await call('bob', "commitment-ageing/summary(companies='S004',currency_view='EUR')")).body;
+    assert.deepEqual([sum.eur.rate_type, Number(sum.eur.total)],
+      [rate_type, stored.reduce((total, line) => total + Math.round(Number(line.open_document) * rate * 100), 0) / 100], rate_type);
+  }
 });

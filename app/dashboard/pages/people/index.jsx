@@ -32,6 +32,7 @@ import styles from './styles.js';
 import {
   PEOPLE_EUR_DEFINITION, PEOPLE_EUR_VALUATION, PeopleEurScope, PeopleEurTables, usePeopleEur,
 } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED } from '../../eur-figures.jsx';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { usePinned } from '../../use-pinned.js';
@@ -398,9 +399,6 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
   }
   const seqRef = useRef(0);
   const groupVersionSeenRef = useRef(null);
-  const eur = usePeopleEur(view, version, loaded);
-  useEffect(() => { eur.forget(); }, [groupEur]);
-
   const sortKey = orderByClause(coverageSort, COVERAGE_SORT);
   const criteriaKey = JSON.stringify({ companies: view.companies, sort: sortKey });
   const pageSize = normalizePageSize(pageState.size, PAGE_SIZES);
@@ -466,6 +464,9 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
     ? coverageState
     : { key: coverageUrl, status: 'loading', rows: [], total: null, more: false, error: null };
   const initialError = !loaded ? activeCoverage.error : null;
+  const unasked = !initialError ? null : isUnpublishedFailure(initialError) ? EUR_NOTHING_PUBLISHED : initialError;
+  const eur = usePeopleEur(view, version, loaded, unasked);
+  useEffect(() => { eur.forget(); }, [groupEur]);
   const failurePanel = initialError
     ? panelStateForFailure(initialError, {
       subject: 'People',

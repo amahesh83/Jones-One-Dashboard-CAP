@@ -5,9 +5,9 @@ import cds from '@sap/cds';
 import { calculate } from '../parity/intercompany/calculate.js';
 import { readCase } from '../parity/intercompany/read.js';
 import { storeIntercompany, tieProblems } from '../srv/core-intercompany.ts';
-import { checkEuroLines } from '../srv/eur.ts';
+import { checkEuroLines, eurBuild } from '../srv/eur.ts';
 import { rateBook } from '../srv/group-currency.ts';
-import { eurColumns } from '../srv/measures/intercompany-eur.ts';
+import { intercompanyEur } from '../srv/measures/intercompany-eur.ts';
 
 const model = await cds.load('db');
 const { SELECT } = cds.ql;
@@ -118,15 +118,6 @@ test('a long list of an order\'s accounts is cut at a whole account and says how
   assert.ok(part.account.length <= 255 && part.account.endsWith(' 4000000021 +18 more'), part.account);
 });
 
-test('a paid line with no payment document is kept with no EUR amount and says why', () => {
-  assert.deepEqual(eurColumns({ ...pounds, rate_date: '', posting_date: '' }, book),
-    { eur_eurx: null, eur_m: null, eur_p: null, eur_date: null, eur_date_source: 'no_payment' });
-  // A euro amount needs no rate, so it is there without the payment (check E1 of docs/measures/group-currency.md).
-  const euro = eurColumns({ ...pounds, currency: 'EUR', rate_date: '', posting_date: '' }, book);
-  assert.deepEqual(euro, { eur_eurx: '-10.00', eur_m: '-10.00', eur_p: '-10.00', eur_date: null, eur_date_source: 'no_payment' });
-  assert.deepEqual(checkEuroLines([{ company_code: 'S002', ...euro }], () => ({ amount: '-10.00', currency: 'EUR' })), []);
-});
-
 test('a total that does not tie to its lines keeps nothing, and the message holds no amount', async () => {
   assert.deepEqual(tieProblems(result()), []);
   const breaks = [
@@ -159,22 +150,56 @@ const rate = (from, value) => ({
   KURST: 'EURX', FCURR: 'GBP', TCURR: 'EUR', GDATU: String(99999999 - Number(from)), UKURS: value, FFACT: '1', TFACT: '1',
 });
 const book = rateBook({ rates: [rate('20250101', '2'), rate('20250301', '3')], factors: [], types: [] });
-const pounds = { amount: '-10.00', currency: 'GBP', rate_date: '2025-02-15', posting_date: '2025-03-15' };
+// The books amount differs from the document amount, so that a conversion from the wrong one is seen.
+const pounds = {
+  company: 'AA01', month: '2025-03', amount: '-10.00', currency: 'GBP', local_amount: '-13.00',
+  rate_date: '2025-02-15', posting_date: '2025-03-15',
+};
+const priced = (changes = {}) => {
+  const build = eurBuild(book, 'made-up-load', 'intercompany');
+  return { build, row: intercompanyEur(build, { ...pounds, ...changes }) };
+};
+const eur = (row) => [row.eur_eurx, row.eur_m, row.eur_p, row.eur_date, row.eur_date_source];
+const gapsOf = (build) => build.gaps().map((gap) => [gap.rate_type, gap.company_code, gap.month, gap.currency, gap.reason, gap.lines, gap.amount]);
 
-test('a line is converted at its translation date, else at its posting date, and a missing rate is null', () => {
-  assert.deepEqual(eurColumns(pounds, book),
-    { eur_eurx: '-20.00', eur_m: null, eur_p: null, eur_date: '2025-02-15', eur_date_source: 'translation' });
-  assert.deepEqual(eurColumns({ ...pounds, rate_date: '' }, book),
-    { eur_eurx: '-30.00', eur_m: null, eur_p: null, eur_date: '2025-03-15', eur_date_source: 'posting' });
-  const euro = eurColumns({ ...pounds, currency: 'EUR' }, book);
-  assert.deepEqual([euro.eur_eurx, euro.eur_m, euro.eur_p], ['-10.00', '-10.00', '-10.00']);
+test('the document amount is converted at its translation date, else at its posting date, and a missing rate is null', () => {
+  assert.deepEqual(eur(priced().row), ['-20.00', null, null, '2025-02-15', 'translation']);
+  assert.deepEqual(eur(priced({ rate_date: '' }).row), ['-30.00', null, null, '2025-03-15', 'posting']);
+  assert.deepEqual(eur(priced({ currency: 'EUR' }).row), ['-10.00', '-10.00', '-10.00', '2025-02-15', 'translation']);
 });
 
-test('the EUR columns are kept with the lines', async () => {
+test('a line of nothing is zero EUR without a rate, and a line with something in the books is not', () => {
+  const nothing = priced({ amount: '0.00', local_amount: '0.00', currency: 'NOK' });
+  assert.deepEqual(eur(nothing.row), ['0.00', '0.00', '0.00', '2025-02-15', 'translation']);
+  assert.deepEqual(nothing.build.gaps(), []);
+  // An exchange difference: nothing in the document amount, something in the books. It needs its rate.
+  const difference = priced({ amount: '0.00', local_amount: '1.50', currency: 'NOK' });
+  assert.deepEqual(eur(difference.row).slice(0, 3), [null, null, null]);
+  assert.equal(difference.build.gaps().length, 3);
+});
+
+test('a paid line with no payment document has no EUR amount, is counted as a gap, and says why', () => {
+  const undated = { rate_date: '', posting_date: '' };
+  const { build, row } = priced(undated);
+  assert.deepEqual(eur(row), [null, null, null, null, 'no_payment']);
+  assert.deepEqual([row.eur_eurx_reason, row.eur_m_reason, row.eur_p_reason], ['no_payment', 'no_payment', 'no_payment']);
+  assert.deepEqual(gapsOf(build), ['EURX', 'M', 'P'].map((type) => [type, 'AA01', '2025-03', 'GBP', 'no_payment', 1, '-10.00']));
+  // A euro amount needs no rate, so it is there without the payment (check E1).
+  const euro = priced({ ...undated, currency: 'EUR' });
+  assert.deepEqual(eur(euro.row), ['-10.00', '-10.00', '-10.00', null, 'no_payment']);
+  assert.deepEqual(euro.build.gaps(), []);
+  assert.deepEqual(checkEuroLines([{ company_code: 'AA01', ...euro.row }], () => ({ amount: '-10.00', currency: 'EUR' })), []);
+});
+
+test('the EUR columns are kept with the lines, with the rates used and the gaps', async () => {
   const db = await database();
   await storeIntercompany(db, 'made-up-load', result(), book);
   const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id: 'made-up-load' }));
   const of = (currency) => lines.filter((line) => line.currency_code === currency);
   assert.ok(of('EUR').length && of('EUR').every((line) => Number(line.eur_eurx) === Number(line.amount) && Number(line.eur_p) === Number(line.amount)));
   assert.ok(of('GBP').length && of('GBP').every((line) => [2, 3].includes(Number(line.eur_eurx) / Number(line.amount)) && line.eur_m === null));
+  const rows = (entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id: 'made-up-load', measure: 'intercompany' }));
+  assert.equal((await rows('EurGaps')).filter((gap) => gap.rate_type === 'M').reduce((count, gap) => count + gap.lines, 0),
+    lines.filter((line) => line.eur_m === null).length);
+  assert.ok((await rows('EurRatesUsed')).length);
 });

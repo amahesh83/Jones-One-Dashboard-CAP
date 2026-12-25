@@ -198,9 +198,9 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     InvoicedService: ['exportLines', 'exportLinesEur'],
     LifecycleService: ['exportDownPayments', 'exportStatuses', 'exportStatusesEur'],
     OpenCommitmentService: ['exportGroups', 'exportGroupsEur'],
-    PaidService: ['exportLines'],
+    PaidService: ['exportLines', 'exportLinesEur'],
     PoCountsService: ['exportCompanies', 'exportVendors'],
-    ReceivedService: ['exportEvents'],
+    ReceivedService: ['exportEvents', 'exportLinesEur'],
     TimingService: ['exportCoverage', 'exportGroups'],
   });
   for (const name of ['PayablesAgeingService', 'PeopleService', 'IncompleteOriginService', 'PoAgeingService']) {
@@ -239,9 +239,11 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     'OpenCommitmentService.Groups',
     'OpenCommitmentService.GroupsEur',
     'PaidService.Lines',
+    'PaidService.LinesEur',
     'PoCountsService.Companies',
     'PoCountsService.Vendors',
     'ReceivedService.Events',
+    'ReceivedService.LinesEur',
     'TimingService.Coverage',
     'TimingService.Groups',
   ], 'every measure export function has one annotated entity');

@@ -31,7 +31,7 @@ import {
 import styles from './area-page-styles.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
-import { originText, useDataOrigin } from './data-origin.js';
+import { forgetMeasures, isPublished, originText, useDataOrigin } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 import { companyBasisFirst, companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
@@ -369,6 +369,10 @@ const FETCHERS = {
     };
   },
   'incomplete-origin': async (view, signal) => {
+    // AUD-57: with nothing published the service is not asked; the panel says the same as its refusal would.
+    if (!(await isPublished('incomplete-origin'))) {
+      throw Object.assign(new Error('Incomplete-origin has not been published for this selection'), { code: 'SourceNotPublished', status: 424 });
+    }
     const companies = encodeURIComponent(view.companies);
     const coverage = await readRows(
       `odata/v4/incomplete-origin/Coverage?companies=${companies}&$select=version,company_code,basis,currency,expected_origins,source_rows,source_total_text&$orderby=company_code,basis,currency&$top=${PAGE_TOP}&$skip=0`,
@@ -2676,7 +2680,7 @@ export function AreaPage({
   const [reload, setReload] = useState(0);
   const hasScope = Boolean(view?.companies);
   const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
-  const retry = () => setReload((value) => value + 1);
+  const retry = () => { forgetMeasures(); setReload((value) => value + 1); };
   const format = useMemo(() => createAreaFormat(numberPreferences), [numberPreferences]);
   // Area drill-downs open reports through the shell's page-id route so report
   // headings receive keyboard focus like report links in the library.

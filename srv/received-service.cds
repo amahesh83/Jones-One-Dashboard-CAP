@@ -1,4 +1,5 @@
 using { jod.mart } from '../db/mart';
+using { EurCompany, EurFigures } from './eur-types';
 
 @path    : 'received'
 @requires: 'DASH_Viewer'
@@ -7,6 +8,21 @@ service ReceivedService {
   @readonly entity Events as projection on mart.ReceivedEvents;
   // The same receipts in group currency EUR, at the administrator's rate type (srv/eur-read.ts).
   @readonly entity LinesEur as projection on mart.ReceivedEventsEur;
+
+  type EurTotals {
+    readiness     : String; // ready, partial or wrong-period
+    version       : Integer;
+    covered_from  : Date;   // first and last posting date of the chosen companies in the live version
+    covered_to    : Date;
+    not_published : many String;
+    totals        : many EurCompany; // each published company, then all of them (company_code empty)
+    eur           : EurFigures; // what was not converted and the rates used
+  }
+
+  // The receipts in EUR, by company and over the chosen companies; dates are posting dates.
+  function totalsEur(
+    companies : String, date_from : Date, date_to : Date, expected_version : Integer, expected_rate_type : String
+  ) returns EurTotals;
 
   function exportEvents(companies : String, date_from : Date, date_to : Date, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;

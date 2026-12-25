@@ -140,3 +140,52 @@ test('a receipt of zero needs no rate: 0.00 EUR under a type that has no rate fo
   assert.deepEqual(gaps.map((row) => [row.company_code, row.lines]).sort(), [['S001', 1], ['S003', 1]]);
   assert.equal((await set('EURX')).status, 204);
 });
+
+const totals = (user, more = '') => call(user, `received/totalsEur(companies='all'${more})`);
+const cells = (body) => body.totals.map((row) => [row.company_code, row.state, row.total, row.lines, row.lines_without_rate]);
+
+test('the EUR totals are one figure for each company and one over them, and keep the company access', async () => {
+  const { version } = await publish();
+  const { status, body } = await totals('bob', `,expected_version=${version}`);
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(cells(body), [['S001', 'ready', '40.00', 2, 0], ['S002', 'ready', '20.00', 1, 0],
+    ['S003', 'ready', '25.00', 1, 0], ['', 'ready', '85.00', 4, 0]]);
+  assert.deepEqual([body.version, body.readiness, body.covered_from, body.covered_to, body.not_published],
+    [version, 'ready', '2026-01-20', '2026-02-05', []]);
+  assert.deepEqual([body.eur.rate_type, body.eur.date_rule, body.eur.total, body.eur.oldest_rate, body.eur.not_converted],
+    ['EURX', 'posting date', '85.00', '2026-01-01', []]);
+
+  // Only the February return is in these dates: the others received nothing, which is 0.00.
+  const feb = (await totals('bob', ',date_from=2026-02-01,date_to=2026-02-28')).body;
+  assert.deepEqual(cells(feb), [['S001', 'ready', '-10.00', 1, 0], ['S002', 'ready', '0.00', 0, 0],
+    ['S003', 'ready', '0.00', 0, 0], ['', 'ready', '-10.00', 1, 0]]);
+  assert.equal(feb.readiness, 'partial', 'the range ends after the last published day');
+  const outside = (await totals('bob', ',date_from=2027-01-01,date_to=2027-01-31')).body;
+  assert.deepEqual([outside.readiness, outside.totals, outside.eur.total ?? null], ['wrong-period', [], null]);
+
+  assert.deepEqual(cells((await totals('alice')).body), [['S001', 'ready', '40.00', 2, 0], ['', 'ready', '40.00', 2, 0]]);
+  assert.equal((await call('alice', "received/totalsEur(companies='S002')")).status, 403);
+  const stale = await totals('bob', ",expected_rate_type='M'");
+  assert.deepEqual([stale.status, stale.body.error.code], [409, 'RateTypeChanged']);
+  assert.equal((await totals('bob', `,expected_version=${version + 1}`)).status, 409);
+  assert.equal((await totals('bob', ',date_from=2026-02-01')).status, 400);
+  const audit = await db.run(SELECT.from('jod.audit.Events').where({ subject: 'ReceivedService.totalsEur' }));
+  assert.ok(audit.length, 'the read is recorded');
+});
+
+test('an EUR total with a receipt without a rate says so and names what is left', async () => {
+  await publish();
+  assert.equal((await set('M')).status, 204);
+  const { body } = await totals('bob');
+  assert.deepEqual(cells(body), [['S001', 'incomplete', '-11.00', 2, 1], ['S002', 'ready', '20.00', 1, 0],
+    ['S003', 'none', null, 1, 1], ['', 'incomplete', '9.00', 4, 2]]);
+  assert.equal(body.eur.state, 'incomplete');
+  assert.deepEqual(body.eur.not_converted.filter((row) => !row.company_code)
+    .map((row) => [row.currency, row.amount, row.lines, row.reason]), [['BHD', '30.000', 2, 'first_rate_later']]);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('a load without rates gives no EUR total', async () => {
+  await publish({ rates: [] });
+  assert.equal((await totals('bob')).status, 424);
+});

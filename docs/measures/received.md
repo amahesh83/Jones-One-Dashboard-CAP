@@ -63,8 +63,12 @@ F7 keeps the STOPs: malformed values (currency, date, amount), blank amounts, am
 - A company with books in EUR keeps its books amount; for the others the document currency amount is converted. A
   reversal (`SHKZG=H`) has the rate of its own date.
 - The date filter is the posting date, as in company currency, so EUR moves no line.
-- `LinesEur` and its export hold one row for each receipt at the administrator's rate type. A screen adds them by
-  company with `currency` in the grouping, and counts `eur_status` `missing_rate` lines.
+- `totalsEur` gives one figure for each published company and one over the chosen companies (`company_code` empty), for
+  the posting dates asked for, with its state, what could not be converted and the rates used. A figure with a receipt
+  without a rate is `incomplete` or `none`, never a total. A published company with no receipt in those dates shows
+  0.00; dates outside the published ones give no figure (`wrong-period`).
+- `LinesEur` and its export hold one row for each receipt at the administrator's rate type; they are the lines under
+  those figures. A screen does not add them up.
 - A receipt that needs no rate (both amounts zero) shows 0.00 with status `no_rate_needed`.
 - A line without a rate has no EUR amount. A failed EUR check holds back EUR for that rate type only.
 - A load without rates gives no EUR figure.

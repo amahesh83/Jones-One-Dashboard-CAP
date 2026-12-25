@@ -210,6 +210,10 @@ async function pairsFile(db: any, user: any, data: any): Promise<OwnSheet> {
   const answer: any = await overview(db, held, data);
   if (answer.state !== 'READY') refuse(422, 'The totals do not agree with their lines, so no file is made', 'TotalsDoNotAgree');
   const live = await liveVersion(db, held, 'intercompany');
+  // A version published since the answer was made would give the file its name, audit row and countries.
+  if (live.version !== answer.version) {
+    refuse(409, 'The data changed while the file was being made; refresh and export again', 'VersionChanged');
+  }
   const companies: any[] = await db.run((cds as any).ql.SELECT.from('jod.raw.T001').columns('BUKRS', 'LAND1')
     .where({ load_id: live.load_id }));
   const countries = new Map(companies.map((row) => [row.BUKRS, row.LAND1 ?? '']));

@@ -419,6 +419,46 @@ test('in group EUR the file holds the EUR answer: no amount for a figure that is
   assert.deepEqual([changed.status, changed.body.error.code], [409, 'RateTypeChanged']);
 });
 
+const pairExports = () => db.run(SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'IntercompanyService.Pairs' }));
+
+test('inside a $batch the pair file is refused, and the rest of the batch is answered', async () => {
+  const recorded = (await pairExports()).length;
+  const answer = await call('both', 'intercompany/$batch', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({ requests: [
+      { id: '1', method: 'GET', url: `exportPairs(companies='all',format='csv',expected_version=${staged.version})` },
+      { id: '2', method: 'POST', url: 'overview', headers: { 'content-type': 'application/json' }, body: { companies: 'all' } },
+    ] }),
+  });
+  assert.equal(answer.status, 200);
+  const [refused, read] = ['1', '2'].map((id) => answer.body.responses.find((response) => response.id === id));
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error.message, /on its own/);
+  assert.equal(read.status, 200);
+  assert.equal((await pairExports()).length, recorded, 'nothing was recorded');
+});
+
+test('a version published while the pair file is made refuses it', async () => {
+  // Published between the answer and the second look at the live version: after the last thing the answer reads.
+  let publish = false;
+  db.after('READ', 'jod.core.IntercompanyPoints', async () => {
+    if (!publish) return;
+    publish = false;
+    const key = { measure: 'intercompany', version: staged.version };
+    const later = (row) => ({ ...row, version: staged.version + 1, ...(row.load_id ? { load_id: 'made-up-later' } : {}) });
+    for (const table of ['jod.mart.Versions', 'jod.mart.ControlTotals']) {
+      await db.run(INSERT.into(table).entries((await db.run(SELECT.from(table).where(key))).map(later)));
+    }
+    await db.run(UPDATE('jod.mart.Active').set({ version: staged.version + 1 }).where({ measure: 'intercompany' }));
+  });
+  const recorded = (await pairExports()).length;
+  publish = true;
+  const response = await file('both');
+  assert.equal(publish, false, 'the new version was published during the request');
+  assert.deepEqual([response.status, response.body.error?.code], [409, 'VersionChanged']);
+  assert.equal((await pairExports()).length, recorded, 'nothing was recorded');
+});
+
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {
   await replaceList(db, 'admin', 'chart,account,nature,direction,state\nCHRT,400000,GOODS_SERVICES,,PROPOSED');
   assert.equal((await overview('both')).account_list_changed, true);

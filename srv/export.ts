@@ -236,6 +236,12 @@ export async function checkStillAllowed(db: any, user: any, companies: string[],
   if (lost) refuse(403, refusal);
 }
 
+// Inside a $batch there is one answer for all the requests in it: a file has no length or end of its own there.
+function refuseInBatch(): void {
+  const url = (cds as any).context?.http?.req?.originalUrl ?? '';
+  if (/\/\$batch\/?(\?|$)/i.test(url)) refuse(400, 'Ask for an export on its own, not inside a $batch');
+}
+
 /** A file of a service's own rows: who may see what is in it is settled by the service that builds them. */
 export interface OwnSheet {
   sheet: Sheet; format: 'csv' | 'xlsx'; version: number; file: string;
@@ -246,6 +252,7 @@ export interface OwnSheet {
 /** A small file a service builds from the rows its screen shows: limited, recorded and sent like any other export. */
 export async function exportSheet(db: any, user: any, subject: string, build: () => Promise<OwnSheet>) {
   const res = (cds as any).context?.http?.res;
+  refuseInBatch();
   const make = async () => {
     const { sheet, format, version, file, held, filter } = await build();
     if (sheet.rows.length > exportLimits[format]) refuse(422, 'Narrow the companies: too many rows for the file', 'TooManyRows');
@@ -269,10 +276,8 @@ export type ExportRefusal = (live: { version: number; published: string[] }) => 
 
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string },
   refusal?: ExportRefusal) {
-  const http = (cds as any).context?.http;
-  const res = http?.res;
-  // Inside a $batch there is one answer for all the requests in it: a file has no length or end of its own there.
-  if (/\/\$batch\/?(\?|$)/i.test(http?.req?.originalUrl ?? '')) refuse(400, 'Ask for an export on its own, not inside a $batch');
+  const res = (cds as any).context?.http?.res;
+  refuseInBatch();
   const held: Held = {};
   const gone = () => res?.destroyed === true;
   const release = () => {

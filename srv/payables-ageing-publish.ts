@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { stagePayablesAgeingEur } from './payables-ageing-eur.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { ControlTotal } from './invoiced.ts';
 import type { PayablesAgePublication } from './core-payables-ageing.ts';
@@ -17,9 +18,9 @@ const canonical = (rows: any[], fields: readonly string[]) => rows
 const sameRows = (left: any[], right: any[], fields: readonly string[]) => left.length === right.length &&
   canonical(left, fields).join('\n') === canonical(right, fields).join('\n');
 
-export function stagePayablesAgeing(db: any, load_id: string, expected: PayablesAgePublication): Promise<Staged> {
+export async function stagePayablesAgeing(db: any, load_id: string, expected: PayablesAgePublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, MEASURE, load_id, markers(expected.coverage), async (load) => {
+  const staged = await stageMeasure(db, MEASURE, load_id, markers(expected.coverage), async (load) => {
     if (load.source !== 'synthetic') throw new Error('Payables ageing accepts synthetic loads only');
     const [groups, coverage] = await Promise.all([
       db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id })),
@@ -32,13 +33,15 @@ export function stagePayablesAgeing(db: any, load_id: string, expected: Payables
     }
     return markers(storedCoverage as PayablesAgePublication['coverage']);
   });
+  await stagePayablesAgeingEur(db, staged.version, load_id);
+  return staged;
 }
 
 export async function stagePayablesAgeingFromSource(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   if (!Array.isArray(expected)) throw new Error('Payables Ageing control totals must be a list');
   const expectedRows = expected.map((row) => ({ ...row, period: row.period === undefined ? 'ALL' : row.period }));
-  return stageMeasure(db, MEASURE, load_id, expectedRows, async () => {
+  const staged = await stageMeasure(db, MEASURE, load_id, expectedRows, async () => {
     const [groups, coverage] = await Promise.all([
       db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id })),
       db.run(SELECT.from('jod.core.PayablesAgeCoverage').where({ load_id })),
@@ -106,6 +109,8 @@ export async function stagePayablesAgeingFromSource(db: any, load_id: string, ex
     return actual.sort((left, right) => [left.company_code, left.basis, left.currency].join('\0')
       .localeCompare([right.company_code, right.basis, right.currency].join('\0')));
   }, { mode: 'all' });
+  await stagePayablesAgeingEur(db, staged.version, load_id);
+  return staged;
 }
 
 export const publishPayablesAgeing = (db: any, version: number): Promise<void> => publishMeasure(db, 'payables-ageing', version);

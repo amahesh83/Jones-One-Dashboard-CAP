@@ -5,10 +5,22 @@
 @requires: 'DASH_Viewer'
 @impl    : './open-commitment-detail-service.ts'
 service OpenCommitmentDetailService {
+  // In EUR only (`currency_view` EUR): what a line's amounts were in, and the rate of the key date they were converted at.
+  aspect LineRate {
+    original_currency : String(3);
+    rate              : String;  // as SAP holds it; below zero it divides
+    rate_valid_from   : Date;
+    rate_type_used    : String(4);
+    rate_direction    : String(8);
+    rate_factor_from  : String;
+    rate_factor_to    : String;
+  }
+
   // One order line. `open` is the published open amount on the chosen basis; the other amounts are worked out from the
   // line's receipts and invoices for this page. When a page needs too many of those, they and `row_check` are empty,
   // never cut: the screen says there is too much history to show them.
-  type Row {
+  type Row : LineRate {
+    original_open     : String; // in EUR only: the open amount in `original_currency`
     row_key           : String;
     document_key      : String(10);
     line_key          : String(5);
@@ -42,6 +54,11 @@ service OpenCommitmentDetailService {
     filtered_total   : String; // the lines that match the filters and the search, not only this page
     filtered_rows    : Integer;
     ties             : Boolean; // true only when every condition holds
+    // In EUR only. A total with a line without a rate holds the converted part; it is null when no line has a rate.
+    rate_type             : String(4);
+    key_date              : Date;
+    lines_without_rate    : Integer;
+    filtered_without_rate : Integer;
     rows             : many Row; // one page
     next_marker      : String; // to ask for the page after; empty on the last one
   }
@@ -74,7 +91,9 @@ service OpenCommitmentDetailService {
     profit_centre   : String(10);
   }
   // A WAITING answer carries the state and the versions only.
-  type Document {
+  type Document : LineRate {
+    rate_type           : String(4); // in EUR only
+    original_open       : String;    // in EUR only
     state               : String; // READY or WAITING
     version             : Integer;
     detail_version      : Integer;
@@ -92,7 +111,7 @@ service OpenCommitmentDetailService {
     final_invoice       : Boolean;
     invoice_expected    : Boolean;
     return_item         : Boolean;
-    amounts             : many LineAmounts; // DOCUMENT, then LOCAL
+    amounts             : many LineAmounts; // DOCUMENT, then LOCAL; in EUR, EUR before them
     delivery_dates      : many DeliveryDate; // at most 100, in key order
     delivery_date_count : Integer; // all of them
     assignments         : many Assignment; // at most 100, in key order
@@ -109,6 +128,7 @@ service OpenCommitmentDetailService {
     value_document    : String;
     currency_local    : String(5);
     value_local       : String;
+    value_eur         : String; // in EUR only: at the line's rate of the key date; null when it has none
   }
   type History {
     state          : String; // READY, WAITING or NO_ROWS (the line has no receipt or invoice)
@@ -118,22 +138,28 @@ service OpenCommitmentDetailService {
     total_rows     : Integer; // of both types
     filtered_rows  : Integer; // of the type asked for
     fiscal_years   : many String(4); // the load's year, and any other year among this line's records
+    rate_type      : String(4); // in EUR only
     rows           : many HistoryRow; // one page, by posting date
     next_marker    : String;
   }
 
+  // `currency_view` EUR gives the company's category in EUR, whatever `basis` and `currency` say; `expected_rate_type`
+  // is the type on screen, another one is 409.
   // The values a person types have no length here: the handler checks them, so that no refusal repeats one.
   action explore(companies : String, company_code : String(4), basis : String(8), currency : String(3),
     category : String(24), expected_version : Integer, expected_detail_version : Integer,
     bucket : String, purchasing_group : String, supplier_code : String, date_from : Date, date_to : Date,
     open_min : String, open_max : String, search : String, sort : String, top : Integer,
-    marker : String) returns Explore;
+    marker : String,
+    currency_view : String, expected_rate_type : String) returns Explore;
 
   action document(companies : String, company_code : String(4), basis : String(8), currency : String(3),
     category : String(24), expected_version : Integer, expected_detail_version : Integer,
-    document_key : String, line_key : String) returns Document;
+    document_key : String, line_key : String,
+    currency_view : String, expected_rate_type : String) returns Document;
 
   action history(companies : String, company_code : String(4), basis : String(8), currency : String(3),
     category : String(24), expected_version : Integer, expected_detail_version : Integer,
-    document_key : String, line_key : String, type : String, top : Integer, marker : String) returns History;
+    document_key : String, line_key : String, type : String, top : Integer, marker : String,
+    currency_view : String, expected_rate_type : String) returns History;
 }

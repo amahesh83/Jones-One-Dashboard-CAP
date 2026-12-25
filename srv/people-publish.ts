@@ -4,6 +4,7 @@ import { sumExactAmounts } from './measures/people.ts';
 import type { ControlTotal } from './invoiced.ts';
 import type { PeopleGroup, PeoplePublication } from './core-people.ts';
 import { externalAmounts } from './core-people.ts';
+import { stagePeopleEur } from './people-eur.ts';
 
 const MEASURE = 'people';
 const GROUP_FIELDS = ['company_code', 'document_kind', 'currency_code', 'classification', 'amount_text',
@@ -180,7 +181,7 @@ export async function stagePeopleFromSource(
     ...valuedControls(valued, available),
   ] as unknown as ControlTotal[];
 
-  return stageMeasure(db, MEASURE, load_id, expectedMarkers, async () => {
+  const staged = await stageMeasure(db, MEASURE, load_id, expectedMarkers, async () => {
     const [actualCoverage, actualGroups] = await Promise.all([
       db.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id })),
       db.run(SELECT.from('jod.core.PeopleGroups').where({ load_id })),
@@ -200,4 +201,6 @@ export async function stagePeopleFromSource(
       ...valuedControls(actualGroups as GroupRow[], actualAvailable),
     ] as unknown as ControlTotal[];
   }, { mode: 'all' });
+  await stagePeopleEur(db, staged.version, load_id);
+  return staged;
 }

@@ -168,6 +168,19 @@ taken, else the first. It is kept in `jod.core.PeopleCreatorEmails`, outside RAW
 While `people.show_creator` is off no creator is listed, so nothing is read. Logs carry counts only; if a table cannot
 be read, People is published without addresses and the load is not affected.
 
+## Group currency EUR
+
+- Purchase orders only, for the orders and classes of the company currency totals. Each order line is converted at its
+  order date by the rule of Committed. A company with books in EUR keeps its books amount. Returns are not negated, as
+  in the other People amounts.
+- `People/GroupsEur` gives the totals by class and `People/CreatorsEur` by creator, at the administrator's rate type,
+  with the lines that have no rate counted. A group with no rate at all has no amount. `CreatorsEur` is refused while
+  creator display is off, and names follow the same permission as in `Creators`.
+- The lines behind the totals (`jod.core.PeopleEurLines`) hold a company, a class, amounts and a date: no order number
+  and no person.
+- Requisitions have no EUR figure: what the load holds for them is a price per unit, not a line value.
+- A failed EUR check holds back EUR for that rate type only. A load without rates gives no EUR figure.
+
 ## Parity and reconciliation
 
 `parity/people/input/ledger.csv` uses synthetic identifiers and reference commit

@@ -37,6 +37,7 @@ import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 import { companyBasisFirst, companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { datedText } from './date-format.js';
+import { SUPPLIER_CLASS_ORIGIN_NOTE } from './report-notes.js';
 import { DataDates } from './data-dates.jsx';
 import { AREA_MEASURES } from './data-dates-pages.js';
 
@@ -718,7 +719,7 @@ function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
   const parts = [
     source,
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
-    meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
+    meta.coveredFrom && meta.coveredTo ? `Coverage ${datedText(meta.coveredFrom)} to ${datedText(meta.coveredTo)}` : null,
     meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
     meta.readiness === 'partial' ? 'Partial coverage for the selected dates' : null,
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,
@@ -2165,6 +2166,7 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
         <HeadlinePanel descriptor={spendDescriptor} result={spendResult} hasScope={hasScope}
           reportTitle={titleFor('supplier-classes', 'Spend by supplier class')} onNavigate={onNavigate} onRetry={onRetry} />
       </div>
+      <p className="area-chart-note">{SUPPLIER_CLASS_ORIGIN_NOTE}</p>
     </section>
   );
 }

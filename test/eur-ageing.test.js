@@ -56,7 +56,7 @@ function sourceTotals(rows, base) {
 }
 
 // S003 keeps its books in EUR; S004 keeps them in BHD and orders in BHD, or in `ordersIn`.
-async function publish({ rates = true, damage, ordersIn = 'BHD', more = [] } = {}) {
+async function publish({ rates = true, damage, ordersIn = 'BHD', more = [], finished } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: ordersIn, ...(ordersIn === 'BHD' ? {} : { WKURS: '0.4' }) })
@@ -74,6 +74,10 @@ async function publish({ rates = true, damage, ordersIn = 'BHD', more = [] } = {
   }
   // The made-up orders expect no invoice; an open line needs one.
   await db.run(UPDATE('jod.raw.EKPO').set({ REPOS: 'X' }).where({ load_id }));
+  if (finished) {
+    const own = await db.run(SELECT.from('jod.raw.EKKO').columns('EBELN').where({ load_id, BUKRS: finished }));
+    await db.run(UPDATE('jod.raw.EKPO').set({ EREKZ: 'X' }).where({ load_id, EBELN: { in: own.map((row) => row.EBELN) } }));
+  }
   if (rates) {
     // The rate changes on the last day of the year: the key date takes the new one, not that of the order date.
     for (const [from, UKURS] of [['20260101', '2.5'], ['20261231', '2']]) {
@@ -171,6 +175,68 @@ test('a failed check holds EUR back, and company currency is still published', a
   }
 });
 
+test('one answer gives the bands of the chosen companies and their sums, in each currency view', async () => {
+  const { version } = await publish();
+  const ask = (user, more = '') => call(user, `commitment-ageing/summary(companies='all'${more})`);
+  const { status, body } = await ask('bob');
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual([body.readiness, body.key_date, body.version], ['ready', '2026-12-31', version]);
+  // Every band sum is the report's own.
+  const groups = (await call('bob', 'commitment-ageing/Groups?companies=all')).body.value;
+  const sumOf = (rows, field = 'open_commitment') => rows
+    .reduce((total, row) => addDecimal(total, parseDecimal(String(row[field]))), parseDecimal('0'));
+  const same = (text, value) => assert.equal(Number(text), Number(toFixedDecimal(value, 3)));
+  for (const list of ['bands', 'totals', 'band_totals', 'currency_totals']) assert.ok(body[list].length, list);
+  for (const row of [...body.bands, ...body.totals, ...body.band_totals, ...body.currency_totals]) {
+    const held = groups.filter((group) => ['company_code', 'basis', 'currency', 'bucket']
+      .every((key) => !row[key] || group[key] === row[key]));
+    same(row.total, sumOf(held));
+    assert.equal(row.lines, held.reduce((count, group) => count + group.lines, 0));
+  }
+  assert.deepEqual(body.coverage.map((row) => row.company_code), ['S003', 'S004']);
+  assert.ok(!body.eur, 'no EUR part unless asked for');
+
+  const own = (await ask('alice')).body;
+  assert.deepEqual([...new Set([...own.bands, ...own.totals].map((row) => row.company_code))], ['S003']);
+  assert.deepEqual(own.currency_totals.map((row) => row.lines),
+    own.totals.map((row) => row.lines), 'nothing of another company in a sum');
+  assert.equal((await ask('bob', ',expected_version=0')).status, 409);
+
+  const eur = (await ask('bob', ",currency_view='EUR',expected_version=" + version)).body;
+  assert.deepEqual(eur.currency_totals.map((row) => [row.currency, row.state]), [['EUR', 'ready']]);
+  assert.deepEqual([eur.eur.rate_type, eur.eur.date_rule, eur.eur.total], ['EURX', 'rate at key date', eur.currency_totals[0].total]);
+  const stored = (await call('bob', 'commitment-ageing/GroupsEur?companies=all')).body.value;
+  for (const row of [...eur.bands, ...eur.totals, ...eur.band_totals]) {
+    const held = stored.filter((group) => ['company_code', 'bucket'].every((key) => !row[key] || group[key] === row[key]));
+    assert.equal(Number(row.total), Number(toFixedDecimal(sumOf(held, 'amount_eur'), 2)), `${row.company_code} ${row.bucket}`);
+  }
+  assert.equal((await ask('bob', ",currency_view='EUR',expected_rate_type='M'")).status, 409);
+
+  // A reader's EUR sums hold their own companies only.
+  const alice = (await ask('alice', ",currency_view='EUR'")).body;
+  const s003 = eur.totals.find((row) => row.company_code === 'S003');
+  assert.deepEqual([...new Set([...alice.bands, ...alice.totals, ...alice.eur.companies].map((row) => row.company_code))], ['S003']);
+  assert.deepEqual(alice.currency_totals.map((row) => [row.total, row.lines]), [[s003.total, s003.lines]]);
+  assert.deepEqual(alice.band_totals.map((row) => [row.bucket, row.total]), alice.bands.map((row) => [row.bucket, row.total]));
+  assert.equal(alice.eur.total, s003.total);
+  assert.notEqual(eur.eur.total, s003.total, 'there is another company to leave out');
+
+  // Another rate type has its own figures: there is no M rate here, so S004 has no amount, never zero.
+  assert.equal((await set('M')).status, 204);
+  const other = (await ask('bob', ",currency_view='EUR',expected_rate_type='M'")).body;
+  assert.equal(other.eur.rate_type, 'M');
+  for (const list of [other.totals, other.bands, other.eur.companies]) {
+    for (const row of list.filter((row) => row.company_code === 'S004')) {
+      assert.deepEqual([row.total, row.state, row.lines_without_rate], [null, 'none', row.lines]);
+    }
+    assert.ok(list.some((row) => row.company_code === 'S004'));
+  }
+  assert.deepEqual(other.currency_totals.map((row) => [row.total, row.state]), [[s003.total, 'incomplete']]);
+  assert.deepEqual(other.band_totals.map((row) => row.state), ['incomplete']);
+  assert.deepEqual([...new Set(other.eur.not_converted.map((row) => `${row.currency} ${row.reason}`))], ['BHD no_rate']);
+  assert.equal((await set('EURX')).status, 204);
+});
+
 test('a document in a third currency is converted from that currency, at the rate of the set type', async () => {
   const { load_id } = await publish({ ordersIn: 'USD', more: [['EURX', 'USD', '0.8'], ['M', 'USD', '0.6'], ['P', 'USD', '0.7']] });
   const stored = await db.run(SELECT.from('jod.core.CommitmentAgeingLines').where({ load_id, company_code: 'S004' }));
@@ -181,5 +247,30 @@ test('a document in a third currency is converted from that currency, at the rat
     assert.deepEqual(body.value.map((row) => [row.rate_type, row.original_currency, Number(row.original_amount), Number(row.amount_eur), Number(row.rate)]),
       stored.map((line) => [rate_type, 'USD', Number(line.open_document), Math.round(Number(line.open_document) * rate * 100) / 100, rate]),
       rate_type);
+    // The one answer of the Home page adds the same lines.
+    const sum = (await call('bob', "commitment-ageing/summary(companies='S004',currency_view='EUR')")).body;
+    assert.deepEqual([sum.eur.rate_type, Number(sum.eur.total)],
+      [rate_type, stored.reduce((total, line) => total + Math.round(Number(line.open_document) * rate * 100), 0) / 100], rate_type);
+  }
+});
+
+test('a published company with nothing to convert shows zero in both currency views, also asked for alone', async () => {
+  await publish({ finished: 'S003' });
+  for (const companies of ['all', 'S003']) {
+    const { status, body } = await call('bob', `commitment-ageing/summary(companies='${companies}',currency_view='EUR')`);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.readiness, 'ready', companies);
+    const s003 = body.totals.find((row) => row.company_code === 'S003');
+    assert.deepEqual([s003.total, s003.state, s003.lines, s003.currency], ['0.00', 'ready', 0, 'EUR'], companies);
+    assert.deepEqual(body.eur.companies.find((row) => row.company_code === 'S003').total, '0.00');
+    if (companies === 'S003') {
+      assert.deepEqual([body.currency_totals.map((row) => row.total), body.eur.total, body.eur.state], [['0.00'], '0.00', 'ready']);
+    }
+    // In company currency the same company shows zero in its own currency.
+    const own = (await call('bob', `commitment-ageing/summary(companies='${companies}')`)).body;
+    assert.equal(own.readiness, 'ready', companies);
+    assert.deepEqual(own.totals.filter((row) => row.company_code === 'S003')
+      .map((row) => [row.basis, row.currency, Number(row.total), row.lines]), [['LOCAL', 'EUR', 0, 0]], companies);
+    assert.ok(own.currency_totals.some((row) => row.basis === 'LOCAL' && row.currency === 'EUR'), companies);
   }
 });

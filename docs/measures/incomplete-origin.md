@@ -6,7 +6,7 @@ dedicated report route and no export.** The required origins are a working rule,
 
 ## Definition
 
-For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when a required origin is absent. The calculation has no default for the required origins: the caller names them. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.
+For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when a required origin is absent. Which origins are required is a working rule, to be confirmed by Finance: every company is expected to have invoices both with and without a purchase order. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.
 
 ## Source fields
 
@@ -53,9 +53,10 @@ and rate type, with `po_total`, `non_po_total`, the number of lines and of lines
 amount. There is no combined total and nothing across companies, as in the other views.
 
 A company can lack an origin in one document currency (a `Groups` row on the DOCUMENT basis) and still have it in
-another; it then has no `GroupsEur` row. Before publication the sums are compared with the lines (check E3, with E1, E2,
-E4 and E5 on the lines themselves); a failed check holds EUR back and company and document currency are still
-published.
+another; it then has no `GroupsEur` row. Before publication the sums are compared with the lines, and the companies, missing
+origins and line counts with the report's own groups in company currency (check E3, with E1, E2, E4 and E5 on the lines
+themselves); a failed check holds EUR back and company and document currency are still published. A listed company
+whose amounts add up to zero shows 0.00.
 
 ## Sign and currency basis
 

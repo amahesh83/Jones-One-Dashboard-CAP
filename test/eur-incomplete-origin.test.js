@@ -7,6 +7,7 @@ import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildIncompleteOriginFromLoad } from '../srv/core-incomplete-origin.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { incompleteOriginEurFailures } from '../srv/incomplete-origin-eur.ts';
 import { publishIncompleteOrigin, stageIncompleteOriginFromLoad } from '../srv/incomplete-origin-publish.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
 import { grant, startServer } from './server.js';
@@ -127,6 +128,10 @@ test('a company whose invoices add up to zero shows zero in both views', async (
   await publish({ zero: true });
   assert.deepEqual((await own('bob'))[1], ['S002', 'BHD', null, 0, null, 'PO']);
   assert.deepEqual((await shown('bob'))[1], ['S002', 'EURX', null, 0, 'PO', 1, 0, 'ready']);
+  // A line of zero needs no rate, so a rate type without one for its currency shows 0.00 as well.
+  assert.equal((await set('M')).status, 204);
+  assert.deepEqual((await shown('bob'))[1], ['S002', 'M', null, 0, 'PO', 1, 0, 'ready']);
+  assert.equal((await set('EURX')).status, 204);
 });
 
 test('an amount too long in EUR has no rate, and cannot stop the company and document currency figures', async () => {
@@ -146,6 +151,18 @@ test('EUR sums that differ from their lines hold EUR back, and company currency 
   const held = await euro('bob');
   assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
   assert.deepEqual(await own('bob'), COMPANY_CURRENCY);
+});
+
+test('the EUR rows are held to the report own groups too: the same companies and lines', async () => {
+  const load_id = await invoiced();
+  await buildIncompleteOriginFromLoad(db, load_id);
+  assert.deepEqual(await incompleteOriginEurFailures(db, load_id), []);
+  // A line the report lists and the EUR rows do not hold.
+  await db.run(INSERT.into('jod.core.IncompleteOriginDetails').entries({
+    load_id, company_code: 'S001', basis: 'LOCAL', currency: 'JPY', origin: 'PO', row_key: 'MM-2026-5100000009/1',
+  }));
+  assert.deepEqual((await incompleteOriginEurFailures(db, load_id)).map((failed) => `${failed.check} ${failed.rate_type} ${failed.company_code}`),
+    ['E3 EURX S001', 'E3 M S001', 'E3 P S001']);
 });
 
 test('it is built on a checked Invoiced figure only, and fails where its lines no longer match it', async () => {

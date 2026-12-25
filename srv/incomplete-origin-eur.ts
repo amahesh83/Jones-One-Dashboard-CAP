@@ -53,8 +53,10 @@ const same = (stored: unknown, sum: unknown): boolean => (stored === null || sum
   : compareDecimal(parseDecimal(asText(stored)), parseDecimal(asText(sum))) === 0);
 
 /**
- * E3 for the stored EUR groups: the database adds up the Invoiced lines by company and origin, and every company that
+ * E3 for the stored EUR groups. The database adds up the Invoiced lines by company and origin, and every company that
  * lacks an expected origin has a row for each rate type with those sums and line counts, and no other company has one.
+ * The rows are also held to the report's own groups in company currency: the same companies, the same missing origins
+ * and the same number of lines.
  */
 export async function incompleteOriginEurFailures(db: any, load_id: string): Promise<EurFailure[]> {
   const { SELECT } = (cds as any).ql;
@@ -68,11 +70,17 @@ export async function incompleteOriginEurFailures(db: any, load_id: string): Pro
   for (const row of found) origins.set(row.company_code, (origins.get(row.company_code) ?? new Set()).add(row.origin));
   const missing = lacking(origins, WORKING_ORIGIN_RULE);
   const stored = await db.run(SELECT.from('jod.core.IncompleteOriginGroupsEur').where({ load_id }));
+  // The report's own groups: one company has one currency of its books.
+  const report = new Map<string, string>((await db.run(SELECT.from('jod.core.IncompleteOriginGroups')
+    .where({ load_id, basis: 'LOCAL' }))).map((row: any) => [row.company_code, row.missing_origins]));
+  const listed = new Map<string, number>((await db.run(SELECT.from('jod.core.IncompleteOriginDetails')
+    .where({ load_id, basis: 'LOCAL' }).columns('company_code', { func: 'count', args: [{ val: 1 }], as: 'lines' })
+    .groupBy('company_code'))).map((row: any) => [row.company_code, Number(row.lines)]));
   const failed: EurFailure[] = [];
   for (const rate_type of RATE_TYPES) {
     const held = new Map<string, any>(stored.filter((row: any) => row.rate_type === rate_type)
       .map((row: any) => [row.company_code, row]));
-    for (const company_code of new Set([...missing.keys(), ...held.keys()])) {
+    for (const company_code of new Set([...missing.keys(), ...held.keys(), ...report.keys()])) {
       const row = held.get(company_code);
       const own = found.filter((group: any) => group.company_code === company_code);
       const of = (origin: string) => own.find((group: any) => group.origin === origin);
@@ -80,7 +88,8 @@ export async function incompleteOriginEurFailures(db: any, load_id: string): Pro
       const lines = own.reduce((total: number, group: any) => total + Number(group.lines), 0);
       const open = own.reduce((total: number, group: any) => total + Number(group.lines) - Number(group[`count_${rate_type}`]), 0);
       if (!row || !missing.has(company_code) || !same(row.po_total, sum('PO')) || !same(row.non_po_total, sum('NON_PO'))
-        || Number(row.lines) !== lines || Number(row.lines_without_rate) !== open) {
+        || Number(row.lines) !== lines || Number(row.lines_without_rate) !== open
+        || row.missing_origins !== report.get(company_code) || Number(row.lines) !== listed.get(company_code)) {
         failed.push({ check: 'E3', rate_type, company_code });
       }
     }

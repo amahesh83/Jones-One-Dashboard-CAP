@@ -270,6 +270,75 @@ test('what the group partner list took out is told for the books a person holds,
   assert.equal((await overview('both')).partner_list_changed, true);
 });
 
+// Group currency EUR. The stored amounts are made up: every line at a rate of 1, except the yen sale, which has none.
+const eur = { currency_view: 'EUR' };
+const cell = (row, name) => row.eur.find((found) => found.name === name).eur;
+
+test('EUR is refused until the version has its figures, and nothing changes without asking for it', async () => {
+  const refused = await act('both', 'overview', { companies: 'all', ...eur });
+  assert.deepEqual([refused.status, refused.body.error.code], [424, 'EurNotAvailable']);
+  const plain = await overview('both');
+  assert.ok(!('group_eur' in plain) && !('eur_totals' in plain) && plain.pairs.every((row) => !row.eur?.length));
+
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+  for (const line of lines) {
+    const none = line.currency_code === 'JPY';
+    await db.run(UPDATE('jod.core.IntercompanyLines').set({
+      eur_eurx: none ? null : Number(line.amount).toFixed(2), eur_eurx_reason: none ? 'no_rate' : null,
+      eur_date: '2025-01-10', eur_date_source: 'translation',
+    }).where({ load_id, line_no: line.line_no }));
+  }
+  await db.run(INSERT.into('jod.core.EurRatesUsed').entries({
+    load_id, measure: 'intercompany', rate_type: 'EURX', currency: 'BHD', rate_date: '2025-01-10', used_type: 'EURX',
+    direction: 'wanted', valid_from: '2025-01-01', rate: '2.5', factor_from: '1', factor_to: '1', old: false, factors_differ: false,
+  }));
+  await db.run(INSERT.into('jod.mart.EurStatus').entries(
+    { measure: 'intercompany', version: staged.version, rate_type: 'EURX', state: 'incomplete', reason: 'made up' }));
+});
+
+test('in EUR each figure says whether it is complete, and the result stays the one of the document currency', async () => {
+  const body = await overview('both', eur);
+  assert.deepEqual([body.group_eur.rate_type, body.group_eur.eur_status, body.group_eur.oldest_rate], ['EURX', 'incomplete', '2025-01-01']);
+  const euro = of(body.pairs, 'ZB01', 'ZA01', 'EUR');
+  assert.deepEqual([cell(euro, 'bought').state, cell(euro, 'bought').total, cell(euro, 'sold').total, euro.eur_difference, euro.outcome],
+    ['ready', '2205.00', '2150.00', '55.00', 'NOT_SETTLED']);
+  // The amounts in document currency are the same as before.
+  assert.deepEqual(amounts(euro), ['BOTH', '2205.00', '2150.00', '55.00', 'NOT_SETTLED', '1500.00']);
+  const yen = cell(of(body.pairs, 'ZB01', 'ZA01', 'JPY'), 'sold');
+  assert.deepEqual([yen.state, yen.total ?? null, yen.lines_without_rate], ['none', null, 1]);
+  assert.deepEqual(yen.not_converted.map((row) => [row.currency, row.amount, row.lines, row.reason]), [['JPY', '5000', 1, 'no_rate']]);
+  // One total over every currency, never called complete while a line is left out.
+  const sold = body.eur_totals.find((row) => row.figure === 'SOLD' && row.state === 'CONFIRMED' && row.nature === 'ALL').eur;
+  assert.deepEqual([sold.state, sold.lines_without_rate], ['incomplete', 1]);
+  assert.match(sold.total, /^-?\d+\.\d{2}$/);
+
+  const pair = (await act('both', 'pair', { seller: 'ZB01', buyer: 'ZA01', ...eur })).body;
+  assert.ok(pair.blocks.every((block) => block.eur.lines === block.lines));
+  assert.ok(pair.held_back.every((block) => block.eur.state === 'ready'));
+});
+
+test('the lines and the document give each line its EUR amount or why it has none', async () => {
+  const body = await linesOf('both', eur);
+  assert.deepEqual([body.eur.state, body.eur.total, body.total], ['ready', '2205.00', '2205.00']);
+  assert.ok(body.rows.every((row) => row.amount_eur === Number(row.amount).toFixed(2) && row.rate === null));
+  const dinars = (await linesOf('both', { currency: 'BHD', ...eur })).rows[0];
+  assert.deepEqual([Number(dinars.rate), dinars.rate_valid_from, dinars.rate_direction], [2.5, '2025-01-01', 'wanted']);
+  const yen = (await linesOf('both', { currency: 'JPY', figure: 'SOLD', nature: null, ...eur })).rows[0];
+  assert.deepEqual([yen.amount_eur, yen.missing_reason, yen.amount], [null, 'no_rate', '5000']);
+  const document = (await act('both', 'document', { ...figure, line_no: body.rows[0].line_no, ...eur })).body;
+  assert.ok(document.group_eur && document.lines.every((row) => row.amount_eur !== null && row.amount !== null));
+});
+
+test('with one company EUR tells only its own book, and a changed rate type or another view is refused', async () => {
+  const body = await overview('one', eur);
+  assert.deepEqual(of(body.pairs, 'ZB01', 'ZA01', 'EUR').eur.map((found) => found.name).filter((name) => /sold/.test(name)), []);
+  assert.equal(of(body.pairs, 'ZB01', 'ZA01', 'EUR').eur_difference ?? null, null);
+  assert.ok(!/2150\.00/.test(JSON.stringify(body)));
+  const changed = await act('both', 'overview', { companies: 'all', ...eur, expected_rate_type: 'M' });
+  assert.deepEqual([changed.status, changed.body.error.code], [409, 'RateTypeChanged']);
+  assert.equal((await act('both', 'pair', { seller: 'ZB01', buyer: 'ZA01', currency_view: 'USD' })).status, 400);
+});
+
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {
   await replaceList(db, 'admin', 'chart,account,nature,direction,state\nCHRT,400000,GOODS_SERVICES,,PROPOSED');
   assert.equal((await overview('both')).account_list_changed, true);

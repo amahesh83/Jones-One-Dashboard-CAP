@@ -1,6 +1,6 @@
 // The intercompany report: the overview of the companies in scope, and one pair. Which pair is open is held only in
 // this component's memory. Every amount shown is one the service added up; the page adds and converts nothing.
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import { ReportFrame } from '../../report-frame.jsx';
@@ -32,9 +32,19 @@ export function useAction(name, body, key) {
   return { ...state, retry: () => setAttempt((value) => value + 1) };
 }
 
+// Reads the overview again and goes back to it: what a view under it needs when a newer version was published.
+const Refresh = createContext(null);
+const isStale = (error) => error.status === 409 || error.code === 'VersionChanged';
+
 export function Answer({ result, children }) {
+  const refresh = useContext(Refresh);
   if (result.loading) return <ReportStatePanel state="loading" skeleton="panel" />;
-  if (result.error) return <ReportStatePanel state="error" reason={errorWords(result.error)} onRetry={result.retry} retryLabel="Retry" />;
+  if (result.error) {
+    // Asking again with the old version would be refused again.
+    const stale = refresh && isStale(result.error);
+    return <ReportStatePanel state="error" reason={errorWords(result.error)} onRetry={stale ? refresh : result.retry}
+      retryLabel={stale ? 'Refresh' : 'Retry'} />;
+  }
   if (result.answer.state === 'WAITING') {
     return <ReportStatePanel state="error" reason="The totals do not agree with their lines, so nothing is shown."
       onRetry={result.retry} retryLabel="Check again" />;
@@ -191,9 +201,13 @@ function Report({ companies }) {
   const [pair, setPair] = useState(null);
   const overview = useAction('overview', { companies }, companies);
   const version = overview.answer?.version;
+  const refresh = () => {
+    setPair(null);
+    overview.retry();
+  };
   return (
     <Answer result={overview}>{(answer) => (pair
-      ? <PairView pair={pair} version={version} onBack={() => setPair(null)} />
+      ? <Refresh.Provider value={refresh}><PairView pair={pair} version={version} onBack={() => setPair(null)} /></Refresh.Provider>
       : <Overview answer={answer} onOpen={setPair} />)}</Answer>
   );
 }
@@ -203,6 +217,11 @@ const DEFINITION = [
   { label: 'Whose books', text: 'A company pair shows what each company booked. You see the book of each company you hold.' },
   { label: 'Not shown', text: "Whether a price is arm's length, why two books differ, or that cash left the bank. Export is not available yet." },
 ];
+
+const CURRENCIES = {
+  label: 'Company and document currency',
+  note: 'Booked totals are in company currency; pairs and their lines in document currency. Group EUR is not on this screen yet. The browser converts and adds nothing.',
+};
 
 function openScopePicker() {
   if (typeof document === 'undefined') return;
@@ -234,7 +253,7 @@ function Page({ view }) {
         dateSemantics="data-load"
         companyLabel={companyScopeText(view.companies)}
         onOpenCompanyPicker={openScopePicker}
-        currencyModes={[]}
+        currencyStated={CURRENCIES}
         question="Do the companies of the group agree what they bought and sold?"
         explanation="Goods and services each company booked as bought, against what the other booked as sold. Dividends, loans and migration entries stand apart."
         tabs={[['overview', 'Overview']]}

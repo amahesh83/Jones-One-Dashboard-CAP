@@ -59,6 +59,18 @@ test('the overview shows the pairs, hides what the person may not see, and opens
   await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
 });
 
+test('after a new version, Refresh reads the overview again', async ({ page }) => {
+  await open(page);
+  await expect(page.getByText('Company and document currency').first()).toBeVisible();
+  await page.route(/\/odata\/v4\/intercompany\/pair$/, (route) => route.fulfill({ status: 409, json: { error: { code: 'VersionChanged' } } }));
+  await page.getByRole('button', { name: 'ZB01 to ZA01' }).click();
+  await expect(page.getByText('The data has changed. Refresh.')).toBeVisible();
+  const again = page.waitForRequest(/\/intercompany\/overview$/);
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await again;
+  await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
+});
+
 test('on a phone the tables scroll, not the page', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();

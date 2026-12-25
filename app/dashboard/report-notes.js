@@ -435,7 +435,9 @@ export const CURRENCY_BASIS_OPTIONS = Object.freeze([
  *   { kind: 'tag', value, label, ... }          only one basis published
  *   { kind: 'none', value: null, label, ... }   no monetary amounts
  */
-export function basisControl({ currencyModes, value } = {}) {
+export function basisControl({ currencyModes, value, stated } = {}) {
+  // A report whose figures are in more than one currency at once says which, and offers no switch.
+  if (stated) return { kind: 'tag', value: 'stated', label: stated.label, options: [], note: stated.note };
   const modes = (Array.isArray(currencyModes) ? currencyModes : [])
     .filter((mode) => mode === 'DOCUMENT' || mode === 'LOCAL');
   const selected = value === 'document' || value === 'DOCUMENT' ? 'document' : 'company';

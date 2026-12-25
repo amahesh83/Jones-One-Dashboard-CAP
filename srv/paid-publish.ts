@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { stagePaidEur } from './paid-eur.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import { sameAmount, type ControlTotal } from './invoiced.ts';
 import { adjustExpected, persistMeasureExceptions, withMarkers, type MeasureException } from './measure-exceptions.ts';
@@ -97,7 +98,7 @@ export async function stagePaid(db: any, load_id: string, expected: ControlTotal
   // exchange a count-only marker on both sides instead (docs/blank-source-values.md §11.1 #1, §12 D1/D2).
   const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
   const adjustedClasses = withMarkers(adjustExpected(expectedClasses, exceptions, 'class'), exceptions, 'class');
-  return stageMeasure(db, 'paid', load_id, adjusted, async () => {
+  const staged = await stageMeasure(db, 'paid', load_id, adjusted, async () => {
     const rows = await db.run(SELECT.from('jod.core.PaidLines').where({ load_id }));
     const totals = new Map<string, ControlTotal>();
     for (const row of rows) {
@@ -143,6 +144,8 @@ export async function stagePaid(db: any, load_id: string, expected: ControlTotal
       })) throw new Error(`Paid class count or signed amount controls differ (${paidClassDiagnostic(classes, wantedClasses, expectedClasses.length)})`);
     return [...totals.values()];
   });
+  await stagePaidEur(db, staged.version, load_id);
+  return staged;
 }
 
 export const publishPaid = (db: any, version: number): Promise<void> => publishMeasure(db, 'paid', version);

@@ -4,6 +4,7 @@ import { diffReceivedReceipts, formatReceivedDiagnosis } from './received-diagno
 import {
   reconcileReceived, receivedExceptionBatches, type ReceivedException,
 } from './received-exceptions.ts';
+import { stageReceivedEur } from './received-eur.ts';
 import { RunProblem, persistRunProblems } from './run-problems.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { ControlTotal } from './invoiced.ts';
@@ -76,6 +77,7 @@ export async function stageReceived(
   // ControlTotals.basis is a String(8) column: the cast changes no stored value.
   const staged = await stageMeasure(db, 'received', load_id, reconciled.expected as ControlTotal[],
     async () => reconciled.actual as ControlTotal[]);
+  await stageReceivedEur(db, staged.version, load_id);
   if (options.run_id) {
     try {
       const expectedRows = await expectedReceivedReceipts(

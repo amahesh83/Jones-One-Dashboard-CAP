@@ -571,7 +571,7 @@ export function CompanyAmountsTable({
             {header('invNonPo', 'Invoiced · No PO', periods.invoiced)}
             {header('paid', 'Paid', periods.paid)}
             {header('committed', 'Committed', periods.committed)}
-            {header('open', 'Open balance', periods.open)}
+            {header('open', 'Open commitment', periods.open)}
             <th scope="col">PO &amp; invoice coverage</th>
           </tr>
         </thead>
@@ -1014,7 +1014,7 @@ export function FinancialsPanel({
   const metricDefs = [
     { key: 'invoiced', label: 'Invoiced', state: states.invoiced, report: 'invoiced', dateBasis: 'posting dates', noDates: false },
     { key: 'committed', label: 'Committed', state: states.committed, report: 'committed', dateBasis: 'PO document date', noDates: false },
-    { key: 'open', label: 'Open balance', state: states.open, report: 'open-commitment', dateBasis: 'no date range applies', noDates: true },
+    { key: 'open', label: 'Open commitment', state: states.open, report: 'open-commitment', dateBasis: 'no date range applies', noDates: true },
   ];
   const activeMetric = metricDefs.find((metric) => metric.key === selectedMetric) ?? metricDefs[0];
   const tableRows = groupCompanies.map((company) => {
@@ -1243,7 +1243,7 @@ export function FinancialsPanel({
                 <button type="button" key={card.key} className="jo-moneycard"
                   onClick={() => onOpen?.(card.report)}>
                   {content}
-                  {/* "Open Open balance report" read as a stutter; only that card needs the other verb. */}
+                  {/* "Open Open commitment report" read as a stutter; only that card needs the other verb. */}
                   <span className="visually-hidden">{card.label.startsWith('Open') ? 'View' : 'Open'} {card.label} report for {company.code}.</span>
                 </button>
               );
@@ -1560,7 +1560,7 @@ export function SingleCompanyDetail({
         <span>PO counts coverage dates</span>
         <b>{poRow?.date_from && poRow?.date_to ? `${datedText(poRow.date_from)} to ${datedText(poRow.date_to)}` : '—'}</b>
       </div>
-      {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open balance', states.open, true]].map(([label, state, noDates]) => {
+      {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open commitment', states.open, true]].map(([label, state, noDates]) => {
         const rows = rowsFor(state);
         const figures = figureOfRows(rows.rows, exact, formatOptions);
         const coverage = measureCoverage(state, [company.code]);
@@ -1766,7 +1766,7 @@ export function PublicationCoveragePanel({
         </p>
       )}
       <div className="jo-actions jo-space">
-        <button type="button" className="jo-btn" onClick={() => onOpen?.('reports')}>All reports</button>
+        <button type="button" className="jo-btn" onClick={() => onOpen?.('reports')}>Reports</button>
         <button type="button" className="jo-btn" onClick={() => onOpen?.('needs')}>Action centre</button>
         <button type="button" className="jo-btn" onClick={() => onOpen?.('information')}>Information</button>
         {onOpenScope && <button type="button" className="jo-btn" onClick={onOpenScope}>Change companies</button>}
@@ -1813,7 +1813,7 @@ export function PinnedReportsPanel({ areas, onOpen }) {
         </div>
         <div className="jo-actions">
           <button type="button" className="jo-btn" onClick={() => onOpen?.('reports')}>
-            <Icon name="folder" /> All reports
+            <Icon name="folder" /> Reports
           </button>
           <button type="button" className="jo-btn" onClick={() => onOpen?.('favourites')}>
             <Icon name="star" /> My favourites

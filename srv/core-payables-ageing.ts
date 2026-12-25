@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { calculatePayablesAgeing, type PayablesAgeRow, type PayablesAgeingSettings } from './measures/payablesAgeing.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
+import { MIGRATION_DOCUMENT_TYPES } from './migration-types.ts';
 import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import {
@@ -335,6 +336,7 @@ export async function buildPayablesAgeingFromLoad(
     else if (open && links.linked.has(headerKey)) addCount(openWithLink, company);
 
     const itemState = open ? 'OPEN' : 'CLEARED';
+    const migrated = MIGRATION_DOCUMENT_TYPES.includes(sourceText(header.BLART));
     const documentKey = `${String(item.GJAHR)}${String(item.BELNR)}`;
     if (documentKey.length > 20) throw new Error('Payables ageing keys exceed CORE storage width');
     const lineKey = String(item.BUZEI);
@@ -345,7 +347,7 @@ export async function buildPayablesAgeingFromLoad(
     ] as const) {
       rows.push({
         company_code: company, document_key: documentKey, line_key: lineKey, item_state: itemState,
-        dates: { posting_date: postingDate }, basis, currency, open_amount: amount,
+        dates: { posting_date: postingDate }, basis, currency, open_amount: amount, migrated,
       });
       const key = marker(company, basis, currency);
       const current = coverage.get(key) ?? {

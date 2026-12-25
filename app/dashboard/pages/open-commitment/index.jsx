@@ -8,6 +8,7 @@ import { panelStateForFailure, typedCount, typedMoney } from '../po-overview/pro
 import { useEffect, useRef, useState } from 'react';
 import { json, request, text } from '../../api.js';
 import styles from './styles.js';
+import OrderItems from './items.jsx';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import { buildHash } from '../../router.js';
@@ -187,7 +188,7 @@ function CompanyChart({ groups, more, version, currency, onSlice }) {
       <div><span className="dot" aria-hidden="true" />Open commitment</div>
       <div><span className="dot" aria-hidden="true" />Negative amount</div>
     </div>
-    <p className="open-commitment-chart-note">Version {version}. Current position, not a dated as-of position: the service returns no as-of date and the dashboard date range is not applied. Showing up to six complete company, basis and currency series from the currently loaded Groups rows; {currency === 'document' ? 'document currencies come first, and every company-currency series is drawn as well' : 'company-currency series come first and are all drawn, even beyond six'}. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented. Line-level open commitment detail is not published by this service, so no line drill is offered.</p>
+    <p className="open-commitment-chart-note">Version {version}. Current position, not a dated as-of position: the service returns no as-of date and the dashboard date range is not applied. Showing up to six complete company, basis and currency series from the currently loaded Groups rows; {currency === 'document' ? 'document currencies come first, and every company-currency series is drawn as well' : 'company-currency series come first and are all drawn, even beyond six'}. Bars compare categories within one currency only; each series uses its own relative scale, and the exact signed amount and line count appear beside every bar. Exact values for every loaded group are in the table below; unrequested rows are not represented. Order lines are listed from View items beside a PO group in the table.</p>
     {incomplete && <p className="open-commitment-chart-note">The final loaded series is omitted while more Groups may exist, because it could continue on the next page.</p>}
     {beyondPreview && <p className="open-commitment-chart-note">Additional complete loaded series are omitted from this compact preview and remain in the exact table.</p>}
     {!preview.length && <p role="status">No complete series is shown yet. Load more Groups to determine the final series boundary.</p>}
@@ -474,6 +475,24 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     category: effectiveSlice?.category ?? '',
   };
 
+  // The order lines stand below one PO group. The address holds its company, basis and currency, not the category.
+  const itemsGroup = effectiveSlice?.company_code && effectiveSlice.basis && effectiveSlice.currency
+    && (effectiveSlice.category ?? 'PO') === 'PO' && tableVersion !== null ? effectiveSlice : null;
+  const [focusItems, setFocusItems] = useState(false);
+  const itemsColumn = {
+    key: 'items',
+    label: 'Items',
+    sortable: false,
+    render: (row) => (row.category === 'PO' ? (
+      <button type="button" className="linkish"
+        aria-label={`View items: ${row.company_code}, ${row.basis} basis, ${row.currency}`}
+        onClick={() => {
+          setFocusItems(true);
+          applySlice({ company_code: row.company_code, basis: row.basis, currency: row.currency, category: 'PO' });
+        }}>View items</button>
+    ) : null),
+  };
+
   function renderRows(paged) {
     if (!data || tableVersion === null) return null;
     return (
@@ -483,7 +502,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         heading="Rows"
         tableLabel="Open Commitment groups table"
         tableClassName="plain-table open-commitment-table"
-        columns={GROUP_COLUMNS}
+        columns={[itemsColumn, ...GROUP_COLUMNS]}
         rowKey={(row) => `${row.company_code}|${row.category}|${row.basis}|${row.currency}`}
         service={SERVICE}
         entity="Groups"
@@ -538,7 +557,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       <p className="open-commitment-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
       {data && <p className="open-commitment-covers"><strong>{coversText(summary, data.version)}</strong></p>}
       <p>The global dashboard date range does not filter these groups. This is the current published position, not a dated as-of balance: the service returns no as-of date and no coverage date range, so dashboard dates are never applied as an as-of.</p>
-      <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. Line-level open commitment detail is not published, so no line drill is offered.</p>
+      <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. View items beside a PO group lists its order lines.</p>
       <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
       {data && <p className="open-commitment-version">{data.version === null ? 'No group version was returned for this scope.' : `Data version ${data.version}`}</p>}
     </section>
@@ -569,6 +588,19 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       {status}
       {loadingStatus}
       {data && (tableVersion === null ? noGroupsStatus : renderRows(true))}
+      {data && itemsGroup && (
+        <OrderItems
+          key={[view.companies, itemsGroup.company_code, itemsGroup.basis, itemsGroup.currency, tableVersion].join('|')}
+          companies={view.companies}
+          group={itemsGroup}
+          version={tableVersion}
+          ageGroup={itemsGroup.ageGroup}
+          onAgeGroup={(ageGroup) => choose({ ...itemsGroup, ageGroup })}
+          onBack={() => { setFocusItems(false); choose(null); }}
+          onRefresh={refreshReport}
+          focusOnOpen={focusItems}
+        />
+      )}
     </>
   );
   const exportsPanel = (

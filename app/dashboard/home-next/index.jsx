@@ -11,6 +11,7 @@ import { Companies } from './companies.jsx';
 import { useMeasure } from './data.js';
 import { moneyText } from './money.js';
 import { HOME_FIGURES, chosenCodes, figureView } from './model.js';
+import { Trend } from './trend.jsx';
 import styles from './styles.js';
 
 const MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment'];
@@ -143,12 +144,15 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
 }
 
 // The parts that show figures. They share one read per measure, so a figure and its column can never differ.
-function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope, onSelectCompany }) {
+const MONTHLY = Object.freeze({ url: 'odata/v4/invoiced/monthly', periodic: true });
+
+function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onSelectCompany }) {
   const invoiced = useMeasure(HOME_FIGURES[0], view);
   const paid = useMeasure(HOME_FIGURES[1], view);
   const committed = useMeasure(HOME_FIGURES[2], view);
   const open = useMeasure(HOME_FIGURES[3], view);
   const reads = { invoiced, paid, committed, open };
+  const [monthly, retryMonthly] = useMeasure(MONTHLY, view);
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   const figures = HOME_FIGURES.map((figure) => {
     const [state, retry] = reads[figure.key];
@@ -158,6 +162,11 @@ function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavi
     <>
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
+      <Trend state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
+        figure={figures[0].result} figureVersion={figures[0].result.version ?? null}
+        missing={figures[0].result.missing} bars={chartMode === 'bars'}
+        companies={companies.filter((company) => chosen.includes(company.code))}
+        exactFirst={amountMode === 'exact'} preferences={numberPreferences} />
       {chosen.length > 1 && (
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
           exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={onSelectCompany} />
@@ -168,7 +177,7 @@ function Loaded({ view, companies, chosen, amountMode, numberPreferences, onNavi
 
 export function HomeNextPage({
   view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onSelectCompany,
-  amountMode, numberPreferences,
+  amountMode, chartMode, numberPreferences,
 }) {
   const origin = useDataOrigin(...MEASURES);
   const chosen = chosenCodes(view, companies);
@@ -202,7 +211,7 @@ export function HomeNextPage({
     );
   } else {
     body = (
-      <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode}
+      <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
         onSelectCompany={onSelectCompany} />
     );

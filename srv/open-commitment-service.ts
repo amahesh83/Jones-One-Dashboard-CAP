@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { currencyTotals, eurTotals } from './currency-totals.ts';
 import { eurCell, eurFigures, eurGroups } from './eur-figures.ts';
 import { checkRateType, eurAsked, eurState, rateType } from './eur-read.ts';
 import { exportRows } from './export.ts';
@@ -33,7 +34,7 @@ async function summariseOpenCommitment(db: any, companies: string[], live: Live)
     company_code: g.company_code, basis: g.basis, currency: g.currency,
     total: formatAmount(String(g.total ?? '0'), g.currency, decimals), lines: Number(g.lines),
   }));
-  return { totals };
+  return { totals, currency_totals: currencyTotals(totals) };
 }
 
 // The same figures in group currency EUR (decision 37), by company.
@@ -47,10 +48,8 @@ async function summariseOpenCommitmentEur(db: any, live: Live, expected: unknown
   });
   const companies = [...eurGroups(rows, (row) => row.company_code)]
     .map(([company_code, group]) => ({ company_code, ...eurCell(group) }));
-  return {
-    totals: companies.map((row) => ({ basis: 'EUR', currency: 'EUR', ...row })),
-    eur: { ...note, date_rule: 'rate at key date', ...eurCell(rows), companies },
-  };
+  const eur = { ...note, date_rule: 'rate at key date', ...eurCell(rows), companies };
+  return { totals: companies.map((row) => ({ basis: 'EUR', currency: 'EUR', ...row })), currency_totals: eurTotals(eur), eur };
 }
 
 async function summary(db: any, companies: string[], data: any) {

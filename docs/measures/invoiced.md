@@ -49,6 +49,12 @@ the dates alone are not enough where a company has several document currencies. 
 filter but are counted only in `notes`, not in `total`. A
 month with no rows is absent, not zero (I11). A monthly average is **not** given: Finance has not defined it.
 
+## Over the chosen companies
+
+`summary` and `headline` carry `currency_totals`: one sum for each basis and currency over the chosen companies, counted
+as the headline counts (lines of unknown origin are in no sum). `monthly` carries `month_totals`, the same for each
+month. Currencies and bases are never added together. In EUR both hold the figure over the chosen companies.
+
 ## Parity cases
 
 1. `tests/fixtures/canonical-invoice-ledger-v1.csv` and `canonical-invoice-controls.json`.

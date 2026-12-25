@@ -68,7 +68,10 @@ export function figureView(state, codes, eur = false) {
   // Never company currency under a EUR label: without EUR figures there is no figure.
   if (eur) {
     if (!data?.eur) return { ...base, kind: 'error' };
-    return data.eur.companies?.length ? { ...base, kind: 'eur', eur: data.eur } : { ...base, kind: 'no-amounts' };
+    // One company reads its own cell of the answer, several the server's figure over them.
+    const companies = data.eur.companies ?? [];
+    const cell = total === 1 ? companies.find((row) => row.company_code === codes[0]) : companies.length ? data.eur : null;
+    return cell ? { ...base, kind: 'eur', eur: data.eur, cell } : { ...base, kind: 'no-amounts' };
   }
   const rows = (data?.totals ?? []).filter((row) => row.basis === 'LOCAL' && codes.includes(row.company_code));
   if (!rows.length) return { ...base, kind: 'no-amounts' };
@@ -91,6 +94,16 @@ export function figureView(state, codes, eur = false) {
 
 // Companies without an amount come last: no amounts in the period, then no invoices, then not published.
 const RANK = { amounts: 0, loading: 1, error: 1, stale: 1, 'no-amounts': 2, 'no-invoices': 3, unpublished: 4 };
+
+// Group currency EUR: every amount compares, highest first. A company with lines without a rate is not ranked among
+// the complete ones.
+export function orderCompaniesEur(rows, sort) {
+  if (sort === 'code') return orderCompanies(rows, sort);
+  const rank = (cell) => (cell.kind !== 'eur' ? 2 + RANK[cell.kind] : cell.cell.state === 'ready' ? 0 : 1);
+  const value = (cell) => (cell.kind === 'eur' && cell.cell.state === 'ready' ? cell.cell.total : null);
+  return [...rows].sort((a, b) => rank(a.cells[sort]) - rank(b.cells[sort])
+    || compareDescThenCode(value(a.cells[sort]), value(b.cells[sort]), a.code, b.code));
+}
 
 // Company currency: companies stay together by currency, the currency with most companies first, because amounts in
 // different currencies cannot be ranked. Inside a currency the chosen column, highest first.

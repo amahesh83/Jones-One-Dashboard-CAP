@@ -185,9 +185,9 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   const open = useMeasure(HOME_FIGURES[3], view, eur);
   const reads = { invoiced, paid, committed, open };
   const monthly = {
-    invoiced: useMeasure(MONTHLY, view),
-    paid: useMeasure(PAID_MONTHS, view),
-    committed: useMeasure(COMMITTED_MONTHS, view),
+    invoiced: useMeasure(MONTHLY, view, eur),
+    paid: useMeasure(PAID_MONTHS, view, eur),
+    committed: useMeasure(COMMITTED_MONTHS, view, eur),
   };
   const [origins, retryOrigins] = useMeasure(ORIGINS, view);
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
@@ -207,14 +207,14 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
     Object.values(reads).forEach(([, retry]) => retry());
   }, [mixed, view]);
   const figures = !mixed ? answered : answered.map((item) => (item.result.kind === 'eur'
-    ? { ...item, result: { kind: 'stale' } } : item));
+    ? { ...item, state: { loading: true }, result: { kind: 'stale' } } : item));
   const picked = companies.filter((company) => chosen.includes(company.code));
   const mix = mixView(origins, picked);
   // Each series by month sits beside its own figure: the same version, and the same companies left out.
   const series = figures.slice(0, 3).map(({ figure, result }) => {
     const [state, retry] = monthly[figure.key];
     return {
-      key: figure.key, label: figure.label, state, figure: result, onRetry: retry,
+      key: figure.key, label: figure.label, state, figure: mixed ? { kind: 'loading' } : result, onRetry: retry,
       onReload: () => { reads[figure.key][1](); retry(); },
     };
   });
@@ -225,21 +225,20 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
         coverage={coverage} onCoverage={setCoverage} />
-      {eur && <p className="hn-text">The monthly trend and the company figures are not in EUR yet. Choose Company currency to see them.</p>}
       <div className="hn-row">
-      {!eur && <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
-        bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} />}
+      <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
+        bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
       <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
         onNavigate={onNavigate} onMissing={() => setCoverage(true)} />
       </div>
-      {!eur && chosen.length === 1 && (
+      {chosen.length === 1 && (
         <Months series={series} company={companies.find((company) => company.code === chosen[0])}
           canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences}
-          wholeMonths={cutsAMonth(view.from, view.to)} />
+          wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
       )}
-      {!eur && chosen.length > 1 && (
+      {chosen.length > 1 && (
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
-          exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} />
+          exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} eur={eur} />
       )}
       <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={onNavigate}
         preferences={numberPreferences} />

@@ -114,3 +114,77 @@ test('choosing company currency again brings the company figures back', async ({
   await expect(figure(page, 'invoiced')).toContainText('2 currencies. Different currencies are not added');
   await expect(home(page).getByRole('region', { name: 'Companies' })).toBeVisible();
 });
+
+// Months at the versions of the figures: March has a line without a rate, April none with one.
+const month = (key, state, total, company_code) => ({ month: key, ...(company_code ? { company_code, basis: 'EUR', currency: 'EUR' } : null), state, total, lines: 2 });
+const MONTHS = [['2025-02', 'ready', '1000.00'], ['2025-03', 'incomplete', '9000.00'], ['2025-04', 'none', null]];
+
+async function serveMonths(page, { rateType = 'EURX' } = {}) {
+  for (const [key, version] of [['invoiced', 41], ['paid', 42], ['committed', 43]]) {
+    await page.route(new RegExp(`/odata/v4/${key}/monthly\\(`), (route) => {
+      const url = decodeURIComponent(route.request().url());
+      if (!url.includes("currency_view='EUR'")) return route.fulfill({ json: { readiness: 'ready', version: 1, not_published: [], months: [], month_totals: [] } });
+      return route.fulfill({ json: {
+        readiness: 'ready', version, not_published: [],
+        months: MONTHS.map(([name, state, total]) => month(name, state, total, 'T001')), month_totals: [],
+        eur: { rate_type: rateType, months: MONTHS.map(([name, state, total]) => month(name, state, total)) },
+      } });
+    });
+  }
+}
+
+const ranked = () => ({
+  ...answer(41, { total: '6000.00', state: 'incomplete', missing: 1 }),
+  eur: {
+    ...answer(41, { total: '6000.00', state: 'incomplete', missing: 1 }).eur,
+    companies: [{ company_code: 'T001', ...cell('ready', '1000.00', 2) }, { company_code: 'T002', ...cell('incomplete', '5000.00', 2, 1) }],
+    not_converted: [{ company_code: 'T002', currency: 'NOK', amount: '900.00', lines: 1, reason: 'no_rate' }],
+  },
+});
+
+test('the trend and the companies are in EUR; an incomplete month or company is said and not ranked', async ({ page }) => {
+  await serve(page, { invoiced: ranked });
+  await serveMonths(page);
+  await open(page);
+  await currency(page).getByRole('button', { name: 'Group EUR' }).click();
+  const trend = home(page).getByRole('region', { name: 'Monthly trend' });
+  await expect(trend.getByText('Group currency EUR')).toBeVisible();
+  await expect(trend.getByText('Incomplete: March 2025, April 2025.', { exact: false })).toBeVisible();
+  // March is the larger amount, but it is not complete.
+  await expect(trend.getByText(/^Highest: February 2025/)).toBeVisible();
+  await expect(trend.getByRole('button', { name: 'Apr 2025: incomplete invoiced, incomplete paid' })).toBeVisible();
+  const rows = home(page).getByRole('region', { name: 'Companies' }).locator('tbody tr');
+  // T002 has the larger converted part and still comes after the complete company.
+  await expect(rows.first()).toHaveAttribute('data-company', 'T001');
+  await expect(rows.nth(1)).toContainText('Incomplete');
+  await expect(rows.nth(1)).toContainText('Not converted: NOK 900.00 (1 line)');
+  await expect(rows.first()).not.toContainText('DKK');
+  await page.addScriptTag({ content: axe.source });
+  const violations = await home(page).evaluate(async (element) => (await element.ownerDocument.defaultView.axe.run(element)).violations.map((v) => v.id));
+  expect(violations).toEqual([]);
+});
+
+test('one company month by month in EUR reads Incomplete, never zero', async ({ page }) => {
+  await serve(page);
+  await serveMonths(page);
+  await open(page);
+  await currency(page).getByRole('button', { name: 'Group EUR' }).click();
+  await home(page).getByRole('region', { name: 'Companies' }).getByRole('button', { name: /Test Company North/ }).click();
+  const byMonth = home(page).getByRole('region', { name: 'Month by month' });
+  await expect(byMonth.getByRole('columnheader', { name: 'Invoiced, EUR' })).toBeVisible();
+  await expect(byMonth.getByRole('row', { name: /Mar 2025|March 2025/ })).toContainText('incomplete');
+  const april = byMonth.getByRole('row', { name: /Apr 2025|April 2025/ });
+  await expect(april).toContainText('Incomplete');
+  await expect(april).not.toContainText('0.00');
+  await expect(byMonth.getByRole('row', { name: /^Total/ })).toContainText('EUR 1,000.00');
+});
+
+test('months at another rate type than the figures are not drawn', async ({ page }) => {
+  await serve(page);
+  await serveMonths(page, { rateType: 'M' });
+  await open(page);
+  await currency(page).getByRole('button', { name: 'Group EUR' }).click();
+  const trend = home(page).getByRole('region', { name: 'Monthly trend' });
+  await expect(trend).toContainText('Data was updated.');
+  await expect(trend.locator('.hn-month')).toHaveCount(0);
+});

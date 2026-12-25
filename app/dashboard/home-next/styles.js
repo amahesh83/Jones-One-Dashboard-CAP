@@ -30,6 +30,7 @@ ${eurPartStyles}
 .hn-rows dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-weight: 600; }
 .hn-when { margin: auto 0 0; color: var(--jo-sub); font-size: .8rem; }
 .hn-short { margin: 0; color: var(--status-text, var(--jo-amber)); font-weight: 700; font-size: .9rem; }
+.hn-plot .hn-dot.short, .hn-plot .hn-bar.short { opacity: .4; }
 .hn-figure .eur-label { margin: 0; color: var(--jo-sub); font-size: .8rem; }
 .hn-link { min-height: 28px; padding: 0; border: 0; background: none; color: var(--jo-blue); font: inherit; font-size: .84rem; font-weight: 600; text-align: left; text-decoration: underline; cursor: pointer; }
 .hn-link.warn { color: var(--status-text, var(--jo-amber)); }

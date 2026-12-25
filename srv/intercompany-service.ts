@@ -137,6 +137,9 @@ async function overview(db: any, held: string[], expected: unknown) {
   const head = { version: live.version, published_at };
   if (pairs.some((pair: any) => !pair.ties)) return { state: 'WAITING', ...head };
   const byNumber = new Map(lines.map((line) => [line.line_no, line]));
+  const reported: any[] = await db.run((cds as any).ql.SELECT.from('jod.mart.ControlTotals').columns('company_code')
+    .where({ measure: 'intercompany', version: live.version }));
+  const holdsAll = reported.every((row) => companies.has(row.company_code));
   const [build] = await stored(db, 'Builds', live.load_id);
   return {
     state: 'READY', ...head,
@@ -151,10 +154,11 @@ async function overview(db: any, held: string[], expected: unknown) {
         .map((row) => ({ ...row, nature: 'ALL', reason: '' })),
     ],
     pairs: pairs.map((pair: any) => pair.row),
-    // A point about a line is counted only for a person who holds its company.
+    // A point about a line is counted only for a person who holds its company. One about a partner or an account can
+    // come from any book, so it is counted only for a person who holds every company of the report.
     points: counted((await stored(db, 'Points', live.load_id))
       .filter((point: any) => {
-        if (point.line_no === null) return true;
+        if (point.line_no === null) return holdsAll;
         const line = byNumber.get(point.line_no);
         return line !== undefined && (!TWO_BOOKS.has(point.code) || companies.has(line.partner_company));
       }).map((point: any) => point.code)),
@@ -209,7 +213,6 @@ function lineRows(db: any, user: any, load_id: string, companies: Set<string>, t
         nature_proposed: Boolean(line.nature_proposed), currency: line.currency_code,
         amount: amountOf(line.amount, line.currency_code), local_currency: line.local_currency,
         local_amount: amountOf(line.local_amount, line.local_currency),
-        eur_eurx: amountOf(line.eur_eurx, 'EUR'), eur_m: amountOf(line.eur_m, 'EUR'), eur_p: amountOf(line.eur_p, 'EUR'),
         eur_date: line.eur_date, eur_date_source: line.eur_date_source,
         order_number: line.order_number || null,
         ...(named ? { reference_text: line.reference_text, header_text: line.header_text } : {}),

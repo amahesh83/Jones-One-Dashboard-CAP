@@ -100,6 +100,8 @@ One record for each supplier or customer number. Evidence, in order:
 - **Paid is the Paid measure, not a second rule**: the same lines, signs, months and reversals (a KA
   reversal of a KZ payment included), so the two reports cannot disagree. The specification first
   described its own rule; Finance confirms this choice later.
+- The report is built only when the Paid figure of the same load passed its check. A refused Paid build
+  leaves its lines stored, so the lines alone are not enough.
 - For its group currency amount a paid line is dated by its payment document. When that document is not in
   the load, the line has no date and says so; it has no EUR amount unless it is already in EUR.
 - "Paid on account, not yet cleared" is shown as its own line in the detail and is never added to Paid.
@@ -254,6 +256,9 @@ not known; 100,000 or more and a multiple of 50,000 first, PROPOSED); booked as 
 purchase; nature not known, by reason; account not confirmed (one for each account that gave a nature); reference or text says dividend, div, loan or
 interest while the nature is goods and services or not known (shown as "Text says ..."); migration entries,
 by company, partner and currency; chain without an order; own supplier or customer.
+
+A person is counted the points of the lines in the books they hold. A point about a partner or an account
+belongs to no line, so it is counted only for a person who holds every company of the report.
 
 ## Sign and currency basis
 

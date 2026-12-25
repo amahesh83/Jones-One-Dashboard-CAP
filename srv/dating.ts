@@ -30,6 +30,7 @@ export const DATING: Record<string, Basis> = {
   lifecycle: { basis: NOT_STORED },
   'incomplete-origin': { basis: NOT_STORED },
   allocation: { basis: NOT_STORED },
+  intercompany: { basis: 'posting date', entity: 'jod.core.IntercompanyLines', from: 'posting_date', to: 'posting_date' },
 };
 
 export interface Dating {

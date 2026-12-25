@@ -24,7 +24,7 @@ const set = (value) => call('root', 'settings/set', {
 const COMPANIES = [['S001', 'JPY'], ['S002', 'EUR'], ['S003', 'BHD']];
 const RATES = [['EURX', '20260101', '2.5'], ['EURX', '20260201', '2'], ['P', '20260101', '3'], ['M', '20260201', '2.2']];
 
-async function publish({ rates = RATES } = {}) {
+async function publish({ rates = RATES, free = false } = {}) {
   const load_id = randomUUID();
   const own = { load_id, source: 'synthetic', MANDT: '300' };
   const insert = (table, entries) => db.run(INSERT.into(`jod.raw.${table}`).entries(entries));
@@ -43,6 +43,8 @@ async function publish({ rates = RATES } = {}) {
     event('4500000001', '5000000002', '20260205', '0.500', 'JPY', 'H'),
     event('4500000002', '5000000003', '20260121', '1.000', 'EUR'),
     event('4500000003', '5000000004', '20260122', '1.000', 'BHD'),
+    // Free: a receipt of nothing, on a day for which M has no rate.
+    ...free ? [event('4500000001', '5000000005', '20260125', '0.000', 'JPY')] : [],
   ]);
   await buildReceived(db, load_id);
   // The source's own totals, taken from the built rows: the EUR figures are what is under test.
@@ -114,4 +116,27 @@ test('a receipt without a rate has no amount and says why', async () => {
   const file = await call('bob', `received/exportLinesEur(companies='all',format='csv',expected_version=${version})`);
   assert.equal(file.status, 200, String(file.body));
   for (const line of [/rate_type,EURX/, /date_rule,posting date/]) assert.match(file.body, line);
+});
+
+// The EUR figures are columns of the report's own rows, so the two lists must name the same receipts with the same
+// amounts: a view that lost a row would show a smaller sum in EUR.
+test('the EUR lines are the receipts of the report, none lost and none added', async () => {
+  await publish();
+  const keys = ['company_code', 'document_key', 'line_key', 'year_key', 'receipt_key', 'receipt_line', 'account_assignment', 'posting_date'];
+  const named = (rows) => rows.map((row) => keys.map((key) => row[key]).join('|')).sort();
+  const own = (await call('bob', 'received/Events?companies=all')).body.value;
+  assert.equal(own.length, 4);
+  assert.deepEqual(named((await lines('bob')).body.value), named(own));
+});
+
+test('a receipt of zero needs no rate: 0.00 EUR under a type that has no rate for its day', async () => {
+  const { load_id, version } = await publish({ free: true });
+  assert.equal((await set('M')).status, 204);
+  const rows = (await lines('bob', "&$filter=posting_date eq 2026-01-25")).body.value;
+  assert.deepEqual(rows.map((row) => [Number(row.amount_eur), row.eur_status, row.missing_reason, row.rate, row.rate_type_used]),
+    [[0, 'no_rate_needed', null, null, null]]);
+  assert.deepEqual(await failed(version), []);
+  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ load_id, measure: 'received', rate_type: 'M' }));
+  assert.deepEqual(gaps.map((row) => [row.company_code, row.lines]).sort(), [['S001', 1], ['S003', 1]]);
+  assert.equal((await set('EURX')).status, 204);
 });

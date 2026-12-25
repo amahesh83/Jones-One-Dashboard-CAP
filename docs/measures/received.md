@@ -65,6 +65,7 @@ F7 keeps the STOPs: malformed values (currency, date, amount), blank amounts, am
 - The date filter is the posting date, as in company currency, so EUR moves no line.
 - `LinesEur` and its export hold one row for each receipt at the administrator's rate type. A screen adds them by
   company with `currency` in the grouping, and counts `eur_status` `missing_rate` lines.
+- A receipt that needs no rate (both amounts zero) shows 0.00 with status `no_rate_needed`.
 - A line without a rate has no EUR amount. A failed EUR check holds back EUR for that rate type only.
 - A load without rates gives no EUR figure.
 

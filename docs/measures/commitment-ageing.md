@@ -41,6 +41,15 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
   rate counted; `LinesEur` gives the same lines one by one, for one company. Both have an export.
 - The lines and the age bands of a company are those of the company currency figures. A failed EUR check holds back EUR
   for that rate type only. A load without rates gives no EUR figure.
+- In `summary`, a published company with no line in the age bands shows zero, not nothing: 0.00 in EUR, and in
+  company currency zero in its own currency (basis `LOCAL`).
+
+## One answer for the Home page
+
+`summary` gives the age bands of the chosen companies the reader may see: per company, basis, currency and band, and
+summed over those companies, always within one currency. It names the key date and, for each company, the lines in the
+report and the lines left out by its look-back window, so that a total can say what it covers. In EUR the same sums come
+with what could not be converted and the rates used.
 
 ## Parity
 

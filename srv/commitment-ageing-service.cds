@@ -1,4 +1,5 @@
 using { jod.mart } from '../db/mart';
+using { EurFigures } from './eur-types';
 
 @path    : 'commitment-ageing'
 @requires: 'DASH_Viewer'
@@ -10,6 +11,45 @@ service CommitmentAgeingService {
   // The same in group currency EUR, at the administrator's rate type (srv/eur-read.ts).
   @readonly entity GroupsEur as projection on mart.CommitmentAgeingGroupsEur;
   @readonly entity LinesEur as projection on mart.CommitmentAgeingLinesEur;
+
+  // One sum: of a company or, with no company_code, over the chosen companies; of one age band or, with no bucket,
+  // of all of them. Never over two currencies.
+  type Sum {
+    company_code : String(4);
+    basis        : String(8); // DOCUMENT or LOCAL currency, or EUR
+    currency     : String(3);
+    bucket       : String(8); // 0-30, 31-60, 61-90 or 91+ days since the order date
+    total        : String;    // exact decimal text in the currency's own places
+    lines        : Integer;
+    state        : String(10); // in EUR only
+    lines_without_rate : Integer;
+  }
+
+  // What the report of a company counts, and what its look-back window leaves out.
+  type CompanyCoverage {
+    company_code         : String(4);
+    included_lines       : Integer;
+    lines_outside_window : Integer;
+    lines_truncated      : Boolean;
+  }
+
+  type Summary {
+    readiness       : String; // ready or no-data
+    version         : Integer;
+    key_date        : Date;   // the business date the ages count to, and whose rate the EUR figures take
+    not_published   : many String;
+    coverage        : many CompanyCoverage;
+    bands           : many Sum; // per company and age band
+    totals          : many Sum; // per company
+    band_totals     : many Sum; // per age band over the chosen companies
+    currency_totals : many Sum; // over the chosen companies
+    eur             : EurFigures; // in EUR only
+  }
+
+  // `currency_view` EUR gives group currency EUR; `expected_rate_type` is the type on screen: another one is 409.
+  function summary(
+    companies : String, expected_version : Integer, currency_view : String, expected_rate_type : String
+  ) returns Summary;
 
   function exportCoverage(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;

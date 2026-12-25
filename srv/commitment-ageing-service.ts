@@ -1,7 +1,9 @@
 import cds from '@sap/cds';
+import { recordQuery } from './audit.ts';
+import { summariseAgeing } from './commitment-ageing-summary.ts';
 import { exportRows } from './export.ts';
 import { scopeReads } from './scoped-service.ts';
-import { refuse } from './scope.ts';
+import { chosenCompanies, refuse } from './scope.ts';
 
 function oneCompany(value: unknown): boolean {
   if (typeof value !== 'string' || value.toLowerCase() === 'all') return false;
@@ -13,6 +15,13 @@ export default class CommitmentAgeingService extends (cds as any).ApplicationSer
     scopeReads(this, 'commitment-ageing', 'Snapshot');
     (this as any).before('READ', ['Lines', 'LinesEur'], (req: any) => {
       if (!oneCompany(req.req?.query.companies)) req.reject(400, 'Choose one company for the commitment-ageing line list');
+    });
+    (this as any).on('summary', async (req: any) => {
+      const db = (cds as any).db;
+      const companies = await chosenCompanies(db, req.user.id, req.data.companies);
+      const answer = await summariseAgeing(db, companies, req.data);
+      await recordQuery(db, req.user.id, 'CommitmentAgeingService.summary', JSON.stringify(req.data));
+      return answer;
     });
     for (const entity of ['Coverage', 'Groups', 'GroupsEur']) {
       (this as any).on(`export${entity}`, (req: any) => exportRows((cds as any).db, req.user, req.data,

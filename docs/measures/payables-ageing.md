@@ -38,6 +38,19 @@ the day of the upload, not an invoice date. They stay in the payable, in a group
 `MIGRATED` instead of an age bucket (owner's decision, 24 December 2026). The report total and the source control
 count them like any other item.
 
+## Group currency EUR
+
+Server only (decision 37; `docs/measures/group-currency.md`); no screen shows it yet. Built from a load that holds rates.
+
+- Every item the age groups count is converted at the **key date** (`rate at key date`), from the company currency
+  amount where the books are in EUR, and the document currency amount otherwise.
+- `GroupsEur` holds one row for each company, age group and rate type: the converted amount, the number of items and how
+  many have no rate. An item without a rate is missing, never zero.
+- `totalsEur` gives one figure for each published company and one over the chosen companies. A published company with
+  nothing open is 0.00.
+- The items are stored for the checks E1 to E5 as amounts only, with no document, vendor or item number.
+- Special G/L items stay outside, as above, and have no EUR figure. There is no export, as for the other currencies.
+
 ## What is now implemented from real RAW
 
 `srv/core-payables-ageing.ts` adds `buildPayablesAgeingFromLoad(db, load_id, { settings, as_of,

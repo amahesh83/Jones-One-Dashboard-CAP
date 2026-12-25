@@ -92,8 +92,7 @@ test('Group EUR shows the total, companies and age groups, and no company-curren
 
   await expect(page).toHaveURL(/#\/report\/payables-ageing\?currency=EUR$/);
   await expect(page.getByText('EUR, rate type EURX, rate at key date', { exact: true })).toBeVisible();
-  await expect(report(page)).not.toContainText('As of —');
-  await expect(page.getByText('As of 30 Jun 2026').first()).toBeVisible();
+  await expect(report(page)).toContainText('As-of snapshot · 30 Jun 2026');
   await expect(page.getByText('Simple sum of the companies. Trade between group companies is not removed.')).toBeVisible();
   await expect(page.getByText('Not published, so not in these figures: S006.')).toBeVisible();
   await expect(page.getByText('Open invoices, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);

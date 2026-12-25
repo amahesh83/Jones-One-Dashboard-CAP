@@ -336,6 +336,11 @@ test('partial publication shows a missing age basis as pending and does not inve
   await expect(panel.getByText(/Empty rows do not establish a zero/i)).toHaveCount(0);
 });
 
+// Group EUR can be chosen only when the server has it, so the page asks for the EUR totals too. That read is a
+// function: its companies stand in the address, not in the query.
+const eurReads = (requests) => requests.map(({ path }) => path.split('/').pop()).filter((name) => name.startsWith('totalsEur('));
+const entityReads = (requests) => requests.filter(({ path }) => !path.includes('/totalsEur('));
+
 test('unpublished selection shows the 424 not-published state and no rows', async ({ page }) => {
   const mock = await mockPayablesAgeing(page, { unpublished: true });
   await openPayablesAgeing(page);
@@ -352,8 +357,9 @@ test('unpublished selection shows the 424 not-published state and no rows', asyn
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveCount(0);
-  expect(mock.requests).toHaveLength(1);
-  expect(mock.requests[0].path.endsWith('/Coverage')).toBe(true);
+  expect(entityReads(mock.requests)).toHaveLength(1);
+  expect(entityReads(mock.requests)[0].path.endsWith('/Coverage')).toBe(true);
+  expect(eurReads(mock.requests)).toEqual(["totalsEur(companies='S001,S002')"]);
   await panel.getByRole('tab', { name: 'Exports' }).click();
   await expect(panel.getByRole('button', { name: /CSV|Excel|export/i })).toHaveCount(0);
 });
@@ -379,7 +385,8 @@ test('a copied link carries no company list and asks for a fresh scope before re
   const panel = page.getByRole('region', { name: 'Payables Ageing report' });
   await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' }).getByRole('row', { name: /S001/ }).first()).toBeVisible();
   await expect(panel.getByText('S002', { exact: true })).toHaveCount(0);
-  expect(firstMock.requests.every(({ query }) => query.get('companies') === 'S001')).toBe(true);
+  expect(entityReads(firstMock.requests).every(({ query }) => query.get('companies') === 'S001')).toBe(true);
+  expect(eurReads(firstMock.requests)).toEqual(["totalsEur(companies='S001')"]);
   expect(page.url()).not.toContain('companies');
   expect(page.url()).toContain('#/report/payables-ageing');
 
@@ -399,8 +406,9 @@ test('a copied link carries no company list and asks for a fresh scope before re
   const copiedCoverage = copiedPanel.getByRole('region', { name: 'Payables Ageing coverage table' });
   await expect(copiedCoverage.getByRole('row', { name: /S002 DOCUMENT JPY/ })).toBeVisible();
   await expect(copiedCoverage.getByRole('row', { name: /S001/ })).toHaveCount(0);
-  expect(copiedMock.requests.length).toBeGreaterThan(0);
-  expect(copiedMock.requests.every(({ query }) => query.get('companies') === 'S002')).toBe(true);
+  expect(entityReads(copiedMock.requests).length).toBeGreaterThan(0);
+  expect(entityReads(copiedMock.requests).every(({ query }) => query.get('companies') === 'S002')).toBe(true);
+  expect(eurReads(copiedMock.requests)).toEqual(["totalsEur(companies='S002')"]);
   expect(copied.url()).not.toContain('companies');
 });
 

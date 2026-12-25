@@ -91,6 +91,21 @@ test('on a phone the cards stack and nothing scrolls sideways', async ({ page })
   expect(share.x).toBeGreaterThanOrEqual(name.x + name.width);
 });
 
+test('a report published for none of the chosen companies needs attention', async ({ page }) => {
+  await serve(page);
+  // The service's own answer: 424, not an empty list.
+  await page.route('**/odata/v4/paid/summary**', (route) => route.fulfill({
+    status: 424,
+    json: { error: { message: 'Paid has not been published for this selection', code: 'SourceNotPublished' } },
+  }));
+  await open(page);
+  await expect(attention(page)).toContainText('3 companies have figures missing');
+  await expect(attention(page)).not.toContainText('Nothing needs attention');
+  await page.getByRole('region', { name: 'Companies', exact: true }).getByRole('button', { name: /Test Company One/ }).click();
+  await expect(attention(page)).toContainText('1 company has figures missing');
+  await expect(attention(page)).not.toContainText('Nothing needs attention');
+});
+
 // AUD-61: no text on a screen may be smaller than 12 px.
 const smallText = (page) => page.evaluate(() => [...document.querySelectorAll('.home-next, .home-next *, [role="dialog"] *')]
   .filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())

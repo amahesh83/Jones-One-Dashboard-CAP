@@ -106,7 +106,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['project-costs', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['incomplete-origin', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['project-costs', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
   // Intercompany is built on a checked Paid figure only, and says so when there is none.
   assert.match(result.measures.find((m) => m.measure === 'intercompany').problem, /needs a checked Paid figure/);
   assert.equal(await activeVersion(db, 'intercompany'), null);
@@ -1768,7 +1768,7 @@ test('a rebuild builds again a measure whose version failed, on the kept load an
   const rawBefore = (await db.run(SELECT.from('jod.raw.EKBE'))).length;
   const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
   assert.deepEqual([second.status, second.problem, second.load_id], ['published', '', first.load_id], 'same load, no new one');
-  assert.deepEqual(second.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published']], 'fiscal periods are built from the invoice lines, so they are rebuilt with them');
+  assert.deepEqual(second.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['incomplete-origin', 'published']], 'fiscal periods and incomplete origin are built from the invoice lines, so they are rebuilt with them');
   assert.equal(await activeVersion(db, 'invoiced'), 2, 'the failed version keeps its number: version 1 is still the failed attempt, the new build is version 2');
   const versions = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }).orderBy('version'));
   assert.deepEqual(versions.map((v) => [v.version, v.status]), [[1, 'failed'], [2, 'checked']]);
@@ -1804,7 +1804,7 @@ test('a rebuild through the run clears a measure\'s report and writes each liste
   // invoice lines, and only Invoiced's own check counts the listed rows in (the adjusted control); fiscal periods
   // are checked against the source's unadjusted totals, so they differ and it is honestly not published. The run
   // is partial: that is the expected outcome of this synthetic setup, not a silent success.
-  assert.deepEqual(second.measures.map((m) => m.measure), ['invoiced', 'fiscal-periods'], 'the dependent is planned with it');
+  assert.deepEqual(second.measures.map((m) => m.measure), ['invoiced', 'fiscal-periods', 'incomplete-origin'], 'the dependents are planned with it');
   assert.equal(outcome('fiscal-periods').status, 'not-published');
   assert.match(outcome('fiscal-periods').problem, /^Control totals differ: S001 2026-01 DOCUMENT BHD; S001 2026-01 LOCAL JPY/);
   assert.equal(second.status, 'partial');
@@ -1835,7 +1835,7 @@ test('fiscal periods follow the invoice lines: rebuilt together, or the invoice 
   // Invoiced failed, fiscal periods never built: asking for invoiced brings fiscal periods in.
   const db2 = await fresh(TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r)));
   const load2 = (await runNow(db2, 'admin1', config())).load_id;
-  assert.deepEqual((await planRebuild(db2, load2, order, ['invoiced'])).run, ['invoiced', 'fiscal-periods']);
+  assert.deepEqual((await planRebuild(db2, load2, order, ['invoiced'])).run, ['invoiced', 'fiscal-periods', 'incomplete-origin']);
   // Fiscal periods asked alone, invoiced not live: fiscal periods alone (they read whatever invoice lines are there; asking for them says so).
   assert.deepEqual((await planRebuild(db2, load2, order, ['fiscal-periods'])).run, ['fiscal-periods']);
   // Invoiced would be rebuilt but fiscal periods are live from its lines: neither is touched, with a reason.
@@ -1898,5 +1898,5 @@ test('a queued request keeps rebuild and the measure list until a task claims it
   assert.equal(result.code, 0, result.message);
   const [done] = await db.run(SELECT.from('jod.load.Runs').where({ run_id }));
   assert.deepEqual([done.status, done.load_id], ['published', first.load_id]);
-  assert.deepEqual((await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id }))).map((m) => m.measure).sort(), ['fiscal-periods', 'invoiced'], 'the asked measure and its dependent were built');
+  assert.deepEqual((await db.run(SELECT.from('jod.load.RunMeasures').where({ run_id }))).map((m) => m.measure).sort(), ['fiscal-periods', 'incomplete-origin', 'invoiced'], 'the asked measure and its dependents were built');
 });

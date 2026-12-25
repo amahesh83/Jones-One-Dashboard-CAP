@@ -55,6 +55,11 @@ export const OPTIONAL_COLUMNS: Record<string, string[]> = {
   BSAK: ['DMBE2', 'MWST2'],
   AUSP: ['DATUV'],
   BSEG_TEXT: ['SGTXT'],
+  PRPS: ['BELKZ', 'FAKKZ', 'LOEVM'],
+  SETHEADER: ['SETTYPE'],
+  SETNODE: ['SEQNR'],
+  SETLEAF: ['SEQNR'],
+  CSKU: ['LTEXT'],
 };
 
 const VALUE = /^[A-Za-z0-9]+$/;
@@ -71,8 +76,9 @@ export const quoted = (value: unknown): string => `'${String(value ?? '').replac
  *  load-plan signature, so a load cut off by an older planner (for example the first HANA run, whose key slices were all 'undefined') can
  *  never be resumed. Bumped to 3 for the SAPPCE_TDPC21 AMT_DOCCUR_GROSS RAW column, and to 4 for the EKKN
  *  account-assignment RAW columns: planSignature hashes only the table list, so the bump stops a load
- *  without those columns from being resumed or reused; to 5 for the intercompany and group-currency columns and tables. */
-export const PLANNER_VERSION = 5;
+ *  without those columns from being resumed or reused; to 5 for the intercompany and group-currency columns and tables;
+ *  to 6 for the project tables PROJ, PRPS and RPSCO and the cost element groups and names. */
+export const PLANNER_VERSION = 6;
 /** A RAW table that holds only some columns or rows of an SAP table with another name. */
 export const SOURCE_TABLE: Record<string, string> = { BSEG_TEXT: 'BSEG' };
 /** The SAP classification characteristic that marks a supplier as internal. A constant: it is never built from data. */
@@ -93,6 +99,28 @@ const dateRange = (col: string, c: Ctx): string => `${col} BETWEEN '${c.year}010
 const mine = (c: Ctx): string => `load_id = '${c.load_id}'`;
 
 export const whole = (where: (c: Ctx) => string) => async (c: Ctx): Promise<Slice[]> => [{ label: 'whole table', where: where(c) }];
+
+/** The SAP value types of project totals the load copies: actual, statistical, requisition and purchase order. */
+const PROJECT_VALUE_TYPES = ['04', '11', '21', '22'];
+/** The value types that make a project active in the load year: cost or revenue (actual) and commitment. */
+const ACTIVE_VALUE_TYPES = ['04', '21', '22'];
+/** SAP's set class for cost element groups. */
+const COST_ELEMENT_GROUPS = '0102';
+
+/** One request for all of `base`. Only if the agent runs out of memory is it cut, by the next of the `digits` digits that
+ *  follow `start` in `col`, with one more part for every other value, so that the parts are together exactly the whole. */
+export function byDigits(label: string, base: string, col: string, start: string, digits: number): Slice {
+  const like = (prefix: string): string => `${col} LIKE '${prefix}%'`;
+  const cut = (name: string, where: string, prefix: string): Slice => ({
+    label: name, where,
+    split: prefix.length < start.length + digits ? async () => {
+      const next = [...'0123456789'].map((digit) => prefix + digit);
+      const rest = [base, ...(prefix ? [like(prefix)] : []), ...next.map((p) => `NOT (${like(p)})`)].join(' AND ');
+      return [...next.map((p) => cut(`${label}, ${col} ${p}`, `${base} AND ${like(p)}`, p)), { label: `${label}, ${col} ${prefix} other`, where: rest }];
+    } : undefined,
+  });
+  return cut(label, base, start);
+}
 
 interface Key { col: string; len?: number }
 
@@ -214,6 +242,14 @@ const groupDocuments = [
     where: (c: Ctx): string => `KUNNR IN (${groupCustomers(c)}) AND ${businessDocument(rawTable(table))(c)}` })),
 ];
 
+const valueTypes = (types: string[]): string => `WRTTP IN (${types.map(lit).join(', ')})`;
+// Every WBS element of a project that has a row in the load year, also the elements with none. A canary takes only the
+// projects of its own company.
+const activeWbs = (c: Ctx): string =>
+  `PSPHI IN (SELECT PSPHI FROM ${rawTable('PRPS')} WHERE ${mine(c)}${c.company ? ` AND PBUKR = ${lit(c.company)}` : ''} AND OBJNR IN ` +
+  `(SELECT OBJNR FROM ${rawTable('RPSCO')} WHERE ${mine(c)} AND GJAHR = ${lit(c.year)} AND ${valueTypes(ACTIVE_VALUE_TYPES)}))`;
+const costElementGroups = (c: Ctx): string => `${mandt(c)} AND SETCLASS = '${COST_ELEMENT_GROUPS}'`;
+
 const companies = { table: 'T001', where: (c: Ctx): string => (c.company ? `BUKRS = ${lit(c.company)}` : '1 = 1') };
 const yearPos = (c: Ctx): string => dateRange('BEDAT', c);
 const eachCompany = (base: (c: Ctx) => string) => byKeys(companies, [{ col: 'BUKRS' }], base);
@@ -269,6 +305,22 @@ export const PLANS: Plan[] = [
   { table: 'AUSP', slices: byList({ col: 'ATINN', sources: [{ table: 'CABN' }] }, (c) => `${mandt(c)} AND KLART = '010' AND MAFID = 'O'`) },
   { table: 'KNA1', slices: byList({ col: 'KUNNR', sources: [{ table: 'BSID' }, { table: 'BSAD' }], literal: quoted }, mandt) },
   { table: 'SKAT', slices: byList({ col: 'KTOPL', sources: [{ table: 'T001' }] }, (c) => `${mandt(c)} AND SPRAS = 'E'`) },
+  // Project costs. The project and WBS element masters have no fiscal year, so they are read whole. The project totals
+  // of WBS elements come in two steps, all ledgers: first the load year, one slice (and so one count check against SAP)
+  // per value type; then every other fiscal year of the projects active in the load year, by exact WBS element.
+  { table: 'PROJ', slices: async (c) => [byDigits('whole table', mandt(c), 'PSPNR', '', 8)] },
+  { table: 'PRPS', needs: 'PROJ', slices: async (c) => [byDigits('whole table', mandt(c), 'PSPNR', '', 8)] },
+  { table: 'RPSCO', needs: 'PRPS', slices: async (c) => PROJECT_VALUE_TYPES.map((type) =>
+    byDigits(`WRTTP ${type}`, `${mandtYear(c)} AND OBJNR LIKE 'PR%' AND WRTTP = '${type}'`, 'OBJNR', 'PR', 8)) },
+  { table: 'RPSCO', slices: byList({ col: 'OBJNR', sources: [{ table: 'PRPS', where: activeWbs }] },
+    (c) => `${mandt(c)} AND GJAHR <> ${lit(c.year)} AND ${valueTypes(PROJECT_VALUE_TYPES)}`) },
+  // Cost element groups (configuration that Accounting maintains: every group of the client, so that no group name is
+  // written here) and the English names of the cost elements of the loaded companies' charts of accounts.
+  { table: 'SETHEADER', slices: whole(costElementGroups) },
+  { table: 'SETHEADERT', slices: whole((c) => `${costElementGroups(c)} AND LANGU = 'E'`) },
+  { table: 'SETNODE', slices: whole(costElementGroups) },
+  { table: 'SETLEAF', slices: whole(costElementGroups) },
+  { table: 'CSKU', slices: byList({ col: 'KTOPL', sources: [{ table: 'T001' }] }, (c) => `${mandt(c)} AND SPRAS = 'E'`) },
   // Last: it chooses its documents from the rows of the tables above.
   { table: 'BSEG_TEXT', slices: byList({ col: 'BELNR', by: 'BUKRS', sources: groupDocuments }, mandtYear) },
 ];

@@ -424,3 +424,20 @@ table for at most one row and prints only yes or no. Load only when `CABN`, `AUS
 say yes. A "no" for `USR21` or `ADR6` does not stop the load: creator e-mail addresses then stay empty.
 Then one canary load of one company (inline execution), then the full load. Line text is read from `BSEG` itself, so
 `BSEG_TEXT` has no source relation of its own.
+
+## Project cost load, planner version 6 (2026-12-25)
+
+This change did not read SAP. "Reported" means: named by a read-only SAP check reported to the builder on 25 December
+2026. "Recalled" means: a standard SAP name from memory, not yet checked in this system. The loader compares every
+column with the source before it copies anything, as for version 5.
+
+| Table | Loaded fields | Load scope | Proves `exists` |
+|---|---|---|---|
+| `PROJ` | `MANDT`, `PSPNR`, `PSPID`, `POST1`, `OBJNR`, `VBUKR` | Whole table by client | Reported |
+| `PRPS` | `MANDT`, `PSPNR`, `POSID`, `POST1`, `OBJNR`, `PSPHI`, `PBUKR`, `STUFE`; `BELKZ`, `FAKKZ`, `LOEVM` (optional) | Whole table by client | Reported; the three indicators recalled |
+| `RPSCO` | `MANDT`, `OBJNR`, `LEDNR`, `WRTTP`, `TRGKZ`, `GJAHR`, `ACPOS`, `VORGA`, `VERSN`, `ABKAT`, `GEBER`, `TWAER`, `PERBL`, `BELTP`, `WLP00`-`WLP16`, `WTP00`-`WTP16` | WBS elements, value types 04, 11, 21, 22: the load year, and every other year of the projects active in it | Reported (key flags not checked) |
+| `SETHEADER`, `SETHEADERT`, `SETNODE`, `SETLEAF` | Key, `SETTYPE`; `DESCRIPT`; the subordinate set; `VALSIGN`, `VALOPTION`, `VALFROM`, `VALTO`, `SEQNR` | Set class 0102, by client | Recalled |
+| `CSKU` | `MANDT`, `SPRAS`, `KTOPL`, `KSTAR`, `KTEXT`; `LTEXT` (optional) | English, charts of accounts of the loaded companies | Recalled |
+
+How `RPSCO-ACPOS` matches a cost element is not proved for every project; the reports must allow for a value without
+the leading zeros that `CSKU` and the set ranges may carry.

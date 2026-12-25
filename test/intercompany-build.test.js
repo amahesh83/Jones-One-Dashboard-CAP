@@ -6,6 +6,7 @@ import cds from '@sap/cds';
 import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.ts';
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 import { stagePaid } from '../srv/paid-publish.ts';
+import { intercompanyTotals, stageIntercompany } from '../srv/intercompany-publish.ts';
 import { partnerListVersion, replacePartnerList } from '../srv/intercompany-partner-list.ts';
 
 const model = await cds.load('db');
@@ -134,6 +135,46 @@ test('every supplier and customer line reaches the calculation with its number, 
     '1800000001 D ICBB01', '1900000001 K ICSS01', '1900000001 K OTHER1', '1900000002 K ICSS01',
   ]);
 });
+test('staging checks the EUR amounts from the document amounts, and a missing rate is incomplete, not failed', async () => {
+  const db = await database();
+  await db.run(cds.ql.UPDATE('jod.raw.TCURR').set({ UKURS: 1.5 }).where({ FCURR: 'GBP' }));
+  // A yen item with nothing in either amount: there is no yen rate, and none is needed.
+  await db.run(INSERT.into('jod.raw.BSIK').entries({
+    load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000002', GJAHR: '2025', BUZEI: '002', BSCHL: '31',
+    SHKZG: 'H', WRBTR: '0.00', DMBTR: '0.00', WAERS: 'JPY', LIFNR: 'ICSS01',
+  }));
+  await buildIntercompany(db, load_id);
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+  const of = (number, item = '001') => lines.find((line) => line.document_number === number && line.item === item);
+  // The pounds are converted, not the books amount of 120.00.
+  assert.equal(Number(of('1900000001').eur_eurx), 150);
+  assert.deepEqual([Number(of('1900000002', '002').eur_eurx), of('1900000002', '002').eur_eurx_reason], [0, 'no_rate_needed']);
+  assert.equal(of('1900000002').eur_eurx, null);
+  const staged = await stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, currency: line.currency_code }))));
+  assert.equal(staged.status, 'checked');
+  const states = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'intercompany', version: staged.version }));
+  assert.deepEqual(states.map((row) => [row.rate_type, row.state]).sort(), [['EURX', 'incomplete'], ['M', 'incomplete'], ['P', 'incomplete']]);
+});
+
+test('a euro line that does not show its own amount holds EUR back at staging', async () => {
+  const db = await database();
+  const euro = (BELNR, amount) => ({ load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR, GJAHR: '2025',
+    BUZEI: '001', BSCHL: '31', SHKZG: 'H', WRBTR: amount, DMBTR: amount, WAERS: 'EUR', LIFNR: 'ICSS01' });
+  await db.run(INSERT.into('jod.raw.BKPF').entries(['1900000005', '1900000006'].map((BELNR) => ({ load_id, source: 'synthetic',
+    MANDT: M, BUKRS: 'BB01', BELNR, GJAHR: '2025', BLART: 'KR', BUDAT: '20250115', WAERS: 'EUR', AWTYP: 'BKPF', WWERT: '20250115' }))));
+  await db.run(INSERT.into('jod.raw.BSIK').entries([euro('1900000005', '10.00'), euro('1900000006', '20.00')]));
+  await buildIntercompany(db, load_id);
+  // The two change by as much up as down, so every sum still holds and only the check line by line can see it.
+  for (const [document_number, eur_m] of [['1900000005', '11.00'], ['1900000006', '19.00']]) {
+    await db.run(cds.ql.UPDATE('jod.core.IntercompanyLines').set({ eur_m }).where({ load_id, document_number }));
+  }
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+  const staged = await stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, currency: line.currency_code }))));
+  assert.equal(staged.status, 'checked');
+  const [state] = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'intercompany', version: staged.version, rate_type: 'M' }));
+  assert.deepEqual([state.state, state.reason], ['failed', 'check E1']);
+});
+
 test('the group partner list is read by the build: a number is kept without a company, or taken out with its amount told', async () => {
   const of = (db, entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
   // An outside supplier that carries a group company's trading partner.

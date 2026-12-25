@@ -21,7 +21,7 @@ export const CORE_TABLES: Record<string, string[]> = {
   'intercompany': ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
     'IntercompanyExcluded', 'IntercompanyPartners', 'IntercompanyBuilds'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
-  'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],
+  'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage', 'PayablesAgeEurLines', 'PayablesAgeGroupsEur'],
   'project-costs': ['ProjectCostLines', 'ProjectCostTotals', 'ProjectCostElements', 'ProjectCostBuilds', 'ProjectCostOtherPostings'],
   'people': ['PeopleGroups', 'PeopleEurLines', 'PeopleGroupsEur', 'PeopleCreatorGroupsEur', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
 };

@@ -58,6 +58,12 @@ const SETTINGS = [
     value: '5', default_value: '3', is_default: false, changed_by: 'admin', changed_at: '2026-12-01T09:00:00Z',
     editable: false, consumer_status: 'no_active_consumer',
   },
+  {
+    name: 'currency.eur_rate_type', group: 'Currency', label: 'Rate type for group currency EUR',
+    help: 'Applies to all reports at once. No new import is needed. Figures in document and company currency do not change.',
+    value: '"EURX"', default_value: '"EURX"', is_default: true, changed_by: null, changed_at: null,
+    editable: true, consumer_status: 'verified',
+  },
 ];
 
 const TIMING = {
@@ -68,6 +74,7 @@ const TIMING = {
   'committed.categories': 'No effect: this setting is not currently applied to reports.',
   'committed.included_states': 'No effect: this setting is not currently applied to reports.',
   'timing.overdue_tolerance_days': 'No effect: this setting is not currently applied to reports.',
+  'currency.eur_rate_type': 'From the next EUR request.',
 };
 
 function catalogueFor(rows = SETTINGS) {
@@ -103,6 +110,7 @@ test('quarantine notice wording is exact and UI metadata carries no consumer or 
   assert.equal(QUARANTINE_NOTICE, 'This setting is not currently applied to reports.');
   assert.deepEqual(KNOWN_EDITABLE_SETTINGS, [
     'people.show_creator', 'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'snapshots.rollback_steps',
+    'currency.eur_rate_type',
   ]);
   for (const name of KNOWN_EDITABLE_SETTINGS) assert.equal(isKnownEditable(name), true, name);
   assert.equal(isKnownEditable('future.unknown'), false);
@@ -148,7 +156,7 @@ test('unused state and status badge come from the server consumer status', () =>
 
 test('mergeSettings uses server fields and fails closed on missing, malformed or contradictory eligibility', () => {
   const merged = mergeSettings(SETTINGS, catalogueFor(), { catalogueLoaded: true });
-  assert.equal(merged.length, 7);
+  assert.equal(merged.length, 8);
   const byName = Object.fromEntries(merged.map((row) => [row.name, row]));
   for (const name of KNOWN_EDITABLE_SETTINGS) assert.equal(byName[name].editable, true, name);
   for (const name of ['committed.categories', 'committed.included_states', 'timing.overdue_tolerance_days']) {
@@ -459,8 +467,8 @@ test('draft encoding and change detection match the service JSON contract', () =
 });
 
 test('search filters by label, name, help and group with a live count', () => {
-  assert.equal(filterSettings(SETTINGS, '').length, 7);
-  assert.equal(filterSettings(SETTINGS, '   ').length, 7);
+  assert.equal(filterSettings(SETTINGS, '').length, 8);
+  assert.equal(filterSettings(SETTINGS, '   ').length, 8);
   assert.deepEqual(filterSettings(SETTINGS, 'retention').map((s) => s.name), ['diagnostics.retention_days']);
   assert.deepEqual(filterSettings(SETTINGS, 'RETENTION DAYS').map((s) => s.name), ['diagnostics.retention_days']);
   assert.deepEqual(filterSettings(SETTINGS, 'Show creator').map((s) => s.name), ['people.show_creator']);
@@ -500,4 +508,18 @@ test('display, state, last change and deterministic ids stay compatible', () => 
   assert.equal(editorIdFor({ name: 'people.show_creator' }), editorIdFor('people.show_creator'));
   assert.match(editorIdFor({ name: 'people.show_creator' }), /^admin-setting-value-[0-9a-f-]+$/);
   assert.equal(editorIdFor({}), 'admin-setting-value-unknown');
+});
+
+test('the EUR rate type is a choice of EURX, M or P, sent as the service stores it', () => {
+  const setting = SETTINGS.find((row) => row.name === 'currency.eur_rate_type');
+  const editor = editorFor(setting);
+  assert.equal(editor.kind, 'choice');
+  assert.deepEqual(editor.options, ['EURX', 'M', 'P']);
+  assert.equal(initialDraft(editor, setting), 'EURX');
+  assert.equal(isChanged(editor, setting, 'EURX'), false);
+  assert.equal(isChanged(editor, setting, 'M'), true);
+  assert.deepEqual(validateDraft(editor, 'M'), { value: '"M"' });
+  assert.ok(validateDraft(editor, 'X').error);
+  assert.equal(readableSettingValue(setting, '"P"'), 'P');
+  assert.match(readableSettingValue(setting), /^EURX/);
 });

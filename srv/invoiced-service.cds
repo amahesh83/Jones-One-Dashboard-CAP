@@ -1,3 +1,4 @@
+using { CurrencyTotal } from './currency-totals';
 using { jod.mart } from '../db/mart';
 using { EurFigures } from './eur-types';
 
@@ -50,6 +51,7 @@ service InvoicedService {
     // When none of the chosen companies is held, the 424 names them instead: error['@jod.no_activity'].
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many Total;
+    currency_totals : many CurrencyTotal; // over the chosen companies
     eur           : EurFigures; // in EUR only
     migration_entries : many MigrationEntry;
   }
@@ -81,6 +83,7 @@ service InvoicedService {
     not_published : many String; // chosen companies the live version does not hold
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many HeadlineTotal;
+    currency_totals : many CurrencyTotal; // over the chosen companies
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
     eur           : EurFigures; // in EUR only
     migration_entries : many MigrationEntry;
@@ -111,6 +114,15 @@ service InvoicedService {
     lines        : Integer;
   }
 
+  // One month over the chosen companies, within one basis and currency.
+  type MonthSum {
+    month    : String(7);
+    basis    : String(8);
+    currency : String(3);
+    total    : String;
+    lines    : Integer;
+  }
+
   type Monthly {
     readiness     : String; // ready, partial, no-data or wrong-period
     version       : Integer;
@@ -120,6 +132,7 @@ service InvoicedService {
     not_published : many String;
     no_activity   : many String;
     months        : many MonthTotal; // a month with no rows for a company and currency is absent, not zero
+    month_totals  : many MonthSum;   // each month over the chosen companies
     notes         : many MonthNote;
     eur           : EurFigures; // in EUR only
     migration_entries : many MigrationEntry;

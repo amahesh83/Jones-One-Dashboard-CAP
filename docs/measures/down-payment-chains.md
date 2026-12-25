@@ -74,3 +74,7 @@ The two outside checks the run requires (`dpc_counts`, `dpc_fi`; `load/controls.
 - Fiscal-year start is supplied as a window; the reference running total is not yet fiscal-year aware for non-January fiscal years.
 - The closing balance at 31 December 2025 is separate and unproven until a verified SAP opening balance exists.
 - SAP amounts have not been reconciled; the card remains unverified. Missing synthetic controls return `not_available`, not zero.
+
+## Group currency EUR
+
+Rule sheet: `group-currency.md` (decisions 37 and 38). Only document currency is stored, so it is the source for every company, also one whose books are in EUR. Every figure is converted at the rate of the period end. Awaiting release, payable, retention held, paid and the running total are converted, chain by chain; released (payable + retention held), certified in the period (awaiting release + released) and still to pay (payable - paid) are then added up in EUR, so the columns add up to the cent. A company figure is the sum of its chains. Certified in the period and the running total can therefore differ by a cent for the same window. A chain without a rate has no EUR figure; it is counted, never zero. `GroupsEur` (one row for each company, over its document currencies), `ChainsEur` (with the rate used) and `totalsEur` give the administrator's rate type. A version built from a load without rates has no EUR figure (`EurNotAvailable`).

@@ -14,4 +14,15 @@ entity ReceivedEvents {
   currency_document : String(3) not null;
   amount_local : Decimal(28, 6) not null;
   currency_local : String(3) not null;
+  // Group currency EUR (decision 37), at the posting date of the receipt: empty when the load holds no rates.
+  eur_eurx : Decimal(28, 6);
+  eur_m : Decimal(28, 6);
+  eur_p : Decimal(28, 6);
+  eur_eurx_reason : String(20);
+  eur_m_reason : String(20);
+  eur_p_reason : String(20);
+  eur_original : Decimal(28, 6);
+  eur_original_currency : String(3);
+  eur_date : Date;
+  eur_date_source : String(12);
 }

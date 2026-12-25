@@ -9,6 +9,8 @@
 //   only the outcome (contract section 2.1).
 //
 // The caller reads both live versions once and passes them in: nothing here looks up "the live one" again.
+import { COLUMN } from './eur.ts';
+import type { RateType } from './group-currency.ts';
 import cds from '@sap/cds';
 import { AGEING_SETTINGS } from '../load/run-now.ts';
 import {
@@ -28,6 +30,8 @@ export interface PublishedPair {
 }
 
 export interface ClickedGroup extends PublishedPair {
+  /** Set when the figure was asked for in EUR: the rate type it is read at. */
+  eur?: RateType;
   basis: 'DOCUMENT' | 'LOCAL';
   currency: string;
   category: string;
@@ -68,6 +72,7 @@ export async function failedCondition(db: any, group: ClickedGroup): Promise<Con
 
   const [stored] = await db.run(SELECT.from(LINES).columns(count()).where({ load_id, company_code }));
   if (Number(stored.lines) !== Number(coverage.included_lines)) return 'P3';
+  if (group.eur) return failedInEur(db, group, group.eur);
 
   const [currencyColumn, amountColumn] = basis === 'LOCAL'
     ? ['currency_local', 'open_local'] : ['currency_document', 'open_document'];
@@ -90,6 +95,30 @@ export async function failedCondition(db: any, group: ClickedGroup): Promise<Con
   const total = published.reduce((sum: any, row: any) => addDecimal(sum, amount(row.open_commitment)), amount(0));
   if (!parent.length || compareDecimal(total, amount(parent[0].open_commitment)) !== 0) return 'P5';
   return null;
+}
+
+// P4 and P5 in EUR: the lines of the company and category against the published age bands, and these against the
+// published Open Commitment figure.
+async function failedInEur(db: any, group: ClickedGroup, rate_type: RateType): Promise<Condition | null> {
+  const { SELECT } = (cds as any).ql;
+  const { company_code, category, open, ageing } = group;
+  const load_id = ageing!.load_id;
+  const column = COLUMN[rate_type];
+  const [bands, published, [parent]] = await Promise.all([
+    db.run(SELECT.from(LINES).columns('bucket', count(), { func: 'count', args: [{ ref: [column] }], as: 'converted' },
+      { func: 'sum', args: [{ ref: [column] }], as: 'total' }).where({ load_id, company_code, category }).groupBy('bucket')),
+    db.run(SELECT.from('jod.core.CommitmentAgeingGroupsEur').where({ load_id, company_code, category, rate_type })),
+    db.run(SELECT.from('jod.core.OpenCommitmentGroupsEur').where({ load_id: open.load_id, company_code, category, rate_type })),
+  ]);
+  const agree = (row: any, lines: number, without: number, total: unknown) => Number(row.lines) === lines
+    && Number(row.lines_without_rate) === without && same(row.open_commitment ?? 0, total ?? 0);
+  const byBand = new Map<string, any>(published.map((row: any) => [row.bucket, row]));
+  if (bands.length !== byBand.size || bands.some((band: any) => !byBand.has(band.bucket)
+    || !agree(byBand.get(band.bucket), Number(band.lines), Number(band.lines) - Number(band.converted), band.total))) return 'P4';
+
+  // The Open Commitment figure also counts the lines with nothing left open, so only the amounts are compared.
+  const total = published.reduce((sum: any, row: any) => addDecimal(sum, amount(row.open_commitment ?? 0)), amount(0));
+  return parent && compareDecimal(total, amount(parent.open_commitment ?? 0)) === 0 ? null : 'P5';
 }
 
 // The kept results, in the memory of this program only: a new version of it, and so a changed rule, starts with none.

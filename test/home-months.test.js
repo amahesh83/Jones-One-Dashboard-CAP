@@ -50,6 +50,8 @@ const committed = (user, more = '') => call(user, `committed/monthly(companies='
 const dates = (date_from, date_to) => `,date_from=${date_from},date_to=${date_to}`;
 const row = (r) => [r.month, r.company_code, r.basis, r.currency, r.total, r.lines];
 const sum = (r) => [r.month, r.basis, r.currency, r.total, r.lines];
+// One sum for each basis and currency over the chosen companies (H3).
+const over = (rows) => rows.map((r) => [r.basis, r.currency, r.total, r.lines]);
 let load_id;
 let version;
 
@@ -102,6 +104,13 @@ test('Committed by month is the card split by order month, with each month over 
   const card = (await call('bob', "committed/summary(companies='all',date_from=2026-01-05,date_to=2026-02-20)")).body;
   const flat = (rows) => rows.map((r) => [r.company_code, r.basis, r.currency, r.total, r.lines]).sort();
   assert.deepEqual(flat(two.months), flat(card.totals), 'the months add up to the card');
+  assert.deepEqual(over(card.currency_totals), [['DOCUMENT', 'EUR', '12.75', 3], ['LOCAL', 'EUR', '12.75', 3]]);
+  const mine = (await call('alice', "committed/summary(companies='all')")).body;
+  assert.deepEqual(over(mine.currency_totals), [['DOCUMENT', 'EUR', '10.00', 2], ['LOCAL', 'EUR', '10.00', 2]],
+    'a company the reader does not hold is in no sum');
+  const group = (await call('bob', "committed/summary(companies='all',currency_view='EUR')")).body;
+  assert.deepEqual(group.currency_totals.map((r) => [r.basis, r.currency, r.state, r.total, r.lines, r.lines_without_rate]),
+    [['EUR', 'EUR', 'ready', '16.88', 3, 0]]);
   const outside = (await committed('bob', dates('2027-01-01', '2027-01-31'))).body;
   assert.deepEqual([outside.readiness, outside.months, outside.month_totals], ['wrong-period', [], []]);
   assert.equal((await committed('bob', `,expected_version=${version - 1}`)).status, 409);
@@ -170,6 +179,8 @@ test('Paid by month counts what the card counts, month by month', async () => {
     ['S001', 'DOCUMENT', 'BHD', '0.000'], ['S001', 'LOCAL', 'JPY', '0'],
     ['S002', 'DOCUMENT', 'BHD', '3300.000'], ['S002', 'LOCAL', 'BHD', '0.330'],
   ], 'the card still adds up to its months');
+  assert.deepEqual(over(card.currency_totals),
+    [['DOCUMENT', 'BHD', '3300.000', 4], ['LOCAL', 'BHD', '0.330', 2], ['LOCAL', 'JPY', '0', 2]]);
 
   assert.equal((await paid('carol', dates('2025-12-01', '2026-02-10'))).body.readiness, 'partial',
     'the range starts before the first published month');

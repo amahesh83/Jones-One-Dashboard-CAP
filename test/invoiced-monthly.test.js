@@ -64,6 +64,20 @@ test('one row per calendar month, company, basis and currency, and the months ad
   const whole = headline.totals.find((t) => t.basis === 'DOCUMENT' && t.company_code === 'S001');
   assert.deepEqual([whole.currency, whole.total, whole.lines], ['BHD', '98.000', 6]);
   assert.deepEqual([body.version, body.covered_from, body.covered_to], [headline.version, '2026-01-01', '2026-04-01']);
+  // Over the chosen companies (H3): one sum for each basis and currency, and for each month of them. JPY of S001 as a
+  // document currency and as S002's are the same currency; company currency never joins the document currency.
+  const over = (rows) => rows.map((t) => `${t.basis}|${t.currency}|${t.total}|${t.lines}`);
+  assert.deepEqual(over(headline.currency_totals), ['DOCUMENT|BHD|98.000|6', 'DOCUMENT|JPY|105|2', 'LOCAL|BHD|0.250|1', 'LOCAL|JPY|823|7']);
+  const card = (await get('bob', "summary(companies='S001,S002')")).body;
+  assert.deepEqual(card.currency_totals, headline.currency_totals);
+  assert.deepEqual(body.month_totals.filter((t) => t.month === '2026-03').map((t) => `${t.month}|${over([t])[0]}`),
+    ['2026-03|DOCUMENT|BHD|7.000|1', '2026-03|DOCUMENT|JPY|5|1', '2026-03|LOCAL|JPY|12|2']);
+  const added = new Map();
+  for (const t of body.month_totals) {
+    const key = `${t.basis}|${t.currency}`;
+    added.set(key, (added.get(key) ?? 0) + Number(t.total));
+  }
+  assert.deepEqual([...added].sort(), headline.currency_totals.map((t) => [`${t.basis}|${t.currency}`, Number(t.total)]));
 });
 
 test('a month row opens exactly its Invoiced rows by company, its days (cut to the dates asked for) and currency', async () => {
@@ -89,4 +103,8 @@ test('a view stays on the version it started with, and only the caller\'s compan
   assert.deepEqual([...new Set(alice.months.map((t) => t.company_code))], ['S001']);
   assert.equal((await monthly('alice', `companies='all',expected_version=${alice.version}`)).status, 200);
   assert.equal((await monthly('alice', `companies='all',expected_version=${alice.version + 1}`)).status, 409);
+  assert.deepEqual(alice.month_totals.map((t) => t.lines).reduce((a, b) => a + b, 0), alice.months.reduce((a, t) => a + t.lines, 0));
+  const card = (await get('alice', "summary(companies='all')")).body;
+  assert.ok(card.currency_totals.length && card.currency_totals.every((t) => t.currency !== 'BHD' || t.basis === 'DOCUMENT'),
+    "no sum holds S002's company currency");
 });

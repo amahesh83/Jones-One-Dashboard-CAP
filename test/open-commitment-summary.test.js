@@ -109,6 +109,21 @@ test('lines are the summed stored line_count and totals cover every category', a
     'PO 12500 plus SCHEDULING_AGREEMENT 4800, with 10 + 1 lines');
 });
 
+test('one sum for each basis and currency over the chosen companies, of those the reader holds', async () => {
+  for (const [user, companies] of [['viewer', ['S001', 'S002']], ['limited', ['S001']]]) {
+    const { body } = await summary(user, "companies='all'");
+    const added = new Map();
+    for (const total of body.totals) {
+      const key = `${total.basis}|${total.currency}`;
+      const sum = added.get(key) ?? { amount: parseDecimal('0'), lines: 0 };
+      added.set(key, { amount: addDecimal(sum.amount, parseDecimal(total.total)), lines: sum.lines + total.lines });
+    }
+    assert.deepEqual(body.currency_totals.map((t) => [`${t.basis}|${t.currency}`, Number(t.total), t.lines]),
+      [...added].sort().map(([key, sum]) => [key, Number(toFixedDecimal(sum.amount, 6)), sum.lines]));
+    assert.deepEqual([...new Set(body.totals.map((t) => t.company_code))].sort(), companies);
+  }
+});
+
 test('a granted company the live version does not hold is not_published', async () => {
   const { status, body } = await summary('viewer', "companies='S001,S003'");
   assert.equal(status, 200, JSON.stringify(body));

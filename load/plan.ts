@@ -100,10 +100,11 @@ const mine = (c: Ctx): string => `load_id = '${c.load_id}'`;
 
 export const whole = (where: (c: Ctx) => string) => async (c: Ctx): Promise<Slice[]> => [{ label: 'whole table', where: where(c) }];
 
-/** The SAP value types of project totals the load copies: actual, statistical, requisition and purchase order. */
-const PROJECT_VALUE_TYPES = ['04', '11', '21', '22'];
-/** The value types that make a project active in the load year: cost or revenue (actual) and commitment. */
-const ACTIVE_VALUE_TYPES = ['04', '21', '22'];
+/** The SAP value types of project totals the load copies: actual (cost and revenue), requisition and purchase order.
+ *  They are also what makes a project active in the load year. */
+const PROJECT_VALUE_TYPES = ['04', '21', '22'];
+/** The only ledger and plan version of the project totals the report reads. */
+const PROJECT_LEDGER = "LEDNR = '0001' AND VERSN = '000'";
 /** SAP's set class for cost element groups. */
 const COST_ELEMENT_GROUPS = '0102';
 
@@ -247,7 +248,7 @@ const valueTypes = (types: string[]): string => `WRTTP IN (${types.map(lit).join
 // projects of its own company.
 const activeWbs = (c: Ctx): string =>
   `PSPHI IN (SELECT PSPHI FROM ${rawTable('PRPS')} WHERE ${mine(c)}${c.company ? ` AND PBUKR = ${lit(c.company)}` : ''} AND OBJNR IN ` +
-  `(SELECT OBJNR FROM ${rawTable('RPSCO')} WHERE ${mine(c)} AND GJAHR = ${lit(c.year)} AND ${valueTypes(ACTIVE_VALUE_TYPES)}))`;
+  `(SELECT OBJNR FROM ${rawTable('RPSCO')} WHERE ${mine(c)} AND GJAHR = ${lit(c.year)} AND ${valueTypes(PROJECT_VALUE_TYPES)}))`;
 const costElementGroups = (c: Ctx): string => `${mandt(c)} AND SETCLASS = '${COST_ELEMENT_GROUPS}'`;
 
 const companies = { table: 'T001', where: (c: Ctx): string => (c.company ? `BUKRS = ${lit(c.company)}` : '1 = 1') };
@@ -306,15 +307,15 @@ export const PLANS: Plan[] = [
   { table: 'KNA1', slices: byList({ col: 'KUNNR', sources: [{ table: 'BSID' }, { table: 'BSAD' }], literal: quoted }, mandt) },
   { table: 'SKAT', slices: byList({ col: 'KTOPL', sources: [{ table: 'T001' }] }, (c) => `${mandt(c)} AND SPRAS = 'E'`) },
   // Project costs. The project and WBS element masters have no fiscal year, so they are read whole. The project totals
-  // of WBS elements come in two steps, all ledgers: first the load year, one slice (and so one count check against SAP)
-  // per value type; then every earlier fiscal year of the projects active in the load year, by exact WBS element. No
+  // of WBS elements (one ledger and plan version) come in two steps: first the load year, one slice (and so one count
+  // check against SAP) per value type; then every earlier fiscal year of the projects active in the load year, by exact WBS element. No
   // later year is read: the load year is the last one (the owner approved the years before it).
   { table: 'PROJ', slices: async (c) => [byDigits('whole table', mandt(c), 'PSPNR', '', 8)] },
   { table: 'PRPS', needs: 'PROJ', slices: async (c) => [byDigits('whole table', mandt(c), 'PSPNR', '', 8)] },
   { table: 'RPSCO', needs: 'PRPS', slices: async (c) => PROJECT_VALUE_TYPES.map((type) =>
-    byDigits(`WRTTP ${type}`, `${mandtYear(c)} AND OBJNR LIKE 'PR%' AND WRTTP = '${type}'`, 'OBJNR', 'PR', 8)) },
+    byDigits(`WRTTP ${type}`, `${mandtYear(c)} AND OBJNR LIKE 'PR%' AND ${PROJECT_LEDGER} AND WRTTP = '${type}'`, 'OBJNR', 'PR', 8)) },
   { table: 'RPSCO', slices: byList({ col: 'OBJNR', sources: [{ table: 'PRPS', where: activeWbs }] },
-    (c) => `${mandt(c)} AND GJAHR < ${lit(c.year)} AND ${valueTypes(PROJECT_VALUE_TYPES)}`) },
+    (c) => `${mandt(c)} AND GJAHR < ${lit(c.year)} AND ${PROJECT_LEDGER} AND ${valueTypes(PROJECT_VALUE_TYPES)}`) },
   // Cost element groups (configuration that Accounting maintains: every group of the client, so that no group name is
   // written here) and the English names of the cost elements of the loaded companies' charts of accounts.
   { table: 'SETHEADER', slices: whole(costElementGroups) },

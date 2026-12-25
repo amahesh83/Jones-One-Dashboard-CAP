@@ -79,7 +79,7 @@ test('Overview single: IE01 then AE01 with the same period changes ISO and data;
   expect(financialIndex, 'single-company financial block present').toBeGreaterThanOrEqual(0);
   expect(financialIndex, 'financials before activity for one local currency').toBeLessThan(activityIndex);
   expect(text).toMatch(/Invoiced/);
-  expect(text).toMatch(/Open balance|Open Commitment/i);
+  expect(text).toMatch(/Open commitment|Open Commitment/i);
 
   // Exact vs compact presentation reconciles to the same exact amount.
   const exact = page.getByRole('button', { name: /^Exact$/ }).or(page.getByRole('radio', { name: /^Exact$/ })).first();

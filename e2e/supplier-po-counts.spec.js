@@ -101,7 +101,7 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('Data version 7').first()).toBeVisible();
   await expect(panel.getByText('The selected dashboard date range is not applied to these service counts.')).toBeVisible();
-  await expect(panel.getByRole('columnheader', { name: 'Vendor name' })).toHaveCount(0);
+  await expect(panel.getByRole('columnheader', { name: 'Supplier name' })).toHaveCount(0);
   const chart = panel.locator('.supplier-po-chart-card');
   await expect(chart.getByText('7', { exact: true })).toBeVisible();
   await expect(chart.getByText('2', { exact: true })).toHaveCount(0);
@@ -193,16 +193,16 @@ test('Suppliers by PO count reads only Vendors, switches isolated currencies and
 });
 
 test('Suppliers by PO count pins later pages to the first-read version', async ({ page }) => {
-  const firstPage = Array.from({ length: 200 }, (_, index) => ({
+  const firstPage = Array.from({ length: 1000 }, (_, index) => ({
     version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31',
     vendor_code: `V${1000 + index}`, currency: 'EUR', po_count: index + 1,
   }));
   const lastRow = {
     version: 7, company_code: 'S001', date_from: '2025-01-01', date_to: '2025-01-31',
-    vendor_code: 'V9999', currency: 'EUR', po_count: 201,
+    vendor_code: 'V9999', currency: 'EUR', po_count: 1001,
   };
   const requests = await mockVendors(page, async (route, url, path) => {
-    if (path.endsWith('/Vendors') && url.searchParams.get('$skip') === '200') {
+    if (path.endsWith('/Vendors') && url.searchParams.get('$skip') === '1000') {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: [lastRow] }) });
       return;
     }
@@ -216,12 +216,12 @@ test('Suppliers by PO count pins later pages to the first-read version', async (
   // All pages are loaded; the presentation shows 20 rows at a time, so the
   // second-page row is found through the loaded-row search without a new read.
   await panel.getByLabel('Search loaded rows').fill('V9999');
-  await expect(panel.getByRole('row', { name: /^S001 V9999 EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: 201; status Published; exact source 201/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 V9999 EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: 1,?001; status Published; exact source 1001/ })).toBeVisible();
   const reads = requests.filter(({ path }) => path.endsWith('/Vendors'));
   expect(reads).toHaveLength(2);
   expect(reads[0].search.has('expected_version')).toBe(false);
   expect(reads[1].search.get('expected_version')).toBe('7');
-  expect(reads[1].search.get('$skip')).toBe('200');
+  expect(reads[1].search.get('$skip')).toBe('1000');
 });
 
 test('Suppliers by PO count keeps an empty result unknown rather than showing zero', async ({ page }) => {
@@ -316,7 +316,7 @@ test('Suppliers by PO count shows vendor names only when returned and unknown co
   const requests = await mockVendors(page, await serveRows(namedRows));
   const panel = await openSupplierPoCounts(page, requests);
   const table = panel.getByRole('region', { name: 'Supplier PO counts table' });
-  await expect(table.getByRole('columnheader', { name: 'Vendor name' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Supplier name' })).toBeVisible();
   await expect(table.getByRole('row', { name: /^S001 V100 Synthetic supplier one EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: 12; status Published; exact source 12/ })).toBeVisible();
   await expect(table.getByRole('row', { name: /^S001 V200 — EUR 1 Jan 2025 – 31 Jan 2025 Distinct ORDERED POs: No value was returned for this figure\. This is not zero\./ })).toBeVisible();
   await expect(panel.getByText('0', { exact: true })).toHaveCount(0);
@@ -372,7 +372,7 @@ test('Suppliers by PO count sort control reorders the table on Overview and Rows
   await expect(sort.locator('option')).toHaveText([
     'PO count: highest first',
     'PO count: lowest first',
-    'Vendor code: A–Z',
+    'Supplier code: A–Z',
     'Company: A–Z',
     'Currency: A–Z',
     'Coverage start: latest first',

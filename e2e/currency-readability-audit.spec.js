@@ -437,7 +437,7 @@ test('All companies groups by ISO currency, reveals companies progressively and 
   await expect(gapsTask).toContainText('Open publication coverage.');
 
   const pinned = page.getByRole('region', { name: 'Pinned reports' });
-  await expect(pinned.getByRole('button', { name: /All reports/ })).toBeVisible();
+  await expect(pinned.getByRole('button', { name: /Reports/ })).toBeVisible();
   await expect(pinned.getByRole('button', { name: /^Procurement .*Open area overview$/ })).toBeVisible();
   await expect(pinned.getByRole('button', { name: /^Group finance .*Open area overview$/ })).toBeVisible();
   await expect(pinned.locator('.jo-areas .jo-area')).toHaveCount(5);

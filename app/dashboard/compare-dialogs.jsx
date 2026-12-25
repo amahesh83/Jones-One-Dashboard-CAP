@@ -325,7 +325,7 @@ export function CompanyDrawer({
     ['Invoiced', states.invoiced, false, true],
     ['Paid', states.paid, false, false],
     ['Committed', states.committed, false, false],
-    ['Open balance', states.open, true, false],
+    ['Open commitment', states.open, true, false],
   ];
   return (
     <JoDialog

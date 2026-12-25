@@ -311,8 +311,10 @@ async function build(db: any, load_id: string, year: string | undefined,
       const term = { xpr: [{ ref: ['EBELN'] }, '=', { val: key.document_key }, 'and', { ref: ['EBELP'] }, '=', { val: key.line_key }] };
       return i ? ['or', term] : [term];
     });
-    const of = (table: string) =>
-      SELECT.from(`jod.raw.${table}`).where({ load_id, source: load.source, MANDT: load.client }).where([{ xpr: named }]);
+    // The order numbers too: the pairs alone are matched against every row of the table.
+    const numbers = [...new Set(keys.map((key) => key.document_key))];
+    const of = (table: string) => SELECT.from(`jod.raw.${table}`)
+      .where({ load_id, source: load.source, MANDT: load.client, EBELN: { in: numbers } }).where([{ xpr: named }]);
     // Counted before it is read: history is never cut.
     const [counted] = await db.run(of('EKBE').columns('count(*) as total').where({ VGABE: { in: ['1', '2'] } }));
     if (Number(counted.total) > (options.historyLimit ?? LINE_HISTORY_LIMIT)) {

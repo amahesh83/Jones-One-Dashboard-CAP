@@ -18,7 +18,8 @@ import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
-const PAGE_SIZE = 200;
+// AUD-31: the chart and table use every row, so they are read in the largest pages the service gives.
+const PAGE_SIZE = 1000;
 const CHART_SIZE = 8;
 const VISIBLE_ROWS = 20;
 const PINS_KEY = 'jod-pinned-reports';
@@ -27,7 +28,7 @@ const DEFAULT_SORT = { field: 'po_count', direction: 'desc' };
 const PO_SORT_OPTIONS = [
   { field: 'po_count', direction: 'desc', label: 'PO count: highest first' },
   { field: 'po_count', direction: 'asc', label: 'PO count: lowest first' },
-  { field: 'vendor_code', direction: 'asc', label: 'Vendor code: A–Z' },
+  { field: 'vendor_code', direction: 'asc', label: 'Supplier code: A–Z' },
   { field: 'company_code', direction: 'asc', label: 'Company: A–Z' },
   { field: 'currency', direction: 'asc', label: 'Currency: A–Z' },
   { field: 'date_from', direction: 'desc', label: 'Coverage start: latest first' },
@@ -155,13 +156,15 @@ async function readVendors(companies, signal) {
     const expected = version === null ? '' : `&expected_version=${version}`;
     const url = `${SERVICE}Vendors?companies=${encodeURIComponent(companies)}${expected}`
       + `&$orderby=${encodeURIComponent('po_count desc,company_code,vendor_code,currency')}&$top=${PAGE_SIZE}&$skip=${skip}`;
-    const { value = [] } = await read(url, signal);
+    const body = await read(url, signal);
+    const { value = [] } = body;
     if (value.length && version === null) version = value[0].version ?? null;
     if (value.some((row) => (row.version ?? null) !== version)) {
       throw Object.assign(new Error('The service returned counts from different versions.'), { code: 'VersionChanged' });
     }
     rows.push(...value);
-    if (value.length < PAGE_SIZE) return { rows, version };
+    // A short page ends the list, unless the service says it cut the page short itself.
+    if (!value.length || (value.length < PAGE_SIZE && !body['@odata.nextLink'])) return { rows, version };
     skip += value.length;
   }
 }
@@ -253,8 +256,8 @@ function CountsTable({ rows, showVendorName }) {
           </caption>
           <thead>
             <tr>
-              <th scope="col">Company</th><th scope="col">Vendor code</th>
-              {showVendorName && <th scope="col">Vendor name</th>}
+              <th scope="col">Company</th><th scope="col">Supplier code</th>
+              {showVendorName && <th scope="col">Supplier name</th>}
               <th scope="col">Currency</th><th scope="col">Service coverage</th><th scope="col">Distinct ORDERED POs</th>
             </tr>
           </thead>
@@ -279,7 +282,7 @@ function CountsTable({ rows, showVendorName }) {
 function Pager({ windowInfo, onPage }) {
   if (windowInfo.total === 0) return null;
   return (
-    <div className="supplier-po-pager" role="group" aria-label="Vendor count pages">
+    <div className="supplier-po-pager" role="group" aria-label="Supplier count pages">
       <button type="button" className="btn ghost sm" disabled={!windowInfo.hasPrev}
         onClick={() => onPage(windowInfo.page - 1)}>Previous page</button>
       <span className="supplier-po-pager-text">
@@ -305,7 +308,7 @@ function Exports({ companies, version, onError }) {
   return (
     <div className="supplier-po-exports" aria-label="Export supplier PO counts">
       <fieldset>
-        <legend>Vendor counts</legend>
+        <legend>Supplier counts</legend>
         {['csv', 'xlsx'].map((format) => (
           <button className="btn sm" type="button" key={format}
             aria-label={`Export ${format === 'csv' ? 'CSV' : 'Excel'} for vendor counts`}
@@ -613,7 +616,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         definitionDetails={[
           { label: 'Service coverage', text: 'date_from to date_to per returned vendor row; the dashboard date range is not applied.' },
           { label: 'Currency', text: 'Counts only. Currency does not apply and no amount is calculated; Group EUR unavailable.' },
-          { label: 'Vendor names', text: 'Supplier names are shown only where your role allows.' },
+          { label: 'Supplier names', text: 'Supplier names are shown only where your role allows.' },
           { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP') },
         ]}
         availableFilters={['company_code']}
@@ -659,11 +662,11 @@ function Page({ view, routeTab = null, onRouteState }) {
             <>
               <span>Source: published PO counts</span>
               <span>{data.version === null ? 'Data version unknown' : `Data version ${data.version}`}</span>
-              <span>Vendor names are shown only where your role allows</span>
+              <span>Supplier names are shown only where your role allows</span>
               <span>Read only · subject to reconciliation</span>
             </>
           )
-          : 'Source: published PO counts · Vendor names are shown only where your role allows · Read only · subject to reconciliation'}
+          : 'Source: published PO counts · Supplier names are shown only where your role allows · Read only · subject to reconciliation'}
       />
     </div>
   );

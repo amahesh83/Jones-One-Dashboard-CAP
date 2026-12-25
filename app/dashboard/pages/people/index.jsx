@@ -32,6 +32,7 @@ import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { usePinned } from '../../use-pinned.js';
+import { routeTabFromValue, routeTabToHashPart } from '../../report-slice.js';
 
 const SERVICE = 'odata/v4/people/';
 const PEOPLE_NOTES = notesFor('people');
@@ -364,7 +365,7 @@ function AppliedScope({ view, version, loaded }) {
   );
 }
 
-function Page({ view }) {
+function Page({ view, routeTab = null, onRouteState }) {
   const [pinned, togglePinned] = usePinned('people');
   const origin = useDataOrigin('people');
   const [version, setVersion] = useState(null);
@@ -380,7 +381,12 @@ function Page({ view }) {
   const [labelsShown, setLabelsShown] = useState(false);
   const [retry, setRetry] = useState(0);
   const [reload, setReload] = useState(0);
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(() => routeTabFromValue(routeTab));
+  useEffect(() => { setTab(routeTabFromValue(routeTab)); }, [routeTab]);
+  function changeTab(next) {
+    setTab(routeTabFromValue(next));
+    onRouteState?.({ tab: routeTabToHashPart(next), slice: null });
+  }
   const seqRef = useRef(0);
   const groupVersionSeenRef = useRef(null);
 
@@ -686,12 +692,13 @@ function Page({ view }) {
         backHref="#/area/procurement"
         eyebrow="Procurement / report"
         definition={PEOPLE_DEFINITION}
+        explanation="Orders without a counted line are included here, so there can be more orders than in PO counts."
         question="Who is creating the orders?"
         calculation={PEOPLE_CALCULATION}
         scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : <AppliedScope view={view} version={version} loaded={loaded} />}
         headline={headline}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={changeTab}
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}

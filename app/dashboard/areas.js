@@ -150,7 +150,7 @@ export const AREAS = [
       },
       {
         title: 'Supplier profile',
-        reason: 'A supplier profile needs an authorised stable supplier identity, certified cross-company mapping and a combined vendor service. None are published, so the returned order-count bars open the supported Suppliers by PO count report instead of a fabricated profile.',
+        reason: 'A supplier profile needs an authorised stable supplier identity, certified cross-company mapping and a combined supplier service. None are published, so the returned order-count bars open the supported Suppliers by PO count report instead of a fabricated profile.',
       },
     ],
   },

@@ -135,7 +135,7 @@ const NAV = [
   { id: 'compare', label: 'Compare companies', icon: 'chart' },
   { id: 'needs', label: 'Action centre', icon: 'alert' },
   { id: 'favourites', label: 'My favourites', icon: 'star' },
-  { id: 'reports', label: 'All reports', icon: 'folder' },
+  { id: 'reports', label: 'Reports', icon: 'folder' },
   { id: 'downloads', label: 'Downloads', icon: 'export' },
   { id: 'information', label: 'Information', icon: 'info' },
   { id: 'settings', label: 'Settings', icon: 'tune' },
@@ -1500,8 +1500,8 @@ function App({ pages }) {
           <a className={`navitem nav-link all-reports-link${route.name === 'reports' ? ' on active' : ''}`} href="#/reports"
             aria-current={route.name === 'reports' ? 'page' : undefined} onClick={() => setMenuOpen(false)}>
             <Icon name="folder" />
-            <span className="nav-label" aria-hidden="true">All reports</span>
-            <span className="visually-hidden">All reports</span>
+            <span className="nav-label" aria-hidden="true">Reports</span>
+            <span className="visually-hidden">Reports</span>
           </a>
           {showAdminEntry && (
             <button className={`navitem nav-link${route.name === 'admin' ? ' on active' : ''}`} type="button"
@@ -1592,7 +1592,7 @@ function App({ pages }) {
               }}>
               <Icon name="export" />
             </button>
-            <button className="icbtn help-button" type="button" aria-label="Help and definitions" title="Help"
+            <button className="icbtn help-button" type="button" aria-label="Information and definitions" title="Information"
               onClick={() => navigateById('information')}>
               <Icon name="info" />
             </button>
@@ -1682,7 +1682,7 @@ function App({ pages }) {
               <h1>My favourites</h1>
               <p className="muted">Pinned and recently viewed reports connect with the reports library. Browse all
                 reports to choose what to keep here.</p>
-              <button type="button" className="button button-primary" onClick={() => navigateById('reports')}>All reports</button>
+              <button type="button" className="button button-primary" onClick={() => navigateById('reports')}>Reports</button>
             </section>)}
 
           {route.name === 'downloads' && <section className="page-panel panel downloads-page" aria-label="Downloads">
@@ -1797,7 +1797,7 @@ function App({ pages }) {
               navigateById('information');
             }}>
               <Icon name="info" />
-              <span>Help<small>Definitions, date rules and examples</small></span>
+              <span>Information<small>Definitions, date rules and examples</small></span>
               <Icon name="right" />
             </button>
             {/* A plain link: the sign-out is a full page load that the app router answers. */}

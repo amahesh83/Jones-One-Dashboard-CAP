@@ -36,7 +36,8 @@ function meaning(type, counts) {
   return `With ${type}, ${parts.join(' and ')}. You can still save this choice.`;
 }
 
-export default function EurRateStatus({ chosen }) {
+// `saved` is the stored setting: the states are read again when it changes, so the type in use is never an old one.
+export default function EurRateStatus({ chosen, saved }) {
   const [run, setRun] = useState(0);
   const [state, setState] = useState({ data: null, error: null });
   useEffect(() => {
@@ -51,7 +52,7 @@ export default function EurRateStatus({ chosen }) {
         if (!controller.signal.aborted) setState({ data: null, error });
       });
     return () => controller.abort();
-  }, [run]);
+  }, [run, saved]);
 
   const { data, error } = state;
   if (error) {

@@ -30,7 +30,7 @@ test('an administrator chooses EURX, M or P, and it is sent as the service store
 
   // What each type would give, as settings/eurStatus() answers: made-up counts.
   await page.route(/\/odata\/v4\/settings\/eurStatus\(\)$/, (route) => answer(route, {
-    rate_type: 'EURX',
+    rate_type: JSON.parse(value),
     rate_types: [
       { rate_type: 'EURX', ready: 3, incomplete: 0, failed: 0 },
       { rate_type: 'M', ready: 1, incomplete: 1, failed: 1 },
@@ -74,6 +74,9 @@ test('an administrator chooses EURX, M or P, and it is sent as the service store
   await expect(card.getByRole('radio', { name: 'M', exact: true })).toBeChecked();
   await expect(page.locator('.admin-settings-action-notice')).toContainText('was saved');
   expect(sent).toEqual([{ name: NAME, value: '"M"' }]);
+  // The table is read again, so it names the type now in use.
+  await expect(byType.getByRole('row', { name: 'M (in use) 1 1 1' })).toBeVisible();
+  await expect(byType.getByRole('row', { name: 'EURX 3 0 0' })).toBeVisible();
 });
 
 test('the choice can still be made when the report states cannot be read', async ({ page }) => {

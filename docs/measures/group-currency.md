@@ -1,6 +1,6 @@
 # Group currency EUR
 
-Status: **rules agreed to build from; not implemented; not reconciled to SAP.** Every point marked "to be confirmed by
+Status: **rules agreed to build from; built for Invoiced lines only, the other reports follow; not reconciled to SAP.** Every point marked "to be confirmed by
 Finance" is built as written here until Finance says otherwise (decisions 37 and 38).
 
 ## Definition
@@ -42,7 +42,7 @@ rule 8).
 | 5 | The newest `TCURR` row of `U`, `C` to EUR, valid on or before `D` and at most 366 days old |
 | 6 | Only if step 5 finds nothing and `TCURV-XINVR` is set for `U`: the newest row of `U`, EUR to `C`, under the same age limit |
 | 7 | Otherwise the rate is **missing**, with its reason: no rate, rate too old, first rate is from a later date, or only a rate from EUR exists |
-| 8 | Factors come from the newest `TCURF` row of `U` and the direction used; if there is none, from the `TCURR` row when both are above zero; otherwise the rate is missing. They are never assumed to be 1. If both hold factors and they differ, `TCURF` is used and the difference is listed for the administrator |
+| 8 | Factors come from the newest `TCURF` row of `U` and the direction used; if there is none, from the `TCURR` row when both are above zero; otherwise the rate is missing. They are never assumed to be 1. If both hold factors and they differ, `TCURF` is used and the difference is listed for the administrator. A converted amount with more than 15 digits before the point comes from an absurd rate or factor: the rate is missing, with the reason `unreadable` |
 | 9 | A rate more than 31 days old is used with a warning; one more than 366 days old is not used. To be confirmed by Finance |
 | 10 | Never a later rate, a rate through a third currency, the rate on the document, `BKPF-KURS2` or `DMBE2` as input |
 

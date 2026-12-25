@@ -160,8 +160,20 @@ export function collectAreaCurrencies(results) {
   return [...currencies].sort();
 }
 
-export function currencyCountLabel(currencies) {
+// AUD-78: an area's tables hold document-currency rows as well, so the count says which it is. The filter bar
+// counts company currencies only.
+export function areaShowsDocumentCurrency(results) {
+  return Object.values(results || {}).some((result) => {
+    if (result?.status !== 'ready') return false;
+    const payload = result.payload || {};
+    return [payload.data?.totals, payload.data?.groups, payload.rows]
+      .some((rows) => Array.isArray(rows) && rows.some((row) => row?.basis === 'DOCUMENT'));
+  });
+}
+
+export function currencyCountLabel(currencies, { document = false } = {}) {
   const list = Array.isArray(currencies) ? currencies.filter(Boolean) : [];
+  if (document && list.length > 1) return `${list.length} company and document currencies kept separate`;
   if (list.length > 1) return `Company currencies · ${list.length} currencies kept separate`;
   if (list.length === 1) return `Company currency · ${list[0]}`;
   return 'Company currency';

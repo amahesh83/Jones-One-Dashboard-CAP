@@ -27,9 +27,9 @@ async function coreRows() {
   const load_id = await loadSynthetic(db, 'invoiced');
   await buildInvoiced(db, load_id);
   const rows = await db.run(cds.ql.SELECT.from('jod.core.InvoiceLines').where({ load_id }));
+  // Only the invoice row itself: not its load, its supplier or its EUR side.
   for (const row of rows) {
-    delete row.load_id;
-    delete row.supplier_key;
+    for (const name of Object.keys(row)) if (['load_id', 'supplier_key', 'document_type'].includes(name) || name.startsWith('eur_')) delete row[name];
   }
   await db.disconnect();
   return rows;

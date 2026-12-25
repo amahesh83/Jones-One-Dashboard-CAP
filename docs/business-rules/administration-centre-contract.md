@@ -111,7 +111,7 @@ Contract:
 | `committed.categories` | None (hardcoded `["PO"]` in ledger builds) | Not applicable — not applied to reports | Quarantined (E-1) |
 | `committed.included_states` | None (hardcoded `["ACTIVE"]` in ledger builds) | Not applicable — not applied to reports | Quarantined (E-1) |
 | `timing.overdue_tolerance_days` | None (`isOverdue` is a pure helper with no runtime caller; never invoice lag or AP ageing) | Not applicable — not applied to reports | Quarantined (E-2) |
-| `currency.eur_rate_type` | None yet; the first report with a EUR view reads it (decision 37) | Not applicable until then | Read-only: no active consumer |
+| `currency.eur_rate_type` | Every EUR view and EUR export reads it (decision 37) | From the next EUR request; no run | Editable through the service; the screen's editor comes with the EUR screens |
 
 ## Preserved contracts
 

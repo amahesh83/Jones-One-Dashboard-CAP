@@ -1,5 +1,6 @@
 // The Invoiced card: totals of the live version, with a readiness state. "Not ready" is never zero.
 import cds from '@sap/cds';
+import { migrationEntries } from './migration-entries.ts';
 import { formatAmount } from './invoiced.ts';
 import { activeVersion } from './publish.ts';
 import { refuse } from './scope.ts';
@@ -91,8 +92,8 @@ export async function companyDates(db: any, entity: string, column: string, scop
     .where(scope).groupBy('company_code').orderBy('company_code'));
 }
 
-// `byMonth` splits every total by the calendar month of the posting date (`month`, YYYY-MM).
-export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string, byMonth = false) {
+// The live version, the published days and the days asked for: the same in every currency view.
+export async function chosenDays(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { SELECT } = (cds as any).ql;
   checkDates(date_from, date_to);
   const live = await liveVersion(db, companies);
@@ -103,10 +104,18 @@ export async function summarise(db: any, companies: string[], date_from?: string
     version: live.version, covered_from: covered.first, covered_to: covered.last, not_published: live.missing,
     no_activity: live.noActivity, company_dates: await companyDates(db, LINES, 'posting_date', scope),
   };
-  if (date_from && date_to && (date_to < covered.first || date_from > covered.last)) {
-    return { ...answer, readiness: 'wrong-period', totals: [] };
-  }
-  const where = date_from ? { ...scope, posting_date: { between: date_from, and: date_to } } : scope;
+  const outside = Boolean(date_from && date_to && (date_to < covered.first || date_from > covered.last));
+  const where: Record<string, unknown> = date_from ? { ...scope, posting_date: { between: date_from, and: date_to } } : scope;
+  // A range that reaches past the published dates is only partly covered, whatever it holds.
+  const partial = Boolean(date_from && date_to && (date_from < covered.first || date_to > covered.last));
+  return { live, answer, where, outside, partial };
+}
+
+// `byMonth` splits every total by the calendar month of the posting date (`month`, YYYY-MM).
+export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string, byMonth = false) {
+  const { SELECT } = (cds as any).ql;
+  const { live, answer, where, outside, partial } = await chosenDays(db, companies, date_from, date_to);
+  if (outside) return { ...answer, readiness: 'wrong-period', totals: [], migration_entries: [] };
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
   const posted = (part: 'year' | 'month') => ({ func: part, args: [{ ref: ['posting_date'] }] });
@@ -131,7 +140,9 @@ export async function summarise(db: any, companies: string[], date_from?: string
       });
     }
   }
-  // A range that reaches past the published dates is only partly covered, whatever it holds.
-  const partial = Boolean(date_from && date_to && (date_from < covered.first || date_to > covered.last));
-  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
+  const { version, ...chosen } = where;
+  return {
+    ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals,
+    migration_entries: await migrationEntries(db, { ...chosen, load_id: live.load_id }, decimals),
+  };
 }

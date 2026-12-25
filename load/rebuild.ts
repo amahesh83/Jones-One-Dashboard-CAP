@@ -14,21 +14,21 @@ export const CORE_TABLES: Record<string, string[]> = {
   'commitment-ageing': ['CommitmentAgeingCoverage', 'CommitmentAgeingGroups', 'CommitmentAgeingGroupsEur', 'CommitmentAgeingLines'],
   'po-counts': ['PoCountCoverage', 'PoCountGroups', 'VendorPoCountGroups'],
   'allocation': ['AllocationCoverage', 'AllocationGroups', 'AllocationLines'],
-  'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments', 'LifecycleLines'],
+  'lifecycle': ['LifecycleStatusGroups', 'LifecycleDownPayments', 'LifecycleLines', 'LifecycleStatusGroupsEur'],
   'invoice-timing': ['TimingCoverage', 'TimingGroups', 'TimingPairs'],
   'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains', 'DpcGroupKeys', 'DpcChainKeys'],
   'paid': ['PaidLines'],
   'intercompany': ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
-    'IntercompanyExcluded'],
+    'IntercompanyExcluded', 'IntercompanyPartners', 'IntercompanyBuilds'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],
-  'people': ['PeopleGroups', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
+  'people': ['PeopleGroups', 'PeopleEurLines', 'PeopleGroupsEur', 'PeopleCreatorGroupsEur', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
 };
 /** Tables shared by several measures, whose rows carry the measure name (cleared by measure, not by table). */
 export const SHARED_CORE_TABLES = ['LedgerNotes', 'DataNotes', 'EurRatesUsed', 'EurGaps'];
 
 /** Measures built from another measure's CORE rows of the same load: they are rebuilt together with it, so their totals stay in step. */
-export const DEPENDENTS: Record<string, string[]> = { invoiced: ['fiscal-periods'] };
+export const DEPENDENTS: Record<string, string[]> = { invoiced: ['fiscal-periods'], paid: ['intercompany'] };
 
 export interface Cleared { cleared: boolean; reason: string }
 

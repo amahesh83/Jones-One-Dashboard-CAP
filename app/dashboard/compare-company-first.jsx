@@ -15,7 +15,7 @@ const COVERAGE_STYLES = `
 .compare-page .jo-cf.compare-coverage .cf-coverage-chip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .compare-page .jo-cf.compare-coverage .cf-coverage-chip strong { font-size: .86rem; }
 .compare-page .jo-cf.compare-coverage .cf-coverage-chip small { font-size: .76rem; color: var(--jo-sub, var(--sub, #556680)); line-height: 1.4; overflow-wrap: anywhere; }
-.compare-page .jo-cf.compare-coverage .cf-coverage-chip .cf-badge { font-size: .72rem; padding: 3px 7px; white-space: normal; }
+.compare-page .jo-cf.compare-coverage .cf-coverage-chip .cf-badge { font-size: .75rem; padding: 3px 7px; white-space: normal; }
 .compare-page .jo-cf.compare-coverage .cf-coverage-chip .cf-badge.cf-muted { background: var(--jo-mist, var(--mist, #f0f4fb)); color: var(--jo-sub, var(--sub, #556680)); }
 @media (max-width: 590px) {
   .compare-page .jo-cf.compare-coverage .cf-coverage-chips { grid-template-columns: minmax(0, 1fr); }

@@ -14,7 +14,7 @@ const { SELECT } = cds.ql;
 const database = () => cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
 const result = () => calculate(readCase().input);
 const TABLES = ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
-  'IntercompanyExcluded'];
+  'IntercompanyExcluded', 'IntercompanyPartners', 'IntercompanyBuilds'];
 const counts = (db, load_id) => Promise.all(TABLES.map(async (table) =>
   (await db.run(SELECT.from(`jod.core.${table}`).where({ load_id }))).length));
 
@@ -23,7 +23,7 @@ test('every line, account, link, pair, point and excluded item of the case is ke
   const calculated = result();
   await storeIntercompany(db, 'made-up-load', calculated, null);
   assert.deepEqual(await counts(db, 'made-up-load'), [calculated.lines.length, calculated.accounts.length, calculated.links.length,
-    calculated.pairs.length, calculated.points.length + calculated.unconfirmed_accounts.length, calculated.excluded.length]);
+    calculated.pairs.length, calculated.points.length + calculated.unconfirmed_accounts.length, calculated.excluded.length, 0, 1]);
 
   const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id: 'made-up-load' }).orderBy('line_no'));
   const linked = lines.find((line) => line.company_code === 'ZA01' && line.document_number === '1900000002');
@@ -150,7 +150,7 @@ test('a total that does not tie to its lines keeps nothing, and the message hold
     assert.ok(problems.some((problem) => message.test(problem)), `${name}: ${problems}`);
     const db = await database();
     await assert.rejects(storeIntercompany(db, 'made-up-load', broken, null), /do not tie/);
-    assert.deepEqual(await counts(db, 'made-up-load'), [0, 0, 0, 0, 0, 0], name);
+    assert.deepEqual(await counts(db, 'made-up-load'), [0, 0, 0, 0, 0, 0, 0, 0], name);
   }
 });
 

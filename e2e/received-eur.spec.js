@@ -118,8 +118,7 @@ test('dates outside the published ones show no figure', async ({ page }) => {
   await expect(page.getByText('Received, group currency EUR')).toHaveCount(0);
 });
 
-for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the next load'], ['EurHeldBack', 'EUR is held back: a check failed'],
-  ['SourceNotPublished', 'Nothing is published for this selection, so there is no EUR view.']]) {
+for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the next load'], ['EurHeldBack', 'EUR is held back: a check failed']]) {
   test(`${code} shows no figure and leaves a way back to company currency`, async ({ page }) => {
     await serve(page, { refuse: () => ({ status: 424, json: { error: { code, message: reason } } }) });
     await openAll(page);

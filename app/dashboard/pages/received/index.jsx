@@ -5,7 +5,7 @@ import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import ReceivedEur, { eurTotalsUrl } from './eur.jsx';
-import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
+import { eurReason, useEurRead } from '../../eur-figures.jsx';
 import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { panelStateForFailure, receivedEventKind } from '../po-overview/procurement-cf.js';
 // The Received page inside ReportFrame: the events table is the shared
@@ -351,9 +351,7 @@ function Page({ view, groupEur = false, onGroupEurChange }) {
   // Group EUR can be chosen only when the server has it, so company currency asks too.
   const [eurReload, setEurReload] = useState(0);
   const [rateChanged, setRateChanged] = useState(false);
-  const eurRead = useEurRead(eurTotalsUrl(view), eurReload);
-  // Nothing published for the selection is said as such, not as a failed check.
-  const eurTotals = eurRead.error?.code === 'SourceNotPublished' ? { ...eurRead, error: EUR_NOTHING_PUBLISHED } : eurRead;
+  const eurTotals = useEurRead(eurTotalsUrl(view), eurReload);
   const [probe, setProbe] = useState({ status: 'loading', version: null, error: null });
   const [actionError, setActionError] = useState(null);
   const [reload, setReload] = useState(0);

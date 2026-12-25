@@ -237,7 +237,7 @@ const FETCHERS = {
   ),
   'po-counts-vendors': async (view, signal) => entityPayload(
     await readRows(`odata/v4/po-counts/Vendors?companies=${encodeURIComponent(view.companies)}&$orderby=${encodeURIComponent('po_count desc,company_code,vendor_code,currency')}&$top=${PAGE_TOP}&$skip=0`, signal),
-    'Vendor names are not shown · top returned supplier groups ranked by PO count descending (top rows) · first 200 rows only',
+    'Supplier names are not shown · top returned supplier groups ranked by PO count descending (top rows) · first 200 rows only',
   ),
   'timing-coverage': async (view, signal) => entityPayload(
     await readRows(`odata/v4/invoice-timing/Coverage?companies=${encodeURIComponent(view.companies)}&$select=version,company_code,loaded_at,source_invoice_count,pair_rows,ambiguous_invoices&$orderby=company_code&$top=${PAGE_TOP}&$skip=0`, signal),
@@ -1081,7 +1081,7 @@ function ReportsPanel({ area, title, reports, comingLater, onNavigate, favourite
       <div className="area-panel-head">
         <h2>{title} reports</h2>
         <button type="button" className="area-text-link" onClick={() => onNavigate('reports')}>
-          All reports <AreaIcon name="right" />
+          Reports <AreaIcon name="right" />
         </button>
       </div>
       {ordered.length > 0 ? (
@@ -2147,7 +2147,7 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
             <span className="area-badge warn">Unavailable</span>
           </div>
           <p className="area-panel-desc">{topReason?.reason ?? 'Ranked supplier-spend and supplier-concentration measures are not published.'}</p>
-          <p className="area-panel-desc">{profileReason?.reason ?? 'A supplier profile needs an authorised stable supplier identity and a combined vendor service.'}</p>
+          <p className="area-panel-desc">{profileReason?.reason ?? 'A supplier profile needs an authorised stable supplier identity and a combined supplier service.'}</p>
           <button type="button" className="area-link-btn" onClick={() => onNavigate('supplier-classes')}
             aria-label={`Open report — the ${titleFor('supplier-classes', 'Spend by supplier class')} report`}>
             Open report <AreaIcon name="right" />

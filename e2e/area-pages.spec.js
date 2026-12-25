@@ -698,10 +698,10 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(reports.getByRole('button', { name: 'Open Spend by supplier class report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Suppliers by PO count report' })).toBeVisible();
   await reports.locator('details.area-coming-later summary').click();
-  await expect(reports.getByRole('button', { name: 'Open upcoming destination — Vendors 360' })).toBeVisible();
-  await reports.getByRole('button', { name: 'Open upcoming destination — Vendors 360' }).click();
+  await expect(reports.getByRole('button', { name: 'Open upcoming destination — Suppliers 360' })).toBeVisible();
+  await reports.getByRole('button', { name: 'Open upcoming destination — Suppliers 360' }).click();
   await expect(page).toHaveURL(/#\/upcoming\/upcoming-vendors-360$/);
-  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Suppliers 360' })).toBeVisible();
 
   expect(record.supplierSpendUrl).toContain('expected_version=21');
   expect(record.poVendorsUrl).toContain('top=200');

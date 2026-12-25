@@ -87,11 +87,10 @@ export const REGISTRY: SettingDef[] = [
     check: (value) => (typeof value === 'boolean' ? value : bad('The creator display setting must be true or false')),
   },
   {
-    // Decision 37. No report reads it yet; the first one that shows EUR takes `noConsumer` away.
+    // Decision 37. Read on every EUR request (srv/eur-read.ts).
     name: 'currency.eur_rate_type', group: 'Currency', label: 'Rate type for group currency EUR',
     help: 'Applies to all reports at once. No new import is needed. Figures in document and company currency do not change.',
     default: 'EURX',
-    noConsumer: true,
     check: (value) => ((RATE_TYPES as readonly unknown[]).includes(value)
       ? value : bad(`The rate type must be one of ${RATE_TYPES.join(', ')}`)),
   },

@@ -216,10 +216,10 @@ test('the three settings nothing reads cannot be set or reset, with or without a
   }
 });
 
-test('the four settings with a reader stay editable, each change and reset audited', async () => {
+test('the five settings with a reader stay editable, each change and reset audited', async () => {
   const changes = [
     ['people.show_creator', 'true'], ['diagnostics.record_detail_roles', '["admin"]'],
-    ['diagnostics.retention_days', '60'], ['snapshots.rollback_steps', '4'],
+    ['diagnostics.retention_days', '60'], ['snapshots.rollback_steps', '4'], ['currency.eur_rate_type', '"M"'],
   ];
   assert.deepEqual((await list()).filter((s) => s.editable).map((s) => s.name).sort(), changes.map(([name]) => name).sort());
   for (const [name, value] of changes) {

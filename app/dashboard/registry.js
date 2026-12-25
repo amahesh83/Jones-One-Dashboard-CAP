@@ -225,7 +225,7 @@ export const entries = [
     snapshot: true,
     grain: 'Open commitment groups by company_code, category, basis, currency, open_commitment and line_count; summary totals per company/basis/currency with lines.',
     pagingSort: 'Groups $top=200 with Load more; $orderby=company_code,basis,currency,category; preview 10 rows on Overview; slice filters company_code,basis,currency,category; no text search; export covers the full company scope.',
-    coverage: 'Sources: open-commitment/Groups, open-commitment/summary, open-commitment/exportGroups (parity/open-commitment). Controls: company scope, version pinning on Groups and exports, summary readiness ready/no-data with covered_from/covered_to always null, 409 VersionChanged, 424 SourceNotPublished, exports capped at 500,000 rows for CSV and 5,000 for a workbook; amounts floored per line before grouping. Gaps: no date dimension by design; no line-level detail (upcoming open-commitment-detail); /rows, /exports and ?slice= deep links not bound; no Group EUR.',
+    coverage: 'Sources: open-commitment/Groups, open-commitment/summary, open-commitment/exportGroups (parity/open-commitment). Controls: company scope, version pinning on Groups and exports, summary readiness ready/no-data with covered_from/covered_to always null, 409 VersionChanged, 424 SourceNotPublished, exports capped at 500,000 rows for CSV and 5,000 for a workbook; amounts floored per line before grouping. Order lines of a PO group: open-commitment-detail/explore, filters and search held in page memory only, no export of them yet. Gaps: no date dimension by design; /rows, /exports and ?slice= deep links not bound; no Group EUR.',
     drill: { overview: true, chart: true, rowDetail: false },
     exportFormats: ['csv', 'xlsx'],
   },

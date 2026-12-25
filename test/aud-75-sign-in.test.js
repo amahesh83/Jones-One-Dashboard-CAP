@@ -91,9 +91,13 @@ describe('the App Router during a sign-in', { skip: existsSync(router) ? false :
     });
     child.stdout.on('data', (chunk) => { log += chunk; });
     child.stderr.on('data', (chunk) => { log += chunk; });
-    for (let attempt = 0; ; attempt += 1) {
+    // Wait until the router answers. A busy machine can take far longer than a quiet one, so the limit is
+    // generous; a router that has stopped fails at once.
+    for (const started = Date.now(); ;) {
       try { await get('/logout.html'); return; } catch (error) {
-        if (attempt > 150) throw new Error(`the router did not start: ${log.slice(-500)}`, { cause: error });
+        if (child.exitCode !== null || Date.now() - started > 120_000) {
+          throw new Error(`the router did not start: ${log.slice(-500)}`, { cause: error });
+        }
         await sleep(100);
       }
     }

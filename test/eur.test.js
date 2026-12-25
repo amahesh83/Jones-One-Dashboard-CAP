@@ -107,10 +107,10 @@ test('E4 takes the alternative type, the opposite direction and the age limit as
   assert.deepEqual(failedTypes({ ...sum('100.00'), eur: { ...sum('100.00').eur, M: { amount: '100.00', lines: 1 } } }, pointed), []);
 });
 
-test('the rate type is EURX until an admin changes it, only the three are allowed, and nothing reads it yet', async () => {
+test('the rate type is EURX until an admin changes it, only the three are allowed, and it is in use', async () => {
   const { settingDef } = await import('../srv/admin-settings-registry.ts');
   const def = settingDef('currency.eur_rate_type');
-  assert.deepEqual([def.default, def.check('M'), def.check('P'), def.noConsumer], ['EURX', 'M', 'P', true]);
+  assert.deepEqual([def.default, def.check('M'), def.check('P'), def.noConsumer], ['EURX', 'M', 'P', undefined]);
   for (const value of ['eurx', 'P/EURX', ['M'], '']) assert.throws(() => def.check(value), JSON.stringify(value));
 });
 

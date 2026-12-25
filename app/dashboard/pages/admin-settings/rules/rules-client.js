@@ -55,7 +55,7 @@ const OPTION_LABELS = Object.freeze({
 export const UI_META = Object.freeze({
   'currency.eur_rate_type': Object.freeze({
     privacyNote: null,
-    examples: ['A report that has no EUR figures for a rate type says so and shows none. How many reports are ready for each type, and which rates are missing, are not shown here yet.'],
+    examples: ['A report that has no EUR figures for a rate type says so and shows none.'],
     rangeHint: 'Used by every report in Group EUR from the next read. Document and company currency figures do not change.',
     searchTerms: 'currency eur group exchange rate type eurx',
   }),

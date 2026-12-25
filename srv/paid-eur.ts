@@ -5,8 +5,11 @@ import cds from '@sap/cds';
 import { eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
 import { checkRateType, eurState, rateType } from './eur-read.ts';
 import { stageEurLines } from './eur-stage.ts';
-import { eurBuild, eurLine, loadRates, translationDate } from './eur.ts';
+import { eurBuild, eurLine, loadRates, translationDate, type EurFailure } from './eur.ts';
+import { RATE_TYPES } from './group-currency.ts';
+import { sameAmount } from './invoiced.ts';
 import { monthDays } from './invoiced-eur.ts';
+import { money } from './summary.ts';
 import type { PaidDetail } from './measures/paid.ts';
 
 const MEASURE = 'paid';
@@ -39,9 +42,33 @@ export async function paidEur(db: any, load_id: string, items: PaidDetail[], tra
   return { columns, used: eur.ratesUsed(), gaps: eur.gaps() };
 }
 
+// The report shows document currency from the DOCUMENT rows and EUR is made from the LOCAL rows: both have to hold the
+// same lines and amounts. A line lost on one side would otherwise be seen by no check, so it holds back every rate type.
+async function pairFailures(db: any, load_id: string): Promise<EurFailure[]> {
+  const { SELECT } = (cds as any).ql;
+  const text = (value: unknown) => (typeof value === 'number' ? value.toFixed(6) : String(value));
+  const [report, lines] = await Promise.all([['DOCUMENT', 'currency', 'amount'], ['LOCAL', 'currency_document', 'amount_document']]
+    .map(async ([basis, currency, amount]) => {
+      const sums = await db.run(SELECT.from('jod.core.PaidLines').where({ load_id, basis })
+        .columns('company_code', 'month', 'entry_class', { ref: [currency], as: 'currency' },
+          { func: 'count', args: [{ val: 1 }], as: 'lines' }, { func: 'sum', args: [{ ref: [amount] }], as: 'total', cast: money })
+        .groupBy('company_code', 'month', 'entry_class', currency));
+      return new Map<string, any>(sums.map((row: any) =>
+        [JSON.stringify([row.company_code, row.month, row.entry_class, row.currency]), row]));
+    }));
+  const wrong = new Set<string>();
+  for (const key of new Set([...report.keys(), ...lines.keys()])) {
+    const [one, other] = [report.get(key), lines.get(key)];
+    if (!one || !other || Number(one.lines) !== Number(other.lines) || !sameAmount(text(one.total), text(other.total))) {
+      wrong.add((one ?? other).company_code);
+    }
+  }
+  return RATE_TYPES.flatMap((rate_type) => [...wrong].map((company_code) => ({ check: 'E3' as const, rate_type, company_code })));
+}
+
 export const stagePaidEur = (db: any, version: number, load_id: string): Promise<void> =>
   stageEurLines(db, { measure: MEASURE, version, load_id, table: 'jod.core.PaidLines', local: 'amount',
-    document: 'amount_document', only: { basis: 'LOCAL' } });
+    document: 'amount_document', only: { basis: 'LOCAL' }, also: () => pairFailures(db, load_id) });
 
 // ----- Figures -----
 
@@ -81,7 +108,15 @@ export async function paidEurFigures(db: any, at: PaidSelection, expected_rate_t
   // Over everything chosen: the vendor payments of the groups that have a figure.
   const seen = new Set(companies.map((row) => row.company_code));
   const counted = rows.filter((row) => seen.has(row.company_code));
-  const whole = counted.length ? paid(counted) : eurCell([]);
+  // A published company with no payment event at all in the chosen months paid nothing: zero, not missing. By month,
+  // a month without events stays absent.
+  if (!monthly && !at.outside) {
+    const held = new Set(rows.map((row) => row.company_code));
+    companies.push(...at.live.published.filter((company_code) => !held.has(company_code))
+      .map((company_code) => ({ company_code, ...ZERO })));
+    companies.sort((a, b) => String(a.company_code).localeCompare(String(b.company_code)));
+  }
+  const whole = counted.length ? paid(counted) : companies.length ? ZERO : eurCell([]);
   const eur = { ...note, date_rule: 'translation date', ...whole, companies };
   if (!monthly) return { totals: companies.map((row) => ({ ...EUR_ROW, ...row })), eur };
 

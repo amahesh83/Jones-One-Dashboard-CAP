@@ -44,14 +44,18 @@ async function sources(load_id) {
   return [totals, classes].map((map) => [...map.values()].map((group) => ({ ...group, total: group.total.toFixed(3) })));
 }
 
-async function publish({ rates = RATES, translation } = {}) {
+async function publish({ rates = RATES, translation, damage, zero } = {}) {
   const load_id = await loadSynthetic(db, 'paid');
   if (translation) await db.run(UPDATE('jod.raw.BKPF').set({ WWERT: translation[1] }).where({ load_id, BELNR: translation[0] }));
   for (const [KURST, FCURR, from, UKURS] of rates) {
     await db.run(INSERT.into('jod.raw.TCURR').entries({ load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR',
       GDATU: String(99_999_999 - Number(from)), UKURS, FFACT: 1, TFACT: 1 }));
   }
+  if (zero) {
+    for (const table of ['jod.raw.BSAK', 'jod.raw.BSIK']) await db.run(UPDATE(table).set({ WRBTR: '0.00', DMBTR: '0.00' }).where({ load_id, BELNR: zero }));
+  }
   await buildPaid(db, load_id);
+  if (damage) await damage(load_id);
   const staged = await stagePaid(db, load_id, ...await sources(load_id));
   assert.deepEqual([staged.status, staged.problem], ['checked', '']);
   await publishPaid(db, staged.version);
@@ -100,10 +104,16 @@ test('a company with nothing to convert shows 0.00, and one without a rate is in
   await publish();
   // April holds a settlement and no vendor payment: a figure of zero, as in company currency. March holds a down
   // payment alone: no figure in either.
+  // S002 has no payment event in April or March: it paid nothing, which is 0.00 and not a missing company.
   const april = (await ask('bob', ",date_from=2026-04-01,date_to=2026-04-30")).body;
-  assert.deepEqual([shown(april), april.eur.total, april.eur.state], [[['S001', 'EUR', '0.00', 0, 'ready']], '0.00', 'ready']);
+  assert.deepEqual([shown(april), april.eur.total, april.eur.state],
+    [[['S001', 'EUR', '0.00', 0, 'ready'], ['S002', 'EUR', '0.00', 0, 'ready']], '0.00', 'ready']);
+  assert.deepEqual(april.eur.companies.map((row) => row.company_code), ['S001', 'S002']);
   const march = (await ask('bob', ",date_from=2026-03-01,date_to=2026-03-31")).body;
-  assert.deepEqual([march.totals, march.readiness], [[], 'no-data']);
+  assert.deepEqual([shown(march), march.eur.total], [[['S002', 'EUR', '0.00', 0, 'ready']], '0.00']);
+  const own = (await call('bob', "paid/summary(companies='all',date_from=2026-03-01,date_to=2026-03-31)")).body;
+  assert.deepEqual(own.totals.map((row) => [row.company_code, row.basis, row.currency, Number(row.total), row.lines]),
+    [['S002', 'LOCAL', 'BHD', 0, 0]]);
 
   assert.equal((await set('M')).status, 204);
   const { body } = await ask('bob');
@@ -125,4 +135,27 @@ test('the translation date of the document that paid gives the rate, and the mon
   const file = await call('bob', `paid/exportLinesEur(companies='all',format='csv',expected_version=${version})`);
   assert.equal(file.status, 200, String(file.body));
   for (const line of [/rate_type,EURX/, /date_rule,translation date/]) assert.match(file.body, line);
+});
+
+test('a line missing on the company currency side holds EUR back for every rate type', async () => {
+  const { version } = await publish({ damage: async (load_id) => {
+    const [line] = await db.run(SELECT.from('jod.core.PaidLines').where({ load_id, company_code: 'S002', basis: 'LOCAL' }));
+    const { company_code, basis, source_year, payment_key, line_key, event_key } = line;
+    await db.run(cds.ql.DELETE.from('jod.core.PaidLines')
+      .where({ load_id, company_code, basis, source_year, payment_key, line_key, event_key }));
+  } });
+  const states = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'paid', version }));
+  assert.deepEqual(states.map((row) => `${row.rate_type} ${row.state}`).sort(), ['EURX failed', 'M failed', 'P failed']);
+  assert.equal((await ask('bob')).status, 424);
+  assert.equal((await call('bob', "paid/summary(companies='all')")).status, 200);
+});
+
+test('a payment of zero needs no rate: 0.00 EUR under a type that has no rate for its currency', async () => {
+  await publish({ zero: '1500000001' });
+  assert.equal((await set('M')).status, 204);
+  const rows = (await call('bob', "paid/LinesEur?companies=all&$filter=company_code eq 'S001' and entry_class eq 'VENDOR_PAYMENT'")).body.value;
+  assert.deepEqual(rows.map((row) => [Number(row.amount_eur), row.eur_status, row.missing_reason, row.rate]),
+    rows.map(() => [0, 'no_rate_needed', null, null]));
+  assert.ok(rows.length, 'the payment and its reversal');
+  assert.equal((await set('EURX')).status, 204);
 });

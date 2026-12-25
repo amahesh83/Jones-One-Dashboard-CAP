@@ -54,8 +54,11 @@ currency. It counts the same entry classes as the card. Every month of the chose
   reversal has its own rate, so a payment and its reversal need not add up to zero in EUR.
 - The month filter is the event month, as in company currency, so EUR moves no line.
 - `summary` and `monthly` with `currency_view` `EUR` count the same classes as company currency: `VENDOR_PAYMENT` is
-  Paid, a company or month with other settlements only shows 0.00, and down payments alone give no figure. A published
-  company with no payment events in the chosen months has no row, as in company currency.
+  Paid, a company or month with other settlements only shows 0.00, and down payments alone give no figure.
+- In `summary`, a published company with no payment event at all in the chosen months shows zero in both views (in
+  company currency in its own currency, basis `LOCAL`). By month, a month without events stays absent.
+- A line that needs no rate (both amounts zero) shows 0.00 with status `no_rate_needed`.
+- EUR is held back when the `DOCUMENT` and `LOCAL` rows do not hold the same lines and amounts.
 - `LinesEur` and its export hold one row for each payment line at the administrator's rate type.
 - A line without a rate has no EUR amount and is counted. A failed EUR check holds back EUR for that rate type only.
 - A load without rates gives no EUR figure.

@@ -77,11 +77,29 @@ async function paidTotals(db: any, load_id: string, where: Record<string, unknow
     }));
 }
 
+// A published company with no payment event at all in the chosen months paid nothing: zero in its own currency (basis
+// LOCAL; it has no document currency to name). A company with down payments only still has no Paid total.
+async function nothingPaid(db: any, live: { load_id: string; published: string[] }, where: Record<string, unknown>) {
+  const { SELECT } = (cds as any).ql;
+  const held = new Set((await db.run(SELECT.distinct.from(LINES).columns('company_code').where(where)))
+    .map((row: any) => row.company_code));
+  const empty = live.published.filter((company) => !held.has(company));
+  if (!empty.length) return [];
+  const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
+  const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
+  const own = await db.run(SELECT.from('jod.raw.T001').columns('BUKRS', 'WAERS')
+    .where({ load_id: live.load_id, BUKRS: { in: empty } }));
+  return own.map(({ BUKRS, WAERS }: any) => ({ company_code: BUKRS, basis: 'LOCAL', currency: WAERS,
+    total: formatAmount('0', WAERS, decimals), lines: 0 }));
+}
+
 // The Paid card: headline Paid totals per company, basis and currency from the live version.
 async function summarisePaid(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { live, answer, where, outside, partial } = await chosen(db, companies, date_from, date_to);
   if (outside) return { ...answer, readiness: 'wrong-period', totals: [] };
-  const totals = await paidTotals(db, live.load_id, where, ['company_code']);
+  const totals = [...await paidTotals(db, live.load_id, where, ['company_code']),
+    ...await nothingPaid(db, live, where)];
+  totals.sort((a: any, b: any) => [a.basis, a.company_code, a.currency].join().localeCompare([b.basis, b.company_code, b.currency].join()));
   return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
 }
 

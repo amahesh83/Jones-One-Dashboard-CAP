@@ -12,7 +12,7 @@
 // Exact owner-approved wording for settings with no active report consumer.
 export const QUARANTINE_NOTICE = 'This setting is not currently applied to reports.';
 
-// The screen ships typed editors and validation for these four settings.
+// The screen ships typed editors and validation for these settings.
 // Server eligibility alone is not enough: an unknown or mistyped setting must
 // stay read-only until the UI knows how to validate it.
 export const KNOWN_EDITABLE_SETTINGS = Object.freeze([
@@ -20,12 +20,18 @@ export const KNOWN_EDITABLE_SETTINGS = Object.freeze([
   'diagnostics.record_detail_roles',
   'diagnostics.retention_days',
   'snapshots.rollback_steps',
+  'currency.eur_rate_type',
 ]);
 const KNOWN_EDITABLE = new Set(KNOWN_EDITABLE_SETTINGS);
 
 // Human-readable names for enumerated values shown on screen. Exact values
 // are kept in the collapsed Technical reference section.
 const OPTION_LABELS = Object.freeze({
+  'currency.eur_rate_type': Object.freeze({
+    EURX: 'EURX (the usual one)',
+    M: 'M',
+    P: 'P',
+  }),
   'committed.categories': Object.freeze({
     PO: 'Purchase orders',
     SCHEDULING_AGREEMENT: 'Scheduling agreements',
@@ -47,6 +53,12 @@ const OPTION_LABELS = Object.freeze({
 // consumer status and effective timing; these hints and examples only help
 // the user enter a valid value.
 export const UI_META = Object.freeze({
+  'currency.eur_rate_type': Object.freeze({
+    privacyNote: null,
+    examples: ['A report that has no EUR figures for a rate type says so and shows none. How many reports are ready for each type, and which rates are missing, are not shown here yet.'],
+    rangeHint: 'Used by every report in Group EUR from the next read. Document and company currency figures do not change.',
+    searchTerms: 'currency eur group exchange rate type eurx',
+  }),
   'people.show_creator': Object.freeze({
     privacyNote: 'Privacy D7/DPIA approval remains mandatory before real creator or requester details are shown. This setting only controls display of existing authorized data; it does not grant access.',
     examples: ['No (service default): creator IDs stay hidden; classification counts remain available.'],
@@ -105,6 +117,9 @@ const UNKNOWN_UI_META = Object.freeze({
 // them, else from this fallback. The option sets below mirror
 // srv/admin-settings-registry.ts; the server still validates every value.
 export const EDITOR_CONFIG = Object.freeze({
+  'currency.eur_rate_type': Object.freeze({
+    kind: 'choice', options: Object.freeze(['EURX', 'M', 'P']), message: 'Choose EURX, M or P.',
+  }),
   'timing.overdue_tolerance_days': Object.freeze({
     kind: 'number', min: 0, max: 30, unit: 'days',
     message: 'The tolerance must be a whole number of days from 0 to 30',
@@ -238,6 +253,7 @@ export function editorFor(setting) {
       requiredMessage: config?.requiredMessage ?? 'A required option must stay selected.',
     };
   }
+  if (kind === 'choice') return { kind: 'choice', options: config.options, message: config.message };
   if (kind === 'boolean') {
     return {
       kind: 'boolean',
@@ -258,10 +274,13 @@ export function initialDraft(editor, setting) {
     const fallback = parseBoolean(setting?.default_value);
     return fallback === true ? 'true' : 'false';
   }
+  if (editor.kind === 'choice') return canonicalCurrent(editor, setting);
   return normalizeRaw(setting?.value);
 }
 
 export function canonicalCurrent(editor, setting) {
+  // Stored as JSON text; the choice itself is the bare word.
+  if (editor.kind === 'choice') return String(parseJson(setting?.value) ?? setting?.value ?? '');
   if (editor.kind === 'boolean') {
     const parsed = parseBoolean(setting?.value);
     return parsed === undefined ? '' : parsed ? 'true' : 'false';
@@ -300,6 +319,9 @@ export function validateDraft(editor, draft) {
     if (editor.required.some((item) => !canonical.includes(item))) return { error: editor.requiredMessage };
     return { value: canonicalList(editor, selected) };
   }
+  if (editor.kind === 'choice') {
+    return editor.options.includes(draft) ? { value: JSON.stringify(draft) } : { error: editor.message };
+  }
   if (editor.kind === 'boolean') {
     const selected = typeof draft === 'boolean' ? draft : parseBoolean(draft);
     if (selected === undefined) return { error: editor.message };
@@ -331,6 +353,7 @@ export function readableSettingValue(setting, rawValue = setting?.value) {
     if (typeof parsed === 'number' && Number.isFinite(parsed)) return `${parsed} ${config.unit}`;
     return display(rawValue);
   }
+  if (config?.kind === 'choice') return optionLabel(name, parseJson(rawValue) ?? rawValue);
   if (config?.kind === 'list') {
     const list = parseList(rawValue);
     if (list.length) return list.map((item) => optionLabel(name, item)).join(', ');

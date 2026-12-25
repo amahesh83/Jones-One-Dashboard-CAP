@@ -92,3 +92,29 @@ test('a link asking for EUR where there is none shows no EUR amount and has a wa
   await expect(card.getByRole('table', { name: /Independent Lifecycle status groups/ })).toContainText('PARTIALLY_DELIVERED');
   await expect(panel.getByText(/Group EUR is unavailable/).first()).toBeVisible();
 });
+
+test('a second large export is told to wait, in the words every export uses', async ({ page }) => {
+  await mockServices(page);
+  await page.route(/\/odata\/v4\/lifecycle\/exportStatusesEur/, (route) => route.fulfill({ status: 429,
+    json: { error: { code: 'ExportBusy', message: 'Synthetic raw refusal' } } }));
+  const panel = await openOverview(page, '#/report/po-overview?currency=EUR');
+  await panel.locator('.po-overview-export-menu > summary').click();
+  const menu = panel.locator('.po-overview-export-menu');
+  await menu.getByRole('button', { name: 'Export order statuses in EUR CSV' }).click();
+  await expect(menu.getByText('Another large export is running', { exact: false })).toBeVisible();
+  await expect(menu).not.toContainText('Synthetic raw refusal');
+  await expect(menu).not.toContainText('The file could not be created');
+});
+
+test('with no published order statuses the EUR choice says so instead of checking for ever', async ({ page }) => {
+  await mockServices(page);
+  await page.route(/\/odata\/v4\/lifecycle\/Statuses\?/, (route) => route.fulfill({ json: { value: [], '@odata.count': 0 } }));
+  const panel = await openOverview(page, '#/report/po-overview?currency=EUR');
+  const scope = panel.getByRole('region', { name: 'Applied scope' });
+  await expect(scope.getByText('Nothing is published for this selection, so there is no EUR view.')).toBeVisible();
+  await expect(panel.getByText('Checking whether EUR is available')).toHaveCount(0);
+  const card = panel.getByRole('region', { name: 'Lifecycle statuses' });
+  await expect(card.locator('.skeleton, [data-state="loading"]')).toHaveCount(0);
+  await scope.getByRole('button', { name: 'Show document currency' }).click();
+  await expect(page).not.toHaveURL(/currency=EUR/);
+});

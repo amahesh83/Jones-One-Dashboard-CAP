@@ -1,3 +1,4 @@
+using { CurrencyTotal } from './currency-totals';
 using { jod.mart } from '../db/mart';
 using { EurFigures } from './eur-types';
 
@@ -31,6 +32,7 @@ service OpenCommitmentService {
     not_published : many String; // chosen companies the live version does not hold
     key_date      : Date;   // the day the open amounts stand at, 31 December of the ledger year
     totals        : many Total;
+    currency_totals : many CurrencyTotal; // over the chosen companies
     eur           : EurFigures; // in EUR only
   }
 

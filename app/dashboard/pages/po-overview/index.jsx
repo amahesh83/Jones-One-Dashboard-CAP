@@ -29,7 +29,7 @@ import {
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import { decodeGroupKey, encodeGroupKey } from '../../po-ageing-key.js';
-import { eurReason, eurTableStyles, useEurProbe } from '../../eur-figures.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurTableStyles, useEurProbe } from '../../eur-figures.jsx';
 import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { LIFECYCLE_SERVICE, OrderStatusesEur, OrderStatusesEurExport, PAYMENT_ONLY } from './eur.jsx';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
@@ -1022,8 +1022,14 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   // Whether the order statuses can be shown in EUR, held to the version on the lifecycle card. Query options of an
   // entity read are not quoted.
   const lifecycleVersion = states.lifecycle.data?.version ?? null;
+  // With no version to hold to, say why once the card has settled.
+  const lifecycleError = states.lifecycle.error?.error;
+  let unasked = null;
+  if (!states.lifecycle.loading && lifecycleVersion === null) {
+    unasked = lifecycleError && !isUnpublishedFailure(lifecycleError) ? lifecycleError : EUR_NOTHING_PUBLISHED;
+  }
   const eur = useEurProbe(lifecycleVersion === null ? null : `${LIFECYCLE_SERVICE}StatusesEur?companies=${encodeURIComponent(view.companies)}`
-    + `&expected_version=${encodeURIComponent(lifecycleVersion)}&$select=version,rate_type&$top=1`);
+    + `&expected_version=${encodeURIComponent(lifecycleVersion)}&$select=version,rate_type&$top=1`, unasked);
   useEffect(() => { eur.forget(); }, [groupEur]);
   const [sorts, setSorts] = useState(() => Object.fromEntries(Object.keys(ROW_TABLES)
     .map((name) => [name, normalizeSort(null, ROW_SORTS[name])])));

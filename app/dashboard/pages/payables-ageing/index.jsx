@@ -5,7 +5,7 @@ import { RowPartPager, useRowPart } from '../../row-parts.jsx';
 import { resolveReportValue } from '../../report-values.js';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import {
-  classifyServiceFailure, failureMessageFor, isVersionChangedFailure, unpublishedEvidence,
+  classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure, unpublishedEvidence,
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json } from '../../api.js';
@@ -26,7 +26,7 @@ import {
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import PayablesAgeingEur, { eurTotalsUrl } from './eur.jsx';
-import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
 import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { datedText, searchable } from '../../date-format.js';
 
@@ -703,7 +703,8 @@ function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEu
       <p>The global dashboard date range ({dashboardDates}) does not filter this as-of publication.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <EurSwitch value="company" available={Boolean(eurSummary.data)}
-        reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+        reason={eurSummary.loading ? 'Checking whether EUR is available'
+          : eurReason(isUnpublishedFailure(eurSummary.error) ? EUR_NOTHING_PUBLISHED : eurSummary.error)}
         onChange={(next) => onGroupEurChange?.(next === 'eur')} />
       {data && <p className="payables-ageing-version">{data.version === null
         ? 'No row version was returned for this empty company scope; publication state and age basis are unknown.'

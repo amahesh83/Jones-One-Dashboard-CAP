@@ -194,6 +194,12 @@ test('the summary, headline and months give the same EUR figures, per company an
     ['2026-01', 'S002', '2026-01-01', '2026-01-31', 'ready', '0.63', 1, 0],
   ]);
   assert.deepEqual(cells(monthly.eur.months, 'month'), [['2026-01', 'ready', '188.61', 5, 0]]);
+  // The same figure as a list of one, as company currency gives one for each currency (H3).
+  for (const answer of [summary, headline]) {
+    assert.deepEqual(cells(answer.currency_totals, 'basis', 'currency'), [['EUR', 'EUR', 'ready', '188.61', 5, 0]]);
+  }
+  assert.deepEqual(monthly.month_totals.map((t) => [t.month, t.basis, t.currency, t.total, t.lines]),
+    [['2026-01', 'EUR', 'EUR', '188.61', 5]]);
 });
 
 test('dates cut the EUR figures as they cut the others, and a range outside the data has no amount', async () => {
@@ -201,6 +207,7 @@ test('dates cut the EUR figures as they cut the others, and a range outside the 
   assert.deepEqual([cells(cut.totals, 'company_code'), cut.eur.total], [[['S001', 'ready', '67.67', 2, 0]], '67.67']);
   const outside = (await inEur('bob', 'summary', ',date_from=2027-01-01,date_to=2027-01-31')).body;
   assert.deepEqual([outside.readiness, outside.totals, outside.eur.total ?? null, outside.eur.lines], ['wrong-period', [], null, 0]);
+  assert.deepEqual(outside.currency_totals, []);
 });
 
 test('a figure with lines without a rate is incomplete, has no amount when none converts, and lists what is left', async () => {

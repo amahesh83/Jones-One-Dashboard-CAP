@@ -956,7 +956,7 @@ function Page({ view }) {
         </span>
       </>}
       question="Which commitments have been open the longest?"
-      explanation="Open commitment is aged by whole UTC calendar days from the PO document date to the workspace business date, in whole-day buckets. Coverage and Groups publish as one snapshot version; a chart bar or filter re-queries Groups on the server while snapshot coverage stays unchanged."
+      explanation="Open commitment is aged by whole UTC calendar days from the PO document date to the workspace business date, in whole-day buckets. Coverage and Groups publish as one snapshot version; a chart bar or filter re-queries Groups on the server while snapshot coverage stays unchanged. Only lines with an amount still open are counted, so the line count can be lower than in Open Commitment."
       coverage={coverageInfo}
       scopeBar={scopeBar}
       headline={(

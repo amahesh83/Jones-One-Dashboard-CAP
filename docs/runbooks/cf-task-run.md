@@ -76,3 +76,20 @@ When the load finished but a measure failed or was refused, fix the code, redepl
 - The web app's start-up sweep also covers a run owned by a task (heartbeat), so a killed task is failed after about 5 minutes.
 - A task is not retried by CF. A failed task needs a new request (and `resume`, to keep finished tables).
 - `mta.yaml` could pin `instances: 1` for `jod-srv` (Sol's suggestion). Not changed here: it is Codex V2's file and not needed by this PR.
+
+## Before the load for the intercompany report and group currency (planner version 5)
+
+In this order. Nothing here is done by the app.
+
+1. Deploy. The source relations of the eight new tables must exist in the source catalog, or the deployment stops.
+2. Set the account groups that mark group companies, in `CDS_CONFIG` under `jod.load`, then restart. The codes are
+   never written in the repository. An empty or missing list adds nobody.
+   `"accountGroups": { "supplier": ["<code>"], "customer": ["<code>"] }`
+3. `cf run-task jod-srv --command "node load/check-new-tables.ts"`. Each new table is asked for at most one row and
+   the task prints only yes or no. Go on only when every table the load needs says yes.
+4. One canary load of one company (needs `inline` execution): it checks every new column and discards itself.
+5. The full load. The account groups decide which documents get line text, so changing them later needs another load
+   to add that text.
+
+The load checks every table before it copies the first row. A missing required column, or a source with no exchange
+rates, stops it with nothing copied. A missing optional column loads empty and the load log names it.

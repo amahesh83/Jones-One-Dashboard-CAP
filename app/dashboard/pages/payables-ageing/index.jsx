@@ -9,6 +9,7 @@ import {
 } from '../../service-state.js';
 import { useEffect, useRef, useState } from 'react';
 import { json } from '../../api.js';
+import { MIGRATED, MIGRATED_NOTE, bucketLabel } from '../../age-bucket.js';
 import { readMyCompanies } from '../../my-companies.js';
 import SortByControl from '../../custom-sort-control.jsx';
 import { parseSortValue, serverOrderBy, sortRows, sortValue } from '../../custom-sort.js';
@@ -254,6 +255,7 @@ function sanitizeAgeingFilters(filters) {
 }
 
 function displayFilterValue(key, value) {
+  if (key === 'bucket') return bucketLabel(String(value));
   return key === 'basis' ? basisLabel(value) : String(value);
 }
 
@@ -272,7 +274,7 @@ function coverageSliceSentence(filters) {
   if (clean.basis) parts.push(`basis ${basisLabel(clean.basis)}`);
   if (clean.currency) parts.push(`currency ${clean.currency}`);
   const bucket = clean.bucket
-    ? `; age bucket ${clean.bucket} applies to Groups only because Coverage has no age-bucket field`
+    ? `; age bucket ${bucketLabel(clean.bucket)} applies to Groups only because Coverage has no age-bucket field`
     : '';
   return `Applied slice: ${parts.join(' · ')}${bucket}. Coverage rows are filtered on the server by company, basis and currency.`;
 }
@@ -341,7 +343,8 @@ function GroupsTable({ rows, emptyMessage }) {
           <th scope="col">Total</th><th scope="col">Lines</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={`${row.company_code}|${row.basis}|${row.currency}|${row.bucket}`}>
           <th scope="row">{valueText(row.company_code)}</th><td>{valueText(row.basis)}</td>
-          <td>{valueText(row.currency)}</td><td>{valueText(row.bucket)}</td>
+          <td>{valueText(row.currency)}</td>
+          <td>{valueText(bucketLabel(row.bucket))}{row.bucket === MIGRATED && <><br /><small>{MIGRATED_NOTE}</small></>}</td>
           <td>{ageBasisText(row.age_basis)}</td><td>{asOfText(row.as_of)}</td>
           <td className="amount"><GroupAmount row={row} /></td>
           <td className="amount"><CountValue value={row.line_count} label="Lines" company={row.company_code} asOf={row.as_of} /></td>
@@ -439,7 +442,7 @@ function AgeingChart({ groups, filters, onSlice }) {
                 const active = slice ? sameSlice(filters, slice) : false;
                 const result = results[index];
                 const display = result.ok ? result.display : result.stateWord;
-                const ariaLabel = `${valueText(row.bucket)} ${display} exact ${valueText(row.total_text)}. Filter rows by company ${valueText(row.company_code)}, basis ${basisLabel(row.basis)}, currency ${valueText(row.currency)}, age bucket ${valueText(row.bucket)}. Published ${display}, ${valueText(row.line_count)} open lines. ${result.ok ? result.ariaLabel : `${result.stateWord}.`}`;
+                const ariaLabel = `${valueText(bucketLabel(row.bucket))} ${display} exact ${valueText(row.total_text)}. Filter rows by company ${valueText(row.company_code)}, basis ${basisLabel(row.basis)}, currency ${valueText(row.currency)}, age bucket ${valueText(bucketLabel(row.bucket))}. Published ${display}, ${valueText(row.line_count)} open lines. ${result.ok ? result.ariaLabel : `${result.stateWord}.`}`;
                 const unavailable = slice ? '' : ' This bar cannot filter rows because its company, basis, currency or age bucket is missing or invalid.';
                 return (
                   <button
@@ -452,7 +455,7 @@ function AgeingChart({ groups, filters, onSlice }) {
                     title={`${ariaLabel}${unavailable}`}
                     onClick={slice ? () => onSlice(slice) : undefined}
                   >
-                    <span>{valueText(row.bucket)}{' '}</span>
+                    <span>{valueText(bucketLabel(row.bucket))}{' '}</span>
                     <span className="report-chart-bar-track" aria-hidden="true">
                       <i style={{ width: `${barWidth(magnitude, max)}%` }} />
                     </span>
@@ -468,6 +471,9 @@ function AgeingChart({ groups, filters, onSlice }) {
         <span role="status">{drawn} of {series.length} company, basis and currency groups drawn</span>
         <button type="button" onClick={() => setDrawn(drawn + CHART_SERIES)}>Show {Math.min(CHART_SERIES, series.length - drawn)} more</button>
       </div>}
+      {groups.some((row) => row.bucket === MIGRATED) && (
+        <p className="report-chart-note muted">{bucketLabel(MIGRATED)}: {MIGRATED_NOTE}.</p>
+      )}
       <p className="report-chart-note muted">Exact aggregate totals stay separate by company, basis, currency and age bucket. Age is invoice posting age and is never labelled overdue. Select a bucket to filter Coverage and Groups on the server by the complete supported slice; Coverage has no age-bucket field, so the bucket applies to Groups only. With an age-bucket slice active, the chart keeps the loaded pre-bucket groups so another bar replaces the slice.</p>
     </section>
   );
@@ -478,7 +484,7 @@ function AgeingFilters({ draft, options, onChange, onApply, onClear }) {
     ['company_code', 'Company', options.companies.map((value) => ({ value, label: value }))],
     ['basis', 'Basis', [{ value: 'DOCUMENT', label: 'Document' }, { value: 'LOCAL', label: 'Local' }]],
     ['currency', 'Currency', options.currencies.map((value) => ({ value, label: value }))],
-    ['bucket', 'Age bucket', options.buckets.map((value) => ({ value, label: value }))],
+    ['bucket', 'Age bucket', options.buckets.map((value) => ({ value, label: bucketLabel(value) }))],
   ];
   function toggle(key, value) {
     const next = { ...draft };

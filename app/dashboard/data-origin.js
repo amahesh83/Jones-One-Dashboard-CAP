@@ -30,11 +30,35 @@ export function originText(origin, practiceText, otherText, mixedText) {
   return otherText;
 }
 
-// AUD-31: parts of one screen that ask at the same time share one request.
-let pendingMeasures = null;
+// AUD-31: one screen asks for the list once: the shell and the page share the answer, in whichever order they ask.
+// Opening another screen, or this one again, or pressing Retry, reads it afresh, so a new publication is seen.
+let kept = null;
+const screen = () => String(globalThis.location?.hash ?? '').split('?')[0];
+export function forgetMeasures() { kept = null; }
+globalThis.addEventListener?.('hashchange', () => { if (kept?.screen !== screen()) forgetMeasures(); });
+
 function readMeasures() {
-  pendingMeasures ??= json(MEASURES_URL).finally(() => { pendingMeasures = null; });
-  return pendingMeasures;
+  if (kept?.screen !== screen()) {
+    const entry = { screen: screen() };
+    entry.read = json(MEASURES_URL).catch((error) => {
+      if (kept === entry) forgetMeasures();
+      throw error;
+    });
+    kept = entry;
+  }
+  return kept.read;
+}
+
+// AUD-57: whether a measure has published data, so that a screen does not ask a service that can only refuse.
+// Where the list cannot be read or does not name the measure, the screen asks the service as before.
+export async function isPublished(measure) {
+  try {
+    const rows = (await readMeasures())?.value;
+    const row = Array.isArray(rows) ? rows.find((item) => item?.measure === measure) : undefined;
+    return row?.live_version !== null;
+  } catch {
+    return true;
+  }
 }
 
 export function useDataOrigin(...measures) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { dated } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 // Record-level run diagnostics (F8, docs/blank-source-values.md §10 items 3-5, §12 D5/D6): per failed
 // or partial measure of the latest run, the catalogue's plain sentence, fix and count, the first 20
@@ -252,7 +253,7 @@ export default function DiagnosticsPanel({ onAvailability }) {
         </p>
         {error && (
           <p role="alert" className="diag-error">
-            Diagnostics could not be read: {error.message}.{' '}
+            Diagnostics could not be read: {noStop(error.message)}.{' '}
             <button type="button" onClick={() => setReload((value) => value + 1)}>Retry</button>
           </p>
         )}

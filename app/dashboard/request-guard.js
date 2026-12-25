@@ -17,6 +17,9 @@
 //
 // Pure helpers plus a fetch wrapper; Node tests import this file directly.
 
+import { EXPORT_BUSY_TEXT, isExportBusy } from './export-limits.js';
+import { followExport, isExportCall } from './export-watch.js';
+
 export const API_ERROR_MESSAGES = Object.freeze({
   sessionExpired: 'Your session has expired. Sign in again to reload this data.',
   webPage: 'The service returned a web page instead of data. Try again.',
@@ -371,9 +374,44 @@ function asBackground(headers) {
 // fetch untouched (options, signal, streaming response). Caller AbortSignal
 // cancellations are rethrown as AbortError; only an optional numeric `timeout`
 // option produces a timeout classification.
+// AUD-74: an export is followed from its request to the last byte of its file, so that a failure is not lost
+// with the report that asked for it.
+async function watchedExport(input, send) {
+  const following = followExport();
+  const failed = async (error) => {
+    // A cancelled export says nothing, and an expired session has its own banner.
+    if (error?.name === 'AbortError' || error?.requiresSignIn) following.stop();
+    else following.failed(isExportBusy(error) ? EXPORT_BUSY_TEXT : error?.message || API_ERROR_MESSAGES.network);
+  };
+  let response;
+  try {
+    response = await send();
+  } catch (error) {
+    await failed(error);
+    throw error;
+  }
+  // A refusal is read from a copy, so the report can still read its own.
+  if (response.status === 401 || (!response.ok && typeof response.clone !== 'function')) following.stop();
+  else if (!response.ok) void errorFromResponse(response.clone()).then(failed);
+  else if (typeof response.blob === 'function') {
+    const blob = response.blob.bind(response);
+    Object.defineProperty(response, 'blob', {
+      configurable: true,
+      value: () => blob().then((file) => { following.stop(); return file; }, async (error) => { await failed(error); throw error; }),
+    });
+  }
+  return response;
+}
+
 export async function odataFetch(input, init, baseFetch = globalThis.fetch, locationLike = globalThis.location) {
   if (typeof baseFetch !== 'function') throw new TypeError('fetch is not available');
   if (!isODataRequest(input, locationLike)) return baseFetch(input, init);
+  const url = typeof input === 'string' ? input : String(input?.url ?? input);
+  if (!isExportCall(url)) return guardedFetch(input, init, baseFetch);
+  return watchedExport(input, () => guardedFetch(input, init, baseFetch));
+}
+
+async function guardedFetch(input, init, baseFetch) {
 
   const timeoutSupported = init && typeof init === 'object' && Object.hasOwn(init, 'timeout');
   let timeout = 0;

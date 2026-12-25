@@ -68,11 +68,13 @@ import {
   sanitizeFilters,
   sortOptionsFor,
   toggleSort,
+  searchScopeText,
 } from './report-rows.js';
 import { REPORT_NUMBER_STYLES, ReportNumber, useReportNumberPreferences } from './report-values.jsx';
 import { resolveTypedColumn } from './report-values.js';
 import { datedText } from './date-format.js';
 import { formatCount } from './number-format.js';
+import { noStop } from './sentence.js';
 
 const ROWS_STYLES = `
 .report-rows-summary, .report-rows-note, .report-rows-count { color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; margin: 4px 0; }
@@ -87,9 +89,6 @@ const ROWS_STYLES = `
 .report-rows-sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
 .report-rows-sort:hover { color: var(--text); }
 .report-rows-sort-mark { font-size: 9px; }
-.report-rows-sort-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
-.report-rows-sort-control label { font-size: 11px; font-weight: 700; color: var(--muted); }
-.report-rows-sort-control select { font: inherit; max-width: 100%; }
 .report-rows-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; }
 .report-rows-page-size { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .report-rows-page-size select { font: inherit; }
@@ -97,7 +96,7 @@ const ROWS_STYLES = `
 .report-rows-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .report-rows-search label { font-size: 11px; font-weight: 700; color: var(--muted); }
 .report-rows-search input { flex: 1 1 180px; min-width: 140px; max-width: 340px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); color: var(--text); font: inherit; font-size: 13px; }
-.report-rows-search-hint { font-size: 10px; color: var(--muted); }
+.report-rows-search-hint { font-size: 12px; color: var(--muted); }
 .report-rows-drill-cell { text-align: right; white-space: nowrap; }
 .report-rows-drill { white-space: nowrap; }
 .report-rows tbody tr[data-drillable="true"] { cursor: pointer; }
@@ -125,6 +124,13 @@ ${REPORT_NUMBER_STYLES}
 @media (max-width: 680px) {
   .report-rows .report-rows-table-wrap { overflow-x: auto; overflow-y: visible; overscroll-behavior-inline: contain; }
   .report-rows .report-rows-table-wrap thead th { top: auto; }
+  /* The stacked layout: each row is a block and each cell carries its column's name; sorting stays in "Sort by". */
+  .report-rows table.report-rows-stacked, .report-rows-stacked tbody, .report-rows-stacked tr { display: block; width: 100%; min-width: 0; }
+  .report-rows-stacked thead { display: none; }
+  .report-rows-stacked tbody tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .report-rows .report-rows-table-wrap table.report-rows-stacked tbody td { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 8px; position: static; width: 100%; min-width: 0; padding: 2px 8px; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .report-rows .report-rows-table-wrap table.report-rows-stacked tbody td:empty { display: none; }
+  .report-rows-stacked td::before { content: attr(data-label); color: var(--text-muted-strong); }
 }
 `;
 
@@ -168,6 +174,7 @@ export function ReportRows({
   onClearFilters,
   filterHint,
   showFilters = false,
+  stacked = false,
   sortSpec = {},
   sort,
   onSortChange,
@@ -413,7 +420,7 @@ export function ReportRows({
   const ownWords = active.error ? source?.errorText?.(active.error) : undefined;
   const errorText = ownWords ?? (active.error?.code === 'VersionChanged'
     ? 'The data has changed since this view was loaded. Refresh to load the latest version.'
-    : `${errorMessage}${active.error?.message ? `: ${active.error.message}` : ''}.`);
+    : `${errorMessage}${active.error?.message ? `: ${noStop(active.error.message)}` : ''}.`);
 
   // Loaded-rows search is presentation only: it narrows the rows already on the
   // current page and never queries the service or claims a complete search.
@@ -424,6 +431,7 @@ export function ReportRows({
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => !matchedSet || matchedSet.has(row));
   const showDrill = Boolean(drillLabel && onOpenRow);
+  const searchScope = searchScopeText(active, info, (value) => formatCount(String(value), contextPreferences).text ?? String(value));
 
   function openRowFromPointer(event, row) {
     const drill = event.currentTarget.querySelector?.('.report-rows-drill');
@@ -509,12 +517,8 @@ export function ReportRows({
               placeholder={searchPlaceholder}
               onChange={(event) => setSearch(event.target.value)}
             />
-            <span className="report-rows-search-hint">Searches only the rows loaded on this page; the service has no free-text search contract.</span>
+            <span className="report-rows-search-hint">{searchScope}</span>
           </div>
-          <p className="report-rows-note">
-            Search loaded rows only: the service has no text-search contract for these rows. Filters and
-            sorting are sent to the server; searching narrows only the rows already loaded on the current page.
-          </p>
         </>
       ) : (
         <p className="report-rows-note">
@@ -532,7 +536,7 @@ export function ReportRows({
           tabIndex="0"
           onKeyDown={scrollTableWithKeyboard}
         >
-          <table className={tableClassName} ref={tableRef}>
+          <table className={[tableClassName, stacked && 'report-rows-stacked'].filter(Boolean).join(' ') || undefined} ref={tableRef}>
             {tableLabel && <caption className="visually-hidden">{tableLabel}</caption>}
             <thead>
               <tr>
@@ -572,6 +576,7 @@ export function ReportRows({
                         key={column.key}
                         className={[column.amount && 'amount', pinClass(column, columnIndex)].filter(Boolean).join(' ') || undefined}
                         data-state={typed?.state}
+                        data-label={stacked ? column.label : undefined}
                       >
                         {typed ? <ReportNumber result={typed} /> : renderLegacyCell(row, column)}
                       </td>

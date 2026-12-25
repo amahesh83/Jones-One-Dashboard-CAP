@@ -263,6 +263,13 @@ test('Coverage sorts and pages on the server with pinned later requests and a tr
   expect(initial[0].query.get('$select')).not.toMatch(/name|creator/i);
   await expect(coverageTable.getByRole('columnheader', { name: 'Documents', exact: true })).toHaveAttribute('aria-sort', 'descending');
   const coverageSort = panel.getByRole('region', { name: 'People coverage table' }).locator('..').getByLabel('Sort by');
+  // AUD-81: People's own list looks like the other fields.
+  const look = await coverageSort.evaluate((select) => {
+    const { borderTopLeftRadius, fontSize } = globalThis.getComputedStyle(select);
+    const label = globalThis.getComputedStyle(select.labels[0]).fontSize;
+    return { height: select.getBoundingClientRect().height, radius: borderTopLeftRadius, size: fontSize, label };
+  });
+  expect(look).toEqual({ height: 34, radius: '8px', size: '13px', label: '12px' });
   await expect(coverageSort).toHaveValue('documents:desc');
 
   const sorted = page.waitForResponse((response) => response.url().includes('/odata/v4/people/Coverage?')
@@ -452,4 +459,20 @@ test('with creator display off, no creator row is asked for and the page says ID
   await expect(panel.getByRole('heading', { name: 'Creators by company' })).toHaveCount(0);
   await expect(panel.getByText('USER001')).toHaveCount(0);
   expect(mock.requests.filter(({ path }) => path.endsWith('/Creators'))).toHaveLength(0);
+});
+
+test('AUD-80: the chosen tab is in the address, and a link to the Rows tab opens it', async ({ page }) => {
+  await mockPeople(page, { coverage: [coverageRow('S001'), coverageRow('S002')], groups: [] });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  const tab = (name) => panel.getByRole('tab', { name, exact: true });
+  await tab('Rows').click();
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/report/people/rows');
+  await tab('Overview').click();
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/report/people');
+  await page.goBack();
+  await expect(tab('Rows')).toHaveAttribute('aria-selected', 'true');
+  await page.reload();
+  await expect(tab('Rows')).toHaveAttribute('aria-selected', 'true');
+  await expect(panel).toContainText('so there can be more orders than in PO counts');
 });

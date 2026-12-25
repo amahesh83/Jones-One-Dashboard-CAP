@@ -18,7 +18,12 @@ export interface PayablesAgeRow {
   currency: string;
   /** Amount in the already reconstructed net open position at as_of, not a current balance. */
   open_amount: string;
+  /** Taken over from the former system: its posting date is the upload, so it has no invoice age. */
+  migrated?: boolean;
 }
+
+/** The group of the migration items, beside the age buckets. They are part of the payable. */
+export const MIGRATED_BUCKET = 'MIGRATED';
 
 export interface PayablesAgeGroup {
   basis: 'DOCUMENT' | 'LOCAL';
@@ -84,7 +89,7 @@ export function calculatePayablesAgeing(
     const dayDiff = Math.floor((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86400000);
     if (dayDiff < 0) throw new Error(`Supplier invoice age ${ageBasis} is after the as-of date for ${rowKey}`);
     if (row.item_state !== 'OPEN' || amount.coefficient === 0n) continue;
-    const bucket = bucketFor(dayDiff, ends);
+    const bucket = row.migrated ? MIGRATED_BUCKET : bucketFor(dayDiff, ends);
     const key = [row.basis, row.company_code, row.currency, bucket].join('|');
     let group = groups.get(key);
     if (!group) {
@@ -96,11 +101,12 @@ export function calculatePayablesAgeing(
   }
 
   const basisOrder = { DOCUMENT: 0, LOCAL: 1 };
+  const order = [...labels, MIGRATED_BUCKET];
   return {
     age_basis: ageBasis,
     as_of: asOf,
     bucket_labels: labels,
-    groups: [...groups.values()].sort((a, b) => basisOrder[a.basis] - basisOrder[b.basis] || a.company_code.localeCompare(b.company_code) || a.currency.localeCompare(b.currency) || labels.indexOf(a.bucket) - labels.indexOf(b.bucket))
+    groups: [...groups.values()].sort((a, b) => basisOrder[a.basis] - basisOrder[b.basis] || a.company_code.localeCompare(b.company_code) || a.currency.localeCompare(b.currency) || order.indexOf(a.bucket) - order.indexOf(b.bucket))
       .map(({ amount, row_keys, ...group }) => ({ ...group, total: toFixedDecimal(amount, options.currencyDecimals[group.currency]!), line_count: row_keys.length, row_keys })),
   };
 }

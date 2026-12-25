@@ -43,7 +43,7 @@ export const REPORT_DEFINITIONS = {
   'commitment-ageing': 'Open commitment aged by whole days since the purchase order document date, grouped by bucket with document and local currencies kept separate.',
   people: 'PR and PO documents created in the selected period, grouped by technical, business and unclassified creator; business figures are a floor and amounts stay in document currency.',
   invoiced: 'Supplier invoices signed and net of tax, with credit memos and linked reversals netted, by posting date; PO and non-PO origins stay separate.',
-  paid: 'Vendor cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
+  paid: 'Supplier cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
   'invoice-timing': 'The lag in days between an unambiguous goods receipt posting date and the invoice posting date; ambiguous invoices are unscored and counted separately.',
   'payables-ageing': 'Open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
   'down-payment-summary': 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',

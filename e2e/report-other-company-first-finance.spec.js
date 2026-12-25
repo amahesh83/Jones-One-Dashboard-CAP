@@ -117,7 +117,7 @@ test('Information search, index and keyboard remain usable through the header he
   await mockFinance(page);
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('button', { name: 'Help and definitions' }).click();
+  await page.getByRole('button', { name: 'Information and definitions' }).click();
   const panel = page.getByRole('region', { name: 'Information reference' });
   await expect(page.getByRole('heading', { level: 1, name: 'Information' })).toHaveCount(1);
   await expect(panel.getByRole('heading', { name: 'How is each figure defined and counted?' })).toBeVisible();

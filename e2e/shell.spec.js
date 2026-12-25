@@ -225,7 +225,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByLabel('Menu position').selectOption('top');
   await expect(page.locator('.app-shell')).toHaveClass(/menu-top/);
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Reports' })).toBeVisible();
   await page.getByLabel('Header size').selectOption('compact');
   await expect(page.locator('.app-shell')).toHaveClass(/compact-header/);
 
@@ -234,7 +234,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Reports' })).toBeVisible();
 });
 
 test('downloads modal opens from the toolbar and profile, returns focus on Escape, lists and clears downloads', async ({ page }) => {
@@ -369,8 +369,8 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Finance & Payables', exact: true })).toBeVisible();
 
   // The rail's explicit All reports link opens the grouped Reports library.
-  await expect(page.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
-  await page.getByRole('link', { name: 'All reports' }).click();
+  await expect(page.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '#/reports');
+  await page.getByRole('link', { name: 'Reports' }).click();
   await expect(page).toHaveURL(/#\/reports$/);
   await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
 
@@ -673,7 +673,7 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
     for (const name of ['Home', 'Action centre']) {
       await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
     }
-    await expect(primaryNav.getByRole('link', { name: 'All reports' })).toBeVisible();
+    await expect(primaryNav.getByRole('link', { name: 'Reports' })).toBeVisible();
     expect(await violations(primaryNav), `primary nav at ${width}px`).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.locator('.sidebar')).not.toHaveClass(/menu-open/);
@@ -684,9 +684,9 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   // The upcoming page passes axe in the light theme.
   await searchButton.click();
   const upcomingPalette = page.getByRole('dialog', { name: 'Search pages and actions' });
-  await upcomingPalette.getByLabel('Search pages and actions').fill('Vendors 360');
-  await upcomingPalette.getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
-  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  await upcomingPalette.getByLabel('Search pages and actions').fill('Suppliers 360');
+  await upcomingPalette.getByRole('button', { name: /Suppliers 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Suppliers 360' })).toBeVisible();
   const upcoming = page.locator('.upcoming-page');
   expect(await violations(upcoming)).toEqual([]);
 

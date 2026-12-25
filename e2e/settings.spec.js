@@ -82,8 +82,8 @@ test('Access shows the returned DASH roles read-only with the signed-in and serv
 
   const roles = panel.getByRole('list', { name: 'Your dashboard roles' });
   await expect(roles.getByRole('listitem')).toHaveCount(2);
-  await expect(roles.getByText('DASH_Viewer', { exact: true })).toBeVisible();
-  await expect(roles.getByText('DASH_Analyst', { exact: true })).toBeVisible();
+  await expect(roles.getByText('Viewer', { exact: true })).toBeVisible();
+  await expect(roles.getByText('Analyst', { exact: true })).toBeVisible();
 
   // Read-only: the Access card has no editor controls of its own.
   const card = panel.getByRole('region', { name: 'Access' });
@@ -115,7 +115,7 @@ test('Access failure is an honest error with a retry that refetches', async ({ p
 
   await panel.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(panel.getByRole('list', { name: 'Your dashboard roles' })).toBeVisible();
-  await expect(panel.getByText('DASH_Viewer', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('list', { name: 'Your dashboard roles' }).getByText('Viewer', { exact: true })).toBeVisible();
   await expect(panel.getByText('Signed in — roles from your access.')).toBeVisible();
   await expect(panel.getByRole('alert')).toHaveCount(0);
   // Two requests in total: the failed gate call, then the successful retry.

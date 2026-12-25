@@ -5,6 +5,9 @@
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { sayOriginPublished, stopRoutes } from './origin-published.js';
+
+test.afterEach(stopRoutes);
 
 const invoicedSummary = {
   readiness: 'ready', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [],
@@ -165,6 +168,7 @@ async function routes(page, overrides = {}) {
   await page.route('**/odata/v4/commitment-ageing/Coverage**', json('ageingCoverage', 'ageingCoverageUrl', commitmentAgeingCoverage));
   await page.route('**/odata/v4/commitment-ageing/Groups**', json('ageingGroups', 'ageingGroupsUrl', commitmentAgeingGroups));
   await page.route('**/odata/v4/po-ageing/detail**', json('poAgeingDetail', 'poAgeingDetailUrl', poAgeingDetail));
+  await sayOriginPublished(page);
   await page.route('**/odata/v4/incomplete-origin/Coverage**', json('incompleteCoverage', 'incompleteCoverageUrl', incompleteOriginCoverage));
   await page.route('**/odata/v4/incomplete-origin/Groups**', json('incompleteGroups', 'incompleteGroupsUrl', incompleteOriginGroups));
   await page.route('**/odata/v4/down-payment-chains/Coverage**', json('dpcCoverage', 'dpcCoverageUrl', dpcCoverage));
@@ -220,7 +224,7 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(cards.getByRole('article', { name: 'Orders placed' })).toContainText('7 orders');
   await expect(cards.getByRole('article', { name: 'Orders placed' })).toContainText('21 lines');
   await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('—');
-  await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('Open-order counts are not published');
+  await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('Open-order counts are not published. Their value is in the Open Commitment report.');
   await expect(cards.getByRole('article', { name: 'Overdue orders' })).toContainText('No published overdue-order count');
   await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('2 lines');
   await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('BHD 95.00');
@@ -694,10 +698,10 @@ test('Suppliers shows the honest PO-count sample, unavailable concentration and 
   await expect(reports.getByRole('button', { name: 'Open Spend by supplier class report' })).toBeVisible();
   await expect(reports.getByRole('button', { name: 'Open Suppliers by PO count report' })).toBeVisible();
   await reports.locator('details.area-coming-later summary').click();
-  await expect(reports.getByRole('button', { name: 'Open upcoming destination — Vendors 360' })).toBeVisible();
-  await reports.getByRole('button', { name: 'Open upcoming destination — Vendors 360' }).click();
+  await expect(reports.getByRole('button', { name: 'Open upcoming destination — Suppliers 360' })).toBeVisible();
+  await reports.getByRole('button', { name: 'Open upcoming destination — Suppliers 360' }).click();
   await expect(page).toHaveURL(/#\/upcoming\/upcoming-vendors-360$/);
-  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Suppliers 360' })).toBeVisible();
 
   expect(record.supplierSpendUrl).toContain('expected_version=21');
   expect(record.poVendorsUrl).toContain('top=200');
@@ -1249,3 +1253,21 @@ test('AUD-65: the invoice trend opens on a company with data, lists each amount 
   await expect(trend).not.toContainText('Exact values below');
   await expect(trend.getByRole('table')).toContainText('BHD 200.00');
 });
+
+for (const width of [1440, 768, 390]) {
+  test(`AUD-82: chart tracks have one length, the longest bar fills it and Total stands over its amounts, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await routes(page);
+    await openArea(page, 'group-finance');
+    const chart = page.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
+    await expect(chart.locator('.area-bar-row')).toHaveCount(2);
+    const bars = await chart.locator('.area-bar-row').evaluateAll((rows) => rows.map((row) => ({
+      track: Math.round(row.querySelector('.area-bar-track').getBoundingClientRect().width),
+      fill: Math.round(row.querySelector('.area-bar-fill').getBoundingClientRect().width),
+    })));
+    expect(bars[1].track).toBe(bars[0].track);
+    expect(Math.max(...bars.map((bar) => bar.fill))).toBe(bars[0].track);
+    const title = page.locator('.area-table thead th', { hasText: /^Total$/ }).first();
+    await expect(title).toHaveCSS('text-align', 'right');
+  });
+}

@@ -115,6 +115,12 @@ ${eurPartStyles}
 .hn-rows dd b { color: var(--jo-ink); }
 .hn-top li { flex-wrap: nowrap; }
 .hn-top a { min-width: 0; color: var(--jo-blue); overflow-wrap: anywhere; }
+.hn-plot polyline.paid { stroke: var(--jo-teal); stroke-dasharray: 6 4; }
+.hn-plot polyline.committed { stroke: var(--jo-blue); }
+.hn-dot.paid, .hn-bar.paid, .hn-swatch.paid { background: var(--jo-teal); }
+.hn-key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 0; color: var(--jo-sub); }
+.hn-swatch { display: inline-block; width: 14px; height: 4px; margin-right: 6px; vertical-align: middle; border-radius: 2px; background: var(--jo-blue); }
+.hn-month-scroll { overflow-x: auto; }
 @container (max-width: 900px) { .hn-row { grid-template-columns: minmax(0, 1fr); } }
 @container (max-width: 900px) {
   .hn-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -128,6 +134,10 @@ ${eurPartStyles}
   .filter-choices, .filter-choices .eur-choice, .filter-choices .eur-switch { width: 100%; }
   .filter-choice { flex: 1 1 140px; }
   .filter-choices .eur-switch button { flex: 1; }
+}
+@container (max-width: 520px) {
+  .hn-month-table { font-size: .8rem; }
+  .hn-month-table :is(th, td) { padding-inline: 5px; }
 }
 @media (pointer: coarse) { .hn-info { width: 44px; height: 44px; } .hn-link { min-height: 44px; } }
 `;

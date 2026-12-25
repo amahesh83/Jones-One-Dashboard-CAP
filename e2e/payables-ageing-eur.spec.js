@@ -145,7 +145,8 @@ test('a company and an age bucket filter apply in EUR too; basis and currency do
   await expect.poll(() => seen.find((url) => url.includes('/GroupsEur?')) ?? '').toMatch(/companies=S001.*bucket eq '0-30'/);
   await expect(report(page).getByRole('button', { name: /Remove Company filter/ })).toBeVisible();
   await expect(report(page).getByRole('button', { name: /Remove Age bucket filter/ })).toBeVisible();
-  // The total beside that chip covers every age group, and says so.
+  // The total under that chip covers every age group, and says so.
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
   await expect(page.getByText('Open invoices, group currency EUR').locator('..'))
     .toContainText('All age groups. The total and the companies are not narrowed to');
   await expect(report(page).getByRole('button', { name: /Remove (Basis|Currency) filter/ })).toHaveCount(0);

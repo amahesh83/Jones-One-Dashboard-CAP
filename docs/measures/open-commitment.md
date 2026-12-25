@@ -25,8 +25,11 @@ The calculation validates the complete canonical v2 row shape, field values, con
 
 - What each open line of the year still has open is converted at the rate of the key date, 31 December of the load year,
   whatever the order date. A company with books in EUR keeps its books amount; another company converts the open
-  document currency amount. A line has the same EUR value here and in Commitment Ageing, which leaves out the lines
-  older than its look-back window.
+  document currency amount. An open line has the same EUR value here and in Commitment Ageing, which leaves out the
+  lines older than its look-back window.
+- The EUR lines are the lines of the report's own groups, also those with nothing left open (zero in EUR). So `lines`
+  is the same count as in company currency, and a company that has finished shows 0.00.
+- At staging the EUR lines must add up to the report's own groups, on both bases, or EUR is held back.
 - `summary` with `currency_view` EUR gives the figures by company at the administrator's rate type, what could not be
   converted and the rates used; `key_date` names the day. `GroupsEur` and its export give them by company and category.
 - A line without a rate is counted and named, never zero. A failed EUR check holds back EUR for that rate type only; a

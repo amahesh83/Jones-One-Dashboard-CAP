@@ -137,7 +137,7 @@ async function writeOpenCommitment(
   const groups = calculateOpenCommitment(rows, { ...options, currency_decimals: effectiveDecimals });
   const entries = groups.map((group) => ({ load_id, basis: group.basis, company_code: group.company_code,
     currency: group.currency, category: group.category, open_commitment: group.total, line_count: group.row_keys.length }));
-  const eur = await openCommitmentEur(db, load_id, keyDateOf(year), rows, options.settings,
+  const eur = await openCommitmentEur(db, load_id, keyDateOf(year), rows, groups, options.settings,
     effectiveDecimals);
   await db.tx(async (tx: any) => {
     for (const [entity, stored] of [['jod.core.OpenCommitmentEurLines', eur.lines], ['jod.core.OpenCommitmentGroupsEur', eur.groups],

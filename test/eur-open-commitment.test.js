@@ -59,7 +59,7 @@ const RATES = [
   ['EURX', 'USD', '20260101', '0.9'], ['EURX', 'USD', '20261231', '0.8'], ['M', 'USD', '20260101', '0.6'],
   ['P', 'USD', '20260101', '0.7'], ['EURX', 'BHD', '20260101', '2.5'],
 ];
-async function publish({ rates = RATES } = {}) {
+async function publish({ rates = RATES, finished, beforeStaging } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'USD', WKURS: '0.4' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
@@ -68,6 +68,10 @@ async function publish({ rates = RATES } = {}) {
   await db.run(INSERT.into('jod.raw.TCURF').entries({
     load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: 'USD', TCURR: 'BHD', GDATU: gdatu('20260101'), FFACT: 1, TFACT: 1,
   }));
+  if (finished) {
+    const own = await db.run(SELECT.from('jod.raw.EKKO').columns('EBELN').where({ load_id, BUKRS: finished }));
+    await db.run(UPDATE('jod.raw.EKPO').set({ EREKZ: 'X' }).where({ load_id, EBELN: { in: own.map((row) => row.EBELN) } }));
+  }
   for (const [KURST, FCURR, from, UKURS] of rates) {
     await db.run(INSERT.into('jod.raw.TCURR').entries({
       load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR', GDATU: gdatu(from), UKURS, FFACT: 1, TFACT: 1,
@@ -81,6 +85,7 @@ async function publish({ rates = RATES } = {}) {
     company_code: group.company_code, period: 'ALL', basis: group.basis, currency: group.currency,
     lines: group.line_count, total: String(group.open_commitment),
   }));
+  await beforeStaging?.(load_id);
   const staged = await stageOpenCommitment(db, load_id, open, listed);
   assert.deepEqual([staged.status, staged.problem], ['checked', '']);
   await publishOpenCommitment(db, staged.version);
@@ -165,4 +170,39 @@ test('a line without a rate is counted and named, never zero', async () => {
   assert.equal(body.eur.state, 'incomplete');
   assert.deepEqual([...new Set(body.eur.not_converted.map((row) => `${row.currency} ${row.reason}`))], ['USD no_rate']);
   assert.equal((await set('EURX')).status, 204);
+});
+
+const linesInBooks = async (user) => (await call(user, "open-commitment/summary(companies='all')")).body.totals
+  .filter((row) => row.basis === 'LOCAL').map((row) => [row.company_code, row.lines]);
+
+test('a company with nothing left open shows 0.00 in EUR, over the same lines as in company currency', async () => {
+  await publish({ finished: 'S003' });
+  const own = (await call('alice', "open-commitment/summary(companies='all')")).body;
+  assert.ok(own.totals.length && own.totals.every((row) => Number(row.total) === 0), JSON.stringify(own.totals));
+  const { status, body } = await ask('alice');
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.readiness, 'ready');
+  assert.deepEqual(body.totals.map((row) => [row.company_code, row.total, row.state, row.lines_without_rate]),
+    [['S003', '0.00', 'ready', 0]]);
+  assert.deepEqual([body.eur.total, body.eur.state], ['0.00', 'ready']);
+  const groups = (await call('alice', 'open-commitment/GroupsEur?companies=all')).body.value;
+  assert.ok(groups.length && groups.every((row) => Number(row.amount_eur) === 0 && row.eur_status === 'ready'));
+  assert.deepEqual(body.totals.map((row) => [row.company_code, row.lines]), await linesInBooks('alice'));
+  assert.deepEqual((await ask('bob')).body.totals.map((row) => [row.company_code, row.lines]), await linesInBooks('bob'));
+});
+
+test('EUR lines that do not add up to the report itself are held back', async () => {
+  // One line with nothing open is lost, and the EUR groups with it: they still agree with the lines that are left.
+  const lose = async (load_id) => {
+    const [lost] = await db.run(SELECT.from('jod.core.OpenCommitmentEurLines').where({ load_id, company_code: 'S003' }));
+    await db.run(cds.ql.DELETE.from('jod.core.OpenCommitmentEurLines')
+      .where({ load_id, document_key: lost.document_key, line_key: lost.line_key, company_code: 'S003' }));
+    await db.run(UPDATE('jod.core.OpenCommitmentGroupsEur').set({ lines: { '-=': 1 } })
+      .where({ load_id, company_code: 'S003', category: lost.category }));
+  };
+  const { version } = await publish({ finished: 'S003', beforeStaging: lose });
+  const states = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'open-commitment', version }));
+  assert.deepEqual(states.map((row) => row.state), ['failed', 'failed', 'failed']);
+  assert.equal((await ask('bob')).status, 424);
+  assert.equal((await call('bob', "open-commitment/summary(companies='all')")).status, 200);
 });

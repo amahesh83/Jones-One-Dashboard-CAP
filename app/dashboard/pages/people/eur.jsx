@@ -1,7 +1,7 @@
 // People in group currency EUR (decision 37): the server's groups and creators in EUR, each order line at its order
 // date, held to the version of the coverage and to one rate type. Nothing is converted or added here.
 import { useEffect, useState } from 'react';
-import { json, text } from '../../api.js';
+import { json } from '../../api.js';
 import { EUR_CELL_STATES, eurReason, eurRefused, eurTableStyles, money } from '../../eur-figures.jsx';
 import { EurAmount, EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { eurRateTypeChanged } from '../../eur-view.js';
@@ -19,8 +19,9 @@ export const PEOPLE_EUR_VALUATION = 'PR and PO document counts by company, docum
 export function usePeopleEur(view, version, loaded) {
   const [run, setRun] = useState(0);
   const [rateChanged, setRateChanged] = useState(false);
-  const pinned = version === null ? '' : `&expected_version=${text(version)}`;
-  const url = loaded ? `${SERVICE}GroupsEur?companies=${text(view.companies)}${pinned}&$select=version,rate_type&$top=1` : null;
+  // Query options, not function parameters: a quoted value would be taken as part of the company or the version.
+  const pinned = version === null ? '' : `&expected_version=${encodeURIComponent(version)}`;
+  const url = loaded ? `${SERVICE}GroupsEur?companies=${encodeURIComponent(view.companies)}${pinned}&$select=version,rate_type&$top=1` : null;
   const asked = `${run} ${url}`;
   const [state, setState] = useState({ asked: null });
   useEffect(() => {

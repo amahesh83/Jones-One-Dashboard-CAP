@@ -82,6 +82,9 @@ test('People in Group EUR shows the server amounts with their states, and nothin
   await expect(row('UNCLASSIFIED')).not.toContainText('0.00');
   await expect(report.getByRole('table', { name: /People creators/ })).toContainText('U-SYNTH-1');
 
+  // Query options of an entity read are not quoted as function parameters are.
+  const probe = requests.find((item) => item.entity === 'GroupsEur' && item.query.get('$top') === '1');
+  expect([probe.query.get('companies'), probe.query.get('expected_version')]).toEqual(['all', String(VERSION)]);
   const pinned = requests.filter((item) => item.entity === 'CreatorsEur');
   expect(pinned.at(-1).query.get('expected_rate_type')).toBe('EURX');
   expect(pinned.at(-1).query.get('expected_version')).toBe(String(VERSION));

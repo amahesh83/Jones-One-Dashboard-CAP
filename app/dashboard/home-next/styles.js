@@ -114,6 +114,12 @@ ${eurPartStyles}
 .hn-rows dd { margin: 0; color: var(--jo-sub); }
 .hn-rows dd b { color: var(--jo-ink); }
 .hn-top a { color: var(--jo-blue); overflow-wrap: anywhere; }
+.hn-plot polyline.paid { stroke: var(--jo-teal); stroke-dasharray: 6 4; }
+.hn-plot polyline.committed { stroke: var(--jo-blue); }
+.hn-dot.paid, .hn-bar.paid, .hn-swatch.paid { background: var(--jo-teal); }
+.hn-key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 0; color: var(--jo-sub); }
+.hn-swatch { display: inline-block; width: 14px; height: 4px; margin-right: 6px; vertical-align: middle; border-radius: 2px; background: var(--jo-blue); }
+.hn-month-scroll { overflow-x: auto; }
 @container (max-width: 900px) { .hn-row { grid-template-columns: minmax(0, 1fr); } }
 @container (max-width: 900px) {
   .hn-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }

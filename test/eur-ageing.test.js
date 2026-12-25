@@ -56,7 +56,7 @@ function sourceTotals(rows, base) {
 }
 
 // S003 keeps its books in EUR; S004 keeps them in BHD and orders in BHD, or in `ordersIn`.
-async function publish({ rates = true, damage, ordersIn = 'BHD', more = [] } = {}) {
+async function publish({ rates = true, damage, ordersIn = 'BHD', more = [], finished } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: ordersIn, ...(ordersIn === 'BHD' ? {} : { WKURS: '0.4' }) })
@@ -74,6 +74,10 @@ async function publish({ rates = true, damage, ordersIn = 'BHD', more = [] } = {
   }
   // The made-up orders expect no invoice; an open line needs one.
   await db.run(UPDATE('jod.raw.EKPO').set({ REPOS: 'X' }).where({ load_id }));
+  if (finished) {
+    const own = await db.run(SELECT.from('jod.raw.EKKO').columns('EBELN').where({ load_id, BUKRS: finished }));
+    await db.run(UPDATE('jod.raw.EKPO').set({ EREKZ: 'X' }).where({ load_id, EBELN: { in: own.map((row) => row.EBELN) } }));
+  }
   if (rates) {
     // The rate changes on the last day of the year: the key date takes the new one, not that of the order date.
     for (const [from, UKURS] of [['20260101', '2.5'], ['20261231', '2']]) {
@@ -247,5 +251,20 @@ test('a document in a third currency is converted from that currency, at the rat
     const sum = (await call('bob', "commitment-ageing/summary(companies='S004',currency_view='EUR')")).body;
     assert.deepEqual([sum.eur.rate_type, Number(sum.eur.total)],
       [rate_type, stored.reduce((total, line) => total + Math.round(Number(line.open_document) * rate * 100), 0) / 100], rate_type);
+  }
+});
+
+test('a published company with nothing to convert shows 0.00 in EUR, also asked for alone', async () => {
+  await publish({ finished: 'S003' });
+  for (const companies of ['all', 'S003']) {
+    const { status, body } = await call('bob', `commitment-ageing/summary(companies='${companies}',currency_view='EUR')`);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.readiness, 'ready', companies);
+    const s003 = body.totals.find((row) => row.company_code === 'S003');
+    assert.deepEqual([s003.total, s003.state, s003.lines, s003.currency], ['0.00', 'ready', 0, 'EUR'], companies);
+    assert.deepEqual(body.eur.companies.find((row) => row.company_code === 'S003').total, '0.00');
+    if (companies === 'S003') {
+      assert.deepEqual([body.currency_totals.map((row) => row.total), body.eur.total, body.eur.state], [['0.00'], '0.00', 'ready']);
+    }
   }
 });

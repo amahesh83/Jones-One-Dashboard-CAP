@@ -41,6 +41,7 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
   rate counted; `LinesEur` gives the same lines one by one, for one company. Both have an export.
 - The lines and the age bands of a company are those of the company currency figures. A failed EUR check holds back EUR
   for that rate type only. A load without rates gives no EUR figure.
+- In `summary`, a published company with no line in the age bands shows 0.00 in EUR: there is nothing to convert.
 
 ## One answer for the Home page
 

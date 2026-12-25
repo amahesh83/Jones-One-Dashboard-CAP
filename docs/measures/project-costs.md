@@ -7,14 +7,14 @@ definition. The reference app has no such report, so there is no parity case aga
 
 Revenue, actual cost, margin and commitment of each project that had an actual or commitment posting in the loaded year,
 by project, WBS element and cost element. The main figures run from the project's start to the end of the loaded year;
-the loaded year is shown beside them. It is not a consolidated margin: sales and costs between group companies are
+the loaded year is shown beside them. Commitment is the sum of the fiscal years up to the loaded year. It is not a consolidated margin: sales and costs between group companies are
 included.
 
 ## Tooltip
 
 "Project costs as SAP holds them in its project totals, in EUR (SAP's own stored amounts, not the app's exchange
-rates). Margin is revenue less actual cost, to the end of the loaded year. Commitment is that of the loaded year only,
-with requisitions, and is not the app's Open Commitment. Not a consolidated margin: sales and costs between group
+rates). Margin is revenue less actual cost, to the end of the loaded year. Commitment is what is dated up to the loaded
+year, purchase orders and requisitions apart, and is not the app's Open Commitment. Not a consolidated margin: sales and costs between group
 companies are included."
 
 ## Source fields
@@ -37,11 +37,12 @@ companies are included."
 |---|---|---|
 | 1 | Revenue is minus the sum of actual rows with `BELTP` 2; actual cost is the sum of actual rows with `BELTP` 1 | none: new report |
 | 2 | Margin is revenue less actual cost. Margin % is margin over revenue, one decimal, blank when revenue is zero or less | none |
-| 3 | Commitment (requisitions and purchase orders) is the loaded year's only, until it is proved how SAP carries it between years. It is never added into cost | none |
+| 3 | Commitment adds up over fiscal years: it is the sum of all years up to the loaded year, so it is labelled "dated up to" that year; later years are not read. Purchase orders and requisitions stay apart, and neither is added into cost | owner's SAP check, 25 December 2026 |
 | 4 | A project is shown when it has an actual or commitment row in the loaded year; then all its years up to that year and all its WBS elements count | owner, 25 December 2026 |
 | 5 | Statistical postings (`WRTTP` 11) are left out | none |
 | 6 | A project belongs to the company of its WBS element (`PBUKR`). A person sees only the companies they hold | none |
 | 7 | Cost groups are the sets directly under the set the deployment names (`jod.load.costGroups`). An element in two groups is shown as in both and counted once; an element in none keeps its own name | none |
+| 8 | What is in no figure is counted and kept for the report: WBS elements with no company, actual postings marked neither cost nor revenue (by company, with their amount) and totals whose WBS element is not in the load | none |
 
 ## Sign and currency basis
 
@@ -61,6 +62,6 @@ added up by the database from the loaded project totals. Against SAP, the projec
 ## Open points
 
 - Whether this is Finance's definition of margin (posted revenue, no work in progress or accrual adjustment).
-- How commitment adds up over fiscal years.
+- Commitment of later fiscal years is not read, so it can differ from a report that counts them.
 - Whether `RPSCO-ACPOS` holds the single cost element for every project, and how the cost group sets are stored.
 - Which revenue cost elements are sales between group companies.

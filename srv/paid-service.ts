@@ -4,16 +4,14 @@ import { exportRows } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { chosenCompanies } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
-import { checkDates, companyDates, liveVersion } from './summary.ts';
+import { monthDays } from './invoiced-eur.ts';
+import { checkDates, checkVersion, companyDates, liveVersion } from './summary.ts';
 
 const LINES = 'jod.mart.PaidLines';
 const money = { type: 'cds.Decimal', precision: 28, scale: 6 };
 
-// The Paid card: headline Paid totals per company, basis and currency from the live version.
-// A company/basis/currency group whose rows in range are only DOWN_PAYMENT has no Paid total and is
-// omitted. Any other class in range makes Paid observed, including a zero after reversals, a settlement-only
-// group or a key-21-only group. `lines` counts the VENDOR_PAYMENT rows contributing to the total.
-async function summarisePaid(db: any, companies: string[], date_from?: string, date_to?: string) {
+// The chosen companies' rows in the live version, and the months of the chosen dates.
+async function chosen(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { SELECT } = (cds as any).ql;
   checkDates(date_from, date_to);
   const live = await liveVersion(db, companies, 'paid');
@@ -26,27 +24,33 @@ async function summarisePaid(db: any, companies: string[], date_from?: string, d
   };
   const fromMonth = date_from?.slice(0, 7);
   const toMonth = date_to?.slice(0, 7);
-  if (fromMonth && toMonth && (toMonth < covered.first || fromMonth > covered.last)) {
-    return { ...answer, readiness: 'wrong-period', totals: [] };
-  }
-  const where = fromMonth
-    ? { ...scope, month: { between: fromMonth, and: toMonth } }
-    : scope;
+  const outside = Boolean(fromMonth && toMonth && (toMonth < covered.first || fromMonth > covered.last));
+  const where: Record<string, unknown> = fromMonth ? { ...scope, month: { between: fromMonth, and: toMonth } } : scope;
+  // A range that reaches past the published months is only partly covered, whatever it holds.
+  const partial = Boolean(fromMonth && toMonth && (fromMonth < covered.first || toMonth > covered.last));
+  return { live, answer, where, outside, partial };
+}
+
+// Paid totals per `keys`, basis and currency. A group whose rows are only DOWN_PAYMENT has no Paid total and is
+// omitted. Any other class makes Paid observed, including a zero after reversals, a settlement-only group or a
+// key-21-only group. `lines` counts the VENDOR_PAYMENT rows contributing to the total.
+async function paidTotals(db: any, load_id: string, where: Record<string, unknown>, keys: string[]) {
+  const { SELECT } = (cds as any).ql;
   const groups = await db.run(SELECT.from(LINES).where(where)
-    .columns('company_code', 'basis', 'currency', 'entry_class',
+    .columns(...keys, 'basis', 'currency', 'entry_class',
       { func: 'sum', args: [{ ref: ['amount'] }], as: 'total', cast: money },
       { func: 'count', args: [{ val: 1 }], as: 'lines' })
-    .groupBy('company_code', 'basis', 'currency', 'entry_class')
-    .orderBy('basis', 'company_code', 'currency', 'entry_class'));
+    .groupBy(...keys, 'basis', 'currency', 'entry_class'));
   const combined = new Map<string, {
-    company_code: string; basis: string; currency: string; observed: boolean; vendorTotal?: string; vendorLines: number;
+    named: Record<string, string>; basis: string; currency: string; observed: boolean;
+    vendorTotal?: string; vendorLines: number;
   }>();
   for (const row of groups) {
-    const key = [row.basis, row.company_code, row.currency].join('\0');
+    const key = [...keys.map((name) => row[name]), row.basis, row.currency].join('\0');
     let group = combined.get(key);
     if (!group) {
       group = {
-        company_code: row.company_code, basis: row.basis, currency: row.currency,
+        named: Object.fromEntries(keys.map((name) => [name, row[name]])), basis: row.basis, currency: row.currency,
         observed: false, vendorLines: 0,
       };
       combined.set(key, group);
@@ -57,20 +61,37 @@ async function summarisePaid(db: any, companies: string[], date_from?: string, d
       group.vendorLines = Number(row.lines);
     }
   }
-  const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
+  const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
-  const totals = [];
-  for (const group of combined.values()) {
-    if (!group.observed) continue;
-    totals.push({
-      company_code: group.company_code, basis: group.basis, currency: group.currency,
+  const order = (group: { named: Record<string, string>; basis: string; currency: string }) =>
+    [group.named.month ?? '', group.basis, group.named.company_code ?? '', group.currency].join('\0');
+  return [...combined.values()].filter((group) => group.observed)
+    .sort((a, b) => order(a).localeCompare(order(b)))
+    .map((group) => ({
+      ...group.named, basis: group.basis, currency: group.currency,
       total: formatAmount(group.vendorTotal ?? '0', group.currency, decimals),
       lines: group.vendorTotal === undefined ? 0 : group.vendorLines,
-    });
-  }
-  // A range that reaches past the published months is only partly covered, whatever it holds.
-  const partial = Boolean(fromMonth && toMonth && (fromMonth < covered.first || toMonth > covered.last));
+    }));
+}
+
+// The Paid card: headline Paid totals per company, basis and currency from the live version.
+async function summarisePaid(db: any, companies: string[], date_from?: string, date_to?: string) {
+  const { live, answer, where, outside, partial } = await chosen(db, companies, date_from, date_to);
+  if (outside) return { ...answer, readiness: 'wrong-period', totals: [] };
+  const totals = await paidTotals(db, live.load_id, where, ['company_code']);
   return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
+}
+
+// The card month by month, and each month over the chosen companies within one basis and currency.
+async function monthlyPaid(db: any, companies: string[], data: any) {
+  const { live, answer, where, outside, partial } = await chosen(db, companies, data.date_from, data.date_to);
+  checkVersion(live, data.expected_version);
+  if (outside) return { ...answer, readiness: 'wrong-period', months: [], month_totals: [] };
+  const months = (await paidTotals(db, live.load_id, where, ['month', 'company_code']))
+    .map((row: any) => ({ ...row, ...monthDays(row.month) }));
+  const month_totals = await paidTotals(db, live.load_id, where, ['month']);
+  const readiness = partial ? 'partial' : months.length ? 'ready' : 'no-data';
+  return { ...answer, readiness, months, month_totals };
 }
 
 export default class PaidService extends (cds as any).ApplicationService {
@@ -81,6 +102,13 @@ export default class PaidService extends (cds as any).ApplicationService {
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
       const answer = await summarisePaid(db, companies, req.data.date_from, req.data.date_to);
       await recordQuery(db, req.user.id, 'PaidService.summary', JSON.stringify(req.data));
+      return answer;
+    });
+    (this as any).on('monthly', async (req: any) => {
+      const db = (cds as any).db;
+      const companies = await chosenCompanies(db, req.user.id, req.data.companies);
+      const answer = await monthlyPaid(db, companies, req.data);
+      await recordQuery(db, req.user.id, 'PaidService.monthly', JSON.stringify(req.data));
       return answer;
     });
     (this as any).on('exportLines', (req: any) => exportRows((cds as any).db, req.user, req.data,

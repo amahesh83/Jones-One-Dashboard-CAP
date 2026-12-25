@@ -39,7 +39,10 @@ export function figureView(state, codes) {
   if (error) {
     if (isUnpublishedError(error)) {
       const quiet = listed(codes, error.noActivity);
-      return { kind: quiet.length === total ? 'no-invoices' : 'unpublished', total, reporting: quiet.length };
+      return {
+        kind: quiet.length === total ? 'no-invoices' : 'unpublished', total, reporting: quiet.length,
+        missing: codes.filter((code) => !quiet.includes(code)),
+      };
     }
     return { kind: error.status === 409 || error.code === 'VersionChanged' ? 'stale' : 'error' };
   }

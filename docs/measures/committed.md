@@ -47,6 +47,11 @@ Amounts are unsigned in the source ledger. `return_item=Y` negates each basis af
 - A line without a rate has no EUR amount and is counted. A failed EUR check holds back EUR for that rate type only.
 - A load without rates gives no EUR figure.
 
+## By month
+
+`monthly` splits the card by the calendar month of the order date and adds each month over the chosen companies, one
+sum for each currency. It counts the same rows as the card, so the months of a company add up to it.
+
 ## Parity cases
 
 `parity/committed/input/ledger.csv` and `controls.json` use the reference canonical PO-line v1 synthetic ledger and controls. `expected.json` uses the reference committed golden totals with contributing `[document_key, line_key]` pairs. It covers returns, deleted values with and without history, settings exclusions, a second company and currency pair, and separate DOCUMENT/LOCAL groups. Unknown `LOEKZ` refusal is also asserted against the reference `test_po_line_publish` rule.

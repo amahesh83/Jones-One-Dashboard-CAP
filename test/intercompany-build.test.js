@@ -7,6 +7,7 @@ import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 import { stagePaid } from '../srv/paid-publish.ts';
 import { intercompanyTotals, stageIntercompany } from '../srv/intercompany-publish.ts';
+import { partnerListVersion, replacePartnerList } from '../srv/intercompany-partner-list.ts';
 
 const model = await cds.load('db');
 const { SELECT, INSERT } = cds.ql;
@@ -147,12 +148,68 @@ test('staging checks the EUR amounts from the document amounts, and a missing ra
   const of = (number, item = '001') => lines.find((line) => line.document_number === number && line.item === item);
   // The pounds are converted, not the books amount of 120.00.
   assert.equal(Number(of('1900000001').eur_eurx), 150);
-  assert.deepEqual([Number(of('1900000002', '002').eur_eurx), of('1900000002', '002').eur_eurx_reason], [0, null]);
+  assert.deepEqual([Number(of('1900000002', '002').eur_eurx), of('1900000002', '002').eur_eurx_reason], [0, 'no_rate_needed']);
   assert.equal(of('1900000002').eur_eurx, null);
   const staged = await stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, currency: line.currency_code }))));
   assert.equal(staged.status, 'checked');
   const states = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'intercompany', version: staged.version }));
   assert.deepEqual(states.map((row) => [row.rate_type, row.state]).sort(), [['EURX', 'incomplete'], ['M', 'incomplete'], ['P', 'incomplete']]);
+});
+
+test('the group partner list is read by the build: a number is kept without a company, or taken out with its amount told', async () => {
+  const of = (db, entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
+  // An outside supplier that carries a group company's trading partner.
+  const traded = async () => {
+    const db = await database();
+    await db.run(cds.ql.UPDATE('jod.raw.LFA1').set({ VBUND: 'SS0001' }).where({ LIFNR: 'OTHER1' }));
+    return db;
+  };
+  const numbers = async (db) => (await of(db, 'IntercompanyPartners')).map((row) => `${row.partner_number} ${row.partner_company}`).sort();
+
+  const without = await traded();
+  await buildIntercompany(without, load_id);
+  assert.deepEqual(await numbers(without), ['ICBB01 BB01', 'ICSS01 SS01', 'OTHER1 SS01']);
+  assert.equal((await of(without, 'IntercompanyBuilds'))[0].partner_list_version, '');
+
+  const db = await traded();
+  await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,OTHER1,,OUTSIDE\nSUPPLIER,700001,,PROPOSED');
+  await buildIntercompany(db, load_id);
+  // The listed number with no company is a group company that is not identified; OTHER1 is in no figure.
+  assert.deepEqual(await numbers(db), ['0000700001 ', 'ICBB01 BB01', 'ICSS01 SS01']);
+  assert.ok((await of(db, 'IntercompanyLines')).every((row) => row.partner_number !== 'OTHER1'));
+  const outside = (await of(db, 'IntercompanyExcluded')).filter((row) => row.reason === 'OUTSIDE_BY_LIST');
+  assert.deepEqual(outside.map((row) => [row.company_code, row.document_number, row.currency_code, Number(row.amount)]),
+    [['BB01', '1900000003', 'EUR', 8]]);
+  assert.equal((await of(db, 'IntercompanyBuilds'))[0].partner_list_version, partnerListVersion([
+    { side: 'SUPPLIER', number: 'OTHER1', company: '', state: 'OUTSIDE' },
+    { side: 'SUPPLIER', number: '0000700001', company: '', state: 'PROPOSED' },
+  ]));
+});
+
+test('the amount taken out counts invoices less credit notes, on both sides, and no payment or special G/L item', async () => {
+  const db = await database();
+  // An outside supplier and an outside customer, each with a group company's trading partner.
+  await db.run(cds.ql.UPDATE('jod.raw.LFA1').set({ VBUND: 'SS0001' }).where({ LIFNR: 'OTHER1' }));
+  await db.run(INSERT.into('jod.raw.KNA1').entries({ load_id, source: 'synthetic', MANDT: M, KUNNR: 'OTHERC', NAME1: 'made up', VBUND: 'BB0001' }));
+  const item = (BUKRS, BELNR, BSCHL, SHKZG, DMBTR, more) => ({ load_id, source: 'synthetic', MANDT: M, BUKRS, BELNR,
+    GJAHR: '2025', BUZEI: '001', BSCHL, SHKZG, WRBTR: DMBTR, DMBTR, WAERS: 'GBP', ...more });
+  // Beside the invoice of 8.00 that is there: a credit note, a payment and a down payment.
+  await db.run(INSERT.into('jod.raw.BSIK').entries([
+    item('BB01', '1900000004', '21', 'S', '3.00', { LIFNR: 'OTHER1' }),
+    item('BB01', '2000000004', '25', 'S', '5.00', { LIFNR: 'OTHER1' }),
+    item('BB01', '1500000004', '29', 'S', '100.00', { LIFNR: 'OTHER1', UMSKZ: 'A' }),
+  ]));
+  await db.run(INSERT.into('jod.raw.BSID').entries([
+    item('SS01', '1800000002', '01', 'S', '20.00', { KUNNR: 'OTHERC' }),
+    item('SS01', '1600000002', '11', 'H', '4.00', { KUNNR: 'OTHERC' }),
+  ]));
+  await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,OTHER1,,OUTSIDE\nCUSTOMER,OTHERC,,OUTSIDE');
+  await buildIntercompany(db, load_id);
+  const taken = await db.run(SELECT.from('jod.core.IntercompanyExcluded').where({ load_id, reason: 'OUTSIDE_BY_LIST' }));
+  assert.deepEqual(taken.map((row) => [row.company_code, row.document_number, row.currency_code, Number(row.amount)]).sort(), [
+    ['BB01', '1900000003', 'EUR', 8], ['BB01', '1900000004', 'EUR', -3],
+    ['SS01', '1600000002', 'EUR', -4], ['SS01', '1800000002', 'EUR', 20],
+  ]);
 });
 
 test('without the Paid measure nothing is built', async () => {

@@ -167,6 +167,7 @@ view DpcChainsEur as
     and eur.currency = line.currency and eur.chain_id = line.chain_id and eur.rate_type = 'EURX'
   left join core.EurRatesUsed as used on used.load_id = line.load_id and used.measure = 'down-payment-chains'
     and used.rate_type = 'EURX' and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
+    and eur.missing_reason is null
 {
   key batch.version,
   key line.company_code,
@@ -190,8 +191,9 @@ view DpcChainsEur as
       eur.certified_period as amount_eur,
       'EUR' as currency : String(3),
       line.certified_period as original_amount,
-      case when eur.certified_period is null then 'missing_rate' else 'converted' end as eur_status : String(12),
-      eur.missing_reason,
+      case when eur.certified_period is null then 'missing_rate' when eur.missing_reason = 'no_rate_needed'
+        then 'no_rate_needed' else 'converted' end as eur_status : String(14),
+      case when eur.certified_period is null then eur.missing_reason end as missing_reason : String(20),
       line.eur_date,
       'period_end' as eur_date_source : String(12),
       used.rate,
@@ -211,6 +213,7 @@ view DpcChainsEur as
     and eur.currency = line.currency and eur.chain_id = line.chain_id and eur.rate_type = 'M'
   left join core.EurRatesUsed as used on used.load_id = line.load_id and used.measure = 'down-payment-chains'
     and used.rate_type = 'M' and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
+    and eur.missing_reason is null
 {
   key batch.version,
   key line.company_code,
@@ -234,8 +237,9 @@ view DpcChainsEur as
       eur.certified_period as amount_eur,
       'EUR' as currency : String(3),
       line.certified_period as original_amount,
-      case when eur.certified_period is null then 'missing_rate' else 'converted' end as eur_status : String(12),
-      eur.missing_reason,
+      case when eur.certified_period is null then 'missing_rate' when eur.missing_reason = 'no_rate_needed'
+        then 'no_rate_needed' else 'converted' end as eur_status : String(14),
+      case when eur.certified_period is null then eur.missing_reason end as missing_reason : String(20),
       line.eur_date,
       'period_end' as eur_date_source : String(12),
       used.rate,
@@ -255,6 +259,7 @@ view DpcChainsEur as
     and eur.currency = line.currency and eur.chain_id = line.chain_id and eur.rate_type = 'P'
   left join core.EurRatesUsed as used on used.load_id = line.load_id and used.measure = 'down-payment-chains'
     and used.rate_type = 'P' and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
+    and eur.missing_reason is null
 {
   key batch.version,
   key line.company_code,
@@ -278,8 +283,9 @@ view DpcChainsEur as
       eur.certified_period as amount_eur,
       'EUR' as currency : String(3),
       line.certified_period as original_amount,
-      case when eur.certified_period is null then 'missing_rate' else 'converted' end as eur_status : String(12),
-      eur.missing_reason,
+      case when eur.certified_period is null then 'missing_rate' when eur.missing_reason = 'no_rate_needed'
+        then 'no_rate_needed' else 'converted' end as eur_status : String(14),
+      case when eur.certified_period is null then eur.missing_reason end as missing_reason : String(20),
       line.eur_date,
       'period_end' as eur_date_source : String(12),
       used.rate,

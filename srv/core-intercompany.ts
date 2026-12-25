@@ -77,7 +77,11 @@ export function tieProblems(result: IntercompanyResult): string[] {
 
 /** `book` is the load's SAP rates; with none, the EUR columns stay empty. */
 export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null,
-  built: { partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; account_groups_set?: boolean } = { partners: [], points: [] }): Promise<void> {
+  built: {
+    partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; partner_list_version?: string;
+    account_groups_set?: boolean;
+    outside?: { company: string; document: string; year: string; item: string; currency: string; amount: string }[];
+  } = { partners: [], points: [] }): Promise<void> {
   const problems = tieProblems(result);
   if (problems.length) throw new Error(`Intercompany totals do not tie: ${problems.slice(0, 5).join('; ')}`.slice(0, 500));
 
@@ -115,15 +119,23 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       ...result.unconfirmed_accounts.map((row) => ({ code: 'ACCOUNT_NOT_CONFIRMED', line_no: null, chart: row.chart, account: row.account })),
       ...built.points.map((point) => ({ code: point.code, line_no: null, side: point.side, partner_number: point.number }))]
       .map((row, seq) => ({ seq, ...row })),
-    IntercompanyExcluded: result.excluded.map((row) => ({
-      company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: row.reason,
-    })),
+    IntercompanyExcluded: [
+      ...result.excluded.map((row) => ({
+        company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: row.reason,
+        currency_code: null, amount: null,
+      })),
+      ...(built.outside ?? []).map((row) => ({
+        company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: 'OUTSIDE_BY_LIST',
+        currency_code: row.currency, amount: row.amount,
+      })),
+    ],
     IntercompanyPartners: built.partners.map((partner) => ({
       side: partner.side, partner_number: partner.number, partner_company: partner.company, state: partner.state,
       evidence: partner.evidence.join(' ').slice(0, 255),
     })),
     // What the report was built with, so that a screen can say when a changed account list needs a new build.
     IntercompanyBuilds: [{ account_list_version: built.account_list_version ?? '',
+      partner_list_version: built.partner_list_version ?? '',
       account_groups_set: built.account_groups_set ?? false, built_at: new Date().toISOString() }],
   };
 

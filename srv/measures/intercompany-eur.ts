@@ -16,10 +16,12 @@ const all = (amount: string | null, reason: string | null) => ({
 export function intercompanyEur(build: ReturnType<typeof eurBuild>, line: Priced) {
   const date = line.rate_date || line.posting_date; // no translation date: the posting date, and the line says so
   const dated = { eur_date: date || null, eur_date_source: !date ? 'no_payment' : line.rate_date ? 'translation' : 'posting' };
-  // Nothing in either amount needs no rate. The company amount is only looked at here, never converted.
-  if (line.currency !== EUR && zero(line.amount) && zero(line.local_amount)) return { ...all('0.00', null), ...dated };
   const source = { amount: line.amount, currency: line.currency };
-  if (date) return { ...build.line({ company_code: line.company, source, rateDate: date }), ...dated };
+  // Nothing in either amount needs no rate, so no date either. The company amount is only looked at, never converted.
+  const nothing = line.currency !== EUR && zero(line.amount) && zero(line.local_amount);
+  if (date || nothing) {
+    return { ...build.line({ company_code: line.company, source, rateDate: date, other: line.local_amount }), ...dated };
+  }
   // A paid line whose payment document is not in the load has no date, so no rate. A euro amount needs none.
   if (line.currency === EUR) return { ...all(line.amount, null), ...dated };
   build.undated(line.company, source, line.month, 'no_payment');

@@ -34,6 +34,7 @@ view CommittedLinesEur as
   left join core.EurRatesUsed as used
     on used.load_id = line.load_id and used.measure = 'committed' and used.rate_type = 'EURX'
     and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
+    and line.eur_eurx_reason is null
 {
   key batch.version,
   key line.company_code,
@@ -45,8 +46,9 @@ view CommittedLinesEur as
       company.BUTXT as company_name,
       line.eur_eurx as amount_eur,
       'EUR' as currency : String(3),
-      case when line.eur_eurx is null then 'missing_rate' else 'converted' end as eur_status : String(12),
-      line.eur_eurx_reason as missing_reason,
+      case when line.eur_eurx is null then 'missing_rate' when line.eur_eurx_reason = 'no_rate_needed' then 'no_rate_needed'
+        else 'converted' end as eur_status : String(14),
+      case when line.eur_eurx is null then line.eur_eurx_reason end as missing_reason : String(20),
       line.eur_original as original_amount,
       line.eur_original_currency as original_currency,
       line.eur_date,
@@ -66,6 +68,7 @@ view CommittedLinesEur as
   left join core.EurRatesUsed as used
     on used.load_id = line.load_id and used.measure = 'committed' and used.rate_type = 'M'
     and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
+    and line.eur_m_reason is null
 {
   key batch.version,
   key line.company_code,
@@ -77,8 +80,9 @@ view CommittedLinesEur as
       company.BUTXT as company_name,
       line.eur_m as amount_eur,
       'EUR' as currency : String(3),
-      case when line.eur_m is null then 'missing_rate' else 'converted' end as eur_status : String(12),
-      line.eur_m_reason as missing_reason,
+      case when line.eur_m is null then 'missing_rate' when line.eur_m_reason = 'no_rate_needed' then 'no_rate_needed'
+        else 'converted' end as eur_status : String(14),
+      case when line.eur_m is null then line.eur_m_reason end as missing_reason : String(20),
       line.eur_original as original_amount,
       line.eur_original_currency as original_currency,
       line.eur_date,
@@ -98,6 +102,7 @@ view CommittedLinesEur as
   left join core.EurRatesUsed as used
     on used.load_id = line.load_id and used.measure = 'committed' and used.rate_type = 'P'
     and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
+    and line.eur_p_reason is null
 {
   key batch.version,
   key line.company_code,
@@ -109,8 +114,9 @@ view CommittedLinesEur as
       company.BUTXT as company_name,
       line.eur_p as amount_eur,
       'EUR' as currency : String(3),
-      case when line.eur_p is null then 'missing_rate' else 'converted' end as eur_status : String(12),
-      line.eur_p_reason as missing_reason,
+      case when line.eur_p is null then 'missing_rate' when line.eur_p_reason = 'no_rate_needed' then 'no_rate_needed'
+        else 'converted' end as eur_status : String(14),
+      case when line.eur_p is null then line.eur_p_reason end as missing_reason : String(20),
       line.eur_original as original_amount,
       line.eur_original_currency as original_currency,
       line.eur_date,

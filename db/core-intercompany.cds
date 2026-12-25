@@ -115,12 +115,16 @@ entity IntercompanyExcluded {
   key fiscal_year     : String(4);
   key item            : String(3);
       reason          : String(20) not null;
+      // Only for OUTSIDE_BY_LIST: the invoice amount taken out, in company currency.
+      currency_code   : String(3);
+      amount          : Decimal(28, 6);
 }
 
-// One row for each built load: the version of the account list it read (empty: no list).
+// One row for each built load: the versions of the lists it read (empty: no list).
 entity IntercompanyBuilds {
   key load_id              : String(36);
       account_list_version : String(16);
+      partner_list_version : String(16);
       account_groups_set   : Boolean; // false: no account group was set as a sign of a group company
       built_at             : Timestamp not null;
 }

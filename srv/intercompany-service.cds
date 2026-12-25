@@ -106,6 +106,7 @@ service IntercompanyService {
     points               : many Count;
     group_eur            : EurHead;
     eur_totals           : many EurTotal;
+    outside_eur          : EurPart;           // what `outside` adds up to in EUR
   }
   type Pair {
     state        : String(8);

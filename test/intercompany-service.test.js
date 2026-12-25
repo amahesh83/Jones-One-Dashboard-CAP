@@ -258,11 +258,14 @@ test('access lost while the report is read gives no answer and no audit row', as
 test('what the group partner list took out is told for the books a person holds, and a changed list is told', async () => {
   const before = await overview('both');
   assert.deepEqual([before.partner_list_changed, before.outside], [false, []]);
-  const item = (company_code, document_number, amount) => ({
+  // The first two are in EUR; the third is in pounds and has no rate.
+  const item = (company_code, document_number, amount, pounds = false) => ({
     load_id, company_code, document_number, fiscal_year: '2025', item: '001', reason: 'OUTSIDE_BY_LIST', currency_code: 'EUR', amount,
+    document_currency: pounds ? 'GBP' : 'EUR', document_amount: amount, eur_eurx: pounds ? null : amount,
+    eur_eurx_reason: pounds ? 'no_rate' : null, eur_date: '2025-01-10', eur_date_source: 'translation',
   });
   await db.run(INSERT.into('jod.core.IntercompanyExcluded').entries(
-    item('ZA01', '9900000001', '10.50'), item('ZA01', '9900000002', '-0.25'), item('ZB01', '9900000003', '7.00')));
+    item('ZA01', '9900000001', '10.50'), item('ZA01', '9900000002', '-0.25'), item('ZB01', '9900000003', '7.00', true)));
   assert.deepEqual((await overview('both')).outside, [{ currency: 'EUR', amount: '17.25', lines: 3 }]);
   assert.deepEqual((await overview('one')).outside, [{ currency: 'EUR', amount: '10.25', lines: 2 }]);
 
@@ -311,6 +314,12 @@ test('in EUR each figure says whether it is complete, and the result stays the o
   const sold = body.eur_totals.find((row) => row.figure === 'SOLD' && row.state === 'CONFIRMED' && row.nature === 'ALL').eur;
   assert.deepEqual([sold.state, sold.lines_without_rate], ['incomplete', 1]);
   assert.match(sold.total, /^-?\d+\.\d{2}$/);
+
+  // What the partner list took out is in EUR too.
+  const out = body.outside_eur;
+  assert.deepEqual([out.state, out.total, out.lines, out.not_converted.map((row) => [row.currency, row.amount])],
+    ['incomplete', '10.25', 3, [['GBP', '7.00']]]);
+  assert.equal((await overview('one', eur)).outside_eur.state, 'ready');
 
   const pair = (await act('both', 'pair', { seller: 'ZB01', buyer: 'ZA01', ...eur })).body;
   assert.ok(pair.blocks.every((block) => block.eur.lines === block.lines));

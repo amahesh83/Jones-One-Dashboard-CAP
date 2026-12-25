@@ -166,14 +166,16 @@ async function overview(db: any, held: string[], data: any) {
     .where({ measure: 'intercompany', version: live.version }));
   const holdsAll = reported.every((row) => companies.has(row.company_code));
   const [build] = await stored(db, 'Builds', live.load_id);
+  // What the partner list took out of the books the person holds.
+  const taken = (await stored(db, 'Excluded', live.load_id))
+    .filter((row: any) => row.reason === 'OUTSIDE_BY_LIST' && companies.has(row.company_code));
+  // For EUR they are read by their document amounts, as the lines are.
+  const takenLines = taken.map((row: any) => ({ ...row, currency_code: row.document_currency, amount: row.document_amount }));
   return {
     state: 'READY', ...head,
     account_list_changed: (build?.account_list_version ?? '') !== listVersion(await accountList(db)),
     partner_list_changed: (build?.partner_list_version ?? '') !== partnerListVersion(await partnerList(db)),
-    // What the partner list took out of the books the person holds: invoices, in company currency.
-    outside: grouped((await stored(db, 'Excluded', live.load_id))
-      .filter((row: any) => row.reason === 'OUTSIDE_BY_LIST' && companies.has(row.company_code)),
-    { currency: 'currency_code' }, 'amount', 'currency_code', text),
+    outside: grouped(taken, { currency: 'currency_code' }, 'amount', 'currency_code', text), // invoices, company currency
     account_groups_set: Boolean(build?.account_groups_set),
     companies: live.published,
     totals: [
@@ -192,7 +194,9 @@ async function overview(db: any, held: string[], data: any) {
         const line = byNumber.get(point.line_no);
         return line !== undefined && (!TWO_BOOKS.has(point.code) || companies.has(line.partner_company));
       }).map((point: any) => point.code)),
-    ...(eur ? { group_eur: eur.head(lines), eur_totals: eurTotals(invoices(lines), eur) } : {}),
+    ...(eur ? {
+      group_eur: eur.head([...lines, ...takenLines]), eur_totals: eurTotals(invoices(lines), eur), outside_eur: eur.part(takenLines),
+    } : {}),
   };
 }
 

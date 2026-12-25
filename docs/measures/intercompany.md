@@ -123,7 +123,8 @@ One record for each supplier or customer number. Evidence, in order:
   A pair row keeps its document currency, so that a result is read against the amounts that decided it; the
   totals run over every currency. A figure with a line without a rate is incomplete and tells what was left
   out; a difference in EUR is shown only when both sides are complete. The amounts taken out by the group
-  partner list stay in company currency.
+  partner list are in EUR too, from their document amounts, with the same checks E1 and E4; one without a rate
+  makes that amount incomplete, not the report's figures.
 - For its group currency amount a paid line is dated by its payment document. When that document is not in
   the load, the line has no date and says so; it has no EUR amount unless it is already in EUR, and it is
   counted with the lines without a rate.

@@ -17,6 +17,10 @@ import { isSignInFailure } from '../../service-state.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { noStop } from '../../sentence.js';
+import FiscalTrendEur, { eurTrendUrl } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { useReportNumberPreferences } from '../../report-values.jsx';
 
 const SERVICE = 'odata/v4/fiscal-periods/';
 const FISCAL_TREND_NOTES = notesFor('fiscal-trend');
@@ -333,7 +337,6 @@ function AppliedScope({ view, data }) {
       {data?.version !== null && data?.version !== undefined && (
         <span className="fiscal-trend-version">Fiscal periods version {data.version}</span>
       )}
-      <p className="fiscal-trend-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
     </section>
   );
 }
@@ -389,7 +392,7 @@ function Export({ view, version, onError }) {
   );
 }
 
-function Page({ view, routeTab = null, onRouteState }) {
+function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('fiscal-periods');
   const [yearDraft, setYearDraft] = useState('');
   const [basisDraft, setBasisDraft] = useState('ALL');
@@ -402,6 +405,13 @@ function Page({ view, routeTab = null, onRouteState }) {
   const accessibleTotal = useAccessibleTotal(view.companies);
   const controllerRef = useRef(null);
   const criteriaKey = JSON.stringify([view.companies, filters.year, filters.basis, reload]);
+  const preferences = useReportNumberPreferences();
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurRead = useEurRead(eurTrendUrl(view), eurReload);
+  // Nothing published for the selection is said as such, not as a failed check.
+  const eurTrend = eurRead.error?.code === 'SourceNotPublished' ? { ...eurRead, error: EUR_NOTHING_PUBLISHED } : eurRead;
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -419,6 +429,8 @@ function Page({ view, routeTab = null, onRouteState }) {
     controllerRef.current = controller;
     setData(null);
     setError(null);
+    // In Group EUR nothing in company or document currency is read or shown.
+    if (groupEur) return undefined;
     readPage(view.companies, filters, 0, null, controller.signal).then((first) => {
       if (!controller.signal.aborted) setData({ ...first, rows: first.rows, criteriaKey });
     }).catch((failure) => {
@@ -428,7 +440,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view.companies, filters, reload]);
+  }, [view.companies, filters, reload, groupEur]);
 
   const data = dataState && dataState.criteriaKey === criteriaKey ? dataState : null;
 
@@ -536,9 +548,10 @@ function Page({ view, routeTab = null, onRouteState }) {
     <form className="fiscal-trend-filters" onSubmit={applyFilters} aria-label="Fiscal trend filters">
       <label>Fiscal year <input aria-label="Fiscal year" inputMode="numeric" maxLength="4" pattern="[0-9]{4}"
         placeholder="All years" value={yearDraft} onChange={(event) => setYearDraft(event.target.value)} /></label>
-      <label>Amount basis <select aria-label="Amount basis" value={basisDraft} onChange={(event) => setBasisDraft(event.target.value)}>
+      {/* EUR has no document or local basis. */}
+      {!groupEur && <label>Amount basis <select aria-label="Amount basis" value={basisDraft} onChange={(event) => setBasisDraft(event.target.value)}>
         <option value="ALL">All bases</option><option value="DOCUMENT">Document</option><option value="LOCAL">Local</option>
-      </select></label>
+      </select></label>}
       <button className="button button-primary" type="submit">Apply filters</button>
       <button className="button" type="button" onClick={clearFilters}>Clear filters</button>
     </form>
@@ -654,9 +667,39 @@ function Page({ view, routeTab = null, onRouteState }) {
       : []),
   ];
 
+  if (groupEur) {
+    return (
+      <FiscalTrendEur
+        view={view}
+        trend={eurTrend}
+        reload={eurReload}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        year={filters.year}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onExports={() => changeTab('exports')}
+        frame={{
+          ariaLabel: 'Fiscal period trend', reportTitle: 'Fiscal Trend', pinned, onTogglePin: togglePinned,
+          backLabel: 'Group finance', backHref: '#/area/group-finance', eyebrow: 'Group finance / report',
+          availableFilters: ['company_code', 'fiscal_year'], dateSemantics: 'none', fiscalYear: filters.year || undefined,
+          companyLabel: companyScopeText(view.companies), onOpenCompanyPicker: openScopePicker, periodLabel,
+          question: 'How did spend change through the year?', tab, onTabChange: changeTab,
+          chips: chips.filter((chip) => chip.key === 'fiscal_year'), filterBar,
+          onClearFilters: filters.year ? clearFilters : undefined,
+          explore: [
+            { key: 'invoiced-by-company', label: 'Invoiced by company', href: '#/report/invoiced-by-company' },
+            { key: 'invoiced', label: 'Invoiced', href: '#/report/invoiced' },
+          ],
+        }}
+      />
+    );
+  }
+
   return (
     <div className="fiscal-trend">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Fiscal period trend"
         reportTitle="Fiscal Trend"
@@ -670,7 +713,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         definitionDetails={[
           { label: 'Fiscal calendar', text: 'K4 mapping: fiscal periods 1–12 map to calendar months January–December; special periods 13–16 have no dates and are displayed separately.' },
           { label: 'Gaps', text: 'A numbered period with no returned row is shown as a gap; it is unknown, not zero.' },
-          { label: 'Currency basis', text: 'Document and Local bases stay separate and are chosen with the amount basis filter; Group EUR unavailable.' },
+          { label: 'Currency basis', text: 'Document and Local bases stay separate and are chosen with the amount basis filter. Group EUR is converted by the server and has its own view.' },
           { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic fiscal-period totals, not certified or reconciled to SAP.', 'Fiscal-period totals, not certified or reconciled to SAP.', 'Fiscal-period totals, some from synthetic data, not certified or reconciled to SAP.') },
         ]}
         availableFilters={['company_code', 'fiscal_year', 'basis']}
@@ -684,7 +727,14 @@ function Page({ view, routeTab = null, onRouteState }) {
         question="How did spend change through the year?"
         explanation={explanation}
         coverage={coverageInfo}
-        scopeBar={<AppliedScope view={view} data={data} />}
+        scopeBar={(
+          <>
+            <AppliedScope view={view} data={data} />
+            <EurSwitch value="company" available={Boolean(eurTrend.data)}
+              reason={eurTrend.loading ? 'Checking whether EUR is available' : eurReason(eurTrend.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+          </>
+        )}
         tab={tab}
         onTabChange={changeTab}
         chips={chips}

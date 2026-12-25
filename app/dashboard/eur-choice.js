@@ -1,6 +1,6 @@
 // The one Group EUR choice of the app (decision 37): it stays from page to page in this browser tab, and is part of
 // the address of a page that shows EUR. Pages not listed here keep their own currencies and say so.
-export const EUR_PAGES = Object.freeze(['invoiced', 'committed', 'people', 'po-overview', 'paid', 'open-commitment']);
+export const EUR_PAGES = Object.freeze(['invoiced', 'committed', 'people', 'po-overview', 'paid', 'payables-ageing', 'received', 'intercompany', 'allocation', 'open-commitment', 'fiscal-trend']);
 
 const KEY = 'jod-group-eur';
 const PARAM = 'currency=EUR';

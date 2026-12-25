@@ -47,4 +47,11 @@ button.invoiced-bar:hover { text-decoration: underline; }
 }
 .report-frame .report-number { position: relative; }
 .company-bars-table-wrap { position: relative; }
+.eur-exports { display: flex; flex-wrap: wrap; gap: 8px; }
+.eur-panel { min-width: 0; margin-bottom: 12px; padding: 16px; }
+.eur-panel h2 { margin: 0 0 8px; }
+/* The total keeps the size of the company-currency one; what is missing stays small under it. */
+.invoiced-figure .invoiced-figure-big .eur-amount > span:first-child { color: inherit; font-size: 26px; font-weight: 700; }
+.invoiced-figure .invoiced-figure-big .eur-state { color: var(--status-text); }
+.invoiced-figure .invoiced-figure-big .eur-detail { font-weight: 400; }
 `;

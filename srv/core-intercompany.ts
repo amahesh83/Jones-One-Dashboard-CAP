@@ -75,12 +75,22 @@ export function tieProblems(result: IntercompanyResult): string[] {
   return problems;
 }
 
+/** An invoice the group partner list takes out: in no figure, told beside them. */
+export interface TakenOut {
+  company: string; document: string; year: string; item: string; currency: string; amount: string;
+  document_currency: string; document_amount: string; month: string; posting_date: string; rate_date: string;
+}
+const NO_TAKEN_AMOUNT = {
+  currency_code: null, amount: null, document_currency: null, document_amount: null, eur_eurx: null, eur_m: null, eur_p: null,
+  eur_date: null, eur_date_source: null, eur_eurx_reason: null, eur_m_reason: null, eur_p_reason: null,
+};
+
 /** `book` is the load's SAP rates; with none, the EUR columns stay empty. */
 export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null,
   built: {
     partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; partner_list_version?: string;
     account_groups_set?: boolean;
-    outside?: { company: string; document: string; year: string; item: string; currency: string; amount: string }[];
+    outside?: TakenOut[];
   } = { partners: [], points: [] }): Promise<void> {
   const problems = tieProblems(result);
   if (problems.length) throw new Error(`Intercompany totals do not tie: ${problems.slice(0, 5).join('; ')}`.slice(0, 500));
@@ -93,6 +103,8 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
   const partNumbers = new Map<number, number>();
   // None where the load holds no rates: then EUR comes with the next load.
   const eur = book && eurBuild(book, load_id, 'intercompany');
+  // The amounts taken out are in no figure: what they miss is told beside them, not counted in the report's gaps.
+  const aside = book && eurBuild(book, load_id, 'intercompany');
 
   const rows: Record<string, Record<string, unknown>[]> = {
     IntercompanyLines: result.lines.map((line, line_no) => ({
@@ -122,11 +134,16 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
     IntercompanyExcluded: [
       ...result.excluded.map((row) => ({
         company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: row.reason,
-        currency_code: null, amount: null,
+        ...NO_TAKEN_AMOUNT,
       })),
       ...(built.outside ?? []).map((row) => ({
         company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: 'OUTSIDE_BY_LIST',
-        currency_code: row.currency, amount: row.amount,
+        ...NO_TAKEN_AMOUNT, currency_code: row.currency, amount: row.amount,
+        document_currency: row.document_currency, document_amount: row.document_amount,
+        ...(aside ? intercompanyEur(aside, {
+          company: row.company, month: row.month, amount: row.document_amount, currency: row.document_currency,
+          local_amount: row.amount, rate_date: row.rate_date, posting_date: row.posting_date,
+        }) : {}),
       })),
     ],
     IntercompanyPartners: built.partners.map((partner) => ({
@@ -149,7 +166,8 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       if (rows[table].length) await tx.run(INSERT.into(`jod.core.${table}`).entries(rows[table].map((row) => ({ load_id, ...row }))));
     }
     // Shared by every measure with EUR, and cleared by measure on a rebuild.
-    const used = eur?.ratesUsed() ?? [];
+    const used = [...new Map([...eur?.ratesUsed() ?? [], ...aside?.ratesUsed() ?? []]
+      .map((rate) => [`${rate.rate_type}|${rate.currency}|${rate.rate_date}`, rate])).values()];
     const gaps = eur?.gaps() ?? [];
     if (used.length) await tx.run(INSERT.into('jod.core.EurRatesUsed').entries(used));
     if (gaps.length) await tx.run(INSERT.into('jod.core.EurGaps').entries(gaps));

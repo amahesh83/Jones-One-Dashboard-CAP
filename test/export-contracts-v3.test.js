@@ -190,7 +190,7 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
   }
   assert.deepEqual(exportInventory, {
     AllocationService: ['exportCoverage', 'exportGroups', 'exportGroupsEur', 'exportLines', 'exportLinesEur'],
-    CommitmentAgeingService: ['exportCoverage', 'exportGroups', 'exportLines'],
+    CommitmentAgeingService: ['exportCoverage', 'exportGroups', 'exportGroupsEur', 'exportLines', 'exportLinesEur'],
     CommittedService: ['exportLines', 'exportLinesEur'],
     DiagnosticsService: ['exceptionReportCsv', 'runLogCsv'],
     DpcService: ['exportChains', 'exportChainsEur', 'exportCoverage', 'exportGroups', 'exportGroupsEur'],
@@ -219,7 +219,9 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     'AllocationService.LinesEur',
     'CommitmentAgeingService.Coverage',
     'CommitmentAgeingService.Groups',
+    'CommitmentAgeingService.GroupsEur',
     'CommitmentAgeingService.Lines',
+    'CommitmentAgeingService.LinesEur',
     'CommittedService.Lines',
     'CommittedService.LinesEur',
     'DpcService.Chains',

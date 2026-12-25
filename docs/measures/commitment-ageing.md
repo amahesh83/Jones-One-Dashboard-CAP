@@ -32,6 +32,16 @@ Age each positive open PO commitment line by whole calendar days from its PO doc
 
 Open commitment follows 4.4's per-line floor and then return sign. Document and local basis use their own exact currency precision and remain separate; no conversion or cross-currency total is calculated.
 
+## Group currency EUR
+
+- What each line still has open is converted at the rate of the business date of the report, whatever the order date.
+  A company with books in EUR keeps its books amount; another company converts the open document currency amount,
+  which has its own floor at zero.
+- `GroupsEur` gives the age bands by company and category at the administrator's rate type, with the lines that have no
+  rate counted; `LinesEur` gives the same lines one by one, for one company. Both have an export.
+- The lines and the age bands of a company are those of the company currency figures. A failed EUR check holds back EUR
+  for that rate type only. A load without rates gives no EUR figure.
+
 ## Parity
 
 `parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and an uncapped line list that leaves aggregates complete. Synthetic publication preserves per-company coverage and the complete sorted line list (Coverage keeps `lines_truncated` as always false for the published contract); the line list is read or exported one company at a time. A version built before the line cap was removed can still say `lines_truncated` for a company; no line export is made for it, because the file would hold only the first 5,000 lines. No SAP data or reconciliation is included.

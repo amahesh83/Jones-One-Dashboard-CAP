@@ -38,4 +38,27 @@ entity CommitmentAgeingLines {
   bucket : String(8) not null;
   open_document : Decimal(28, 6) not null;
   open_local : Decimal(28, 6) not null;
+  // Group currency EUR (decision 37): what is still open, at the rate of the business date.
+  eur_eurx : Decimal(28, 6);
+  eur_m : Decimal(28, 6);
+  eur_p : Decimal(28, 6);
+  eur_eurx_reason : String(20);
+  eur_m_reason : String(20);
+  eur_p_reason : String(20);
+  eur_original : Decimal(28, 6);
+  eur_original_currency : String(3);
+  eur_date : Date;
+  eur_date_source : String(12);
+}
+
+// The age bands in EUR, once for each rate type; `open_commitment` is the converted part, null when no line has a rate.
+entity CommitmentAgeingGroupsEur {
+  key load_id : String(36);
+  key company_code : String(4);
+  key category : String(24);
+  key bucket : String(8);
+  key rate_type : String(4);
+  open_commitment : Decimal(28, 6);
+  lines : Integer not null;
+  lines_without_rate : Integer not null;
 }

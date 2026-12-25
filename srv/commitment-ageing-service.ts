@@ -11,10 +11,10 @@ function oneCompany(value: unknown): boolean {
 export default class CommitmentAgeingService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     scopeReads(this, 'commitment-ageing', 'Snapshot');
-    (this as any).before('READ', 'Lines', (req: any) => {
+    (this as any).before('READ', ['Lines', 'LinesEur'], (req: any) => {
       if (!oneCompany(req.req?.query.companies)) req.reject(400, 'Choose one company for the commitment-ageing line list');
     });
-    for (const entity of ['Coverage', 'Groups']) {
+    for (const entity of ['Coverage', 'Groups', 'GroupsEur']) {
       (this as any).on(`export${entity}`, (req: any) => exportRows((cds as any).db, req.user, req.data,
         `CommitmentAgeingService.${entity}`, this as any));
     }
@@ -29,6 +29,10 @@ export default class CommitmentAgeingService extends (cds as any).ApplicationSer
           if (cut.length) refuse(422, 'The stored line list for this company is incomplete (first 5,000 lines only), '
             + 'so no file is made', 'LineListIncomplete');
         });
+    });
+    (this as any).on('exportLinesEur', (req: any) => {
+      if (!oneCompany(req.data.companies)) return req.reject(400, 'Choose one company for the commitment-ageing line list');
+      return exportRows((cds as any).db, req.user, req.data, 'CommitmentAgeingService.LinesEur', this as any);
     });
     return super.init();
   }

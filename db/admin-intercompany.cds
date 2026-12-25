@@ -13,3 +13,15 @@ entity IntercompanyAccountList {
       changed_by : String(255) not null;
       changed_at : Timestamp not null;
 }
+
+// The group partner list ("Who is a group company"): supplier and customer numbers that are group companies, or are
+// not, where SAP gives no sign or a misleading one. The numbers live here and never in the program or in Git.
+entity IntercompanyPartnerList {
+  key side       : String(8);   // SUPPLIER or CUSTOMER
+  key number     : String(10);
+      company    : String(4);   // empty: the company is not known
+      state      : String(10) not null; // PROPOSED, CONFIRMED, or OUTSIDE: not a group company
+      evidence   : String(255);
+      changed_by : String(255) not null;
+      changed_at : Timestamp not null;
+}

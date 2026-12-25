@@ -80,5 +80,3 @@ a checked full snapshot publishable; its successors keep the same company scope.
 - There is no export function and no separate unresolved-origin report route; the Action centre
   (`app/dashboard/needs.jsx`) and the area page (`app/dashboard/area-page.jsx`) are the read destinations, and neither
   reads `GroupsEur` yet.
-- The business rule catalogue still describes the required origins as having no run job; its text comes from the
-  approved register and is not changed here.

@@ -52,14 +52,20 @@ async function inEur(db: any, live: Live, expected: unknown) {
       ...Object.fromEntries(keys.map((name) => [name, group[0][name]])), ...eur, ...eurCell(group),
     })));
   };
-  const companies = [...eurGroups(rows, (row) => row.company_code)]
-    .map(([company_code, group]) => ({ company_code, ...eurCell(group) }));
+  // A published company with no line in the age bands has nothing to convert: its figure is zero, not missing.
+  const held = eurGroups(rows, (row) => row.company_code);
+  const nothing = { state: 'ready', total: '0.00', lines: 0, lines_without_rate: 0 } as const;
+  const companies = [...live.published].sort().map((company_code) => {
+    const group = held.get(company_code);
+    return { company_code, ...(group ? eurCell(group) : nothing) };
+  });
+  const whole = rows.length ? eurCell(rows) : nothing;
   return {
     bands: cells(['company_code', 'bucket']),
-    totals: cells(['company_code']),
+    totals: companies.map((company) => ({ ...eur, ...company })),
     band_totals: cells(['bucket']),
-    currency_totals: rows.length ? [{ ...eur, ...eurCell(rows) }] : [],
-    eur: { ...note, date_rule: 'rate at key date', ...eurCell(rows), companies },
+    currency_totals: [{ ...eur, ...whole }],
+    eur: { ...note, date_rule: 'rate at key date', ...whole, companies },
   };
 }
 

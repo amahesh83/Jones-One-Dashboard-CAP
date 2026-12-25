@@ -101,7 +101,7 @@ test('a second large export is told to wait, in the words every export uses', as
   await panel.locator('.po-overview-export-menu > summary').click();
   const menu = panel.locator('.po-overview-export-menu');
   await menu.getByRole('button', { name: 'Export order statuses in EUR CSV' }).click();
-  await expect(menu.getByText('Another large export is being made.', { exact: false })).toBeVisible();
+  await expect(menu.getByText('Another large export is running', { exact: false })).toBeVisible();
   await expect(menu).not.toContainText('Synthetic raw refusal');
   await expect(menu).not.toContainText('The file could not be created');
 });

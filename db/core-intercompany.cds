@@ -88,6 +88,18 @@ entity IntercompanyPoints {
       line_no : Integer;     // null: the point is about an account
       chart   : String(4);
       account : String(10);
+      side           : String(8);  // with partner_number: the point is about a partner
+      partner_number : String(10);
+}
+
+// Which supplier and customer numbers are group companies, and on what evidence.
+entity IntercompanyPartners {
+  key load_id         : String(36);
+  key side            : String(8);
+  key partner_number  : String(10);
+      partner_company : String(4); // empty: no single company is known
+      state           : String(16) not null;
+      evidence        : String(255);
 }
 
 // Vendor and customer items of a group company that are in no figure, and why.
@@ -98,4 +110,12 @@ entity IntercompanyExcluded {
   key fiscal_year     : String(4);
   key item            : String(3);
       reason          : String(20) not null;
+}
+
+// One row for each built load: the version of the account list it read (empty: no list).
+entity IntercompanyBuilds {
+  key load_id              : String(36);
+      account_list_version : String(16);
+      account_groups_set   : Boolean; // false: no account group was set as a sign of a group company
+      built_at             : Timestamp not null;
 }

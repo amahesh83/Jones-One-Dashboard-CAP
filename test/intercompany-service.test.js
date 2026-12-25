@@ -106,6 +106,59 @@ test('each answer leaves one audit row with the companies and the version, and n
     [['IntercompanyService.overview', JSON.stringify({ companies: ['ZA01'], expected_version: staged.version })]]);
 });
 
+test('a held back customer line is in the seller\'s book, under the pair in that direction', async () => {
+  const held = async (user, seller, buyer) =>
+    Object.fromEntries((await pairOf(user, seller, buyer)).held_back.map((row) => [row.name, row.lines]));
+  const [sale, purchase] = [await held('both', 'ZA01', 'ZB01'), await held('both', 'ZB01', 'ZA01')];
+  const line = (line_no, figure) => ({
+    load_id, line_no, company_code: 'ZA01', partner_company: 'ZB01', partner_number: 'ICZB01', side: 'CUSTOMER',
+    state: 'CONFIRMED', figure, nature: 'NOT_KNOWN', nature_proposed: false, route: 'DIRECT', document_number: `99000000${line_no % 100}`,
+    fiscal_year: '2025', item: '001', currency_code: 'EUR', amount: '5.00', local_currency: 'EUR', local_amount: '5.00',
+    month: '2025-04', event_document: '9900000000', posting_date: '2025-04-02',
+  });
+  await db.run(INSERT.into('jod.core.IntercompanyLines').entries(line(9001, 'ON_ACCOUNT'), line(9002, 'SPECIAL_GL')));
+  for (const user of ['both', 'one']) {
+    const found = await held(user, 'ZA01', 'ZB01');
+    assert.deepEqual([found.ON_ACCOUNT, found.SPECIAL_GL],
+      [(sale.ON_ACCOUNT ?? 0) + 1, (sale.SPECIAL_GL ?? 0) + 1], user);
+  }
+  assert.deepEqual(await held('both', 'ZB01', 'ZA01'), purchase);
+  await db.run(cds.ql.DELETE.from('jod.core.IntercompanyLines').where({ load_id, line_no: { in: [9001, 9002] } }));
+});
+
+test('points about a partner or an account are counted only for someone who holds every company of the report', async () => {
+  await db.run(INSERT.into('jod.core.IntercompanyPoints').entries(
+    { load_id, seq: 9001, code: 'UNKNOWN_IC_NUMBER', line_no: null, side: 'SUPPLIER', partner_number: 'ICQQ01' },
+    { load_id, seq: 9002, code: 'ACCOUNT_NOT_CONFIRMED', line_no: null, chart: 'CHRT', account: '0000400000' }));
+  const names = async (user) => (await overview(user)).points.map((row) => row.name);
+  for (const code of ['UNKNOWN_IC_NUMBER', 'ACCOUNT_NOT_CONFIRMED']) {
+    assert.ok((await names('both')).includes(code), code);
+    assert.ok(!(await names('one')).includes(code), code);
+    assert.ok(!(await names('other')).includes(code), code);
+  }
+  await db.run(cds.ql.DELETE.from('jod.core.IntercompanyPoints').where({ load_id, seq: { in: [9001, 9002] } }));
+});
+
+test('access lost while the report is read gives no answer and no audit row', async () => {
+  const held = () => db.run(SELECT.from('jod.access.UserCompanies').where({ user_id: 'other' }));
+  const answers = () => db.run(SELECT.from('jod.audit.Events').where({ action: 'query' }));
+  const before = (await answers()).length;
+  let revoked = false;
+  let armed = true;
+  db.before('READ', 'jod.core.IntercompanyBuilds', async () => {
+    if (!armed) return;
+    armed = false;
+    revoked = true;
+    await db.run(cds.ql.DELETE.from('jod.access.UserCompanies').where({ user_id: 'other' }));
+  });
+  const response = await act('other', 'overview', { companies: 'all' });
+  assert.ok(revoked, 'the access was taken away while the answer was being made');
+  assert.equal(response.status, 403);
+  assert.match(response.body.error.message, /access changed/);
+  assert.equal((await answers()).length, before);
+  if (!(await held()).length) await grant(db, 'other', 'ZB01');
+});
+
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {
   await replaceList(db, 'admin', 'chart,account,nature,direction,state\nCHRT,400000,GOODS_SERVICES,,PROPOSED');
   assert.equal((await overview('both')).account_list_changed, true);

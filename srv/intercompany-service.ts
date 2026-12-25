@@ -31,7 +31,7 @@ async function open(db: any, held: string[], expected: unknown) {
   checkVersion(live, expected);
   const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'intercompany' }));
   const lines: any[] = await db.run(SELECT.from(core('Lines'))
-    .columns('line_no', 'company_code', 'partner_company', 'state', 'figure', 'nature', 'nature_reason', 'nature_direction',
+    .columns('line_no', 'company_code', 'partner_company', 'side', 'state', 'figure', 'nature', 'nature_reason', 'nature_direction',
       'currency_code', 'amount', 'local_currency', 'local_amount', 'match_label')
     .where({ load_id: live.load_id, company_code: { in: live.published } }));
   return { live, published_at: active.changed_at, lines, text: await textOf(db, live.load_id) };
@@ -139,6 +139,9 @@ async function overview(db: any, held: string[], expected: unknown) {
   const head = { version: live.version, published_at };
   if (pairs.some((pair: any) => !pair.ties)) return { state: 'WAITING', ...head };
   const byNumber = new Map(lines.map((line) => [line.line_no, line]));
+  const reported: any[] = await db.run((cds as any).ql.SELECT.from('jod.mart.ControlTotals').columns('company_code')
+    .where({ measure: 'intercompany', version: live.version }));
+  const holdsAll = reported.every((row) => companies.has(row.company_code));
   const [build] = await stored(db, 'Builds', live.load_id);
   return {
     state: 'READY', ...head,
@@ -153,10 +156,11 @@ async function overview(db: any, held: string[], expected: unknown) {
         .map((row) => ({ ...row, nature: 'ALL', reason: '' })),
     ],
     pairs: pairs.map((pair: any) => pair.row),
-    // A point about a line is counted only for a person who holds its company.
+    // A point about a line is counted only for a person who holds its company. One about a partner or an account can
+    // come from any book, so it is counted only for a person who holds every company of the report.
     points: counted((await stored(db, 'Points', live.load_id))
       .filter((point: any) => {
-        if (point.line_no === null) return true;
+        if (point.line_no === null) return holdsAll;
         const line = byNumber.get(point.line_no);
         return line !== undefined && (!TWO_BOOKS.has(point.code) || companies.has(line.partner_company));
       }).map((point: any) => point.code)),

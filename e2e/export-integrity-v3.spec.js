@@ -114,7 +114,7 @@ test('downloads are real files, history is session-only and stores no business v
   const withExportTitles = await titlesOf(withExports);
   const onScreenTitles = await titlesOf(onScreenOnly);
   expect(withExportTitles.filter((title) => onScreenTitles.includes(title))).toEqual([]);
-  expect(withExportTitles.length + onScreenTitles.length).toBe(18);
+  expect(withExportTitles.length + onScreenTitles.length).toBe(19);
 
   // Requesting downloads writes nothing to browser storage; only the session list changes.
   const storageAfter = await page.evaluate(() => ({

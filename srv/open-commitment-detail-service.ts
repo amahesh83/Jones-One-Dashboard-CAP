@@ -3,6 +3,10 @@
 // is that of section 5.1.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { checkRateType, eurAsked, eurState, rateType } from './eur-read.ts';
+import { COLUMN, eurSource, type LineAmounts } from './eur.ts';
+import type { RateType } from './group-currency.ts';
+import { EUR_LINES, eurAmountsOf, eurParent, eurRates, eurSum, eurText } from './open-commitment-detail-eur.ts';
 import { checkStillAllowed, noStore } from './export.ts';
 import { formatAmount } from './invoiced.ts';
 import { failedCondition, proofFor, type ClickedGroup, type Proof } from './open-commitment-detail-check.ts';
@@ -37,7 +41,12 @@ const wholeNumber = (value: unknown) => Number.isInteger(value);
 
 // Step 2: the input allow-list, of the clicked group and both versions. CAP refuses a field an action does not declare.
 function checkGroup(data: any, mayLackDetailVersion: boolean): void {
-  if (!['DOCUMENT', 'LOCAL'].includes(data.basis) || !/^[A-Z]{3}$/.test(data.currency ?? '') || data.category !== 'PO') badRequest();
+  // In EUR the figure is a company and a category; basis and currency are not read.
+  const eur = eurAsked(data.currency_view);
+  if (!eur && (!['DOCUMENT', 'LOCAL'].includes(data.basis) || !/^[A-Z]{3}$/.test(data.currency ?? ''))) badRequest();
+  if (data.category !== 'PO') badRequest();
+  // A later page says which rate type its first one had.
+  if (eur && data.marker && !data.expected_rate_type) badRequest();
   if (!wholeNumber(data.expected_version)) badRequest();
   if (!(mayLackDetailVersion || wholeNumber(data.expected_detail_version))) badRequest();
 }
@@ -121,7 +130,9 @@ async function textOf(db: any, load_id: string): Promise<Text> {
   return (value, currency) => formatAmount(String(value ?? '0'), currency, decimals);
 }
 
-interface Pinned { companies: string[]; open: Live; ageing: Live | null; group: ClickedGroup; proof: Proof | null }
+interface Pinned {
+  companies: string[]; open: Live; ageing: Live | null; group: ClickedGroup; proof: Proof | null; eur: RateType | null;
+}
 
 const columnsOf = (basis: string) => (basis === 'LOCAL'
   ? ['currency_local', 'open_local'] : ['currency_document', 'open_document']) as [string, string];
@@ -146,8 +157,15 @@ async function pinned(req: any, checkInput: (data: any) => void): Promise<Pinned
     if (data.expected_version !== open!.version) changed();
     const expected = data.expected_detail_version;
     if (expected !== undefined && expected !== null && expected !== ageing?.version) changed();
-    const group: ClickedGroup = { company_code, basis, currency, category, open: open!, ageing };
-    return { companies, open: open!, ageing, group, failed: await failedCondition(tx, group) };
+    let eur: RateType | null = null;
+    if (eurAsked(data.currency_view)) {
+      eur = await rateType(tx);
+      checkRateType(data.expected_rate_type, eur);
+      await eurState(tx, 'open-commitment', open!.version, eur);
+      if (ageing) await eurState(tx, 'commitment-ageing', ageing.version, eur);
+    }
+    const group: ClickedGroup = { company_code, basis, currency, category, open: open!, ageing, ...(eur ? { eur } : {}) };
+    return { companies, open: open!, ageing, group, eur, failed: await failedCondition(tx, group) };
   });
   const { failed, ...seen } = read;
 
@@ -171,8 +189,10 @@ async function recorded(tx: any, req: any, pin: Pinned, action: string, filters:
   await checkStillAllowed(tx, req.user, companies, 'Your access changed while this was being read');
   const now = [await live(tx, 'open-commitment'), await live(tx, 'commitment-ageing')];
   if (now[0]?.version !== open.version || now[1]?.version !== ageing?.version) changed();
+  if (pin.eur) checkRateType(pin.eur, await rateType(tx));
   await recordQuery(tx, req.user.id, `OpenCommitmentDetailService.${action}`, JSON.stringify({ companies,
-    company_code: group.company_code, version: open.version, detail_version: ageing?.version ?? null, filters }));
+    company_code: group.company_code, version: open.version, detail_version: ageing?.version ?? null, filters,
+    ...(pin.eur ? { currency_view: 'EUR', rate_type: pin.eur } : {}) }));
   return { version: open.version, detail_version: ageing?.version ?? null, published_at: open.published_at };
 }
 
@@ -193,35 +213,44 @@ async function explore(req: any): Promise<Record<string, unknown>> {
   const { companies, open, ageing, group, proof } = pin;
   const { company_code, basis, currency, category } = group;
 
+  const { eur } = pin;
   return (cds as any).db.tx(async (tx: any) => {
     const text = await textOf(tx, open.load_id);
-    const [parent] = await tx.run(SELECT.from(GROUPS)
-      .where({ version: open.version, basis, company_code, currency, category }));
+    const parent = eur ? await eurParent(tx, open.load_id, company_code, category, eur) : (await tx.run(SELECT.from(GROUPS)
+      .where({ version: open.version, basis, company_code, currency, category })))[0];
     let population: any = null;
     let filtered: any = null;
     let page: Record<string, unknown>[] | null = null;
     let next_marker: string | null = null;
     if (proof?.outcome() === 'PASSED') {
-      const [currencyColumn, amountColumn] = columnsOf(basis);
+      const [currencyColumn, basisColumn] = columnsOf(basis);
+      const amountColumn = eur ? COLUMN[eur] : basisColumn;
       // The group's lines, and those of them that the request asks for.
-      const lines = () => SELECT.from(LINES)
-        .where({ version: ageing!.version, company_code, [currencyColumn]: currency, category, [amountColumn]: { '!=': 0 } });
+      const lines = () => (eur ? SELECT.from(EUR_LINES).where({ load_id: ageing!.load_id, company_code, category })
+        : SELECT.from(LINES).where({ version: ageing!.version, company_code, [currencyColumn]: currency, category,
+          [amountColumn]: { '!=': 0 } }));
       const [load] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id: ageing!.load_id }));
       const asked = () => matching(lines(), selection,
         { rawKey: { load_id: load.load_id, source: load.source, MANDT: load.client }, company_code, amountColumn });
-      const sumOf = async (query: any) => (await tx.run(query.columns({ func: 'count', args: [{ val: 1 }], as: 'lines' },
-        { func: 'sum', args: [{ ref: [amountColumn] }], as: 'total' })))[0];
+      const sumOf = async (query: any) => (eur ? eurSum(tx, query, eur)
+        : (await tx.run(query.columns({ func: 'count', args: [{ val: 1 }], as: 'lines' },
+          { func: 'sum', args: [{ ref: [amountColumn] }], as: 'total' })))[0]);
       population = await sumOf(lines());
       // Step 7: the marker, before any filter or sort is used.
-      const view: View = { versions: [open.version, ageing!.version], companies, company_code, basis, currency, category };
+      // In EUR a marker belongs to one rate type: it is written where the currency stands.
+      const view: View = { versions: [open.version, ageing!.version], companies, company_code,
+        basis: eur ? 'EUR' : basis, currency: eur ?? currency, category };
       const after = rowAfter(view, selection, amountColumn);
       filtered = selection.used.length ? await sumOf(asked()) : population;
       // One row more than the page, to know whether another page follows.
-      const stored: any[] = await tx.run(inOrder(asked(), selection, amountColumn, after).limit(selection.top + 1));
+      const stored: any[] = await tx.run(inOrder(asked(), selection, amountColumn, after, !!eur).limit(selection.top + 1));
       const shown = stored.slice(0, selection.top);
       const worked = shown.length ? await workedFor(tx, req.user, pin, shown) : null;
+      const rateOf = eur && worked ? await eurRates(tx, ageing!.load_id, eur, shown) : null;
       page = shown.length ? worked && shown.map((row) => ({
-        ...worked.about(row), ...amountsOf(row, worked.lineOf(row), basis, text) })) : [];
+        ...worked.about(row),
+        ...(rateOf ? eurAmountsOf(row, worked.lineOf(row), rateOf(row), text) : amountsOf(row, worked.lineOf(row), basis, text)),
+      })) : [];
       if (stored.length > shown.length) next_marker = markerAfter(view, selection, amountColumn, shown[shown.length - 1]);
       // A row that does not agree with its published line ends what the proof said (contract section 2.1).
       if (!page) proof.contradict();
@@ -230,10 +259,14 @@ async function explore(req: any): Promise<Record<string, unknown>> {
     const head = await recorded(tx, req, pin, 'explore', selection.used);
     // Still proven now, with nothing left to wait for: a result that expired or was contradicted proves nothing.
     const ties = !!page && proof!.outcome() === 'PASSED';
-    const total = (sum: any) => text(sum.total, currency);
+    const total = (sum: any) => (eur ? sum.total : text(sum.total, currency));
+    const [keyed] = eur && ageing ? await tx.run(SELECT.from('jod.mart.CommitmentAgeingCoverage').columns('business_date')
+      .where({ version: ageing.version, company_code })) : [];
     return {
       state: !ties ? 'WAITING' : Number(population.lines) ? 'READY' : 'NO_ROWS', ...head,
-      parent_total: parent ? text(parent.open_commitment, currency) : null,
+      ...(eur ? { rate_type: eur, key_date: keyed?.business_date ?? null, lines_without_rate: ties ? population.without : null,
+        filtered_without_rate: ties ? filtered.without : null } : {}),
+      parent_total: !parent ? null : eur ? eurText(parent.open_commitment) : text(parent.open_commitment, currency),
       population_total: ties ? total(population) : null, population_rows: ties ? Number(population.lines) : null,
       filtered_total: ties ? total(filtered) : null, filtered_rows: ties ? Number(filtered.lines) : null, ties,
       rows: ties ? page : [], next_marker: ties ? next_marker : null,
@@ -254,8 +287,10 @@ async function lineOfFigure(db: any, pin: Pinned, document_key: string, line_key
   const { SELECT } = (cds as any).ql;
   const { company_code, basis, currency, category } = pin.group;
   const [currencyColumn, amountColumn] = columnsOf(basis);
-  const [line] = await db.run(SELECT.from(LINES).where({ version: pin.ageing!.version, company_code,
-    [currencyColumn]: currency, category, document_key, line_key, [amountColumn]: { '!=': 0 } }));
+  const [line] = await db.run(pin.eur
+    ? SELECT.from(EUR_LINES).where({ load_id: pin.ageing!.load_id, company_code, category, document_key, line_key })
+    : SELECT.from(LINES).where({ version: pin.ageing!.version, company_code,
+      [currencyColumn]: currency, category, document_key, line_key, [amountColumn]: { '!=': 0 } }));
   return line ?? refuse(404, 'This item is not available');
 }
 
@@ -289,9 +324,17 @@ async function detail(req: any): Promise<Record<string, unknown>> {
         const of = { ...worked.rawKey, EBELN: stored.document_key, EBELP: stored.line_key };
         const schedule = await listOf(tx, 'jod.raw.EKET', 'ETENR', of);
         const accounts = await listOf(tx, 'jod.raw.EKKN', 'ZEKKN', of);
+        const amounts = ['DOCUMENT', 'LOCAL'].map((basis) => ({ basis, ...amountsOf(stored, worked.lineOf(stored), basis, text) }));
+        let inEur: Record<string, unknown> = {};
+        if (pin.eur) {
+          const rateOf = await eurRates(tx, pin.ageing!.load_id, pin.eur, [stored]);
+          const { currency, open: inEuro, ordered, received, invoiced, row_check, ...about } =
+            eurAmountsOf(stored, worked.lineOf(stored), rateOf(stored), text);
+          inEur = { rate_type: pin.eur, ...about,
+            amounts: [{ basis: 'EUR', currency, open: inEuro, ordered, received, invoiced, row_check }, ...amounts] };
+        }
         found = {
-          ...worked.about(stored),
-          amounts: ['DOCUMENT', 'LOCAL'].map((basis) => ({ basis, ...amountsOf(stored, worked.lineOf(stored), basis, text) })),
+          ...worked.about(stored), amounts, ...inEur,
           delivery_dates: schedule.rows.map((row) => ({ schedule_line: row.ETENR, delivery_date: sapDate(row.EINDT) })),
           delivery_date_count: schedule.count,
           // A field that the load did not copy stays null; an empty one means SAP holds none.
@@ -364,15 +407,26 @@ async function history(req: any): Promise<Record<string, unknown>> {
         const places = Object.fromEntries(tcurx.map((row) => [row.CURRKEY, row.CURRDEC]));
         const complete = await tcurxCompleteForLoad(tx, load.load_id);
         const loadYear = await loadYearFor(tx, load.load_id);
+        const rate = pin.eur ? (await eurRates(tx, ageing!.load_id, pin.eur, [stored]))(stored) : null;
+        // The value in EUR is that of the record's amount the line's EUR figure is taken from.
+        const inEur = (local: string | null, currency_local: string, document: string | null, currency_document: string) => {
+          const source = eurSource({ local, currency_local, document, currency_document } as LineAmounts);
+          return rate!.convert(source.amount, source.currency);
+        };
         found = {
           total_rows: total,
           filtered_rows: selection.type ? await count(chosen) : total,
           fiscal_years: [...new Set([...(loadYear ? [loadYear] : []), ...years.map((row) => row.GJAHR)])].sort(),
-          rows: shown.map((row) => ({
-            type: row.VGABE, posting_date: sapDate(row.BUDAT), fiscal_year: row.GJAHR, document_number: row.BELNR,
-            currency_document: row.WAERS, value_document: postedValue(row.WRBTR, row.WAERS, row.SHKZG, places, complete),
-            currency_local: row.HSWAE, value_local: postedValue(row.DMBTR, row.HSWAE, row.SHKZG, places, complete),
-          })),
+          ...(pin.eur ? { rate_type: pin.eur } : {}),
+          rows: shown.map((row) => {
+            const value_document = postedValue(row.WRBTR, row.WAERS, row.SHKZG, places, complete);
+            const value_local = postedValue(row.DMBTR, row.HSWAE, row.SHKZG, places, complete);
+            return {
+              type: row.VGABE, posting_date: sapDate(row.BUDAT), fiscal_year: row.GJAHR, document_number: row.BELNR,
+              currency_document: row.WAERS, value_document, currency_local: row.HSWAE, value_local,
+              ...(rate ? { value_eur: inEur(value_local, row.HSWAE, value_document, row.WAERS) } : {}),
+            };
+          }),
           next_marker: read.length > shown.length ? historyMarkerAfter(view, selection, shown[shown.length - 1]) : null,
         };
       }

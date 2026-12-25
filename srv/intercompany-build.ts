@@ -10,6 +10,7 @@ import { rawCurrencyPlaces } from './problem-values.ts';
 import { sapDate, tcurxCompleteForLoad } from './source-values.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { calculateIntercompany, type Header, type IntercompanyInput, type Item, type PaidEvent } from './measures/intercompany.ts';
+import { MIGRATION_DOCUMENT_TYPES } from './migration-types.ts';
 import {
   partnerKey, recognisePartners, sapNumber, SIGNS, type NumberFacts, type PartnerPoint, type Side,
 } from './measures/intercompany-partners.ts';
@@ -19,7 +20,6 @@ export interface IntercompanySettings {
   accountGroups?: { supplier?: string[]; customer?: string[] };
   migrationTypes?: string[];
 }
-const MIGRATION_TYPES = ['ZZ']; // the starting value of the rule sheet
 const FLAG = 'Z_INTERNAL_VENDOR';
 const CHUNK = 500;
 
@@ -187,7 +187,7 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
     paid: [...events.values()] as PaidEvent[],
     accounts_copied: lines.some((row) => text(row.HKONT) !== ''),
     account_list: list,
-    migration_types: settings.migrationTypes ?? MIGRATION_TYPES,
+    migration_types: settings.migrationTypes ?? MIGRATION_DOCUMENT_TYPES,
   };
 
   const [rates, factors, types] = await Promise.all([read('TCURR'), read('TCURF'), read('TCURV')]);

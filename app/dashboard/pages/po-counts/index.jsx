@@ -570,6 +570,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         backHref="#/area/procurement"
         eyebrow="Procurement / report"
         definition={PO_COUNTS_NOTES.definition}
+        explanation="Only orders with a counted line are counted here. People also counts orders without one, so its number of orders can be higher."
         question="How many orders and lines were placed?"
         calculation={calculationLines(PO_COUNTS_NOTES)}
         scopeBar={<AppliedScope view={view} data={data} />}

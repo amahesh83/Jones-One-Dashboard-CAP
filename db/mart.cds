@@ -76,3 +76,73 @@ entity EurStatus {
       state     : String(10) not null;
       reason    : String(200) not null;
 }
+
+// Group currency EUR (decision 37): each line once per rate type. A reader is held to the administrator's type
+// (srv/scoped-service.ts, srv/export.ts). An amount that is null has no rate; it is never zero.
+@jod.measure: 'invoiced'
+view InvoiceLinesEur as
+  select from core.InvoiceLines as line
+  inner join Versions as batch
+    on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  {
+    key batch.version,
+    key line.company_code,
+    key line.document_key,
+    key line.line_key,
+    key 'EURX' as rate_type : String(4),
+        line.posting_date,
+        line.origin,
+        line.event_kind,
+        line.eur_eurx as amount_eur,
+        'EUR' as currency : String(3),
+        case when line.eur_eurx is null then 'missing_rate' else 'converted' end as eur_status : String(12),
+        line.eur_eurx_reason as missing_reason,
+        line.eur_original as original_amount,
+        line.eur_original_currency as original_currency,
+        line.eur_date,
+        line.eur_date_source
+  }
+  union all
+  select from core.InvoiceLines as line
+  inner join Versions as batch
+    on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  {
+    key batch.version,
+    key line.company_code,
+    key line.document_key,
+    key line.line_key,
+    key 'M' as rate_type : String(4),
+        line.posting_date,
+        line.origin,
+        line.event_kind,
+        line.eur_m as amount_eur,
+        'EUR' as currency : String(3),
+        case when line.eur_m is null then 'missing_rate' else 'converted' end as eur_status : String(12),
+        line.eur_m_reason as missing_reason,
+        line.eur_original as original_amount,
+        line.eur_original_currency as original_currency,
+        line.eur_date,
+        line.eur_date_source
+  }
+  union all
+  select from core.InvoiceLines as line
+  inner join Versions as batch
+    on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  {
+    key batch.version,
+    key line.company_code,
+    key line.document_key,
+    key line.line_key,
+    key 'P' as rate_type : String(4),
+        line.posting_date,
+        line.origin,
+        line.event_kind,
+        line.eur_p as amount_eur,
+        'EUR' as currency : String(3),
+        case when line.eur_p is null then 'missing_rate' else 'converted' end as eur_status : String(12),
+        line.eur_p_reason as missing_reason,
+        line.eur_original as original_amount,
+        line.eur_original_currency as original_currency,
+        line.eur_date,
+        line.eur_date_source
+  };

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   allocationCoverageRows, allocationPanelState, allocationSummaryRows,
-  areaPartialNotice, collectAreaCurrencies, createAreaFormat, currencyCountLabel,
+  areaPartialNotice, areaShowsDocumentCurrency, collectAreaCurrencies, createAreaFormat, currencyCountLabel,
   parseCompanyCodes, procurementCompanyRows, procurementTableState, reportedCompanyCount,
 } from '../app/dashboard/area-company-first.js';
 import { AREAS } from '../app/dashboard/areas.js';
@@ -69,6 +69,11 @@ test('applied-scope helpers count currencies and parse selected companies', () =
   assert.equal(currencyCountLabel(['BHD', 'JPY']), 'Company currencies · 2 currencies kept separate');
   assert.equal(currencyCountLabel(['BHD']), 'Company currency · BHD');
   assert.equal(currencyCountLabel([]), 'Company currency');
+  // AUD-78: where document-currency rows are on the page, the count says it covers both.
+  assert.equal(currencyCountLabel(['BHD', 'JPY'], { document: true }), '2 company and document currencies kept separate');
+  assert.equal(currencyCountLabel(['BHD'], { document: true }), 'Company currency · BHD');
+  assert.equal(areaShowsDocumentCurrency({ a: { status: 'ready', payload: { rows: [{ basis: 'LOCAL' }] } } }), false);
+  assert.equal(areaShowsDocumentCurrency({ a: { status: 'ready', payload: { data: { groups: [{ basis: 'DOCUMENT' }] } } } }), true);
   assert.equal(areaPartialNotice({ a: { status: 'ready', payload: { meta: { readiness: 'partial' } } } }), true);
   assert.equal(areaPartialNotice({ a: { status: 'ready', payload: { meta: { notPublished: ['S002'] } } } }), true);
   assert.equal(areaPartialNotice({ a: { status: 'ready', payload: { meta: { readiness: 'ready', notPublished: [] } } } }), false);

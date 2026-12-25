@@ -1,0 +1,82 @@
+// Invoiced totals in group currency EUR: the summary, the headline and the months, with the same companies, dates,
+// version and readiness as in company currency. EUR rows carry the basis `EUR`.
+import { eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
+import { checkRateType, eurState, rateType } from './eur-read.ts';
+import { migrationEntriesEur } from './migration-entries.ts';
+import { chosenDays } from './summary.ts';
+
+const VIEW = 'jod.mart.InvoiceLinesEur';
+const DATE_RULE = 'translation date';
+// As in company currency, a line of unknown origin is never in a total: it is counted in `notes`.
+const ORIGINS = ['PO', 'NON_PO'];
+const known = (row: EurRow) => ORIGINS.includes(String(row.origin));
+const EUR_ROW = { basis: 'EUR', currency: 'EUR' };
+const nothing = (rate_type: string) => ({
+  rate_type, used_types: [], from_eur: [], oldest_rate: null, posting_date_lines: 0, not_converted: [],
+});
+
+async function select(db: any, companies: string[], data: any, monthOf?: string) {
+  const { live, answer, where, outside, partial } = await chosenDays(db, companies, data.date_from, data.date_to);
+  const rate_type = await rateType(db);
+  checkRateType(data.expected_rate_type, rate_type);
+  await eurState(db, 'invoiced', live.version, rate_type);
+  // A range with no published day in it selects nothing.
+  const { rows, note } = outside ? { rows: [] as EurRow[], note: nothing(rate_type) } : await eurFigures(db, {
+    view: VIEW, measure: 'invoiced', load_id: live.load_id, rate_type, by: ['origin'], monthOf, where,
+    counted: { origin: { in: ORIGINS } },
+  });
+  const counted = rows.filter(known);
+  const eur = {
+    ...note, date_rule: DATE_RULE, ...eurCell(counted),
+    companies: [...eurGroups(counted, (row) => row.company_code)]
+      .map(([company_code, group]) => ({ company_code, ...eurCell(group) })),
+  };
+  const readiness = outside ? 'wrong-period' : partial ? 'partial' : rows.length ? 'ready' : 'no-data';
+  const { version, ...chosen } = where;
+  const migration_entries = outside ? []
+    : await migrationEntriesEur(db, { ...chosen, load_id: live.load_id }, rate_type);
+  return { answer: { ...answer, readiness, migration_entries }, rows, counted, eur };
+}
+
+export async function invoicedEurSummary(db: any, companies: string[], data: any) {
+  const { answer, rows, eur } = await select(db, companies, data);
+  const totals = rows.map((row) => ({ company_code: row.company_code, ...EUR_ROW, origin: row.origin, ...eurCell([row]) }));
+  return { ...answer, totals, eur };
+}
+
+export async function invoicedEurHeadline(db: any, companies: string[], data: any) {
+  const { answer, rows, counted, eur } = await select(db, companies, data);
+  const totals = [...eurGroups(counted, (row) => row.company_code)]
+    .map(([company_code, group]) => ({ company_code, ...EUR_ROW, ...eurCell(group) }));
+  const notes = rows.filter((row) => !known(row))
+    .map((row) => ({ company_code: row.company_code, ...EUR_ROW, origin: String(row.origin ?? ''), lines: row.lines }));
+  return { ...answer, totals, notes, eur };
+}
+
+export async function invoicedEurMonthly(db: any, companies: string[], data: any) {
+  const { answer, rows, counted, eur } = await select(db, companies, data, 'posting_date');
+  const byMonth = eurGroups([...counted].sort((a, b) => `${a.month}${a.company_code}`.localeCompare(`${b.month}${b.company_code}`)),
+    (row) => `${row.month} ${row.company_code}`);
+  const months = [...byMonth.values()].map((group) => {
+    const { month, company_code } = group[0] as EurRow & { month: string };
+    return { month, ...monthDays(month, data.date_from, data.date_to), company_code, ...EUR_ROW, ...eurCell(group) };
+  });
+  // One figure for each month over the chosen companies.
+  const whole = [...eurGroups(counted, (row) => row.month!)].sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, group]) => ({ month, ...eurCell(group) }));
+  const notes = rows.filter((row) => !known(row)).map((row) => ({
+    month: row.month, company_code: row.company_code, ...EUR_ROW, origin: String(row.origin ?? ''), lines: row.lines,
+  }));
+  return { ...answer, months, notes, eur: { ...eur, months: whole } };
+}
+
+/** The first and last day of a month, cut to the dates asked for: the Invoiced rows of a month row. */
+export function monthDays(month: string, date_from?: string, date_to?: string) {
+  const [year, number] = month.split('-').map(Number);
+  const first = `${month}-01`;
+  const last = new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
+  return {
+    date_from: date_from && date_from > first ? date_from : first,
+    date_to: date_to && date_to < last ? date_to : last,
+  };
+}

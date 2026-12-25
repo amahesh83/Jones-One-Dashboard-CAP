@@ -460,3 +460,19 @@ test('with creator display off, no creator row is asked for and the page says ID
   await expect(panel.getByText('USER001')).toHaveCount(0);
   expect(mock.requests.filter(({ path }) => path.endsWith('/Creators'))).toHaveLength(0);
 });
+
+test('AUD-80: the chosen tab is in the address, and a link to the Rows tab opens it', async ({ page }) => {
+  await mockPeople(page, { coverage: [coverageRow('S001'), coverageRow('S002')], groups: [] });
+  await openPeople(page);
+  const panel = page.getByRole('region', { name: 'People report' });
+  const tab = (name) => panel.getByRole('tab', { name, exact: true });
+  await tab('Rows').click();
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/report/people/rows');
+  await tab('Overview').click();
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/report/people');
+  await page.goBack();
+  await expect(tab('Rows')).toHaveAttribute('aria-selected', 'true');
+  await page.reload();
+  await expect(tab('Rows')).toHaveAttribute('aria-selected', 'true');
+  await expect(panel).toContainText('so there can be more orders than in PO counts');
+});

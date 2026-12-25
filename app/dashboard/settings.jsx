@@ -99,6 +99,7 @@ import {
 } from './preferences.js';
 import styles from './settings-styles.js';
 import { noStop } from './sentence.js';
+import { roleWord } from './identity.js';
 
 const SECTIONS = [
   { id: 'appearance', label: 'Appearance' },
@@ -392,7 +393,7 @@ function AccessSection({ accessRoles = null, accessLoading = true, accessError =
       : <>
         <p className="settings-note"><strong>Signed in — roles from your access.</strong></p>
         <ul className="settings-role-list" aria-label="Your dashboard roles">
-          {roles.map((role, index) => <li key={`${role}-${index}`} className="settings-role">{String(role)}</li>)}
+          {roles.map((role, index) => <li key={`${role}-${index}`} className="settings-role">{roleWord(role)}</li>)}
         </ul>
       </>)}
   </section>;

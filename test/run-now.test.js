@@ -106,7 +106,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['incomplete-origin', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
   // Intercompany is built on a checked Paid figure only, and says so when there is none.
   assert.match(result.measures.find((m) => m.measure === 'intercompany').problem, /needs a checked Paid figure/);
   assert.equal(await activeVersion(db, 'intercompany'), null);
@@ -1835,7 +1835,7 @@ test('fiscal periods follow the invoice lines: rebuilt together, or the invoice 
   // Invoiced failed, fiscal periods never built: asking for invoiced brings fiscal periods in.
   const db2 = await fresh(TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r)));
   const load2 = (await runNow(db2, 'admin1', config())).load_id;
-  assert.deepEqual((await planRebuild(db2, load2, order, ['invoiced'])).run, ['invoiced', 'fiscal-periods']);
+  assert.deepEqual((await planRebuild(db2, load2, order, ['invoiced'])).run, ['invoiced', 'fiscal-periods', 'incomplete-origin']);
   // Fiscal periods asked alone, invoiced not live: fiscal periods alone (they read whatever invoice lines are there; asking for them says so).
   assert.deepEqual((await planRebuild(db2, load2, order, ['fiscal-periods'])).run, ['fiscal-periods']);
   // Invoiced would be rebuilt but fiscal periods are live from its lines: neither is touched, with a reason.

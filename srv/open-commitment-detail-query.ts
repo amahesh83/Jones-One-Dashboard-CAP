@@ -6,6 +6,7 @@ import cds from '@sap/cds';
 import { AGEING_SETTINGS } from '../load/run-now.ts';
 import { ageingBandNames } from './measures/commitmentAgeing.ts';
 import { refuse } from './scope.ts';
+import { money } from './summary.ts';
 
 const SORTS = ['document_key', 'document_date', 'age_days', 'open'] as const;
 type SortField = typeof SORTS[number];
@@ -96,17 +97,26 @@ function columnsOf(selection: Selection, amountColumn: string): [string, 'asc' |
 }
 
 // The rows after the given one, in that order: beyond its first column, or level with it and beyond in the next.
-function past(columns: [string, 'asc' | 'desc'][], row: Record<string, unknown>): any[] {
+function past(columns: [string, 'asc' | 'desc'][], row: Record<string, unknown>, empty: string | null): any[] {
   const [[column, direction], ...rest] = columns;
-  const beyond = [{ ref: [column] }, direction === 'asc' ? '>' : '<', { val: row[column] }];
+  const value = column === empty ? { val: row[column], cast: money } : { val: row[column] };
+  const beyond = [term(column, empty), direction === 'asc' ? '>' : '<', value];
   if (!rest.length) return beyond;
-  return [...beyond, 'or', { xpr: [{ ref: [column] }, '=', { val: row[column] }, 'and', { xpr: past(rest, row) }] }];
+  return [...beyond, 'or', { xpr: [term(column, empty), '=', value, 'and', { xpr: past(rest, row, empty) }] }];
 }
 
-export function inOrder(query: any, selection: Selection, amountColumn: string, after: Record<string, unknown> | null): any {
+// A column that a row may not have a value in (an EUR amount without a rate) takes its place as zero.
+const term = (column: string, empty: string | null): any =>
+  (column === empty ? { func: 'coalesce', args: [{ ref: [column] }, { val: 0 }] } : { ref: [column] });
+
+export function inOrder(query: any, selection: Selection, amountColumn: string, after: Record<string, unknown> | null,
+  mayBeEmpty = false): any {
   const columns = columnsOf(selection, amountColumn);
-  if (after) query.where([{ xpr: past(columns, after) }]);
-  return query.orderBy(...columns.map(([column, direction]) => `${column} ${direction}`));
+  const empty = mayBeEmpty ? amountColumn : null;
+  if (after) query.where([{ xpr: past(columns, after, empty) }]);
+  // Set on the query itself: orderBy() would read the function as a list of column names.
+  query.SELECT.orderBy = columns.map(([column, direction]) => ({ ...term(column, empty), sort: direction }));
+  return query;
 }
 
 // What a marker belongs to. Its versions are held apart, so that a new version alone is told from a changed view.
@@ -151,7 +161,7 @@ const POSITION: Record<SortField, (value: unknown) => boolean> = {
 
 export function markerAfter(view: View, selection: Selection, amountColumn: string, row: any): string {
   const major = selection.field === 'open' ? amountColumn : selection.field;
-  const value = selection.field === 'age_days' ? Number(row[major]) : String(row[major]);
+  const value = selection.field === 'age_days' ? Number(row[major]) : String(row[major] ?? 0);
   return written('explore', view, asked(selection), [value, row.document_key, row.line_key]);
 }
 

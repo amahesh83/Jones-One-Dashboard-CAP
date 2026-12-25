@@ -4,6 +4,7 @@
 import cds from '@sap/cds';
 import { storeIntercompany } from './core-intercompany.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
+import { partnerList, partnerListVersion } from './intercompany-partner-list.ts';
 import { rateBook } from './group-currency.ts';
 import { addTo } from './group.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
@@ -88,8 +89,12 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
       if (partner) facts.line_trading_partners.push(partner);
     }
   }
+  // The group partner list is read here, inside the load run: what it holds now is what this report is built with.
+  const partnersListed = await partnerList(db);
   const recognised = recognisePartners({
-    companies, numbers: [...numbers.values()], finance: [], flag: cabn.length ? 'COPIED' : 'UNAVAILABLE',
+    companies, numbers: [...numbers.values()], flag: cabn.length ? 'COPIED' : 'UNAVAILABLE',
+    finance: partnersListed.map(({ side, number, company, state }) =>
+      ({ side, number, company, state: state === 'PROPOSED' ? 'TO_BE_CONFIRMED' as const : state })),
     signs: { use: SIGNS, account_groups: settings.accountGroups?.supplier ?? [], customer_account_groups: settings.accountGroups?.customer ?? [] },
   });
   const group = new Set(recognised.partners.map((partner) => partnerKey(partner.side, partner.number)));
@@ -162,6 +167,21 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
     .filter((row: any) => row.XZAHL === 'X').map((row: any) => String(row.BSCHL)));
   const orders = items.filter((item) => item.side === 'SUPPLIER').map(({ row }) => text(row.EBELN)).filter(Boolean);
 
+  // The invoices of the numbers the list takes out, so that the report can say what it left out. Payments and
+  // special G/L items are not invoices. Credit adds in the buyer's books, debit in the seller's.
+  const takenOut = new Set(recognised.outside.map((row) => partnerKey(row.side, row.number)));
+  const outside = sides.flatMap(([side, rows, column]) => rows
+    .filter((row) => takenOut.has(partnerKey(side, sapNumber(row[column]))) && !paymentKeys.has(text(row.BSCHL)) && !text(row.UMSKZ))
+    .map((row) => {
+      const value = amount(row.DMBTR, local.get(row.BUKRS) as string, row.BUKRS);
+      const adds = text(row.SHKZG) === (side === 'SUPPLIER' ? 'H' : 'S');
+      return {
+        company: row.BUKRS as string, document: row.BELNR as string, year: row.GJAHR as string, item: row.BUZEI as string,
+        currency: local.get(row.BUKRS) as string,
+        amount: adds || /^0(\.0+)?$/.test(value) ? value : value.startsWith('-') ? value.slice(1) : `-${value}`,
+      };
+    }));
+
   const input: IntercompanyInput = {
     companies, decimals, partners: recognised.partners,
     headers: heads.map((row): Header => ({
@@ -197,15 +217,17 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
   const [rates, factors, types] = await Promise.all([read('TCURR'), read('TCURF'), read('TCURV')]);
   return {
     input, partnerPoints: recognised.points as PartnerPoint[], book: rateBook({ rates, factors, types }),
-    listVersion: listVersion(list),
+    listVersion: listVersion(list), partnerListVersion: partnerListVersion(partnersListed), outside,
   };
 }
 
 export async function buildIntercompany(db: any, load_id: string, settings: IntercompanySettings = {}) {
-  const { input, partnerPoints, book, listVersion: account_list_version } = await intercompanyInput(db, load_id, settings);
+  const {
+    input, partnerPoints, book, listVersion: account_list_version, partnerListVersion: partner_list_version, outside,
+  } = await intercompanyInput(db, load_id, settings);
   const result = calculateIntercompany(input);
   const account_groups_set = [settings.accountGroups?.supplier, settings.accountGroups?.customer].some((groups) => Boolean(groups?.length));
   await storeIntercompany(db, load_id, result, book,
-    { partners: input.partners, points: partnerPoints, account_list_version, account_groups_set });
+    { partners: input.partners, points: partnerPoints, account_list_version, partner_list_version, account_groups_set, outside });
   return result;
 }

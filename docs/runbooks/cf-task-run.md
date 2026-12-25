@@ -87,8 +87,10 @@ In this order. Nothing here is done by the app.
    `"accountGroups": { "supplier": ["<code>"], "customer": ["<code>"] }`
 3. `cf run-task jod-srv --command "node load/check-new-tables.ts"`. Each new table is asked for at most one row and
    the task prints only yes or no. Go on only when every table the load needs says yes.
-4. One canary load of one company (needs `inline` execution): it checks every new column and discards itself.
-5. The full load. The account groups decide which documents get line text, so changing them later needs another load
+4. Upload the account list and the group partner list on Admin Settings. The full load builds the report with
+   what they hold at that moment.
+5. One canary load of one company (needs `inline` execution): it checks every new column and discards itself.
+6. The full load. The account groups decide which documents get line text, so changing them later needs another load
    to add that text.
 
 The load checks every table before it copies the first row. A missing required column, or a source with no exchange

@@ -163,8 +163,40 @@ test('a confirmed supplier that Invoiced does not class as intercompany is liste
 test('a list entry counts for a number no line carries, and a company the load does not know is listed', () => {
   assert.equal(run([], [entry('100003', 'ZB01')]).partners[0].number, '0000100003');
   const unknown = run([supplier('100003')], [entry('100003', 'QQ99', 'CONFIRMED')]);
-  assert.deepEqual(unknown.partners, []);
-  assert.deepEqual(codes(unknown), ['UNKNOWN_FINANCE_COMPANY']);
+  assert.deepEqual(unknown.partners.map(named), [['', 'TO_BE_CONFIRMED']]);
+  assert.deepEqual(codes(unknown), ['NOT_CONFIRMED', 'UNKNOWN_FINANCE_COMPANY']);
+});
+
+test('a listed number with no company is a group company that is not identified', () => {
+  for (const state of ['CONFIRMED', 'TO_BE_CONFIRMED']) {
+    const result = run([supplier('100003')], [entry('100003', '', state)]);
+    assert.deepEqual(result.partners.map(named), [['', state]]);
+    assert.deepEqual(result.partners[0].evidence, ['LIST_NOT_IDENTIFIED']);
+  }
+  // A trading partner still names the company when the list names none, but the list does not confirm that name.
+  assert.deepEqual(named(one(supplier('100003', { trading_partner: 'ZC01' }), [entry('100003', '', 'CONFIRMED')])),
+    ['ZC01', 'TO_BE_CONFIRMED']);
+});
+
+test('OUTSIDE takes out a number whose trading partner is its only sign, and says so', () => {
+  const result = run([supplier('100003', { trading_partner: 'ZC01' })], [entry('100003', '', 'OUTSIDE')]);
+  assert.deepEqual(result.partners, []);
+  assert.deepEqual(result.outside, [{ side: 'SUPPLIER', number: '0000100003' }]);
+  assert.deepEqual(codes(result), ['OUTSIDE_BY_LIST']);
+  // With no sign at all there is nothing to take out and nothing to say.
+  const nothing = run([supplier('100003')], [entry('100003', '', 'OUTSIDE')]);
+  assert.deepEqual([nothing.partners, nothing.outside, nothing.points], [[], [], []]);
+});
+
+test('OUTSIDE against a sign of its own is a conflict: the number stays, to be confirmed', () => {
+  for (const [number, facts] of [['ICZB01', {}], ['100002', { flag_values: ['Y'] }], ['100002', { account_group: 'ZGRP' }]]) {
+    const result = run([supplier(number, facts)], [entry(number, '', 'OUTSIDE')]);
+    assert.equal(result.partners.length, 1, number);
+    assert.equal(result.partners[0].state, 'TO_BE_CONFIRMED');
+    assert.ok(result.partners[0].evidence.includes('LIST_OUTSIDE'));
+    assert.ok(codes(result).includes('OUTSIDE_CONFLICT'));
+    assert.deepEqual(result.outside, []);
+  }
 });
 
 test('the order of the input does not change the result', () => {

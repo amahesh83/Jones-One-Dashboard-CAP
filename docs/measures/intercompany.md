@@ -257,6 +257,9 @@ purchase; nature not known, by reason; account not confirmed (one for each accou
 interest while the nature is goods and services or not known (shown as "Text says ..."); migration entries,
 by company, partner and currency; chain without an order; own supplier or customer.
 
+A person is counted the points of the lines in the books they hold. A point about a partner or an account
+belongs to no line, so it is counted only for a person who holds every company of the report.
+
 ## Sign and currency basis
 
 Exact decimal strings. Decimal places come from TCURX, as for the other measures. Each figure exists

@@ -35,7 +35,7 @@ test('rail report order follows the approved area.reportIds order for every area
     },
     {
       id: 'payables', label: 'Finance & Payables',
-      titles: ['Invoiced', 'Payables Ageing', 'Invoice Timing', 'Paid'],
+      titles: ['Invoiced', 'Payables Ageing', 'Invoice Timing', 'Paid', 'Intercompany'],
     },
     {
       id: 'projects', label: 'Projects & Margins',

@@ -578,6 +578,7 @@ export function ReportFrame({
   currencyModes,
   // For a report that has Group EUR: what its definition says about currency.
   basisNote,
+  currencyStated,
   question,
   explanation,
   coverage,
@@ -785,9 +786,10 @@ export function ReportFrame({
   const dateSummary = typeof dateSemantics === 'string' && dateSemantics !== ''
     ? dateSemanticsFor(dateSemantics, { from, to, asOf, fiscalYear })
     : null;
-  const hasBasisProp = currencyModes !== undefined || typeof onBasisChange === 'function' || typeof basis === 'string';
+  const hasBasisProp = currencyModes !== undefined || currencyStated !== undefined
+    || typeof onBasisChange === 'function' || typeof basis === 'string';
   const basisInfo = hasBasisProp
-    ? basisControl({ currencyModes: currencyModes ?? (typeof onBasisChange === 'function' ? ['DOCUMENT', 'LOCAL'] : []), value: basis })
+    ? basisControl({ currencyModes: currencyModes ?? (typeof onBasisChange === 'function' ? ['DOCUMENT', 'LOCAL'] : []), value: basis, stated: currencyStated })
     : null;
   const coverageInfo = coverage && typeof coverage === 'object' && !Array.isArray(coverage)
     ? coverage

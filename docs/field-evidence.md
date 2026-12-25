@@ -435,9 +435,9 @@ column with the source before it copies anything, as for version 5.
 |---|---|---|---|
 | `PROJ` | `MANDT`, `PSPNR`, `PSPID`, `POST1`, `OBJNR`, `VBUKR` | Whole table by client | Reported |
 | `PRPS` | `MANDT`, `PSPNR`, `POSID`, `POST1`, `OBJNR`, `PSPHI`, `PBUKR`, `STUFE`; `BELKZ`, `FAKKZ`, `LOEVM` (optional) | Whole table by client | Reported; the three indicators recalled |
-| `RPSCO` | `MANDT`, `OBJNR`, `LEDNR`, `WRTTP`, `TRGKZ`, `GJAHR`, `ACPOS`, `VORGA`, `VERSN`, `ABKAT`, `GEBER`, `TWAER`, `PERBL`, `BELTP`, `WLP00`-`WLP16`, `WTP00`-`WTP16` | WBS elements, value types 04, 11, 21, 22: the load year, and every earlier year (none later) of the projects active in it | Reported (key flags not checked) |
-| `SETHEADER`, `SETHEADERT`, `SETNODE`, `SETLEAF` | Key, `SETTYPE`; `DESCRIPT`; the subordinate set; `VALSIGN`, `VALOPTION`, `VALFROM`, `VALTO`, `SEQNR` | Set class 0102, by client | Recalled |
-| `CSKU` | `MANDT`, `SPRAS`, `KTOPL`, `KSTAR`, `KTEXT`; `LTEXT` (optional) | English, charts of accounts of the loaded companies | Recalled |
+| `RPSCO` | `MANDT`, `OBJNR`, `LEDNR`, `WRTTP`, `TRGKZ`, `GJAHR`, `ACPOS`, `VORGA`, `VERSN`, `ABKAT`, `GEBER`, `TWAER`, `PERBL`, `BELTP`, `WLP00`-`WLP16`, `WTP00`-`WTP16` | WBS elements, ledger 0001, version 000, value types 04, 21, 22: the load year, and every earlier year (none later) of the projects active in it | Reported (key flags not checked) |
+| `SETHEADER`, `SETHEADERT`, `SETNODE`, `SETLEAF` | Key, `SETTYPE`; `DESCRIPT`; the subordinate set; `VALSIGN`, `VALOPTION`, `VALFROM`, `VALTO`, `SEQNR` | Set class 0102, by client | Reported |
+| `CSKU` | `MANDT`, `SPRAS`, `KTOPL`, `KSTAR`, `KTEXT`; `LTEXT` (optional) | English, charts of accounts of the loaded companies | Reported |
 
 How `RPSCO-ACPOS` matches a cost element is not proved for every project; the reports must allow for a value without
 the leading zeros that `CSKU` and the set ranges may carry.

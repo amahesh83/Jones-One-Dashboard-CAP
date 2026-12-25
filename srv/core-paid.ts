@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { calculatePaidDetails, classifyPaidRow, paidRowSign, type PaidClass, type PaymentRow } from './measures/paid.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
+import { paidEur, paidLineKey, type Translated } from './paid-eur.ts';
 import { sapBlank, tcurxCompleteForLoad, type TcurxPlaces } from './source-values.ts';
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import { assertIndicator, compositeValue, dateProblem, loadYearFor, orphanClassByGjahr, parseRawAmount, rawCurrencyPlaces, stopped, type RawContext } from './problem-values.ts';
@@ -212,6 +213,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
   const reversalHeaders = new Set([...pairs.values()].filter((pair) => pair.header).map((pair) => headerKey(pair.header)));
 
   const rows: any[] = [];
+  // For group currency EUR: the translation date of the document of each line's event.
+  const translated = new Map<string, Translated>();
   // Items a payment or reversal rule has already emitted: the clearing loop never emits them again (it would be
   // the same source line twice under two rules). Genuine duplicates between clearing groups still stop in measures/paid.
   const owned = new Set<string>();
@@ -286,8 +289,12 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       contributions,
     });
   };
-  const addRow = (item: any, header: any, entry_type: string, eventDate: string, reversal: boolean, eventKey: string) => {
+  // `paidBy` is the document of this event, whose translation date applies: the reversal's own for a reversal.
+  const addRow = (item: any, header: any, entry_type: string, eventDate: string, reversal: boolean, eventKey: string,
+    paidBy: any) => {
     owned.add(itemKey(item));
+    translated.set(paidLineKey({ company_code: item.BUKRS, source_year: String(item.GJAHR), payment_key: item.BELNR,
+      line_key: item.BUZEI, event_key: eventKey }), { wwert: paidBy?.WWERT, date: eventDate });
     const documentCurrency = sourceText(item.WAERS);
     const local = localCurrency[item.BUKRS];
     // The valued path refuses exactly what the listed path refuses: an indicator outside S/H is a STOP.
@@ -309,7 +316,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     });
   };
   // One place for the blank rules: a malformed present currency stops, a blank currency or an undatable event is listed.
-  const emit = (item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string): 'counted' | 'listed' => {
+  const emit = (item: any, header: any, entryType: string, eventDate: string | undefined, reversal: boolean, eventKey: string,
+    paidBy: any): 'counted' | 'listed' => {
     const documentCurrency = sourceText(item.WAERS);
     if (documentCurrency && !/^[A-Z]{3}$/.test(documentCurrency)) {
       throw new RunProblem('malformed_value', [{ company_code: String(item.BUKRS), table_name: 'BSIK/BSAK', field_name: 'WAERS',
@@ -317,7 +325,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
     }
     if (!documentCurrency) { listEvent('blank_document_currency', item, header, entryType, eventDate, reversal, eventKey); return 'listed'; }
     if (!eventDate) { listEvent('blank_mandatory_date', item, header, entryType, eventDate, reversal, eventKey); return 'listed'; }
-    addRow(item, header, entryType, eventDate, reversal, eventKey);
+    addRow(item, header, entryType, eventDate, reversal, eventKey, paidBy);
     return 'counted';
   };
 
@@ -340,8 +348,8 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       const entry = downPayment ? 'DOWN_PAYMENT' : 'CASH_PAYMENT';
       // Both events of a reversed pair go to the report: the source control holds the posting line and the
       // reversal line, so listing only the first would leave the reversal month's contribution unexplained.
-      emit(item, original, entry, posted, false, String(original.BELNR));
-      if (undo) emit(item, original, entry, undo, true, pair.document);
+      emit(item, original, entry, posted, false, String(original.BELNR), original);
+      if (undo) emit(item, original, entry, undo, true, pair.document, pair.header);
       else listEvent('blank_mandatory_date', item, original, entry, undefined, true, pair.document);
     }
   }
@@ -368,7 +376,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
         // Validate before the S test: a blank/unknown SHKZG on a down-payment row is a STOP, never a silent drop.
         assertDownPaymentIndicator(item);
         if (item.SHKZG === 'S') {
-          emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR));
+          emit(item, header, 'DOWN_PAYMENT', posted, false, String(header.BELNR), header);
           continue;
         }
       }
@@ -376,7 +384,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       // Open payments on account have neither clearing nor explicit invoice evidence (P8).
       if (!item.AUGBL && !item.REBZG) continue;
       const when = item.REBZG ? posted : sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' }) ?? posted;
-      emit(item, header, 'CASH_PAYMENT', when, false, String(header.BELNR));
+      emit(item, header, 'CASH_PAYMENT', when, false, String(header.BELNR), header);
     }
   }
 
@@ -402,7 +410,7 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       if (item.UMSKZ || (PAYMENT_TYPES.has(clearingType) && ownPayment.length &&
           (!ownCurrencies.has(String(item.WAERS)) || !CREDIT_MEMO_KEYS.has(String(item.BSCHL))))) continue;
       if (blankType) { listEvent('blank_document_type', item, clearingHeader, 'CLEARING', when, false, clearing); continue; }
-      addRow(item, clearingHeader, 'CLEARING', when, false, clearing);
+      addRow(item, clearingHeader, 'CLEARING', when, false, clearing, clearingHeader);
     }
   }
 
@@ -414,13 +422,21 @@ export async function buildPaid(db: any, load_id: string): Promise<PaidBuild> {
       table_name: 'TCURX', field_name: 'CURRDEC', document: row.payment_key, item: row.line_key, currency_document: currency });
   }
   const { items } = calculatePaidDetails(rows, usedPlaces);
+  const eur = await paidEur(db, load_id, items, translated);
   const entries = items.map((item) => ({
     load_id, company_code: item.company_code, basis: item.basis, currency: item.currency, month: item.month,
     entry_class: item.entry_class, source_year: item.source_year, payment_key: item.payment_key, line_key: item.line_key,
-    event_key: item.event_key, amount: item.amount,
+    event_key: item.event_key, amount: item.amount, ...eur.columns.get(item),
   }));
   await db.tx(async (tx: any) => {
-    if (entries.length) await tx.run(INSERT.into('jod.core.PaidLines').entries(entries));
+    // One statement takes the columns of its first row: the two bases have different ones.
+    for (const basis of ['DOCUMENT', 'LOCAL']) {
+      const own = entries.filter((entry) => entry.basis === basis);
+      if (own.length) await tx.run(INSERT.into('jod.core.PaidLines').entries(own));
+    }
+    for (const [entity, stored] of [['jod.core.EurRatesUsed', eur.used], ['jod.core.EurGaps', eur.gaps]] as const) {
+      if (stored.length) await tx.run(INSERT.into(entity).entries(stored));
+    }
   });
   return { exceptions };
 }

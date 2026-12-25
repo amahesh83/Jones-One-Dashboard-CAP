@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { calculatePayablesAgeing, type PayablesAgeRow, type PayablesAgeingSettings } from './measures/payablesAgeing.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
+import { insertPayablesAgeingEur, payablesAgeingEur } from './payables-ageing-eur.ts';
 import { MIGRATION_DOCUMENT_TYPES } from './migration-types.ts';
 import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
@@ -424,6 +425,7 @@ export async function buildPayablesAgeingFromLoad(
   }
 
   const publication: PayablesAgePublication = { groups, coverage: coverageRows };
+  const eur = await payablesAgeingEur(db, load_id, calculated.as_of, calculated.age_basis, rows, calculated.groups);
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
     if (!currentLoad) throw new Error('Unknown load');
@@ -434,6 +436,7 @@ export async function buildPayablesAgeingFromLoad(
       await tx.run(INSERT.into('jod.core.PayablesAgeCoverage').entries(coverageRows.map((row) => ({ ...row, load_id }))));
     }
     if (notes.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(notes.map((row) => ({ ...row, load_id }))));
+    await insertPayablesAgeingEur(tx, eur);
   });
   return publication;
 }
@@ -516,6 +519,7 @@ export async function buildPayablesAgeing(
     };
   });
   const publication = { groups, coverage };
+  const eur = await payablesAgeingEur(db, load_id, calculated.as_of, calculated.age_basis, rows, calculated.groups);
   await db.tx(async (tx: any) => {
     const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
     const [existing] = await tx.run(SELECT.from('jod.core.PayablesAgeCoverage').where({ load_id }));
@@ -523,6 +527,7 @@ export async function buildPayablesAgeing(
     if (existing) throw new Error('Payables ageing load has already been built');
     if (groups.length) await tx.run(INSERT.into('jod.core.PayablesAgeGroups').entries(groups.map((row) => ({ ...row, load_id }))));
     await tx.run(INSERT.into('jod.core.PayablesAgeCoverage').entries(coverage.map((row) => ({ ...row, load_id }))));
+    await insertPayablesAgeingEur(tx, eur);
   });
   return publication;
 }

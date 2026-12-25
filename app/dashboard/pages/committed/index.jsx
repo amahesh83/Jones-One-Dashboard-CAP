@@ -55,13 +55,18 @@ const LINES_SORT = {
 };
 const EUR_SORT = {
   allowed: ['company_code', 'document_date', 'document_key', 'line_key', 'category', 'amount_eur', 'original_amount',
-    'original_currency', 'rate_type', 'eur_date'],
+    'original_currency', 'rate_type', 'rate', 'rate_valid_from', 'eur_date'],
   tieBreakers: ORDER,
   defaultField: 'document_date',
   defaultDirection: 'desc',
-  fieldTypes: { document_date: 'date', eur_date: 'date', amount_eur: 'amount', original_amount: 'amount' },
+  fieldTypes: {
+    document_date: 'date', rate_valid_from: 'date', eur_date: 'date', amount_eur: 'amount', original_amount: 'amount',
+    rate: 'amount',
+  },
   labels: Object.fromEntries(eurColumns().map(({ key, label }) => [key, label])),
 };
+const EUR_DEFINITION = 'The signed value of purchase order and scheduling agreement lines for the selected purchase order dates, '
+  + 'in group currency EUR, with returns reducing the total.';
 const EUR_VALUATION = 'Signed PO and scheduling agreement line values, each converted to EUR by the server at its order date, '
   + 'with returns negated. A line without a rate has no EUR amount and is not counted as zero.';
 const LINES_FILTER_HINT = 'Company and currency filters match the Lines entity fields '
@@ -443,7 +448,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
       backLabel="Procurement"
       backHref="#/area/procurement"
       eyebrow="Procurement / report"
-      definition={COMMITTED_NOTES.definition}
+      definition={groupEur ? EUR_DEFINITION : COMMITTED_NOTES.definition}
       question="What did we commit to buying?"
       calculation={groupEur
         ? calculationLines(COMMITTED_NOTES).map((line, index) => (index === 0 ? { ...line, text: EUR_VALUATION } : line))

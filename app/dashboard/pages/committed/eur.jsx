@@ -7,7 +7,8 @@ import { EurAmount } from '../../eur-parts.jsx';
 import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, eurIncompleteText, eurLineRateText } from '../../eur-view.js';
 
 const SERVICE = 'odata/v4/committed/';
-const STATES = Object.freeze({ ready: 'ready', incomplete: 'incomplete', none: 'no-rate' });
+// A company or total with no line converted has no amount: it is incomplete, never zero.
+const STATES = Object.freeze({ ready: 'ready', incomplete: 'incomplete', none: 'incomplete' });
 
 // Read in company currency too: Group EUR can be chosen only when the server has it.
 export function useEurSummary(view, period, reload) {
@@ -74,6 +75,28 @@ export function EurCompanies({ eur, preferences }) {
   );
 }
 
+// A line's EUR amount. Zero that needed no rate says so; a state not known here still shows what the line holds.
+function lineAmount(row, preferences) {
+  if (row.eur_status === 'no_rate_needed') {
+    return (
+      <span className="eur-amount">
+        <span>{money(row.amount_eur ?? '0.00', 'EUR', preferences) ?? '—'}</span>
+        <span className="eur-detail">No rate needed</span>
+      </span>
+    );
+  }
+  if (row.eur_status === 'missing_rate') return <EurAmount state="no-rate" />;
+  return money(row.amount_eur, 'EUR', preferences) ?? '—';
+}
+
+// The rate the line was converted at, as the server names it: none for an amount that was EUR already.
+function lineRate(row) {
+  if (row.rate === null || row.rate === undefined || row.rate === '') return '—';
+  const [from, to] = [row.rate_factor_from, row.rate_factor_to];
+  const factors = from && to && !(Number(from) === 1 && Number(to) === 1) ? `, factors ${from} to ${to}` : '';
+  return `${row.rate}${factors}`;
+}
+
 export function eurColumns(preferences) {
   return [
     { key: 'company_code', label: 'Company' },
@@ -82,14 +105,17 @@ export function eurColumns(preferences) {
     { key: 'line_key', label: 'Line key' },
     { key: 'category', label: 'Category' },
     { key: 'amount_eur', label: 'EUR amount', amount: true,
-      render: (row) => (row.amount_eur === null || row.amount_eur === undefined
-        ? <EurAmount state="no-rate" />
-        : money(row.amount_eur, 'EUR', preferences) ?? '—') },
+      render: (row) => lineAmount(row, preferences) },
     { key: 'original_amount', label: 'Original amount', amount: true,
       typed: { role: 'amount', isoField: 'original_currency', companyField: 'company_code', basis: 'ORIGINAL', datesField: 'document_date' } },
     { key: 'original_currency', label: 'Original currency' },
     { key: 'rate_type', label: 'Rate type',
-      render: (row) => eurLineRateText({ rateType: row.rate_type, currency: row.original_currency }) },
+      render: (row) => eurLineRateText({
+        rateType: row.rate_type, usedType: row.rate_type_used || row.rate_type, currency: row.original_currency,
+        fromEur: row.rate_direction === 'opposite',
+      }) },
+    { key: 'rate', label: 'Rate', render: lineRate },
+    { key: 'rate_valid_from', label: 'Rate valid from' },
     { key: 'eur_date', label: 'Rate date' },
   ];
 }

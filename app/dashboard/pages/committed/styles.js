@@ -27,6 +27,8 @@ export default `
 .committed-eur-wrap { max-width: 100%; overflow-x: auto; }
 .committed-eur-table th, .committed-eur-table td { text-align: left; vertical-align: top; }
 .committed-eur-table .amount { text-align: right; }
+/* Inside its own scroll box a header that sticks would stand in the middle of the rows. */
+.report-frame .committed-eur-table thead th { position: static; }
 .committed-eur-table .eur-amount { align-items: flex-end; }
 .committed-currency { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 

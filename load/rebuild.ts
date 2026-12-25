@@ -18,6 +18,8 @@ export const CORE_TABLES: Record<string, string[]> = {
   'invoice-timing': ['TimingCoverage', 'TimingGroups', 'TimingPairs'],
   'down-payment-chains': ['DpcCoverage', 'DpcGroups', 'DpcChains', 'DpcGroupKeys', 'DpcChainKeys'],
   'paid': ['PaidLines'],
+  'intercompany': ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
+    'IntercompanyExcluded'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],
   'people': ['PeopleGroups', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],

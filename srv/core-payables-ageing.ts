@@ -88,6 +88,58 @@ function reversalTarget(byNumber: Map<string, any[]>, company: string, document:
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
+const addCount = (counts: Map<string, number>, company: string): void => {
+  counts.set(company, (counts.get(company) ?? 0) + 1);
+};
+
+type ReversalLinks = {
+  pairs: { from: string; to: string; contradicts: boolean }[];
+  /** Headers at either end of a link whose two ends are both in the load. */
+  linked: Set<string>;
+  /** Headers whose link names a document the load does not hold, or not only one. */
+  outside: Set<string>;
+};
+
+function reversalLinks(headers: any[], byNumber: Map<string, any[]>): ReversalLinks {
+  const links: ReversalLinks = { pairs: [], linked: new Set(), outside: new Set() };
+  for (const header of headers) {
+    if (sapBlank(header.STBLG)) continue;
+    const from = headerKeyOf(header);
+    const target = reversalTarget(byNumber, String(header.BUKRS), sourceText(header.STBLG), String(header.GJAHR));
+    if (!target) {
+      links.outside.add(from);
+      continue;
+    }
+    const to = headerKeyOf(target);
+    const back = sapBlank(target.STBLG) ? '' : sourceText(target.STBLG);
+    links.pairs.push({ from, to, contradicts: from === to || (back !== '' && back !== sourceText(header.BELNR)) });
+    links.linked.add(from);
+    links.linked.add(to);
+  }
+  return links;
+}
+
+/**
+ * Every header joined, directly or through other links, to a contradiction: a chain, a document naming itself, or
+ * one document reversed by two.
+ */
+function conflictingHeaders({ pairs }: ReversalLinks): Set<string> {
+  const joined = new Map<string, string[]>();
+  const namedBy = new Map<string, number>();
+  for (const { from, to } of pairs) {
+    addTo(joined, from, to);
+    addTo(joined, to, from);
+    namedBy.set(to, (namedBy.get(to) ?? 0) + 1);
+  }
+  const found = new Set<string>();
+  for (const { from, to, contradicts } of pairs) {
+    if (contradicts || namedBy.get(to)! > 1) found.add(from).add(to);
+  }
+  // A set grows while it is walked, so each header joined to a found one is found once.
+  for (const key of found) for (const next of joined.get(key) ?? []) found.add(next);
+  return found;
+}
+
 interface NoteRow {
   measure: string;
   company_code: string;
@@ -160,48 +212,13 @@ export async function buildPayablesAgeingFromLoad(
     itemsByHeader.set(key, (itemsByHeader.get(key) ?? 0) + 1);
   }
 
-  // Reversal pairs: a header with BKPF-STBLG points to the original document. Both directions can
-  // carry the link; when they do, the later document is the reversal. A missing or ambiguous
-  // target is recorded, never guessed: the counterpart is not in the loaded population (the load
-  // is single-year), so netting against an absent document would be a guess; excluding the visible
-  // leg and recording it is conservative, and the required source control still gates publication.
-  const reversedBy = new Map<string, { reversalKey: string; date: string }>(); // original header key -> reversal
-  const reversalHeaders = new Set<string>(); // headers whose own items are not open at the key date
-  const missingReversalCounts = new Map<string, number>();
-  for (const header of headers) {
-    if (sapBlank(header.STBLG)) continue;
-    const company = String(header.BUKRS);
-    const target = reversalTarget(byNumber, company, sourceText(header.STBLG), String(header.GJAHR));
-    if (!target) {
-      const count = itemsByHeader.get(headerKeyOf(header)) ?? 0;
-      missingReversalCounts.set(company, (missingReversalCounts.get(company) ?? 0) + (count || 1));
-      reversalHeaders.add(headerKeyOf(header));
-      continue;
-    }
-    if (headerKeyOf(target) === headerKeyOf(header)) throw new Error('Payables ageing reversal references its own document');
-    const targetLink = sapBlank(target.STBLG) ? '' : sourceText(target.STBLG);
-    if (targetLink && targetLink !== sourceText(header.BELNR)) {
-      throw new Error('Payables ageing reversal links are chained or conflicting');
-    }
-    let reversal = header;
-    let original = target;
-    if (targetLink === sourceText(header.BELNR)) {
-      const headerDate = requiredHeaderDay(header, 'BUDAT');
-      const targetDate = requiredHeaderDay(target, 'BUDAT');
-      if (headerDate < targetDate || (headerDate === targetDate && String(header.BELNR) < String(target.BELNR))) {
-        reversal = target;
-        original = header;
-      }
-    }
-    const reversalDate = requiredHeaderDay(reversal, 'BUDAT');
-    const originalKey = headerKeyOf(original);
-    const reversalKey = headerKeyOf(reversal);
-    const previous = reversedBy.get(originalKey);
-    if (previous && previous.reversalKey !== reversalKey) {
-      throw new Error('Payables ageing reversal links are chained or conflicting');
-    }
-    reversedBy.set(originalKey, { reversalKey, date: reversalDate });
-    reversalHeaders.add(reversalKey);
+  // Whether an item is open is decided by its clearing date alone, as FBL1N does: SAP clears the items of a
+  // reversal itself. The links of BKPF-STBLG therefore change no figure. They are read so that nothing about them
+  // is silent: links that contradict each other, and open items that carry one, are recorded.
+  const links = reversalLinks(headers, byNumber);
+  const conflicting = conflictingHeaders(links);
+  if ([...conflicting].some((key) => itemsByHeader.has(key))) {
+    throw new Error('Payables ageing reversal links are chained or conflicting');
   }
 
   const localCurrency: Record<string, string> = Object.fromEntries(companies.map((row: any) => [
@@ -232,6 +249,8 @@ export async function buildPayablesAgeingFromLoad(
   }>();
   const specialGl = new Map<string, { company_code: string; currency: string; items: number; amount: Decimal }>();
   const futureCounts = new Map<string, number>();
+  const openWithTargetOutside = new Map<string, number>();
+  const openWithLink = new Map<string, number>();
   const seen = new Set<string>();
 
   const amountContext = (item: any, field_name: string, currency: string): RawContext => ({
@@ -296,11 +315,7 @@ export async function buildPayablesAgeingFromLoad(
     const localAmount = signedAmount(item, 'DMBTR', companyCurrency, sign);
 
     const clearingDate = sapDay(item.AUGDT, { table_name: 'BSIK/BSAK', row: item, field_name: 'AUGDT' });
-    let open = true;
-    if (clearingDate !== undefined && clearingDate <= asOf) open = false;
-    const reversalDate = reversedBy.get(headerKey);
-    if (reversalDate !== undefined && reversalDate.date <= asOf) open = false;
-    if (reversalHeaders.has(headerKey)) open = false;
+    const open = clearingDate === undefined || clearingDate > asOf;
 
     // Standard SAP special G/L items are shown separately, never counted in the normal payable
     // ageing (FBL1N rule, owner decision 33). They are not Jones down-payment chains: those are
@@ -315,6 +330,9 @@ export async function buildPayablesAgeingFromLoad(
       }
       continue;
     }
+
+    if (open && links.outside.has(headerKey)) addCount(openWithTargetOutside, company);
+    else if (open && links.linked.has(headerKey)) addCount(openWithLink, company);
 
     const itemState = open ? 'OPEN' : 'CLEARED';
     const documentKey = `${String(item.GJAHR)}${String(item.BELNR)}`;
@@ -381,11 +399,19 @@ export async function buildPayablesAgeingFromLoad(
       reason: 'posted_after_as_of', outcome: 'LIST', currency_document: '', items, amount_document: null,
     });
   }
-  for (const [company, items] of [...missingReversalCounts].sort(([a], [b]) => a.localeCompare(b))) {
-    notes.push({
-      measure: PAYABLES_NOTE_MEASURE, company_code: company, table_name: 'BKPF', field_name: 'STBLG',
-      reason: 'reversal_target_missing', outcome: 'LIST', currency_document: '', items, amount_document: null,
-    });
+  const conflictingCounts = new Map<string, number>();
+  for (const key of conflicting) addCount(conflictingCounts, String(headerByKey.get(key).BUKRS));
+  for (const [reason, outcome, counts] of [
+    ['reversal_links_conflicting', 'LIST', conflictingCounts], // documents, none with a supplier item
+    ['reversal_target_missing', 'BUCKET', openWithTargetOutside], // open items, counted in the payable
+    ['open_with_reversal_link', 'BUCKET', openWithLink], // open items, counted in the payable
+  ] as const) {
+    for (const [company, items] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
+      notes.push({
+        measure: PAYABLES_NOTE_MEASURE, company_code: company, table_name: 'BKPF', field_name: 'STBLG',
+        reason, outcome, currency_document: '', items, amount_document: null,
+      });
+    }
   }
   for (const [, note] of [...specialGl].sort(([a], [b]) => a.localeCompare(b))) {
     notes.push({

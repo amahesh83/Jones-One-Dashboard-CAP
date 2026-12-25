@@ -18,7 +18,8 @@ import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
-const PAGE_SIZE = 200;
+// AUD-31: the chart and table use every row, so they are read in the largest pages the service gives.
+const PAGE_SIZE = 1000;
 const CHART_SIZE = 8;
 const VISIBLE_ROWS = 20;
 const PINS_KEY = 'jod-pinned-reports';
@@ -155,13 +156,15 @@ async function readVendors(companies, signal) {
     const expected = version === null ? '' : `&expected_version=${version}`;
     const url = `${SERVICE}Vendors?companies=${encodeURIComponent(companies)}${expected}`
       + `&$orderby=${encodeURIComponent('po_count desc,company_code,vendor_code,currency')}&$top=${PAGE_SIZE}&$skip=${skip}`;
-    const { value = [] } = await read(url, signal);
+    const body = await read(url, signal);
+    const { value = [] } = body;
     if (value.length && version === null) version = value[0].version ?? null;
     if (value.some((row) => (row.version ?? null) !== version)) {
       throw Object.assign(new Error('The service returned counts from different versions.'), { code: 'VersionChanged' });
     }
     rows.push(...value);
-    if (value.length < PAGE_SIZE) return { rows, version };
+    // A short page ends the list, unless the service says it cut the page short itself.
+    if (!value.length || (value.length < PAGE_SIZE && !body['@odata.nextLink'])) return { rows, version };
     skip += value.length;
   }
 }

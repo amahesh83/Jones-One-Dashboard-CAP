@@ -910,6 +910,7 @@ export function defaultHomeUiState({ singleCode = '' } = {}) {
     query: '',
     sort: null,
     selectedPoint: null,
+    showAll: false,
   };
 }
 
@@ -941,6 +942,7 @@ export function reconcileHomeUiState(ui, { companies = [], singleCode = '' } = {
       ? { key: source.sort.key, direction: source.sort.direction === 'desc' ? 'desc' : 'asc' }
       : null,
     selectedPoint: typeof source.selectedPoint === 'string' ? source.selectedPoint : null,
+    showAll: source.showAll === true,
   };
 }
 

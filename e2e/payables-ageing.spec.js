@@ -180,8 +180,9 @@ test('ready publication shows exact coverage and age-bucket rows, verbatim basis
   await expect(panel.getByText(/AR is in the first finance pack is unclear/i)).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(none selected\) does not filter this as-of publication/)).toBeVisible();
   await expect(panel.getByText(/no reporting-currency or group total is shown/i)).toBeVisible();
-  await expect(panel.getByText(/Group EUR unavailable/)).toBeVisible();
-  await expect(panel.getByRole('button', { name: /Group EUR|EUR group/i })).toHaveCount(0);
+  await expect(panel.getByText(/Group EUR is converted by the server and has its own view/)).toBeVisible();
+  // These rows are made up and the test server holds no EUR for them: the choice is there and cannot be taken.
+  await expect(panel.getByRole('button', { name: 'Group EUR', exact: true })).toBeDisabled();
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

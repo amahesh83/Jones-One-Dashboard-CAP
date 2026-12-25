@@ -25,6 +25,9 @@ import {
   valueText,
 } from './view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
+import PayablesAgeingEur, { eurTotalsUrl } from './eur.jsx';
+import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { datedText, searchable } from '../../date-format.js';
 
 // Payables Ageing inside ReportFrame: published aggregate coverage on Overview, the exact
@@ -523,7 +526,7 @@ function AgeingFilters({ draft, options, onChange, onApply, onClear }) {
   );
 }
 
-function Page({ view, routeTab = null, onRouteState }) {
+function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('payables-ageing');
   const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
@@ -545,6 +548,11 @@ function Page({ view, routeTab = null, onRouteState }) {
   const versionRef = useRef(null);
   const scopeRef = useRef(view.companies);
   const filterKey = JSON.stringify(filters);
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurCompanies = groupEur && filters.company_code ? filters.company_code : view.companies;
+  const eurSummary = useEurRead(eurTotalsUrl(eurCompanies), eurReload);
   const coverageSort = parseSortValue(coverageSortChoice, COVERAGE_SORT_OPTIONS, COVERAGE_DEFAULT_SORT);
   const groupSort = parseSortValue(groupSortChoice, GROUP_SORT_OPTIONS, GROUP_DEFAULT_SORT);
   const sortKey = `${sortValue(coverageSort.field, coverageSort.direction)}|${sortValue(groupSort.field, groupSort.direction)}`;
@@ -562,6 +570,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   }, [filterKey]);
 
   useEffect(() => {
+    // In Group EUR nothing in company currency is read or shown.
+    if (groupEur) return undefined;
     const controller = new AbortController();
     controllerRef.current = controller;
     if (scopeRef.current !== view.companies) {
@@ -591,7 +601,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, filterKey, sortKey]);
+  }, [view, reload, filterKey, sortKey, groupEur]);
 
   function changeTab(next) {
     const normalized = routeTabOf(next);
@@ -688,10 +698,13 @@ function Page({ view, routeTab = null, onRouteState }) {
   const scopeBar = (
     <section className="payables-ageing-intro scopeband panel" aria-label="Applied scope">
       <p className="payables-ageing-synthetic">{originText(origin, 'Synthetic aggregate publication · not SAP-certified', 'Aggregate publication · not SAP-certified')}</p>
-      <p>{originText(origin, 'This publication stores synthetic aggregate age buckets only.', 'This publication stores aggregate age buckets only.', 'This publication stores aggregate age buckets only. Some data in this system is synthetic.')} No full as-of reconstruction from cash, credits and clearing events; no due-date ageing; whether AR is in the first finance pack is unclear. Age basis and as-of date are shown verbatim as published, never defaulted or inferred. Currencies and amount bases are never combined; no reporting-currency or group total is shown. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+      <p>{originText(origin, 'This publication stores synthetic aggregate age buckets only.', 'This publication stores aggregate age buckets only.', 'This publication stores aggregate age buckets only. Some data in this system is synthetic.')} No full as-of reconstruction from cash, credits and clearing events; no due-date ageing; whether AR is in the first finance pack is unclear. Age basis and as-of date are shown verbatim as published, never defaulted or inferred. Currencies and amount bases are never combined; no reporting-currency or group total is shown. Group EUR is converted by the server and has its own view; nothing is converted or combined in the browser.</p>
       <p>Invoice age — open since posting date; never a due date and never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never treated as Jones down-payment chains. Due-date ageing is unavailable (payment terms, baseline date and net due date are not loaded). Finance decision 0.9 sets the invoice-age basis and remains pending when no age basis is published.</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this as-of publication.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
+      <EurSwitch value="company" available={Boolean(eurSummary.data)}
+        reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+        onChange={(next) => onGroupEurChange?.(next === 'eur')} />
       {data && <p className="payables-ageing-version">{data.version === null
         ? 'No row version was returned for this empty company scope; publication state and age basis are unknown.'
         : `Data version ${data.version}`}</p>}
@@ -904,8 +917,39 @@ function Page({ view, routeTab = null, onRouteState }) {
     `${countDisplay(shownGroups.length)}${searchNeedle ? ` of ${countDisplay(data.groups.length)}` : ''} age-bucket groups${data.groupsMore ? ' (more available)' : ''}`,
   ].join(' · ') : null;
 
+  if (groupEur) {
+    // Basis and currency belong to company and document currency; a company or age bucket filter still applies.
+    return (
+      <PayablesAgeingEur
+        companies={eurCompanies}
+        summary={eurSummary}
+        reload={eurReload}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        bucket={filters.bucket}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onRows={() => changeTab('rows')}
+        frame={{
+          ariaLabel: 'Payables Ageing report', reportTitle: 'Payables Ageing', pinned, onTogglePin: togglePinned,
+          backLabel: 'Finance & Payables', backHref: '#/area/payables', eyebrow: 'Payables / report',
+          availableFilters: ['company_code', 'bucket'], dateSemantics: 'as-of',
+          companyLabel: companies, onOpenCompanyPicker: openScopePicker,
+          question: 'How long have unpaid invoices been open?', tab, onTabChange: changeTab,
+          chips: appliedChips.filter((chip) => ['company_code', 'bucket'].includes(chip.key)),
+          onClearFilters: hasFilters ? clearAll : undefined,
+          explore: [
+            { key: 'invoice-timing', label: 'Invoice Timing', href: '#/report/invoice-timing' },
+            { key: 'paid', label: 'Paid', href: '#/report/paid' },
+          ],
+        }}
+      />
+    );
+  }
+
   return <div className="payables-ageing">
-    <style>{styles}</style>
+    <style>{styles}{eurPartStyles}</style>
     <ReportFrame
       ariaLabel="Payables Ageing report"
       reportTitle="Payables Ageing"
@@ -939,6 +983,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       companyLabel={companyScopeText(view.companies)}
       onOpenCompanyPicker={openScopePicker}
       currencyModes={['DOCUMENT', 'LOCAL']}
+      basisNote="Company and document currencies stay separate. The currency button also offers Group EUR, converted by the server, where it has it."
       question="How long have unpaid invoices been open?"
       explanation="Invoice age — open since posting date. Only documents of the loaded year are included, so unpaid invoices from earlier years are missing. Open supplier invoice balances aged by posting date into whole-day buckets. Age does not imply a missed due date and is never labelled overdue. Normal vendor items match FBL1N and form the payable; standard SAP special G/L items are shown separately and are never Jones down-payment chains. Due-date ageing is unavailable pending source fields. Aggregate groups only; age basis and as-of date are shown verbatim, Finance decision 0.9 sets the invoice-age basis and is shown as pending when not published, and bases, currencies and buckets are never combined."
       coverage={coverage}

@@ -1,6 +1,9 @@
 import cds from '@sap/cds';
 import { parseDecimal, addDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { buildInvoiced } from './core-invoiced.ts';
+import { asText } from './eur-figures.ts';
+import { COLUMN, loadRates } from './eur.ts';
+import { RATE_TYPES } from './group-currency.ts';
 import { resolveFiscalPeriod, type CompanyFiscalCalendar, type FiscalPeriodKey } from './measures/fiscal-periods.ts';
 
 const identity = (row: any) => JSON.stringify([row.company_code, row.document_key, row.line_key]);
@@ -30,6 +33,9 @@ export async function buildFiscalPeriods(
   if (Object.keys(assignments).some((key) => !validKeys.has(key))) throw new Error('Fiscal assignment does not match an Invoiced line');
   const periods: any[] = [];
   const totals = new Map<string, any>();
+  // Group currency EUR (decision 37): the EUR of each Invoiced line, added up into its period. A load without rates has none.
+  const rated = Boolean(await loadRates(db, load_id));
+  const eurTotals = new Map<string, any>();
   for (const calendar of calendars) for (const period of calendar.periods) periods.push({
     load_id, company_code: calendar.companyCode, fiscal_year: period.fiscalYear, fiscal_period: period.period,
     fiscal_year_variant: calendar.fiscalYearVariant, start_date: period.startDate, end_date: period.endDate, special: period.special,
@@ -51,12 +57,23 @@ export async function buildFiscalPeriods(
       total.lines += 1;
       totals.set(group, total);
     }
+    for (const rate_type of rated ? RATE_TYPES : []) {
+      const group = [row.company_code, period.fiscalYear, period.period, rate_type, row.origin].join('\0');
+      const total = eurTotals.get(group) ?? { load_id, company_code: row.company_code, fiscal_year: period.fiscalYear,
+        fiscal_period: period.period, rate_type, origin: row.origin, amount: null, lines: 0, lines_without_rate: 0 };
+      const value = row[COLUMN[rate_type]];
+      total.lines += 1;
+      if (value === null) total.lines_without_rate += 1;
+      else total.amount = toFixedDecimal(addDecimal(parseDecimal(total.amount ?? '0'), parseDecimal(asText(value))), 6);
+      eurTotals.set(group, total);
+    }
   }
   const [existing] = await db.run(SELECT.from('jod.core.FiscalPeriodCalendar').where({ load_id }));
   if (existing) throw new Error('Fiscal periods have already been built for this load');
   await db.tx(async (tx: any) => {
     await tx.run(INSERT.into('jod.core.FiscalPeriodCalendar').entries(periods));
     await tx.run(INSERT.into('jod.core.FiscalPeriodTotals').entries([...totals.values()]));
+    if (eurTotals.size) await tx.run(INSERT.into('jod.core.FiscalPeriodTotalsEur').entries([...eurTotals.values()]));
   });
 }
 

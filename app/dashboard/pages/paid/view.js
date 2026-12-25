@@ -43,7 +43,7 @@ export function isWholeMonthRange(view) {
 export function partialMonthNotice(view, period) {
   if (!period || period.invalid || isWholeMonthRange(view)) return null;
   return `Payment events are grouped by event month; a partial month cannot be represented. `
-    + `The selected dates ${datedText(view.from)} to ${datedText(view.to)} are applied to whole months ${period.from} through ${period.to}.`;
+    + `The selected dates ${datedText(view.from)} to ${datedText(view.to)} are applied to whole months ${datedText(period.from)} through ${datedText(period.to)}.`;
 }
 
 // Typed Lines columns: exact canonical decimal strings with explicit currency,

@@ -17,7 +17,7 @@ export const eurTableStyles = `
 `;
 
 // A company or total with no line converted has no amount: it is incomplete, never zero.
-const STATES = Object.freeze({ ready: 'ready', incomplete: 'incomplete', none: 'incomplete' });
+export const EUR_CELL_STATES = Object.freeze({ ready: 'ready', incomplete: 'incomplete', none: 'incomplete' });
 
 // One answer with EUR figures. `url` null reads nothing. `key` changes when it has to be read again. An answer to
 // another address or an earlier run is never handed out.
@@ -60,7 +60,7 @@ export const usedTypes = (eur) => (eur.used_types ?? []).map((used) => ({ rateTy
 
 // A month, a source or any cell that does not list what is missing itself.
 export function EurCell({ cell, preferences }) {
-  return <EurAmount state={STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)} />;
+  return <EurAmount state={EUR_CELL_STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)} />;
 }
 
 // One figure: over the chosen companies (`company` empty) or of one company, with what could not be converted.
@@ -73,7 +73,7 @@ export function EurFigure({ eur, cell, company = '', preferences }) {
     converted: cell.state === 'incomplete' ? money(cell.total, 'EUR', preferences) : null,
     notConverted,
   });
-  return <EurAmount state={STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)} detail={detail} />;
+  return <EurAmount state={EUR_CELL_STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)} detail={detail} />;
 }
 
 export function EurCompanies({ eur, preferences, measure }) {

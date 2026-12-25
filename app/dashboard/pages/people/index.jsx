@@ -29,6 +29,9 @@ import {
 } from '../../service-state.js';
 import { canonicalDecimalText, panelStateForFailure } from '../po-overview/procurement-cf.js';
 import styles from './styles.js';
+import {
+  PEOPLE_EUR_DEFINITION, PEOPLE_EUR_VALUATION, PeopleEurScope, PeopleEurTables, usePeopleEur,
+} from './eur.jsx';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { usePinned } from '../../use-pinned.js';
@@ -351,7 +354,7 @@ function rowColumns(fields, onVersion) {
   });
 }
 
-function AppliedScope({ view, version, loaded }) {
+function AppliedScope({ view, version, loaded, children }) {
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   return (
@@ -361,11 +364,12 @@ function AppliedScope({ view, version, loaded }) {
       {loaded && <p className="people-version">{version === null
         ? 'No row version was returned for this company scope. Publication state is unknown.'
         : `Data version ${version}`}</p>}
+      {children}
     </section>
   );
 }
 
-function Page({ view, routeTab = null, onRouteState }) {
+function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('people');
   const origin = useDataOrigin('people');
   const [version, setVersion] = useState(null);
@@ -389,6 +393,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   }
   const seqRef = useRef(0);
   const groupVersionSeenRef = useRef(null);
+  const eur = usePeopleEur(view, version, loaded);
+  useEffect(() => { eur.forget(); }, [groupEur]);
 
   const sortKey = orderByClause(coverageSort, COVERAGE_SORT);
   const criteriaKey = JSON.stringify({ companies: view.companies, sort: sortKey });
@@ -492,6 +498,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     setCoverageState({ key: null, status: 'loading', rows: [], total: null, more: false, error: null });
     setRetry(0);
     setReload((value) => value + 1);
+    eur.reload();
   }
 
   function changeCoverageSort(field) {
@@ -546,7 +553,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <>
       <p className="people-note" role="note">
         <span className="people-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</span>
-        {' '}PR and PO documents are counted separately by document kind and never added into one count. Creator classifications are technical, business and unclassified: business is a floor, unmatched creators stay unclassified, and unknowns remain visible. Amounts stay in the document currency and are never converted or summed here. Date basis: PO activity uses PO document dates (EKKO-BEDAT), not a creation date; PR activity and creator detail beyond PO headers are not published in this scope. Privacy: {idsShown ? labelsShown
+        {' '}PR and PO documents are counted separately by document kind and never added into one count. Creator classifications are technical, business and unclassified: business is a floor, unmatched creators stay unclassified, and unknowns remain visible. {groupEur ? 'Amounts are in group currency EUR, converted by the server, and are not summed across companies.' : 'Amounts stay in the document currency and are never converted or summed here.'} Date basis: PO activity uses PO document dates (EKKO-BEDAT), not a creation date; PR activity and creator detail beyond PO headers are not published in this scope. Privacy: {idsShown ? labelsShown
           ? 'creator IDs and names are shown because an administrator has switched creator display on and your role may see names'
           : 'creator IDs are shown because an administrator has switched creator display on; no names are requested or shown' : 'no creator IDs or names are requested or shown'}; purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; and no individual performance ranking is shown or inferred.
       </p>
@@ -579,7 +586,7 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   const rowsPanel = (
     <section className="people-section" aria-label="Rows">
-      {loaded && idsShown && <>
+      {!groupEur && loaded && idsShown && <>
         <h2>Creators by company</h2>
         <p className="people-legend">One row for each creator, company, document kind, classification and currency. Counts and amounts are checked against the source when the data is built; what the amounts include is still to be confirmed. Rows are listed by company and creator ID; no ranking of people is offered.</p>
         <ReportRows
@@ -602,9 +609,14 @@ function Page({ view, routeTab = null, onRouteState }) {
           onRefresh={refreshReport}
         />
       </>}
-      <h2>Groups by document kind, classification and currency</h2>
-      {status}
-      {loading}
+      {groupEur ? <>
+        {status}
+        {loading}
+      </> : <>
+        <h2>Groups by document kind, classification and currency</h2>
+        {status}
+        {loading}
+      </>}
       {loaded && <>
         {groupVersionError && (
           <ReportStatePanel
@@ -615,6 +627,11 @@ function Page({ view, routeTab = null, onRouteState }) {
             retryLabel="Refresh report"
           />
         )}
+        {groupEur ? (
+          <PeopleEurTables view={view} version={version} eur={eur} idsShown={idsShown} labelsShown={labelsShown}
+            blocked={groupsBlocked} preferences={numberPreferences} onRefresh={refreshReport}
+            companyColumn={{ key: 'company_code', label: 'Company', render: (row) => <GroupCompanyCell row={row} onVersion={handleGroupVersion} /> }} />
+        ) : <>
         <p className="people-legend">Amounts are shown exactly as published in the document currency. Rows are not rounded, converted, or summed across rows or currencies; no combined total is shown. Business classification figures are a floor: creators the identity map does not name as a person stay unclassified and are not counted in business. PR and PO document counts stay separate by document kind. Purchasing-group breakdown is not published by the People service in this scope, so none is shown or inferred; {labelsShown ? 'this table carries no creator IDs or names' : idsShown ? 'names are not requested or displayed' : 'creator IDs and names are not requested or displayed'}, and no individual performance ranking is offered.</p>
         <ReportRows
           ariaLabel="People groups rows"
@@ -635,6 +652,7 @@ function Page({ view, routeTab = null, onRouteState }) {
           errorMessage="Groups could not be loaded"
           onRefresh={refreshReport}
         />
+        </>}
       </>}
     </section>
   );
@@ -651,7 +669,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <span className="txt">
       <span className="cap">People</span>
       <span className="big">—</span>
-      <span className="cap">No single headline figure: exact amounts stay by company, document kind, classification and currency.</span>
+      <span className="cap">No single headline figure: exact amounts stay by company, document kind{groupEur ? ' and classification' : ', classification and currency'}.</span>
     </span>
   );
   if (!loaded && !initialError) {
@@ -691,11 +709,15 @@ function Page({ view, routeTab = null, onRouteState }) {
         backLabel="Procurement"
         backHref="#/area/procurement"
         eyebrow="Procurement / report"
-        definition={PEOPLE_DEFINITION}
+        definition={groupEur ? PEOPLE_EUR_DEFINITION : PEOPLE_DEFINITION}
         explanation="Orders without a counted line are included here, so there can be more orders than in PO counts."
         question="Who is creating the orders?"
-        calculation={PEOPLE_CALCULATION}
-        scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : <AppliedScope view={view} version={version} loaded={loaded} />}
+        calculation={groupEur ? PEOPLE_CALCULATION.map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)) : PEOPLE_CALCULATION}
+        scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : (
+          <AppliedScope view={view} version={version} loaded={loaded}>
+            {(loaded || groupEur) && <PeopleEurScope groupEur={groupEur} eur={eur} onChange={onGroupEurChange} />}
+          </AppliedScope>
+        )}
         headline={headline}
         tab={tab}
         onTabChange={changeTab}

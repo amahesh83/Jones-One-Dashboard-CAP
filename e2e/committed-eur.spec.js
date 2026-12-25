@@ -97,7 +97,7 @@ test('Group EUR shows the server’s figures with their rate, and the choice is 
   expect(violations).toEqual([]);
 
   // Another page of the app has no EUR yet and says so; coming back, the choice is still there.
-  await page.evaluate(() => { globalThis.location.hash = '#/report/timing'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
   await expect(page.getByRole('note').filter({ hasText: 'Group EUR is not on this page yet' })).toBeVisible();
   await expect(page).not.toHaveURL(/currency=EUR/);
   await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });

@@ -164,6 +164,32 @@ test('the group partner list is read by the build: a number is kept without a co
   ]));
 });
 
+test('the amount taken out counts invoices less credit notes, on both sides, and no payment or special G/L item', async () => {
+  const db = await database();
+  // An outside supplier and an outside customer, each with a group company's trading partner.
+  await db.run(cds.ql.UPDATE('jod.raw.LFA1').set({ VBUND: 'SS0001' }).where({ LIFNR: 'OTHER1' }));
+  await db.run(INSERT.into('jod.raw.KNA1').entries({ load_id, source: 'synthetic', MANDT: M, KUNNR: 'OTHERC', NAME1: 'made up', VBUND: 'BB0001' }));
+  const item = (BUKRS, BELNR, BSCHL, SHKZG, DMBTR, more) => ({ load_id, source: 'synthetic', MANDT: M, BUKRS, BELNR,
+    GJAHR: '2025', BUZEI: '001', BSCHL, SHKZG, WRBTR: DMBTR, DMBTR, WAERS: 'GBP', ...more });
+  // Beside the invoice of 8.00 that is there: a credit note, a payment and a down payment.
+  await db.run(INSERT.into('jod.raw.BSIK').entries([
+    item('BB01', '1900000004', '21', 'S', '3.00', { LIFNR: 'OTHER1' }),
+    item('BB01', '2000000004', '25', 'S', '5.00', { LIFNR: 'OTHER1' }),
+    item('BB01', '1500000004', '29', 'S', '100.00', { LIFNR: 'OTHER1', UMSKZ: 'A' }),
+  ]));
+  await db.run(INSERT.into('jod.raw.BSID').entries([
+    item('SS01', '1800000002', '01', 'S', '20.00', { KUNNR: 'OTHERC' }),
+    item('SS01', '1600000002', '11', 'H', '4.00', { KUNNR: 'OTHERC' }),
+  ]));
+  await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,OTHER1,,OUTSIDE\nCUSTOMER,OTHERC,,OUTSIDE');
+  await buildIntercompany(db, load_id);
+  const taken = await db.run(SELECT.from('jod.core.IntercompanyExcluded').where({ load_id, reason: 'OUTSIDE_BY_LIST' }));
+  assert.deepEqual(taken.map((row) => [row.company_code, row.document_number, row.currency_code, Number(row.amount)]).sort(), [
+    ['BB01', '1900000003', 'EUR', 8], ['BB01', '1900000004', 'EUR', -3],
+    ['SS01', '1600000002', 'EUR', -4], ['SS01', '1800000002', 'EUR', 20],
+  ]);
+});
+
 test('without the Paid measure nothing is built', async () => {
   const db = await database('');
   await assert.rejects(buildIntercompany(db, load_id), /needs a checked Paid figure/);

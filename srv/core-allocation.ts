@@ -9,6 +9,8 @@ import { accountAssignment, allocatePlanned, hasAccountAssignment, refusesBlankG
 import { addTo } from './group.ts';
 import { blankAccountKey, sapBlank } from './source-values.ts';
 import { parseRawAmount } from './problem-values.ts';
+import { COLUMN, eurBuild, eurLine, eurSource, loadRates } from './eur.ts';
+import { RATE_TYPES } from './group-currency.ts';
 
 /** EKKN-SAP column names to the carried account-assignment keys (owner decision 22 Dec 2026, widen EKKN). */
 const EKKN_ASSIGNMENT_COLUMNS: Array<[string, keyof AccountAssignment]> = [
@@ -159,6 +161,72 @@ function aggregate(lines: AllocationPublication['lines'], selected: AllocationSo
   return [...groups.values()].sort((a, b) => groupKey(a).localeCompare(groupKey(b)));
 }
 
+const shareKey = (row: Pick<AllocatedShare, 'company_code' | 'document_key' | 'line_key' | 'account_line'>) =>
+  JSON.stringify([row.company_code, row.document_key, row.line_key, row.account_line]);
+
+// Group currency EUR (decision 37): each PO line at its order date, by the rule of Committed, then split over its
+// account lines as the line itself is, so that the shares add up to the line. Null when the load holds no rates.
+async function convert(db: any, load_id: string, planned: PlannedLine[], orderDates: Map<string, string>,
+  allocated: AllocationPublication['lines'], split: (list: PlannedLine[]) => AllocatedShare[]) {
+  const rates = await loadRates(db, load_id);
+  if (!rates) return null;
+  const eur = eurBuild(rates, load_id, 'allocation');
+  const own = new Map(planned.map((line) => [lineKey(line), line]));
+  const shareAmounts = new Map(allocated.map((row) => [JSON.stringify([shareKey(row), row.basis]), row.amount]));
+  const lines = new Map<string, any>();
+  for (const local of planned.filter((line) => line.basis === 'LOCAL')) {
+    const document = own.get(lineKey({ ...local, basis: 'DOCUMENT' }))!;
+    const amounts = { local: local.amount, currency_local: local.currency, document: document.amount, currency_document: document.currency };
+    const source = eurSource(amounts);
+    lines.set(baseKey(local), {
+      row: {
+        load_id, company_code: local.company_code, document_key: local.document_key, line_key: local.line_key,
+        category: (local as AllocationSourceLine & PlannedLine).category,
+        amount_document: document.amount, currency_document: document.currency,
+        amount_local: local.amount, currency_local: local.currency,
+        ...eurLine(eur, local.company_code, amounts, { date: orderDates.get(baseKey(local))!, source: 'order' }),
+      },
+      // The basis whose shares are the shares of the amount that was converted.
+      basis: source.currency === local.currency && source.amount === local.amount ? 'LOCAL' : 'DOCUMENT',
+    });
+  }
+  const parts = Object.fromEntries(RATE_TYPES.map((type) => {
+    const converted = planned.filter((line) => line.basis === 'LOCAL' && lines.get(baseKey(line)).row[COLUMN[type]] !== null)
+      .map((line) => ({ ...line, currency: 'EUR', amount: lines.get(baseKey(line)).row[COLUMN[type]] as string }));
+    return [type, new Map(split(converted).map((share) => [shareKey(share), share.amount]))];
+  }));
+  const shares = new Map<string, Record<string, unknown>>();
+  const groups = new Map<string, any>();
+  const counted = new Set<string>();
+  for (const share of allocated.filter((row) => row.basis === 'LOCAL')) {
+    const { row, basis } = lines.get(baseKey(share));
+    const values = Object.fromEntries(RATE_TYPES.map((type) => [COLUMN[type], parts[type].get(shareKey(share)) ?? null]));
+    shares.set(shareKey(share), {
+      ...values, eur_eurx_reason: row.eur_eurx_reason, eur_m_reason: row.eur_m_reason, eur_p_reason: row.eur_p_reason,
+      eur_original: shareAmounts.get(JSON.stringify([shareKey(share), basis])), eur_original_currency: row.eur_original_currency,
+      eur_date: row.eur_date, eur_date_source: row.eur_date_source,
+    });
+    for (const rate_type of RATE_TYPES) {
+      const key = JSON.stringify([share.company_code, row.category, rate_type]);
+      const group = groups.get(key) ?? { load_id, company_code: share.company_code, category: row.category, rate_type,
+        amount: null, source_line_count: 0, allocated_share_count: 0, unassigned_line_count: 0, lines_without_rate: 0 };
+      const value = values[COLUMN[rate_type]];
+      if (value !== null) group.amount = toFixedDecimal(addDecimal(parseDecimal(group.amount ?? '0'), parseDecimal(value)), 2);
+      group.allocated_share_count += 1;
+      if (!share.account_line) group.unassigned_line_count += 1;
+      const line = JSON.stringify([key, baseKey(share)]);
+      if (!counted.has(line)) {
+        counted.add(line);
+        group.source_line_count += 1;
+        if (row[COLUMN[rate_type]] === null) group.lines_without_rate += 1;
+      }
+      groups.set(key, group);
+    }
+  }
+  return { shares, lines: [...lines.values()].map((line) => line.row), groups: [...groups.values()],
+    used: eur.ratesUsed(), gaps: eur.gaps() };
+}
+
 export async function buildAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
   options: AllocationOptions, controls: AllocationControls): Promise<AllocationPublication> {
   const { SELECT } = (cds as any).ql;
@@ -170,7 +238,8 @@ export async function buildAllocation(db: any, load_id: string, lines: Allocatio
 
 async function writeAllocation(db: any, load_id: string, lines: AllocationSourceLine[], accounts: AllocationAccountRow[],
   options: AllocationOptions, controls: AllocationControls, ledgerExcluded: LedgerExclusion[] = [], run_id?: string,
-  orphanRecords: import('./run-problems.ts').ProblemRecord[] = []): Promise<AllocationPublication> {
+  orphanRecords: import('./run-problems.ts').ProblemRecord[] = [],
+  orderDates?: Map<string, string>): Promise<AllocationPublication> {
   const { INSERT } = (cds as any).ql;
   validateControls(lines, accounts, controls);
   if (!options || options.rounding !== 'HALF_EVEN' || !options.currency_decimals) throw new Error('Allocation settings are required');
@@ -196,9 +265,11 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
   // zero rows keep share 0 and receive zero, while the positive weights split the full line amount.
   const zeroValueKeys = new Set(ledgerExcluded.filter((row) => row.reason === 'zero_value_split').map((row) => baseKey(row)));
   const zeroShareKeys = new Set(ledgerExcluded.filter((row) => row.reason === 'zero_share_assignment').map((row) => baseKey(row)));
-  const otherLines = planned.filter((line) => !zeroValueKeys.has(baseKey(line)) && !zeroShareKeys.has(baseKey(line)));
-  const zeroValueLines = planned.filter((line) => zeroValueKeys.has(baseKey(line)));
-  const zeroShareLines = planned.filter((line) => zeroShareKeys.has(baseKey(line)) && !zeroValueKeys.has(baseKey(line)));
+  // The same three cases for any amounts of the lines: their own, and the EUR amounts below.
+  const split = (list: PlannedLine[], options: AllocationOptions): AllocatedShare[] => {
+  const otherLines = list.filter((line) => !zeroValueKeys.has(baseKey(line)) && !zeroShareKeys.has(baseKey(line)));
+  const zeroValueLines = list.filter((line) => zeroValueKeys.has(baseKey(line)));
+  const zeroShareLines = list.filter((line) => zeroShareKeys.has(baseKey(line)) && !zeroValueKeys.has(baseKey(line)));
   const orderedAccountShares = (line: PlannedLine): AccountShares => {
     const ordered = [...line.shares].sort((a, b) => a.account_line.localeCompare(b.account_line));
     if (!ordered.length || ordered.some((share) => !share.account_line || (!share.gl_account && refusesBlankGlAccount(share))) ||
@@ -236,8 +307,10 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     if (!positiveShares.length || !zeroRows.length) throw new Error('Invalid canonical allocation account row');
     return [...allocatePlanned([{ ...line, shares: positiveShares }], options), ...zeroRows];
   });
+  return [...allocatePlanned(otherLines, options), ...zeroAllocated, ...zeroShareAllocated];
+  };
   const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-  const allocated = [...allocatePlanned(otherLines, options), ...zeroAllocated, ...zeroShareAllocated]
+  const allocated = split(planned, options)
     .sort((a, b) => textOrder(a.company_code, b.company_code) || textOrder(a.document_key, b.document_key) ||
       textOrder(a.line_key, b.line_key) || textOrder(a.basis, b.basis) || textOrder(a.account_line, b.account_line))
     .map((row) => {
@@ -249,11 +322,17 @@ async function writeAllocation(db: any, load_id: string, lines: AllocationSource
     .sort((a, b) => a.company_code.localeCompare(b.company_code));
   const groups = aggregate(allocated, lines, load_id);
   const publication = { lines: allocated, coverage, groups, source_totals: controls.source_totals };
+  const eur = orderDates && await convert(db, load_id, planned, orderDates, publication.lines,
+    (list) => split(list, { ...options, currency_decimals: { ...options.currency_decimals, EUR: 2 } }));
   await db.tx(async (tx: any) => {
-    const asLine = allocated.map((row) => ({ load_id, ...row }));
+    const asLine = allocated.map((row) => ({ load_id, ...row, ...(row.basis === 'LOCAL' ? eur?.shares.get(shareKey(row)) : {}) }));
     if (asLine.length) await tx.run(INSERT.into('jod.core.AllocationLines').entries(asLine));
     if (coverage.length) await tx.run(INSERT.into('jod.core.AllocationCoverage').entries(coverage));
     if (groups.length) await tx.run(INSERT.into('jod.core.AllocationGroups').entries(groups));
+    for (const [entity, entries] of [['jod.core.AllocationEurLines', eur?.lines], ['jod.core.AllocationGroupsEur', eur?.groups],
+      ['jod.core.EurRatesUsed', eur?.used], ['jod.core.EurGaps', eur?.gaps]] as const) {
+      if (entries?.length) await tx.run(INSERT.into(entity).entries(entries));
+    }
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'allocation', ledgerExcluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
     const data = ledgerDataNotes(load_id, 'allocation', ledgerExcluded, orphanRecords);
@@ -503,5 +582,6 @@ export async function buildAllocationFromLoad(
   if (differ.length) throw new Error(`Allocation: lines with account assignment differ from the source for: ${differ.join(', ')}`);
   const options: AllocationOptions = { rounding: 'HALF_EVEN', currency_decimals: base.currency_decimals };
   return writeAllocation(db, load_id, lines, accounts, options, controls,
-    [...excluded, ...zeroValueExceptions, ...zeroShareExceptions, ...unassignedExceptions], run_id, orphanRecords);
+    [...excluded, ...zeroValueExceptions, ...zeroShareExceptions, ...unassignedExceptions], run_id, orphanRecords,
+    new Map(selected.map((line) => [baseKey(line), line.document_date])));
 }

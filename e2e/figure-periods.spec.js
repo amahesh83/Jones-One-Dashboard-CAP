@@ -36,7 +36,7 @@ test('Home and Compare put each measure’s own dates beside its figures', async
   const table = page.getByRole('region', { name: 'Company financials' });
   await expect(table.getByRole('columnheader', { name: /^Paid/ }).locator('.jo-period')).toHaveText('Jan 2025 to Oct 2026');
   await expect(table.getByRole('columnheader', { name: /Invoiced · PO/ }).locator('.jo-period')).toHaveText('1 Jan 2026 to 5 Jan 2026');
-  await expect(table.getByRole('columnheader', { name: /Open balance/ }).locator('.jo-period')).toHaveText('Snapshot, no date range');
+  await expect(table.getByRole('columnheader', { name: /Open commitment/ }).locator('.jo-period')).toHaveText('Snapshot, no date range');
 });
 
 test('several chosen companies are told the dates are the group’s', async ({ page }) => {

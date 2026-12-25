@@ -254,11 +254,11 @@ export default `
 .jo-cf .cf-flag.cf-flag-pt { background: linear-gradient(90deg, #007b55 40%, #ea3949 40%); }
 .jo-cf .cf-sort { border: 0; padding: 0; background: none; font-size: 12px; font-weight: 600; color: var(--cf-muted); }
 .jo-cf .cf-sort:hover { color: var(--cf-accent); }
-.jo-cf .cf-period { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; }
+.jo-cf .cf-period { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; }
 .jo-cf .cf-cell-state { font-size: 12px; font-weight: 600; color: var(--cf-muted); white-space: normal; }
 .jo-cf .cf-cell-state.cf-warn { color: var(--cf-warn); }
 .jo-cf .cf-cell-state.cf-error { color: var(--cf-warn); }
-.jo-cf .cf-cell-flag { display: inline-block; margin-left: 4px; font-size: 11px; color: var(--cf-muted); font-weight: 500; }
+.jo-cf .cf-cell-flag { display: inline-block; margin-left: 4px; font-size: 12px; color: var(--cf-muted); font-weight: 500; }
 .jo-cf .cf-child td { padding: 0; white-space: normal; text-align: left; }
 .jo-cf .cf-inside { border-left: 3px solid var(--cf-accent); padding: 17px 24px 20px 55px; background: var(--cf-inside); }
 .jo-cf .cf-inside-head { flex-wrap: wrap; }
@@ -303,7 +303,7 @@ export default `
 .jo-cf .cf-data summary:hover { color: var(--cf-ink); }
 .jo-cf .cf-datatable { width: 100%; border-collapse: collapse; font-size: 12px; }
 .jo-cf .cf-datatable :is(th, td) { padding: 6px 8px; border-bottom: 1px solid var(--cf-line); text-align: left; white-space: nowrap; }
-.jo-cf .cf-datatable thead th { color: var(--cf-muted); font-size: 11px; font-weight: 700; }
+.jo-cf .cf-datatable thead th { color: var(--cf-muted); font-size: 12px; font-weight: 700; }
 .jo-cf .cf-datatable .cf-amount { text-align: right; }
 .jo-cf .cf-datatable caption { text-align: left; padding: 4px 0; color: var(--cf-muted); }
 
@@ -334,7 +334,7 @@ export default `
   .jo-cf .cf-company-table, .jo-cf .cf-company-table tbody, .jo-cf .cf-company-table tr, .jo-cf .cf-company-table td { display: block; }
   .jo-cf .cf-company-table tr.cf-co { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--cf-line); }
   .jo-cf .cf-company-table tr.cf-co td { padding: 0; text-align: left; border: 0; white-space: normal; }
-  .jo-cf .cf-company-table tr.cf-co td::before { display: block; content: attr(data-label); font-size: 11px; color: var(--cf-muted); font-weight: 400; }
+  .jo-cf .cf-company-table tr.cf-co td::before { display: block; content: attr(data-label); font-size: 12px; color: var(--cf-muted); font-weight: 400; }
   .jo-cf .cf-company-table tr.cf-co td:first-child { grid-column: 1 / -1; padding-left: 0; }
   .jo-cf .cf-company-table tr.cf-co td:nth-child(2) { grid-column: 1 / -1; }
   .jo-cf .cf-company-table .cf-child td { padding: 0; }

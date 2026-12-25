@@ -48,7 +48,7 @@ export default `
 .library-area-blurb { margin: 0; overflow-wrap: anywhere; }
 .library-area-count { margin-left: auto; flex: 0 0 auto; padding: 4px 9px; border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-.library-status-heading { margin: 12px 0 4px; color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.library-status-heading { margin: 12px 0 4px; color: var(--muted); font-size: 12px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .library-report-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .library-report-row { display: grid; grid-template-columns: minmax(0, 1fr) 39px; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); }
 .library-report-row:last-child { border-bottom: 0; }
@@ -60,7 +60,7 @@ export default `
 .library-report-copy { display: grid; min-width: 0; gap: 3px; }
 .library-report-copy strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .library-report-copy small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.library-report-copy .library-report-definition { font-size: 11px; }
+.library-report-copy .library-report-definition { font-size: 12px; }
 .library-report-question { font-weight: 500; }
 .library-empty { margin: 12px 0 0; }
 
@@ -78,7 +78,7 @@ export default `
 .library-status-copy { display: grid; min-width: 0; gap: 4px; }
 .library-status-copy strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .library-status-copy small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.library-status-tag { display: inline-block; justify-self: start; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--text-muted-strong); font-size: 10px; font-weight: 700; }
+.library-status-tag { display: inline-block; justify-self: start; padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-soft); color: var(--text-muted-strong); font-size: 12px; font-weight: 700; }
 .library-status-tag-held { border-color: color-mix(in srgb, var(--held) 32%, transparent); background: var(--held-bg); color: var(--held); }
 
 .library-coming-later { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -90,7 +90,7 @@ export default `
 .library-more-head p { margin: 0; }
 .library-more > .library-coming-later { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .library-more-groups { display: grid; gap: 14px; margin-top: 10px; }
-.library-more-group-title { margin: 0 0 4px; color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.library-more-group-title { margin: 0 0 4px; color: var(--muted); font-size: 12px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 
 .favourites-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; align-items: start; }
 .favourites-panel { min-width: 0; padding: 21px 23px; }

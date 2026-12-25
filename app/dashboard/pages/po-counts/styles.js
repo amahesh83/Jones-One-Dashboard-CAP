@@ -5,12 +5,12 @@ export default `
 .po-counts-applied-scope .po-counts-synthetic { color: var(--status-text); font-weight: 700; }
 @media (max-width: 520px) { .po-counts-applied-scope { align-items: flex-start; flex-direction: column; gap: 4px; padding: 10px 12px; } }
 .report-frame-headline { flex-wrap: wrap; align-items: flex-start; }
-.po-counts-headline-note { font-size: 11px; color: var(--muted); max-width: 220px; }
+.po-counts-headline-note { font-size: 12px; color: var(--muted); max-width: 220px; }
 .po-counts-headline-figure.active { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-.po-counts-slice-note, .po-counts-exports-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+.po-counts-slice-note, .po-counts-exports-note { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .po-counts-slice-note { margin: 0; }
 .po-counts-overview-actions { margin-top: 10px; }
-.po-counts-overview-actions button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 10px; font-weight: 600; }
+.po-counts-overview-actions button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600; }
 .po-counts-overview-actions button:hover { border-color: var(--accent); }
 .po-counts-chart { margin: 12px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); color: var(--text); }
 .po-counts-chart figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }

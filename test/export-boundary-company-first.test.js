@@ -239,7 +239,8 @@ test('Allocation exportCoverage/Groups/Lines: CSV and XLSX values, scope, exact 
   assert.equal(events.find((entry) => entry.subject === 'AllocationService.Coverage' && entry.user_id === 'limited').filter_hash,
     createHash('sha256').update(canonical).digest('hex'));
   for (const event of events) {
-    const text = JSON.stringify(event);
+    // Not the record's id and time, which are generated: a time such as 05:58:12.345 holds "12.34" by chance.
+    const text = JSON.stringify({ ...event, ID: undefined, at: undefined });
     for (const secret of ['C001', 'C002', '12.34', 'PO-EUR']) assert.equal(text.includes(secret), false, `audit has ${secret}`);
   }
 });

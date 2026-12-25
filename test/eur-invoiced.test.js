@@ -5,6 +5,8 @@ import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { buildFiscalPeriods, calendarMonthPeriods } from '../srv/core-fiscal.ts';
+import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
 import { CONTROLS, grant, startServer } from './server.js';
 
@@ -85,6 +87,22 @@ test('each line has its EUR amount at the translation date of its accounting doc
   assert.deepEqual(await states(version), ['EURX ready', 'M incomplete', 'P incomplete']);
 });
 
+test('each line names the rate it was converted at, and the date that rate is valid from', async () => {
+  const { body } = await lines('bob');
+  const rates = body.value.map((row) => [row.original_currency, row.eur_date, row.rate === null ? null : Number(row.rate),
+    row.rate_valid_from, row.rate_type_used]);
+  assert.deepEqual(rates, [
+    ['BHD', '2026-01-04', 2.6, '2026-01-03', 'EURX'], ['BHD', '2026-01-01', 2.4, '2026-01-01', 'EURX'],
+    ['BHD', '2026-01-02', 2.5, '2026-01-02', 'EURX'], ['BHD', '2026-01-03', 2.6, '2026-01-03', 'EURX'],
+    ['JPY', '2026-01-05', -160, '2026-01-01', 'EURX'],
+  ]);
+  assert.deepEqual([...new Set(body.value.map((row) => `${row.rate_direction} ${row.rate_factor_from} ${row.rate_factor_to}`))],
+    ['wanted 1 1']);
+  const file = await call('bob', `invoiced/exportLinesEur(companies='all',format='csv',expected_version=${version})`);
+  assert.equal(file.status, 200, String(file.body));
+  assert.match(file.body, /rate,rate_valid_from,rate_type_used,rate_direction,rate_factor_from,rate_factor_to/);
+});
+
 test('a reader sees their own companies, the set rate type and no other, and says which type a later page follows', async () => {
   assert.deepEqual([...new Set((await lines('alice')).body.value.map((row) => row.company_code))], ['S001']);
   assert.deepEqual((await lines('bob', "&$filter=rate_type eq 'P'")).body.value, []);
@@ -108,6 +126,8 @@ test('a change of the rate type shows at once, is audited, and a line without a 
     ['M', null, 'missing_rate'],
   ]);
   assert.equal(body.value.at(-1).missing_reason, 'no_rate');
+  assert.deepEqual([body.value.at(-1).rate, body.value.at(-1).rate_valid_from, body.value.at(-1).rate_type_used],
+    [null, null, null], 'no rate is named for a line that has none');
   const stale = await lines('bob', '&expected_rate_type=EURX');
   assert.deepEqual([stale.status, stale.body.error.code, stale.body.error.message],
     [409, 'RateTypeChanged', 'The EUR rate type was changed to M. Figures were refreshed.']);
@@ -216,6 +236,124 @@ test('when the EUR checks cannot run, company currency is published all the same
   assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
 });
 
+test('supplier classes in EUR add up to the invoiced EUR of each company, and an unconverted class has no amount', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  version = await publish();
+  const spend = async (more = '', user = 'bob') =>
+    call(user, `invoiced/supplierSpend(companies='all',expected_version=${version},currency_view='EUR'${more})`);
+  const amounts = (group) => [group.company_code, group.basis, group.currency, group.invoiced, group.state,
+    group.buckets.filter((row) => row.amount !== '0.00').map((row) => [row.bucket, row.amount, row.lines_without_rate])];
+  const euro = (await spend()).body;
+  const headline = (await inEur('bob', 'headline')).body;
+  assert.deepEqual(euro.groups.map((group) => [group.company_code, group.invoiced]),
+    headline.totals.map((row) => [row.company_code, row.total]));
+  assert.deepEqual([euro.eur.total, euro.eur.state, euro.eur.rate_type, euro.eur.date_rule],
+    [headline.eur.total, 'ready', 'EURX', 'translation date']);
+  for (const group of euro.groups) {
+    const classes = group.buckets.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0);
+    assert.equal(classes, Math.round(Number(group.invoiced) * 100), group.company_code);
+  }
+  assert.equal((await set('M')).status, 204);
+  const [, open] = (await spend()).body.groups.map(amounts);
+  assert.deepEqual(open.slice(0, 5), ['S002', 'EUR', 'EUR', null, 'none']);
+  assert.deepEqual(open[5].map(([, amount, missing]) => [amount, missing]), [[null, 1]]);
+  assert.equal((await set('EURX')).status, 204);
+  assert.deepEqual((await spend('', 'alice')).body.groups.map((group) => group.company_code), ['S001']);
+  assert.equal((await spend(",expected_rate_type='M'")).status, 409);
+  const plain = (await call('bob', `invoiced/supplierSpend(companies='all',expected_version=${version})`)).body;
+  assert.equal(plain.eur, undefined);
+  assert.deepEqual([...new Set(plain.groups.map((group) => group.basis))].sort(), ['DOCUMENT', 'LOCAL']);
+});
+
+// ----- Fiscal periods: the Invoiced line EUR, added up -----
+
+const CALENDARS = ['S001', 'S002'].map((companyCode) => ({
+  companyCode, fiscalYearVariant: 'K4', periods: calendarMonthPeriods('2026'),
+}));
+
+async function publishFiscal({ rates = true, damage } = {}) {
+  const invoiced = await publish({ rates });
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: invoiced }));
+  await buildFiscalPeriods(db, load_id, CALENDARS);
+  if (damage) await damage(load_id);
+  const staged = await stageFiscalPeriods(db, load_id, CONTROLS);
+  assert.equal(staged.problem, '');
+  await publishFiscalPeriods(db, staged.version);
+  return staged.version;
+}
+
+const trend = (user, at, more = '') =>
+  call(user, `fiscal-periods/trend(companies='all',expected_version=${at},currency_view='EUR'${more})`);
+const periodRows = (body) => body.rows.map((row) => [row.fiscal_year, row.fiscal_period, row.basis, row.currency, row.origin,
+  row.state, row.total, row.lines, row.lines_without_rate]);
+
+test('fiscal periods in EUR add up to Invoiced, in one row for all companies, and say what has no rate', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  const at = await publishFiscal();
+  const answer = (await trend('bob', at)).body;
+  assert.deepEqual(periodRows(answer), [
+    ['2026', 1, 'EUR', 'EUR', 'NON_PO', 'ready', '-9.37', 3, 0],
+    ['2026', 1, 'EUR', 'EUR', 'PO', 'ready', '197.98', 2, 0],
+  ]);
+  const headline = (await inEur('bob', 'headline')).body;
+  assert.deepEqual([answer.eur.total, answer.eur.state, answer.eur.posting_date_lines],
+    [headline.eur.total, 'ready', headline.eur.posting_date_lines]);
+  assert.deepEqual(cells(answer.eur.companies, 'company_code'), cells(headline.totals, 'company_code'));
+  assert.deepEqual((await trend('alice', at)).body.eur.companies.map((row) => row.company_code), ['S001']);
+  assert.equal((await trend('bob', at, ",expected_rate_type='M'")).status, 409);
+  const plain = (await call('bob', `fiscal-periods/trend(companies='all',expected_version=${at})`)).body;
+  assert.equal(plain.eur, undefined);
+
+  assert.equal((await set('M')).status, 204);
+  const open = (await trend('bob', at)).body;
+  assert.deepEqual(periodRows(open).map((row) => row.slice(4)), [
+    ['NON_PO', 'incomplete', '0.00', 3, 1], ['PO', 'ready', '240.00', 2, 0],
+  ]);
+  assert.deepEqual(open.eur.not_converted.map((row) => [row.company_code, row.currency, row.amount, row.lines, row.reason]),
+    [['S002', 'JPY', '100', 1, 'no_rate'], ['', 'JPY', '100', 1, 'no_rate']]);
+  const file = await call('bob', `fiscal-periods/exportPeriodsEur(companies='all',format='csv',expected_version=${at})?$format=json`);
+  assert.equal(file.status, 200);
+  assert.match(file.body, /rate_type,M/);
+  assert.match(file.body, /lines_without_rate,1/);
+  assert.match(file.body, /S002,2026,1,NON_PO,,EUR,1,1,M/);
+  const read = await call('bob', 'fiscal-periods/PeriodsEur?companies=all&$orderby=company_code,origin');
+  assert.deepEqual([...new Set(read.body.value.map((row) => row.rate_type))], ['M']);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('a line of unknown origin has its own fiscal period row and is in no EUR total, as in Invoiced', async () => {
+  const at = await publishFiscal();
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'fiscal-periods', version: at }));
+  const other = { load_id, company_code: 'S002' };
+  await db.run(UPDATE('jod.core.InvoiceLines').set({ origin: 'OTHER' }).where(other));
+  await db.run(UPDATE('jod.core.FiscalPeriodTotalsEur').set({ origin: 'OTHER' }).where(other));
+  for (const rate_type of ['EURX', 'M']) {
+    assert.equal((await set(rate_type)).status, 204);
+    const answer = (await trend('bob', at)).body;
+    const { eur, totals } = (await inEur('bob', 'headline')).body;
+    assert.ok(answer.rows.some((row) => row.origin === 'OTHER'), 'the row stays');
+    assert.deepEqual([answer.eur.total, answer.eur.state, answer.eur.lines, answer.eur.lines_without_rate],
+      [eur.total, eur.state, eur.lines, eur.lines_without_rate]);
+    assert.deepEqual([answer.eur.not_converted, answer.eur.used_types], [eur.not_converted, eur.used_types]);
+    assert.deepEqual(cells(answer.eur.companies, 'company_code'), cells(totals, 'company_code'));
+  }
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('fiscal periods in EUR are not shown from a load without rates, nor where the stored periods do not add up', async () => {
+  const bare = await publishFiscal({ rates: false });
+  const gone = await trend('bob', bare);
+  assert.deepEqual([gone.status, gone.body.error.code], [424, 'EurNotAvailable']);
+  const damaged = await publishFiscal({
+    damage: (load_id) => db.run(UPDATE('jod.core.FiscalPeriodTotalsEur').set({ amount: '1' })
+      .where({ load_id, company_code: 'S001', origin: 'PO', rate_type: 'M' })),
+  });
+  assert.equal((await set('M')).status, 204);
+  assert.deepEqual((await trend('bob', damaged)).body.error.code, 'EurHeldBack');
+  assert.equal((await set('EURX')).status, 204);
+  assert.equal((await trend('bob', damaged)).status, 200);
+});
+
 test('an amount too long for its column, from an absurd rate, is a missing rate and stops nothing', async () => {
   const absurd = await publish({
     prepare: (load_id) => db.run(UPDATE('jod.raw.TCURR').set({ UKURS: '9999999', TFACT: 999999999 })
@@ -243,22 +381,22 @@ test('a line of unknown origin is in the notes only: nothing beside the EUR figu
 });
 
 test('EUR totals are held back after a failed check, and not shown from a load without rates', async () => {
-  await publish({
+  let at = await publish({
     damage: (load_id) => db.run(UPDATE('jod.core.InvoiceLines').set({ eur_eurx: '1' })
       .where({ load_id, company_code: 'S001', document_key: 'FI-2026-1900000001' })),
   });
   const answers = async () => {
     const found = [];
-    for (const name of ['summary', 'headline', 'monthly']) {
-      const { status, body } = await inEur('bob', name);
+    for (const name of ['summary', 'headline', 'monthly', 'supplierSpend']) {
+      const { status, body } = await inEur('bob', name, name === 'supplierSpend' ? `,expected_version=${at}` : '');
       found.push([name, status, body.error?.code]);
     }
     return found;
   };
-  assert.deepEqual(await answers(), ['summary', 'headline', 'monthly'].map((name) => [name, 424, 'EurHeldBack']));
+  assert.deepEqual(await answers(), ['summary', 'headline', 'monthly', 'supplierSpend'].map((name) => [name, 424, 'EurHeldBack']));
   assert.equal((await total('bob', 'headline')).status, 200);
-  await publish({ rates: false });
-  assert.deepEqual(await answers(), ['summary', 'headline', 'monthly'].map((name) => [name, 424, 'EurNotAvailable']));
+  at = await publish({ rates: false });
+  assert.deepEqual(await answers(), ['summary', 'headline', 'monthly', 'supplierSpend'].map((name) => [name, 424, 'EurNotAvailable']));
 });
 
 test('migration entries stay in Invoiced, and each company that has them is told how many and how much', async () => {

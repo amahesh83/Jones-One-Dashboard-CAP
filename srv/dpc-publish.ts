@@ -3,6 +3,7 @@ import { sameAmount, type ControlTotal } from './invoiced.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import { persistMeasureExceptions, withMarkers } from './measure-exceptions.ts';
 import type { DpcPublication } from './core-dpc.ts';
+import { stageChainsEur } from './eur-dpc.ts';
 
 export interface DpcStageOptions {
   /** The run driving this job, when there is one: its LIST records go to jod.load.RunProblems. */
@@ -78,12 +79,12 @@ function expectedGroups(load_id: string, groups: DpcPublication['groups'], adjus
     retention_adjusted_difference: adjusted(row.company, row.currency, 'retention_held').adjusted_difference,
     retention_adjusted_verdict: adjusted(row.company, row.currency, 'retention_held').verdict }));
 }
-function expectedChains(load_id: string, chains: DpcPublication['chains']) {
+function expectedChains(load_id: string, chains: DpcPublication['chains'], period_through: string) {
   return chains.map((row) => ({ load_id, company_code: row.company, currency: row.currency, chain_id: row.chain,
     purchase_order: row.purchase_order, purchase_order_item: row.purchase_order_item, vendor_code: row.vendor,
     flags: JSON.stringify(row.flags), certified_period: row.certified_period, certified_running_total: row.certified_running_total,
     awaiting_release: row.awaiting_release, released: row.released, payable: row.payable, retention_held: row.retention_held,
-    paid: row.paid, still_to_pay: row.still_to_pay }));
+    paid: row.paid, still_to_pay: row.still_to_pay, eur_original_currency: row.currency, eur_date: period_through }));
 }
 function expectedGroupKeys(load_id: string, groups: DpcPublication['groups']) {
   return groups.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
@@ -103,7 +104,7 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
   // DpcCoverage and the source counts stay raw: the listed rows exchange a count-only marker on both sides
   // (withMarkers), so the equation includes them without pretending a raw source row was not loaded.
   const expectedTotals = withMarkers(totals(expected.source_counts, expected.windows.period.from.slice(0, 7)), exceptions, 'total');
-  return stageMeasure(db, 'down-payment-chains', load_id,
+  const staged = await stageMeasure(db, 'down-payment-chains', load_id,
     expectedTotals, async () => {
       const [coverage, groups, chains, groupKeys, chainKeys] = await Promise.all([
         db.run(SELECT.from('jod.core.DpcCoverage').where({ load_id })),
@@ -128,7 +129,7 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
         'retention_ledger', 'retention_control', 'retention_difference', 'retention_adjustment', 'retention_adjusted_control',
         'retention_adjusted_difference'], ['company_code', 'currency']);
       if (groupsProblem) throw new Error(`DPC groups or reconciliation diagnostics do not match the calculated result: ${groupsProblem}`);
-      const chainsProblem = compareRows(chains, expectedChains(load_id, expected.chains), ['certified_period', 'certified_running_total',
+      const chainsProblem = compareRows(chains, expectedChains(load_id, expected.chains, expected.windows.period.through), ['certified_period', 'certified_running_total',
         'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay'], ['company_code', 'currency', 'chain_id']);
       if (chainsProblem) throw new Error(`DPC chain rows do not match the calculated result: ${chainsProblem}`);
       const groupKeysProblem = compareRows(groupKeys, expectedGroupKeys(load_id, expected.groups), [], ['company_code', 'currency', 'row_key']);
@@ -140,6 +141,8 @@ export async function stageDpc(db: any, load_id: string, expected: DpcPublicatio
       String(coverage[0]?.period_from ?? expected.windows.period.from).slice(0, 7));
       return withMarkers(actualTotals, exceptions, 'total');
     });
+  await stageChainsEur(db, load_id, staged.version);
+  return staged;
 }
 
 export const publishDpc = (db: any, version: number): Promise<void> => publishMeasure(db, 'down-payment-chains', version);

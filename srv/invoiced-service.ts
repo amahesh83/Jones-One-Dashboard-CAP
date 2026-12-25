@@ -2,7 +2,7 @@ import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
 import { eurAsked } from './eur-read.ts';
 import { exportRows } from './export.ts';
-import { invoicedEurSummary } from './invoiced-eur.ts';
+import { invoicedEurSummary, invoicedEurSupplierSpend } from './invoiced-eur.ts';
 import { chosenCompanies, refuse } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
@@ -23,6 +23,11 @@ async function supplierSpend(db: any, user: any, data: Record<string, unknown>) 
     company_code: { in: live.published },
   };
   if (date_from) where.posting_date = { between: date_from, and: date_to };
+  if (eurAsked(data.currency_view)) {
+    const answer = await invoicedEurSupplierSpend(db, live, where, data.expected_rate_type);
+    await recordQuery(db, user.id, 'InvoicedService.supplierSpend', JSON.stringify(data));
+    return answer;
+  }
   // Added up in the database, one row per company, currency and supplier: memory follows the number of suppliers,
   // not of invoice lines, so no scope is too large to answer (AUD-05).
   const inputs = [];

@@ -1,10 +1,10 @@
 // The lines of one figure of a pair, and one document of them. The rows are held only in this component's memory:
 // no document number, reference or text goes to the address, storage or the console.
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import { ReportRows } from '../../report-rows.jsx';
-import { Answer, Money, SERVICE, useAction } from './shared.jsx';
+import { Answer, Money, Refresh, SERVICE, useAction } from './shared.jsx';
 import { NO_ACCESS, accountWords, errorWords, figureWords, matchWords, natureOfLine, routeWords } from './words.js';
 
 const day = (value) => (value ? datedText(value) : '—');
@@ -81,7 +81,9 @@ export default function Items({ at, version, onBack }) {
   const [named, setNamed] = useState(false);
   const heading = useRef(null);
   const title = figureWords(at);
-  useEffect(() => { heading.current?.focus(); }, []);
+  const refresh = useContext(Refresh);
+  // On opening, and on coming back from a document.
+  useEffect(() => { if (line === null) heading.current?.focus(); }, [line]);
 
   const source = {
     key: JSON.stringify([at, version]),
@@ -89,7 +91,12 @@ export default function Items({ at, version, onBack }) {
     async load({ marker, pageSize, signal }) {
       setTotal(null);
       const response = await actionWithCsrf(SERVICE, `${SERVICE}lines`,
-        { ...at, expected_version: version, top: pageSize, ...(marker ? { marker } : {}) }, { signal });
+        { ...at, expected_version: version, top: pageSize, ...(marker ? { marker } : {}) }, { signal })
+        .catch((error) => {
+          // The rows table then offers Refresh in place of Retry.
+          if (error.status === 409) error.code = 'VersionChanged';
+          throw error;
+        });
       const data = await response.json();
       if (signal.aborted) return { rows: [] };
       if (data.state !== 'READY') {
@@ -101,9 +108,11 @@ export default function Items({ at, version, onBack }) {
     },
   };
 
-  if (line !== null) return <Document at={at} version={version} line={line} onBack={() => setLine(null)} />;
+  // The lines stay in place under an open document, so that coming back shows the same page of them.
   return (
-    <section aria-label="Lines">
+    <>
+    {line !== null && <Document at={at} version={version} line={line} onBack={() => setLine(null)} />}
+    <section aria-label="Lines" hidden={line !== null}>
       <button type="button" className="linkish" onClick={onBack}>Back to the pair</button>
       <h3 ref={heading} tabIndex={-1}>{title}</h3>
       {total && <p>Total <strong><Money value={total.amount} currency={at.currency} label="Total of these lines" /></strong>,
@@ -123,7 +132,9 @@ export default function Items({ at, version, onBack }) {
         drillIdentifier={(row) => `${row.document_number} item ${row.item}`}
         loadingMessage="Loading lines…"
         emptyMessage="No lines."
+        onRefresh={refresh}
       />
     </section>
+    </>
   );
 }

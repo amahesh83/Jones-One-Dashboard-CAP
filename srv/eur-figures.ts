@@ -2,6 +2,7 @@
 // sums per group, what could not be converted, and which rates were really used. The database adds the lines; only its
 // group sums are added here, in exact decimals. A figure with no converted line has no amount, never zero.
 import cds from '@sap/cds';
+import { COLUMN } from './eur.ts';
 import type { RateType } from './group-currency.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
@@ -13,11 +14,22 @@ export interface EurSelection {
   measure: string; load_id: string; rate_type: RateType;
   /** Further columns to group by, and the date column whose calendar month splits the sums. */
   by?: string[]; monthOf?: string;
+  /** `view` is a table of stored lines with one EUR column for each rate type, not a `...Eur` view. */
+  stored?: boolean;
   /**
    * The lines that are in the figures, where the rows also answer for lines that are not. What is said beside a figure
    * (not converted, rates used, posting dates) is said about these only.
    */
   counted?: Record<string, unknown>;
+}
+
+// The names the figures are read from, in a `...Eur` view or in a table of stored lines.
+function columnsOf(at: EurSelection) {
+  if (!at.stored) {
+    return { amount: 'amount_eur', original: 'original_amount', currency: 'original_currency', reason: 'missing_reason' };
+  }
+  const amount = COLUMN[at.rate_type];
+  return { amount, original: 'eur_original', currency: 'eur_original_currency', reason: `${amount}_reason` };
 }
 
 /** One group of lines as the database added it. */
@@ -63,15 +75,16 @@ export function eurGroups(rows: readonly EurRow[], key: (row: EurRow) => string)
 
 export async function eurFigures(db: any, at: EurSelection) {
   const { SELECT } = (cds as any).ql;
-  const where = { ...at.where, rate_type: at.rate_type };
+  const column = columnsOf(at);
+  const where = at.stored ? at.where : { ...at.where, rate_type: at.rate_type };
   const inFigures = { ...where, ...at.counted };
   const by = at.by ?? [];
   const count = (column: unknown, as: string) => ({ func: 'count', args: [column], as });
-  const adds = (column: string, as: string) => ({ func: 'sum', args: [{ ref: [column] }], as, cast: money });
+  const adds = (name: string, as: string) => ({ func: 'sum', args: [{ ref: [name] }], as, cast: money });
   const part = (name: 'year' | 'month') => ({ func: name, args: [{ ref: [at.monthOf] }], as: `posted_${name}` });
   const found = await db.run(SELECT.from(at.view).where(where)
     .columns('company_code', ...by, ...(at.monthOf ? [part('year'), part('month')] : []),
-      adds('amount_eur', 'total'), count({ val: 1 }, 'lines'), count({ ref: ['amount_eur'] }, 'converted'))
+      adds(column.amount, 'total'), count({ val: 1 }, 'lines'), count({ ref: [column.amount] }, 'converted'))
     .groupBy('company_code', ...by, ...(at.monthOf ? [`year(${at.monthOf})`, `month(${at.monthOf})`] : []))
     .orderBy('company_code', ...by));
   const rows: EurRow[] = found.map((row: any) => ({
@@ -80,10 +93,11 @@ export async function eurFigures(db: any, at: EurSelection) {
   }));
 
   // What could not be converted, in its own currency: for each company, and for all of them (company_code '').
-  const open = await db.run(SELECT.from(at.view).where({ ...inFigures, amount_eur: null })
-    .columns('company_code', 'original_currency', 'missing_reason', adds('original_amount', 'amount'), count({ val: 1 }, 'lines'))
-    .groupBy('company_code', 'original_currency', 'missing_reason')
-    .orderBy('company_code', 'original_currency', 'missing_reason'));
+  const open = await db.run(SELECT.from(at.view).where({ ...inFigures, [column.amount]: null })
+    .columns('company_code', { ref: [column.currency], as: 'original_currency' }, { ref: [column.reason], as: 'missing_reason' },
+      adds(column.original, 'amount'), count({ val: 1 }, 'lines'))
+    .groupBy('company_code', column.currency, column.reason)
+    .orderBy('company_code', column.currency, column.reason));
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: at.load_id }));
   const decimals = Object.fromEntries(tcurx.map((row: any) => [row.CURRKEY, Number(row.CURRDEC)]));
   const overall = new Map<string, { currency: string; reason: string; amounts: string[]; lines: number }>();
@@ -104,8 +118,8 @@ export async function eurFigures(db: any, at: EurSelection) {
 
   // The rates behind the selected lines: one rate for each currency and date.
   const days = await db.run(SELECT.from(at.view).where(inFigures)
-    .columns('original_currency', 'eur_date', count({ ref: ['amount_eur'] }, 'converted'))
-    .groupBy('original_currency', 'eur_date'));
+    .columns({ ref: [column.currency], as: 'original_currency' }, 'eur_date', count({ ref: [column.amount] }, 'converted'))
+    .groupBy(column.currency, 'eur_date'));
   const wanted = new Set(days.map((row: any) => `${row.original_currency}\0${String(row.eur_date).slice(0, 10)}`));
   const taken = (await db.run(SELECT.from('jod.core.EurRatesUsed')
     .where({ load_id: at.load_id, measure: at.measure, rate_type: at.rate_type })))

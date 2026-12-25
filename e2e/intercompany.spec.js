@@ -93,6 +93,43 @@ test('a figure opens its lines and a line its document, with nothing of them in 
   expect([name, body.line_no, body.figure, body.nature]).toEqual(['document', 7, 'BOUGHT', 'GOODS_SERVICES']);
 });
 
+test('after a new version, Refresh reads the overview again', async ({ page }) => {
+  await open(page);
+  await expect(page.getByText('Company and document currency').first()).toBeVisible();
+  await page.route(/\/odata\/v4\/intercompany\/pair$/, (route) => route.fulfill({ status: 409, json: { error: { code: 'VersionChanged' } } }));
+  await page.getByRole('button', { name: 'ZB01 to ZA01' }).click();
+  await expect(page.getByText('The data has changed. Refresh.')).toBeVisible();
+  const again = page.waitForRequest(/\/intercompany\/overview$/);
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await again;
+  await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
+});
+
+test('coming back from a document keeps the page of lines, and after a new version Refresh goes to the overview', async ({ page }) => {
+  await open(page);
+  // Two pages of one line each.
+  await page.route(/\/odata\/v4\/intercompany\/lines$/, (route) => {
+    const { marker } = route.request().postDataJSON();
+    const row = marker ? { ...LINE, line_no: 8, document_number: '5100000002' } : LINE;
+    return route.fulfill({ json: { ...HEAD, total: '4410.00', total_lines: 30, rows: [row], next_marker: marker ? '' : '7' } });
+  });
+  await page.getByRole('button', { name: 'ZB01 to ZA01' }).click();
+  await page.getByRole('button', { name: 'Bought: show the lines' }).click();
+  const lines = page.getByRole('region', { name: 'Lines', exact: true });
+  await lines.getByRole('button', { name: 'Next' }).click();
+  await expect(lines).toContainText('5100000002');
+  await lines.getByRole('button', { name: /Open document/ }).click();
+  await page.getByRole('button', { name: 'Back to the lines' }).click();
+  await expect(lines).toContainText('5100000002');
+  await expect(page.getByRole('heading', { name: /^ZB01 to ZA01 · Bought/ })).toBeFocused();
+
+  await page.route(/\/odata\/v4\/intercompany\/lines$/, (route) => route.fulfill({ status: 409, json: { error: { code: 'VersionChanged' } } }));
+  await lines.getByRole('button', { name: 'Previous' }).click();
+  await expect(lines.getByText('The data has changed. Refresh.')).toBeVisible();
+  await lines.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();
+});
+
 test('on a phone the tables scroll, not the page', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toBeVisible();

@@ -5,7 +5,7 @@ export default `
 .intercompany-page h2 { margin: 0 0 6px; font-size: 16px; }
 .intercompany-page h3 { margin: 12px 0 6px; font-size: 13px; }
 .intercompany-page ul { margin: 6px 0; padding-left: 18px; font-size: 12px; line-height: 1.6; }
-.intercompany-note { margin: 4px 0; color: var(--text-muted-strong); font-size: 11px; line-height: 1.5; }
+.intercompany-note { margin: 4px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .intercompany-warning { margin: 4px 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; font-size: 12px; }
 /* Positioned, so that the numbers' hidden full text stays inside the scrolling box. */
 .intercompany-table-wrap { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }

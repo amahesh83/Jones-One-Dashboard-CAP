@@ -1,5 +1,5 @@
 // What the views of the intercompany report share: one request, its waiting and failed states, and an amount.
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
@@ -25,9 +25,19 @@ export function useAction(name, body, key) {
   return { ...state, retry: () => setAttempt((value) => value + 1) };
 }
 
+// Reads the overview again and goes back to it: what a view under it needs when a newer version was published.
+export const Refresh = createContext(null);
+const isStale = (error) => error.status === 409 || error.code === 'VersionChanged';
+
 export function Answer({ result, children }) {
+  const refresh = useContext(Refresh);
   if (result.loading) return <ReportStatePanel state="loading" skeleton="panel" />;
-  if (result.error) return <ReportStatePanel state="error" reason={errorWords(result.error)} onRetry={result.retry} retryLabel="Retry" />;
+  if (result.error) {
+    // Asking again with the old version would be refused again.
+    const stale = refresh && isStale(result.error);
+    return <ReportStatePanel state="error" reason={errorWords(result.error)} onRetry={stale ? refresh : result.retry}
+      retryLabel={stale ? 'Refresh' : 'Retry'} />;
+  }
   if (result.answer.state === 'WAITING') {
     return <ReportStatePanel state="error" reason="The totals do not agree with their lines, so nothing is shown."
       onRetry={result.retry} retryLabel="Check again" />;

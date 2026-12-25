@@ -111,7 +111,7 @@ const FRAME_STYLES = `
 .report-frame-star { color: inherit; }
 .report-frame-star[aria-pressed="true"], .report-frame-star.starred { color: var(--warning, #b35210); }
 .report-frame-star svg { display: block; width: 18px; height: 18px; }
-.report-frame-info-mark { display: inline-grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font-size: 10px; font-weight: 700; line-height: 1; }
+.report-frame-info-mark { display: inline-grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 1; }
 .report-frame-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: var(--s4, 14px); padding: 18px 20px; min-width: 0; }
 .report-frame-intro-copy { max-width: 72ch; min-width: 0; }
 .report-frame-intro h2 { margin: 0; font-size: 1.14rem; line-height: 1.35; letter-spacing: -.025em; }
@@ -123,7 +123,7 @@ const FRAME_STYLES = `
 .report-frame-filter-chip { display: inline-flex; align-items: center; gap: 6px; }
 .report-frame-filter-chip button { color: var(--accent2); }
 .report-frame-search { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.report-frame-search label { font-size: 11px; font-weight: 700; color: var(--muted); }
+.report-frame-search label { font-size: 12px; font-weight: 700; color: var(--muted); }
 .report-frame-search input { min-width: 150px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); color: var(--text); font: inherit; font-size: 13px; }
 .report-segmented { display: inline-flex; flex-wrap: wrap; gap: 3px; max-width: 100%; padding: 4px; border-radius: 10px; background: var(--surface-soft); }
 .report-segmented button { min-height: 30px; padding: 4px 12px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
@@ -140,8 +140,8 @@ const FRAME_STYLES = `
 .report-frame-explore h2 { margin: 0 0 10px; }
 .report-frame-explore-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
 .report-frame-explore-item { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; height: auto; padding-block: 6px; text-align: left; white-space: normal; }
-.report-frame-explore-item small { color: var(--sub, var(--muted)); font-size: 11px; font-weight: 400; }
-.report-frame-drawer .drawer-body h3 { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: var(--s5) 0 var(--s3); }
+.report-frame-explore-item small { color: var(--sub, var(--muted)); font-size: 12px; font-weight: 400; }
+.report-frame-drawer .drawer-body h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: var(--s5) 0 var(--s3); }
 .report-frame-drawer .drawer-body h3:first-child { margin-top: 0; }
 .report-frame-drawer .facts span { color: var(--muted); }
 .report-frame-drawer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); flex: 0 0 auto; flex-wrap: wrap; }
@@ -153,16 +153,16 @@ const FRAME_STYLES = `
 .report-frame-definition-text { margin: 0 0 12px; line-height: 1.55; }
 .report-frame-definition-facts { display: grid; gap: 10px; }
 .report-frame-definition-facts > div { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: none; }
-.report-frame-definition-facts span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.report-frame-definition-facts span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
 .report-frame-definition-facts b { font-weight: 600; overflow-wrap: anywhere; }
-.report-frame-definition-facts small { color: var(--sub, var(--muted)); font-size: 11px; line-height: 1.5; }
+.report-frame-definition-facts small { color: var(--sub, var(--muted)); font-size: 12px; line-height: 1.5; }
 .report-frame-detail-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: var(--s4, 14px); }
 .report-frame-detail-head h1 { margin: 0; }
 .report-frame-detail-body { min-width: 0; }
 .report-coverage-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .report-coverage-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
 .report-coverage-list li:last-child { border-bottom: 0; }
-.report-coverage-list small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.report-coverage-list small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .report-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .report-chart-head h2 { margin: 0; }
 .report-chart-head p { margin: 4px 0 0; }
@@ -175,7 +175,7 @@ const FRAME_STYLES = `
 button.report-chart-bar:hover, button.report-chart-bar.active { background: var(--mist, var(--panel2)); }
 button.report-chart-bar.active { outline: 1px solid var(--blue, var(--accent)); }
 .report-chart-columns { display: flex; align-items: flex-end; gap: 6px; height: 190px; margin-top: 14px; overflow-x: auto; }
-.report-chart-column { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 0; min-width: 26px; height: 100%; border: 0; background: none; color: var(--sub, var(--muted)); font: inherit; font-size: 11px; padding: 4px 2px; border-radius: 6px; }
+.report-chart-column { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 0; min-width: 26px; height: 100%; border: 0; background: none; color: var(--sub, var(--muted)); font: inherit; font-size: 12px; padding: 4px 2px; border-radius: 6px; }
 .report-chart-column i { display: block; width: 100%; max-width: 34px; background: var(--blue, #3669ee); border-radius: 5px 5px 0 0; }
 button.report-chart-column:hover, button.report-chart-column.active { background: var(--mist, var(--panel2)); }
 .report-chart-share { display: flex; height: 14px; border-radius: 6px; overflow: hidden; margin-top: 14px; background: var(--mist, var(--panel2)); }
@@ -191,7 +191,7 @@ button.report-chart-column:hover, button.report-chart-column.active { background
 .report-frame-calculation { margin-top: var(--s6); }
 .report-frame-calculation summary { cursor: pointer; font-weight: 650; }
 .report-frame-calculation dl { display: grid; gap: var(--s2); margin: var(--s3) 0 0; }
-.report-frame-calculation dt { font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+.report-frame-calculation dt { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
 .report-frame-calculation dd { margin: 2px 0 0; }
 .report-frame-foot { margin-top: var(--s6); }
 /* Column headers stay with the page's one vertical scroll inside the table
@@ -576,6 +576,7 @@ export function ReportFrame({
   basis,
   onBasisChange,
   currencyModes,
+  currencyStated,
   question,
   explanation,
   coverage,
@@ -783,9 +784,10 @@ export function ReportFrame({
   const dateSummary = typeof dateSemantics === 'string' && dateSemantics !== ''
     ? dateSemanticsFor(dateSemantics, { from, to, asOf, fiscalYear })
     : null;
-  const hasBasisProp = currencyModes !== undefined || typeof onBasisChange === 'function' || typeof basis === 'string';
+  const hasBasisProp = currencyModes !== undefined || currencyStated !== undefined
+    || typeof onBasisChange === 'function' || typeof basis === 'string';
   const basisInfo = hasBasisProp
-    ? basisControl({ currencyModes: currencyModes ?? (typeof onBasisChange === 'function' ? ['DOCUMENT', 'LOCAL'] : []), value: basis })
+    ? basisControl({ currencyModes: currencyModes ?? (typeof onBasisChange === 'function' ? ['DOCUMENT', 'LOCAL'] : []), value: basis, stated: currencyStated })
     : null;
   const coverageInfo = coverage && typeof coverage === 'object' && !Array.isArray(coverage)
     ? coverage

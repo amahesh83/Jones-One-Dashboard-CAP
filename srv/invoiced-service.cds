@@ -127,7 +127,8 @@ service InvoicedService {
 
   type SupplierBucket {
     bucket : String(24);
-    amount : String;
+    amount : String; // in EUR: absent when the class has lines and none has a rate
+    lines_without_rate : Integer; // in EUR only
   }
 
   type SupplierGroup {
@@ -135,6 +136,8 @@ service InvoicedService {
     basis        : String(8);
     currency     : String(3);
     invoiced     : String;
+    state        : String(10); // in EUR only
+    lines_without_rate : Integer;
     buckets      : many SupplierBucket;
   }
 
@@ -143,6 +146,7 @@ service InvoicedService {
     not_published : many String;
     no_activity   : many String;
     groups        : many SupplierGroup;
+    eur           : EurFigures; // in EUR only
   }
 
   // `currency_view` EUR gives group currency EUR at the administrator's rate type; left out, company and document
@@ -160,7 +164,8 @@ service InvoicedService {
     expected_rate_type : String
   ) returns Monthly;
   function supplierSpend(
-    companies : String, date_from : Date, date_to : Date, expected_version : Integer
+    companies : String, date_from : Date, date_to : Date, expected_version : Integer, currency_view : String,
+    expected_rate_type : String
   ) returns SupplierSpend;
 
   // CSV or XLSX of the rows (srv/export.ts). `expected_version` is the version on screen; another one is 409.
@@ -199,8 +204,12 @@ annotate InvoicedService.LinesEur with @(
   jod.export.order     : ['company_code', 'posting_date', 'document_key', 'line_key'],
   jod.export.columns   : ['company_code', 'posting_date', 'document_key', 'line_key', 'origin', 'event_kind',
     'amount_eur', 'currency', 'eur_status', 'original_amount', 'original_currency', 'rate_type', 'eur_date',
-    'eur_date_source']
+    'eur_date_source',
+    'rate', 'rate_valid_from', 'rate_type_used', 'rate_direction', 'rate_factor_from', 'rate_factor_to']
 ) {
+  rate             @jod.number: true;
+  rate_factor_from @jod.number: true;
+  rate_factor_to   @jod.number: true;
   amount_eur      @jod.currency: 'currency';
   original_amount @jod.currency: 'original_currency';
 }

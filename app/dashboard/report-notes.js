@@ -10,6 +10,9 @@
 
 export const NOT_AVAILABLE = 'Not available in the repository';
 
+// Shown beside every supplier class breakdown: its amounts can add up to more than the Invoiced total.
+export const SUPPLIER_CLASS_ORIGIN_NOTE = 'Includes any invoice lines of unknown origin, which the Invoiced total leaves out.';
+
 export const CALCULATION_LABELS = {
   valuation: 'Valuation',
   exclusions: 'Exclusions',
@@ -432,7 +435,9 @@ export const CURRENCY_BASIS_OPTIONS = Object.freeze([
  *   { kind: 'tag', value, label, ... }          only one basis published
  *   { kind: 'none', value: null, label, ... }   no monetary amounts
  */
-export function basisControl({ currencyModes, value } = {}) {
+export function basisControl({ currencyModes, value, stated } = {}) {
+  // A report whose figures are in more than one currency at once says which, and offers no switch.
+  if (stated) return { kind: 'tag', value: 'stated', label: stated.label, options: [], note: stated.note };
   const modes = (Array.isArray(currencyModes) ? currencyModes : [])
     .filter((mode) => mode === 'DOCUMENT' || mode === 'LOCAL');
   const selected = value === 'document' || value === 'DOCUMENT' ? 'document' : 'company';

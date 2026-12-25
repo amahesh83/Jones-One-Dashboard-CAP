@@ -13,11 +13,11 @@ export default `
    sticky scrollport; keep the header at the wrapper top so it cannot overlay
    the first rows (and click targets) at desktop widths. */
 .report-rows .report-rows-table-wrap.report-rows-scroll-x .received-table thead th { top: 0; }
-.received-slice-note, .received-exports-note, .received-drawer-note { color: var(--text-muted-strong); font-size: 10px; line-height: 1.5; }
+.received-slice-note, .received-exports-note, .received-drawer-note { color: var(--text-muted-strong); font-size: 12px; line-height: 1.5; }
 .received-slice-note { margin: 0; }
 .received-overview-actions { margin-top: 10px; }
 .received-drawer-slice { margin-top: 12px; }
-.received-drawer-subheading { margin: var(--s5) 0 var(--s3); color: var(--sub); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+.received-drawer-subheading { margin: var(--s5) 0 var(--s3); color: var(--sub); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
 .received-drawer-subheading:first-child { margin-top: 0; }
 
 /* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */

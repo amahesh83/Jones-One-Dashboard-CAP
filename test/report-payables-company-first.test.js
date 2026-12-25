@@ -83,7 +83,7 @@ test('typed values format exact canonical decimals with explicit role, ISO, basi
   }, paidAmount);
   assert.equal(paidValue.display, 'JPY (1,100.00)');
   assert.match(paidValue.ariaLabel, /basis LOCAL/);
-  assert.match(paidValue.ariaLabel, /effective 2026-02/);
+  assert.match(paidValue.ariaLabel, /effective Feb 2026/);
   assert.match(paidValue.ariaLabel, /exact source -1100\.000000/);
 
   const longTotal = '12345678901234567890.123456';

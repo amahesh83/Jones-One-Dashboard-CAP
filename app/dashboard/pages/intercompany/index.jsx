@@ -7,7 +7,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { usePinned } from '../../use-pinned.js';
 import Items from './items.jsx';
-import { Answer, Money, useAction } from './shared.jsx';
+import { Answer, Money, Refresh, useAction } from './shared.jsx';
 import styles from './styles.js';
 import { HELD_BACK, NO_ACCESS, bookTables, directionWords, figureOfBlock, figureOfPair, holds, matchWords,
   outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
@@ -171,9 +171,13 @@ function Report({ companies }) {
   const [pair, setPair] = useState(null);
   const overview = useAction('overview', { companies }, companies);
   const version = overview.answer?.version;
+  const refresh = () => {
+    setPair(null);
+    overview.retry();
+  };
   return (
     <Answer result={overview}>{(answer) => (pair
-      ? <PairView pair={pair} version={version} onBack={() => setPair(null)} />
+      ? <Refresh.Provider value={refresh}><PairView pair={pair} version={version} onBack={() => setPair(null)} /></Refresh.Provider>
       : <Overview answer={answer} onOpen={setPair} />)}</Answer>
   );
 }
@@ -183,6 +187,11 @@ const DEFINITION = [
   { label: 'Whose books', text: 'A company pair shows what each company booked. You see the book of each company you hold.' },
   { label: 'Not shown', text: "Whether a price is arm's length, why two books differ, or that cash left the bank. Export is not available yet." },
 ];
+
+const CURRENCIES = {
+  label: 'Company and document currency',
+  note: 'Booked totals are in company currency; pairs and their lines in document currency. Group EUR is not on this screen yet. The browser converts and adds nothing.',
+};
 
 function openScopePicker() {
   if (typeof document === 'undefined') return;
@@ -214,7 +223,7 @@ function Page({ view }) {
         dateSemantics="data-load"
         companyLabel={companyScopeText(view.companies)}
         onOpenCompanyPicker={openScopePicker}
-        currencyModes={[]}
+        currencyStated={CURRENCIES}
         question="Do the companies of the group agree what they bought and sold?"
         explanation="Goods and services each company booked as bought, against what the other booked as sold. Dividends, loans and migration entries stand apart."
         tabs={[['overview', 'Overview']]}

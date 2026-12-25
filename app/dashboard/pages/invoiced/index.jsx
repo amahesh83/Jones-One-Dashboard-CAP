@@ -51,6 +51,7 @@ import {
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { noStop } from '../../sentence.js';
+import { ShortListToggle, shortList } from '../../short-list.jsx';
 
 const SERVICE = 'odata/v4/invoiced/';
 const INVOICED_NOTES = notesFor('invoiced');
@@ -568,6 +569,7 @@ function scrollTableWithKeyboard(event) {
 
 function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', partialReason }) {
   const preferences = useReportNumberPreferences();
+  const [allShown, setAllShown] = useState(false);
   if (!totals.length) {
     return (
       <section className="company-bars report-chart" aria-label="Invoiced by company">
@@ -596,8 +598,13 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
     label: 'Lines',
     preferences,
   });
-  const groups = Map.groupBy(totals, (item) => `${item.basis}|${item.currency}`);
+  // AUD-59: the chart and its table start with the first companies, the chosen one among them.
+  const companies = [...new Set(totals.map((item) => item.company_code))].sort();
+  const listed = new Set(allShown ? companies : shortList(companies, (code) => code === slice?.company_code));
+  const shownTotals = totals.filter((item) => listed.has(item.company_code));
+  const groups = Map.groupBy(shownTotals, (item) => `${item.basis}|${item.currency}`);
   const unresolved = unresolvedOrigins(totals);
+  const unresolvedHidden = unresolved.some((item) => !listed.has(item.company_code));
 
   return (
     <section className="company-bars report-chart" aria-label="Invoiced by company">
@@ -659,7 +666,8 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
       {unresolved.length > 0 && (
         <p role="note" className="invoiced-unresolved-note">
           Unresolved origins: {unresolved.length} total group{unresolved.length === 1 ? '' : 's'} have an origin other than PO or No PO.
-          They are shown separately as Unresolved origin and are never added to PO or No PO.
+          They are kept apart as Unresolved origin and are never added to PO or No PO.
+          {unresolvedHidden && ' Some belong to companies not listed here; show all companies to see them.'}
         </p>
       )}
       <p className="company-bars-table-hint">On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
@@ -668,7 +676,7 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
           <caption className="visually-hidden">Exact Invoiced amounts and line counts by company, basis, currency and source</caption>
           <thead><tr><th>Company</th><th>Basis</th><th>Currency</th><th>Source</th><th>Total</th><th>Lines</th></tr></thead>
           <tbody>
-            {totals.map((item) => {
+            {shownTotals.map((item) => {
               const result = valueFor(item);
               const count = countFor(item);
               return (
@@ -685,6 +693,7 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
           </tbody>
         </table>
       </div>
+      <ShortListToggle total={companies.length} expanded={allShown} onChange={setAllShown} order="in order of company code" />
     </section>
   );
 }

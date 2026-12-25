@@ -71,8 +71,9 @@ test('dates that cut a month say that Paid counts whole months', async ({ page }
   await openOne(page);
   await page.getByRole('button', { name: 'All dates' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByLabel('Period', { exact: true }).selectOption('Custom');
   await dialog.getByLabel('Posted from').fill('2025-01-15');
-  await dialog.getByLabel(/Posted to/).fill('2025-03-31');
+  await dialog.getByLabel('Posted to').fill('2025-03-31');
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(trend(page)).toContainText('Paid counts whole months');
   await expect(byMonth(page)).toContainText('Paid counts whole months');

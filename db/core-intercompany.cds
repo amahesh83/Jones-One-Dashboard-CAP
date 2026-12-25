@@ -41,6 +41,10 @@ entity IntercompanyLines {
       eur_p                : Decimal(28, 6);
       eur_date             : Date;
       eur_date_source      : String(12);
+      // Why a rate type has no amount, as in every report with EUR.
+      eur_eurx_reason      : String(20);
+      eur_m_reason         : String(20);
+      eur_p_reason         : String(20);
 }
 
 entity IntercompanyAccounts {

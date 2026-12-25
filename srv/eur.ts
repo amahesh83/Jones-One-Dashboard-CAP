@@ -91,7 +91,19 @@ export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: s
   const book = 'find' in rates ? rates : rateBook(rates);
   const used = new Map<string, EurRateUsed>();
   const gaps = new Map<string, EurGap>();
+  const open = (rate_type: RateType, company_code: string, month: string, source: Money, reason: string, first_rate: string | null) => {
+    const key = `${rate_type}\0${company_code}\0${month}\0${source.currency}\0${reason}`;
+    const gap = gaps.get(key) ?? { load_id, measure, rate_type, company_code, month, currency: source.currency,
+      reason, first_rate, lines: 0, amount: '0' };
+    gap.lines += 1;
+    gap.amount = add(gap.amount, source.amount);
+    gaps.set(key, gap);
+  };
   return {
+    /** A line with no date to take a rate at: it is counted in the gaps under every rate type, in its own month. */
+    undated(company_code: string, source: Money, month: string, reason: string): void {
+      for (const rate_type of RATE_TYPES) open(rate_type, company_code, month, source, reason, null);
+    },
     line({ company_code, source, rateDate }: EurLine): EurColumns & EurReasons {
       const columns: EurColumns & EurReasons = {
         eur_eurx: null, eur_m: null, eur_p: null, eur_eurx_reason: null, eur_m_reason: null, eur_p_reason: null,
@@ -111,13 +123,8 @@ export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: s
         } else if (answer.state !== 'eur') {
           const reason = answer.state === 'missing' ? answer.reason : 'unreadable';
           columns[`${COLUMN[rate_type]}_reason` as keyof EurReasons] = reason;
-          const month = rateDate.slice(0, 7);
-          const key = `${rate_type}\0${company_code}\0${month}\0${source.currency}\0${reason}`;
-          const gap = gaps.get(key) ?? { load_id, measure, rate_type, company_code, month, currency: source.currency,
-            reason, first_rate: (answer.state === 'missing' && answer.firstRate) || null, lines: 0, amount: '0' };
-          gap.lines += 1;
-          gap.amount = add(gap.amount, source.amount);
-          gaps.set(key, gap);
+          open(rate_type, company_code, rateDate.slice(0, 7), source, reason,
+            (answer.state === 'missing' && answer.firstRate) || null);
         }
       }
       return columns;
@@ -198,6 +205,8 @@ export function checkGroups<Line extends EurColumns & { company_code: string }>(
  */
 export interface SourceSum {
   company_code: string; currency: string; rateDate: string; source: string; lines: number;
+  /** Of those lines, the ones with nothing in either amount: they are zero EUR with or without a rate. */
+  zero?: number;
   eur: Record<RateType, { amount: string; lines: number }>;
 }
 
@@ -213,11 +222,11 @@ export function checkRecalculation(sums: readonly SourceSum[], tables: RateTable
   for (const sum of sums) {
     for (const type of RATE_TYPES) {
       const stored = sum.eur[type];
-      const worked = sum.currency === EUR ? Number(sum.source) : recalculated(held, type, sum);
+      const worked = sum.currency === EUR ? Number(sum.source) : sum.rateDate ? recalculated(held, type, sum) : null;
       const again = worked === null || Math.abs(worked) < 10 ** DIGITS ? worked : null;
       // One currency and date has one rate: all of its lines have an amount, or none. Floating point is enough here,
       // because the allowance is half a cent a line.
-      const holds = again === null ? stored.lines === 0
+      const holds = again === null ? stored.lines === (sum.zero ?? 0) && Number(stored.amount) === 0
         : stored.lines === sum.lines && Math.abs(again - Number(stored.amount)) <= 0.005 * stored.lines + 1e-6;
       if (!holds) {
         wrong.push({ check: 'E4', rate_type: type, company_code: sum.company_code });

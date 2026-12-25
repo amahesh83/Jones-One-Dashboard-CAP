@@ -6,6 +6,7 @@ import cds from '@sap/cds';
 import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.ts';
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 import { stagePaid } from '../srv/paid-publish.ts';
+import { intercompanyTotals, stageIntercompany } from '../srv/intercompany-publish.ts';
 
 const model = await cds.load('db');
 const { SELECT, INSERT } = cds.ql;
@@ -133,6 +134,27 @@ test('every supplier and customer line reaches the calculation with its number, 
     '1800000001 D ICBB01', '1900000001 K ICSS01', '1900000001 K OTHER1', '1900000002 K ICSS01',
   ]);
 });
+test('staging checks the EUR amounts from the document amounts, and a missing rate is incomplete, not failed', async () => {
+  const db = await database();
+  await db.run(cds.ql.UPDATE('jod.raw.TCURR').set({ UKURS: 1.5 }).where({ FCURR: 'GBP' }));
+  // A yen item with nothing in either amount: there is no yen rate, and none is needed.
+  await db.run(INSERT.into('jod.raw.BSIK').entries({
+    load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000002', GJAHR: '2025', BUZEI: '002', BSCHL: '31',
+    SHKZG: 'H', WRBTR: '0.00', DMBTR: '0.00', WAERS: 'JPY', LIFNR: 'ICSS01',
+  }));
+  await buildIntercompany(db, load_id);
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+  const of = (number, item = '001') => lines.find((line) => line.document_number === number && line.item === item);
+  // The pounds are converted, not the books amount of 120.00.
+  assert.equal(Number(of('1900000001').eur_eurx), 150);
+  assert.deepEqual([Number(of('1900000002', '002').eur_eurx), of('1900000002', '002').eur_eurx_reason], [0, null]);
+  assert.equal(of('1900000002').eur_eurx, null);
+  const staged = await stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, currency: line.currency_code }))));
+  assert.equal(staged.status, 'checked');
+  const states = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'intercompany', version: staged.version }));
+  assert.deepEqual(states.map((row) => [row.rate_type, row.state]).sort(), [['EURX', 'incomplete'], ['M', 'incomplete'], ['P', 'incomplete']]);
+});
+
 test('without the Paid measure nothing is built', async () => {
   const db = await database('');
   await assert.rejects(buildIntercompany(db, load_id), /needs a checked Paid figure/);

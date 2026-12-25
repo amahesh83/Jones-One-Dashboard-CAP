@@ -3,7 +3,7 @@
 // stops the document and company currency figures from being published.
 import cds from '@sap/cds';
 import {
-  checkEuroCompanies, checkGaps, checkGroups, checkRecalculation, checkTotal, eurStatus, loadRates, SOURCE_RULE,
+  checkEuroCompanies, checkEuroLines, checkGaps, checkGroups, checkRecalculation, checkTotal, eurStatus, loadRates, SOURCE_RULE,
   COLUMN, type CheckedLine, type EurFailure, type SourceSum,
 } from './eur.ts';
 import { EUR, RATE_TYPES } from './group-currency.ts';
@@ -17,6 +17,10 @@ export interface StoredLines {
   local: string; document: string;
   /** The column of the document currency, when it is not `currency_document`. */
   documentCurrency?: string;
+  /** The column of the company currency, when it is not `currency_local`. */
+  localCurrency?: string;
+  /** For a measure that converts the document amount of every company (rule 2 of the sheet). */
+  fromDocument?: boolean;
   /** Only these rows, for a table that holds a line more than once. */
   only?: Record<string, string>;
   /** For a measure built from another measure's lines: whose gap records count the lines without a rate. */
@@ -51,10 +55,14 @@ async function checkedStates(db: any, at: StoredLines) {
   const rates = await loadRates(db, at.load_id);
   if (!rates) return; // no status row: the reader is told that EUR comes with the next load
   const where = { load_id: at.load_id, ...at.only };
+  const localCurrency = at.localCurrency ?? 'currency_local';
+  const documentCurrency = at.documentCurrency ?? 'currency_document';
   const stored = await db.run(SELECT.from(at.table).where(where)
-    .columns('company_code', at.local, 'currency_local', ...RATE_TYPES.map((type) => COLUMN[type])));
-  const lines: CheckedLine[] = stored.map((row: any) => ({
-    company_code: row.company_code, local: text(row[at.local]), currency_local: row.currency_local,
+    .columns('company_code', at.local, localCurrency, ...(at.fromDocument ? [at.document, documentCurrency] : []),
+      ...RATE_TYPES.map((type) => COLUMN[type])));
+  const lines: (CheckedLine & { own?: { amount: string; currency: string } })[] = stored.map((row: any) => ({
+    company_code: row.company_code, local: text(row[at.local]), currency_local: row[localCurrency],
+    ...(at.fromDocument ? { own: { amount: text(row[at.document]), currency: row[documentCurrency] } } : {}),
     eur_eurx: valueOf(row.eur_eurx), eur_m: valueOf(row.eur_m), eur_p: valueOf(row.eur_p),
   }));
   const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ load_id: at.load_id, measure: at.gapsOf ?? at.measure }));
@@ -74,19 +82,26 @@ async function checkedStates(db: any, at: StoredLines) {
   })));
 
   // E4: the source amounts, added up by a query of their own that does not ask `eurSource`.
-  const sources: Array<[string, string, object]> = SOURCE_RULE === 'sap'
-    ? [['currency_local', at.local, { currency_local: EUR }], [at.documentCurrency ?? 'currency_document', at.document, { currency_local: { '!=': EUR } }]]
-    : [['currency_local', at.local, {}]];
+  const sources: Array<[string, string, object]> = at.fromDocument ? [[documentCurrency, at.document, {}]]
+    : SOURCE_RULE === 'sap'
+      ? [[localCurrency, at.local, { [localCurrency]: EUR }], [documentCurrency, at.document, { [localCurrency]: { '!=': EUR } }]]
+      : [[localCurrency, at.local, {}]];
   const recalculate: SourceSum[] = [];
   for (const [currency, amount, filter] of sources) {
     const found = await db.run(SELECT.from(at.table).where({ ...where, ...filter })
       .columns('company_code', { ref: [currency], as: 'currency' }, 'eur_date', counted,
         { func: 'sum', args: [{ ref: [amount] }], as: 'source', cast: money }, ...sums)
       .groupBy('company_code', currency, 'eur_date'));
+    // The lines with nothing in either amount, counted apart: they need no rate.
+    const nothing = at.fromDocument ? await db.run(SELECT.from(at.table).where({ ...where, ...filter, [at.document]: 0, [at.local]: 0 })
+      .columns('company_code', { ref: [currency], as: 'currency' }, 'eur_date', counted)
+      .groupBy('company_code', currency, 'eur_date')) : [];
+    const key = (row: any) => `${row.company_code}|${row.currency}|${row.eur_date ?? ''}`;
+    const zero = new Map<string, number>(nothing.map((row: any) => [key(row), Number(row.lines)]));
     for (const row of found) {
       recalculate.push({
-        company_code: row.company_code, currency: row.currency, rateDate: String(row.eur_date), source: text(row.source),
-        lines: Number(row.lines),
+        company_code: row.company_code, currency: row.currency, rateDate: String(row.eur_date ?? ''), source: text(row.source),
+        lines: Number(row.lines), zero: zero.get(key(row)) ?? 0,
         eur: Object.fromEntries(RATE_TYPES.map((type) => [type,
           { amount: text(row[`sum_${type}`]), lines: Number(row[`count_${type}`]) }])) as SourceSum['eur'],
       });
@@ -96,7 +111,8 @@ async function checkedStates(db: any, at: StoredLines) {
   // E5: one sum over everything against the sum of the companies.
   const [all] = await db.run(SELECT.from(at.table).where(where).columns(...sums));
   const failed: EurFailure[] = [
-    ...checkEuroCompanies(lines),
+    // E1: what is already in EUR is shown as it is.
+    ...(at.fromDocument ? checkEuroLines(lines, (line) => line.own!) : checkEuroCompanies(lines)),
     ...checkGaps(lines, gaps),
     ...checkGroups(lines, (line) => line.company_code, groups),
     ...checkRecalculation(recalculate, rates),

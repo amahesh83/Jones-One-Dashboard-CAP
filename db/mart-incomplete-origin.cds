@@ -52,3 +52,23 @@ view IncompleteOriginScope as select from core.IncompleteOriginScope as scope
   key batch.version,
   key scope.company_code
 };
+
+// A reader is held to the administrator's rate type (srv/scoped-service.ts).
+@jod.measure: 'incomplete-origin'
+view IncompleteOriginGroupsEur as select from core.IncompleteOriginGroupsEur as result
+  inner join Versions as batch on batch.load_id = result.load_id and batch.measure = 'incomplete-origin' and batch.status = 'checked'
+{
+  key batch.version,
+  key result.company_code,
+  key result.rate_type,
+      result.metric_revision,
+      result.expected_origins,
+      result.missing_origins,
+      result.po_total,
+      result.non_po_total,
+      'EUR' as currency : String(3),
+      result.lines,
+      result.lines_without_rate,
+      case when result.lines_without_rate = 0 then 'ready'
+        when result.po_total is null and result.non_po_total is null then 'none' else 'incomplete' end as eur_status : String(12)
+};

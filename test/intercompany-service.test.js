@@ -258,16 +258,205 @@ test('access lost while the report is read gives no answer and no audit row', as
 test('what the group partner list took out is told for the books a person holds, and a changed list is told', async () => {
   const before = await overview('both');
   assert.deepEqual([before.partner_list_changed, before.outside], [false, []]);
-  const item = (company_code, document_number, amount) => ({
+  // The first two are in EUR; the third is in pounds and has no rate.
+  const item = (company_code, document_number, amount, pounds = false) => ({
     load_id, company_code, document_number, fiscal_year: '2025', item: '001', reason: 'OUTSIDE_BY_LIST', currency_code: 'EUR', amount,
+    document_currency: pounds ? 'GBP' : 'EUR', document_amount: amount, eur_eurx: pounds ? null : amount,
+    eur_eurx_reason: pounds ? 'no_rate' : null, eur_date: '2025-01-10', eur_date_source: 'translation',
   });
   await db.run(INSERT.into('jod.core.IntercompanyExcluded').entries(
-    item('ZA01', '9900000001', '10.50'), item('ZA01', '9900000002', '-0.25'), item('ZB01', '9900000003', '7.00')));
+    item('ZA01', '9900000001', '10.50'), item('ZA01', '9900000002', '-0.25'), item('ZB01', '9900000003', '7.00', true)));
   assert.deepEqual((await overview('both')).outside, [{ currency: 'EUR', amount: '17.25', lines: 3 }]);
   assert.deepEqual((await overview('one')).outside, [{ currency: 'EUR', amount: '10.25', lines: 2 }]);
 
   await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,700001,ZA01,CONFIRMED');
   assert.equal((await overview('both')).partner_list_changed, true);
+});
+
+// Group currency EUR. The stored amounts are made up: every line at a rate of 1, except the yen sale, which has none.
+const eur = { currency_view: 'EUR' };
+const cell = (row, name) => row.eur.find((found) => found.name === name).eur;
+
+test('EUR is refused until the version has its figures, and nothing changes without asking for it', async () => {
+  const refused = await act('both', 'overview', { companies: 'all', ...eur });
+  assert.deepEqual([refused.status, refused.body.error.code], [424, 'EurNotAvailable']);
+  const plain = await overview('both');
+  assert.ok(!('group_eur' in plain) && !('eur_totals' in plain) && plain.pairs.every((row) => !row.eur?.length));
+
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+  for (const line of lines) {
+    const none = line.currency_code === 'JPY';
+    await db.run(UPDATE('jod.core.IntercompanyLines').set({
+      eur_eurx: none ? null : Number(line.amount).toFixed(2), eur_eurx_reason: none ? 'no_rate' : null,
+      eur_date: '2025-01-10', eur_date_source: 'translation',
+    }).where({ load_id, line_no: line.line_no }));
+  }
+  await db.run(INSERT.into('jod.core.EurRatesUsed').entries({
+    load_id, measure: 'intercompany', rate_type: 'EURX', currency: 'BHD', rate_date: '2025-01-10', used_type: 'EURX',
+    direction: 'wanted', valid_from: '2025-01-01', rate: '2.5', factor_from: '1', factor_to: '1', old: false, factors_differ: false,
+  }));
+  await db.run(INSERT.into('jod.mart.EurStatus').entries(
+    { measure: 'intercompany', version: staged.version, rate_type: 'EURX', state: 'incomplete', reason: 'made up' }));
+});
+
+test('in EUR each figure says whether it is complete, and the result stays the one of the document currency', async () => {
+  const body = await overview('both', eur);
+  assert.deepEqual([body.group_eur.rate_type, body.group_eur.eur_status, body.group_eur.oldest_rate], ['EURX', 'incomplete', '2025-01-01']);
+  const euro = of(body.pairs, 'ZB01', 'ZA01', 'EUR');
+  assert.deepEqual([cell(euro, 'bought').state, cell(euro, 'bought').total, cell(euro, 'sold').total, euro.eur_difference, euro.outcome],
+    ['ready', '2205.00', '2150.00', '55.00', 'NOT_SETTLED']);
+  // The amounts in document currency are the same as before.
+  assert.deepEqual(amounts(euro), ['BOTH', '2205.00', '2150.00', '55.00', 'NOT_SETTLED', '1500.00']);
+  const yen = cell(of(body.pairs, 'ZB01', 'ZA01', 'JPY'), 'sold');
+  assert.deepEqual([yen.state, yen.total ?? null, yen.lines_without_rate], ['none', null, 1]);
+  assert.deepEqual(yen.not_converted.map((row) => [row.currency, row.amount, row.lines, row.reason]), [['JPY', '5000', 1, 'no_rate']]);
+  // One total over every currency, never called complete while a line is left out.
+  const sold = body.eur_totals.find((row) => row.figure === 'SOLD' && row.state === 'CONFIRMED' && row.nature === 'ALL').eur;
+  assert.deepEqual([sold.state, sold.lines_without_rate], ['incomplete', 1]);
+  assert.match(sold.total, /^-?\d+\.\d{2}$/);
+
+  // What the partner list took out is in EUR too.
+  const out = body.outside_eur;
+  assert.deepEqual([out.state, out.total, out.lines, out.not_converted.map((row) => [row.currency, row.amount])],
+    ['incomplete', '10.25', 3, [['GBP', '7.00']]]);
+  assert.equal((await overview('one', eur)).outside_eur.state, 'ready');
+
+  const pair = (await act('both', 'pair', { seller: 'ZB01', buyer: 'ZA01', ...eur })).body;
+  assert.ok(pair.blocks.every((block) => block.eur.lines === block.lines));
+  assert.ok(pair.held_back.every((block) => block.eur.state === 'ready'));
+});
+
+test('the lines and the document give each line its EUR amount or why it has none', async () => {
+  const body = await linesOf('both', eur);
+  assert.deepEqual([body.eur.state, body.eur.total, body.total], ['ready', '2205.00', '2205.00']);
+  assert.ok(body.rows.every((row) => row.amount_eur === Number(row.amount).toFixed(2) && row.rate === null));
+  const dinars = (await linesOf('both', { currency: 'BHD', ...eur })).rows[0];
+  assert.deepEqual([Number(dinars.rate), dinars.rate_valid_from, dinars.rate_direction], [2.5, '2025-01-01', 'wanted']);
+  const yen = (await linesOf('both', { currency: 'JPY', figure: 'SOLD', nature: null, ...eur })).rows[0];
+  assert.deepEqual([yen.amount_eur, yen.missing_reason, yen.amount], [null, 'no_rate', '5000']);
+  const document = (await act('both', 'document', { ...figure, line_no: body.rows[0].line_no, ...eur })).body;
+  assert.ok(document.group_eur && document.lines.every((row) => row.amount_eur !== null && row.amount !== null));
+});
+
+test('with one company EUR tells only its own book, and a changed rate type or another view is refused', async () => {
+  const body = await overview('one', eur);
+  assert.deepEqual(of(body.pairs, 'ZB01', 'ZA01', 'EUR').eur.map((found) => found.name).filter((name) => /sold/.test(name)), []);
+  assert.equal(of(body.pairs, 'ZB01', 'ZA01', 'EUR').eur_difference ?? null, null);
+  assert.ok(!/2150\.00/.test(JSON.stringify(body)));
+  const changed = await act('both', 'overview', { companies: 'all', ...eur, expected_rate_type: 'M' });
+  assert.deepEqual([changed.status, changed.body.error.code], [409, 'RateTypeChanged']);
+  assert.equal((await act('both', 'pair', { seller: 'ZB01', buyer: 'ZA01', currency_view: 'USD' })).status, 400);
+});
+
+const file = async (user, data = {}) => {
+  const { companies = 'all', format = 'csv', version = staged.version, extra = '' } = data;
+  return call(user, `intercompany/exportPairs(companies='${companies}',format='${format}',expected_version=${version}${extra})`);
+};
+const tableOf = (body) => {
+  const lines = String(body).replace(/^\uFEFF/, '').split('\r\n').filter(Boolean);
+  const [head, ...rows] = lines.filter((line) => !line.startsWith('# ')).map((line) => line.split(','));
+  return { notes: lines.filter((line) => line.startsWith('# ')),
+    rows: rows.map((row) => Object.fromEntries(head.map((name, i) => [name, row[i]]))) };
+};
+
+test('the pair table as a file holds the screen\'s rows, each company\'s country, and an audit row', async () => {
+  await db.run(INSERT.into('jod.raw.T001').entries(
+    { load_id, source: 'synthetic', MANDT: '300', BUKRS: 'ZA01', LAND1: 'QA' },
+    { load_id, source: 'synthetic', MANDT: '300', BUKRS: 'ZB01', LAND1: 'QB' }));
+  const events = () => db.run(SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'IntercompanyService.Pairs' }));
+  const before = (await events()).length;
+  const screen = await overview('both');
+  const response = await file('both');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-disposition'), /jod_intercompany-pairs_v\d+\.csv/);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const { rows, notes } = tableOf(response.body);
+  assert.equal(rows.length, screen.pairs.length);
+  const row = rows.find((found) => found.seller === 'ZB01' && found.buyer === 'ZA01' && found.currency === 'EUR' && found.state === 'CONFIRMED');
+  assert.deepEqual([row.seller_country, row.buyer_country, row.books, row.sold, row.bought, row.difference, row.outcome, row.paid],
+    ['QB', 'QA', 'BOTH', '2150.00', '2205.00', '55.00', 'NOT_SETTLED', '1500.00']);
+  assert.ok(notes.includes(`# row_count,${rows.length}`));
+  const out = screen.outside.map((found) => `${found.currency} ${found.amount} (${found.lines} ${found.lines === 1 ? 'line' : 'lines'})`).join('; ');
+  assert.ok(out && notes.includes(`# left_out_by_group_partner_list,${out}`), notes.join('|'));
+  const [event, ...more] = (await events()).slice(before);
+  assert.deepEqual([event.user_id, event.row_count, event.version, more.length], ['both', rows.length, staged.version, 0]);
+
+  const excel = await file('both', { format: 'xlsx' });
+  assert.equal(excel.status, 200);
+  assert.match(excel.headers.get('content-type'), /spreadsheetml/);
+});
+
+test('the file of a person with one company holds nothing of the other book, and no access means no file', async () => {
+  const response = await file('one');
+  assert.equal(response.status, 200);
+  const { rows } = tableOf(response.body);
+  const row = rows.find((found) => found.seller === 'ZB01' && found.buyer === 'ZA01' && found.currency === 'EUR');
+  assert.deepEqual([row.books, row.sold, row.bought, row.difference, row.outcome, row.paid], ['BUYER', '', '2205.00', '', '', '1500.00']);
+  assert.ok(!/250150|2150\.00/.test(String(response.body)));
+  assert.equal((await file('outsider')).status, 424); // as the overview: nothing is published for those companies
+  assert.equal((await file('one', { companies: 'ZB01' })).status, 403);
+  assert.equal((await file('both', { version: staged.version + 1 })).status, 409);
+  assert.equal((await file('both', { format: 'pdf' })).status, 400);
+});
+
+test('in group EUR the file holds the EUR answer: no amount for a figure that is not complete, and it is named', async () => {
+  const screen = await overview('both', eur);
+  const view = ",currency_view='EUR',expected_rate_type=''";
+  const response = await file('both', { extra: view });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-disposition'), /jod_intercompany-pairs-eur_v\d+\.csv/);
+  const { rows, notes } = tableOf(response.body);
+  assert.equal(rows.length, screen.pairs.length);
+  const find = (currency) => rows.find((row) => row.seller === 'ZB01' && row.buyer === 'ZA01' && row.booked_currency === currency);
+  const complete = find('EUR');
+  assert.deepEqual([complete.sold_eur, complete.bought_eur, complete.difference_eur, complete.incomplete, complete.currency],
+    ['2150.00', '2205.00', '55.00', '', undefined]);
+  const yen = find('JPY');
+  assert.deepEqual([yen.sold_eur, yen.difference_eur, yen.incomplete, yen.outcome], ['', '', 'sold', 'SELLER_ONLY']);
+  assert.ok(notes.includes('# amounts_in,EUR') && notes.some((line) => line.startsWith('# rate_type,')));
+  assert.ok(notes.some((line) => /^# lines_without_rate,[1-9]/.test(line)));
+  const changed = await file('both', { extra: ",currency_view='EUR',expected_rate_type='M'" });
+  assert.deepEqual([changed.status, changed.body.error.code], [409, 'RateTypeChanged']);
+});
+
+const pairExports = () => db.run(SELECT.from('jod.audit.Events').where({ action: 'export', subject: 'IntercompanyService.Pairs' }));
+
+test('inside a $batch the pair file is refused, and the rest of the batch is answered', async () => {
+  const recorded = (await pairExports()).length;
+  const answer = await call('both', 'intercompany/$batch', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: globalThis.AbortSignal.timeout(15000),
+    body: JSON.stringify({ requests: [
+      { id: '1', method: 'GET', url: `exportPairs(companies='all',format='csv',expected_version=${staged.version})` },
+      { id: '2', method: 'POST', url: 'overview', headers: { 'content-type': 'application/json' }, body: { companies: 'all' } },
+    ] }),
+  });
+  assert.equal(answer.status, 200);
+  const [refused, read] = ['1', '2'].map((id) => answer.body.responses.find((response) => response.id === id));
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error.message, /on its own/);
+  assert.equal(read.status, 200);
+  assert.equal((await pairExports()).length, recorded, 'nothing was recorded');
+});
+
+test('a version published while the pair file is made refuses it', async () => {
+  // Published between the answer and the second look at the live version: after the last thing the answer reads.
+  let publish = false;
+  db.after('READ', 'jod.core.IntercompanyPoints', async () => {
+    if (!publish) return;
+    publish = false;
+    const key = { measure: 'intercompany', version: staged.version };
+    const later = (row) => ({ ...row, version: staged.version + 1, ...(row.load_id ? { load_id: 'made-up-later' } : {}) });
+    for (const table of ['jod.mart.Versions', 'jod.mart.ControlTotals']) {
+      await db.run(INSERT.into(table).entries((await db.run(SELECT.from(table).where(key))).map(later)));
+    }
+    await db.run(UPDATE('jod.mart.Active').set({ version: staged.version + 1 }).where({ measure: 'intercompany' }));
+  });
+  const recorded = (await pairExports()).length;
+  publish = true;
+  const response = await file('both');
+  assert.equal(publish, false, 'the new version was published during the request');
+  assert.deepEqual([response.status, response.body.error?.code], [409, 'VersionChanged']);
+  assert.equal((await pairExports()).length, recorded, 'nothing was recorded');
 });
 
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {
@@ -280,4 +469,6 @@ test('a changed account list is told, and a stored total that no longer agrees w
     assert.deepEqual([body.state, body.version], ['WAITING', staged.version]);
     assert.ok(!body.pairs?.length && !body.totals?.length && !body.blocks?.length && !body.rows?.length);
   }
+  const refused = await file('both');
+  assert.deepEqual([refused.status, refused.body.error.code], [422, 'TotalsDoNotAgree']);
 });

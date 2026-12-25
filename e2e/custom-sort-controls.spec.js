@@ -189,9 +189,10 @@ test('Payables Ageing sorts exact total_text client-side, resets server sorts an
   await page.route(/\/odata\/v4\/payables-ageing\//, (route) => {
     const url = new URL(route.request().url());
     const query = url.searchParams;
-    requests.push({ path: url.pathname, query });
     const entity = url.pathname.endsWith('/Coverage') ? 'Coverage' : url.pathname.endsWith('/Groups') ? 'Groups' : null;
+    // Only the reads of rows are counted: the EUR totals the page also asks for are a function, with nothing to sort.
     if (!entity) return route.continue();
+    requests.push({ path: url.pathname, query });
     const source = entity === 'Coverage' ? coverage : groups;
     const selected = query.get('companies');
     const scoped = selected === 'all' ? source : source.filter((row) => selected.split(',').includes(row.company_code));

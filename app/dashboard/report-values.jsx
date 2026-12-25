@@ -23,7 +23,7 @@ export const REPORT_NUMBER_STYLES = `
 .report-number { display: inline-flex; min-width: 0; max-width: 100%; font-variant-numeric: tabular-nums lining-nums; }
 .report-number-visible { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; min-width: 0; max-width: 100%; }
 .report-number-display { white-space: nowrap; }
-.report-number-exact, .report-number-state-note { font-size: 10px; line-height: 1.35; font-weight: 400; color: var(--text-muted-strong, var(--muted)); white-space: normal; text-align: right; }
+.report-number-exact, .report-number-state-note { font-size: 12px; line-height: 1.35; font-weight: 400; color: var(--text-muted-strong, var(--muted)); white-space: normal; text-align: right; }
 .report-number-skeleton { display: inline-block; min-width: 72px; height: 1.1em; border-radius: 4px; background: var(--panel2, var(--mist, #edf2f8)); }
 .report-number-state { color: var(--text-muted-strong, var(--muted)); font-weight: 500; white-space: normal; }
 .report-number[data-state="error"], .report-number[data-state="denied"] { color: var(--bad, var(--danger, #b42318)); }

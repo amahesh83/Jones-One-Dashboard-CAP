@@ -18,7 +18,7 @@ export default `
 .needs-error { max-width: 960px; margin: 0 0 var(--s4); color: var(--text); font-size: 12px; line-height: 1.55; }
 .needs-error p { margin: 6px 0; }
 .needs-error .btn { margin-top: 6px; }
-.needs-version { margin: 0 0 14px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.needs-version { margin: 0 0 14px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .needs-version strong { color: var(--text); }
 .needs-summary-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s4); margin: 0 0 var(--s4); color: var(--text); font-size: 16px; font-weight: 700; }
 
@@ -49,21 +49,21 @@ export default `
 .needs-task-copy strong { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .needs-task-copy small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .needs-task-count { margin-left: auto; flex: 0 0 auto; padding-left: 8px; color: var(--text); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.needs-task-count small { display: block; color: var(--muted); font-size: 10px; font-weight: 500; text-align: right; }
+.needs-task-count small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; text-align: right; }
 .needs-task-detail { margin: 0 0 6px 46px; }
 .needs-task-detail summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 650; }
 .needs-task-detail p { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .needs-task-detail p strong { color: var(--text); }
 .needs-origin-note { margin: 12px 0 0; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); color: var(--text); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .needs-unavailable { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
-.needs-unavailable h3 { margin: 0 0 6px; color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.needs-unavailable h3 { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .needs-unavailable-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .needs-unavailable-item { display: flex; min-width: 0; align-items: flex-start; gap: 10px; }
 .needs-unavailable-item .needs-task-badge { width: 30px; height: 30px; flex-basis: 30px; border-radius: 10px; }
 .needs-unavailable-copy { display: grid; min-width: 0; flex: 1 1 auto; gap: 2px; }
 .needs-unavailable-copy strong { color: var(--text); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .needs-unavailable-copy small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.needs-awaiting-tag { flex: 0 0 auto; padding: 3px 7px; border: 1px solid var(--border2); border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 10px; font-weight: 600; white-space: nowrap; }
+.needs-awaiting-tag { flex: 0 0 auto; padding: 3px 7px; border: 1px solid var(--border2); border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
 
 .needs-overdue-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .needs-overdue-list li { border-bottom: 1px solid var(--border); }
@@ -72,7 +72,7 @@ export default `
 .needs-overdue-row:hover { background: var(--surface-soft); }
 .needs-overdue-static { cursor: default; flex-wrap: wrap; }
 .needs-overdue-static:hover { background: transparent; }
-.needs-overdue-note { flex: 1 1 100%; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.needs-overdue-note { flex: 1 1 100%; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .needs-overdue-copy { display: grid; min-width: 0; flex: 1 1 auto; gap: 2px; }
 .needs-overdue-copy strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .needs-overdue-copy small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -82,12 +82,12 @@ export default `
 .needs-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .needs-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 12px; }
 .needs-table th, .needs-table td { padding: 10px var(--s3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; white-space: nowrap; color: var(--text); }
-.needs-table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); color: var(--muted); font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; }
+.needs-table thead th { position: sticky; top: var(--topbar-height, 64px); z-index: 2; background: var(--panel-solid); color: var(--muted); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; }
 .needs-table tbody th { font-weight: 650; }
 .needs-table tbody tr:last-child th, .needs-table tbody tr:last-child td { border-bottom: 0; }
 .needs-table .amount { text-align: right; font-variant-numeric: tabular-nums; }
-.needs-coverage { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
-.needs-note { max-width: 960px; margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.needs-coverage { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.needs-note { max-width: 960px; margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
 .needs-actions { margin-top: var(--s4); }
 /* Compact spacing preference (jod-density / data-density). Colours are unchanged, so
    settled light and dark contrast is unaffected. */
@@ -104,7 +104,7 @@ export default `
   .needs-head h1 { font-size: 1.85rem; }
   .needs-sub { font-size: 12px; }
   .needs-panel { padding: 16px; }
-  .needs-table { min-width: 720px; font-size: 11px; }
+  .needs-table { min-width: 720px; font-size: 12px; }
   .needs-table th, .needs-table td { padding: 8px; }
   .needs-summary-line { font-size: 14px; }
   .needs-task-detail, .needs-task-destination { margin-left: 0; }

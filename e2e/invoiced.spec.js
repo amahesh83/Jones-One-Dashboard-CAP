@@ -626,3 +626,48 @@ test('Invoiced target report shell: back link, question, date semantics, coverag
   await search.fill('');
   await expect(rows.getByRole('cell', { name: 'DOC-OTHER', exact: true })).toBeVisible();
 });
+
+test('AUD-59: the company chart and table start with eight companies, keep the chosen one and can show all', async ({ page }) => {
+  const totals = Array.from({ length: 20 }, (_, index) => ({ company_code: `C${String(index + 1).padStart(3, '0')}`,
+    basis: 'LOCAL', currency: 'BHD', origin: 'PO', total: '10.00', lines: 1 }));
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: {
+    readiness: 'ready', version: 12, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [], totals } }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: { version: 12, not_published: [], groups: [] } }));
+  await page.goto('/#/report/invoiced');
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'All companies I can access' }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const chart = page.getByRole('region', { name: 'Invoiced by company' });
+  const bars = chart.locator('.company-bar-row');
+  await expect(bars).toHaveCount(8);
+  await expect(chart.locator('tbody tr')).toHaveCount(8);
+  await expect(chart.getByRole('status')).toHaveText('8 of 20 companies, in order of company code');
+  await chart.getByRole('button', { name: 'Show all 20 companies' }).click();
+  await expect(bars).toHaveCount(20);
+  await expect(chart.locator('tbody tr')).toHaveCount(20);
+  // A chosen company stays in sight when the list is short again.
+  await bars.nth(14).click();
+  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+  await expect(bars).toHaveCount(8);
+  await expect(chart.getByRole('button', { name: /^C015 / })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('AUD-59: an unresolved origin in a company that is not listed is named as such', async ({ page }) => {
+  const totals = Array.from({ length: 12 }, (_, index) => ({ company_code: `C${String(index + 1).padStart(3, '0')}`,
+    basis: 'LOCAL', currency: 'BHD', origin: 'PO', total: '10.00', lines: 1 }));
+  totals.push({ company_code: 'C011', basis: 'LOCAL', currency: 'BHD', origin: 'UNKNOWN', total: '5.00', lines: 1 });
+  await page.route(/\/odata\/v4\/invoiced\/summary\(/, (route) => route.fulfill({ json: {
+    readiness: 'ready', version: 12, covered_from: '2026-01-01', covered_to: '2026-03-31', not_published: [], totals } }));
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: { version: 12, not_published: [], groups: [] } }));
+  await page.goto('/#/report/invoiced');
+  await openScope(page);
+  await page.getByRole('checkbox', { name: 'All companies I can access' }).check();
+  await page.getByRole('button', { name: 'Show' }).click();
+  const chart = page.getByRole('region', { name: 'Invoiced by company' });
+  const note = chart.locator('.invoiced-unresolved-note');
+  await expect(note).toContainText('Unresolved origins: 1 total group');
+  await expect(note).toContainText('Some belong to companies not listed here');
+  await chart.getByRole('button', { name: 'Show all 12 companies' }).click();
+  await expect(note).not.toContainText('not listed here');
+  await expect(chart.locator('tbody tr')).toHaveCount(13);
+});

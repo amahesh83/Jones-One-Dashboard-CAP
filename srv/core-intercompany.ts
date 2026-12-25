@@ -6,9 +6,11 @@ import type { RateBook } from './group-currency.ts';
 import { eurColumns } from './measures/intercompany-eur.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, type Decimal } from './measures/decimal.ts';
 import type { IntercompanyResult, Line } from './measures/intercompany.ts';
+import type { Partner, PartnerPoint } from './measures/intercompany-partners.ts';
 
 const TABLES = ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
-  'IntercompanyExcluded'];
+  'IntercompanyExcluded', 'IntercompanyPartners',
+  'IntercompanyBuilds'];
 const ZERO = parseDecimal('0');
 const sum = (values: string[]): Decimal => values.reduce((total, value) => addDecimal(total, parseDecimal(value)), ZERO);
 const equals = (value: string | null, expected: Decimal, held: boolean): boolean =>
@@ -73,7 +75,8 @@ export function tieProblems(result: IntercompanyResult): string[] {
 }
 
 /** `book` is the load's SAP rates; with none, the EUR columns stay empty. */
-export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null): Promise<void> {
+export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null,
+  built: { partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; account_groups_set?: boolean } = { partners: [], points: [] }): Promise<void> {
   const problems = tieProblems(result);
   if (problems.length) throw new Error(`Intercompany totals do not tie: ${problems.slice(0, 5).join('; ')}`.slice(0, 500));
 
@@ -106,11 +109,19 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
     IntercompanyPairs: result.pairs.map(({ currency, result: outcome, reason, ...pair }) =>
       ({ ...pair, currency_code: currency, outcome, outcome_reason: reason })),
     IntercompanyPoints: [...result.points.map((point) => ({ code: point.code, line_no: point.line })),
-      ...result.unconfirmed_accounts.map((row) => ({ code: 'ACCOUNT_NOT_CONFIRMED', line_no: null, chart: row.chart, account: row.account }))]
+      ...result.unconfirmed_accounts.map((row) => ({ code: 'ACCOUNT_NOT_CONFIRMED', line_no: null, chart: row.chart, account: row.account })),
+      ...built.points.map((point) => ({ code: point.code, line_no: null, side: point.side, partner_number: point.number }))]
       .map((row, seq) => ({ seq, ...row })),
     IntercompanyExcluded: result.excluded.map((row) => ({
       company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: row.reason,
     })),
+    IntercompanyPartners: built.partners.map((partner) => ({
+      side: partner.side, partner_number: partner.number, partner_company: partner.company, state: partner.state,
+      evidence: partner.evidence.join(' ').slice(0, 255),
+    })),
+    // What the report was built with, so that a screen can say when a changed account list needs a new build.
+    IntercompanyBuilds: [{ account_list_version: built.account_list_version ?? '',
+      account_groups_set: built.account_groups_set ?? false, built_at: new Date().toISOString() }],
   };
 
   const { SELECT, INSERT } = (cds as any).ql;

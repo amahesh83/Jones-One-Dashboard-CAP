@@ -339,7 +339,7 @@ dialog.rules-drawer :is(a, button, summary):focus-visible {
   border-radius: 6px;
   background: var(--ad-paper, #ffffff);
   color: var(--ad-teal, #008472);
-  font-size: .74rem;
+  font-size: .75rem;
   font-weight: 650;
   line-height: 1.4;
 }
@@ -445,7 +445,7 @@ dialog.rules-drawer::backdrop { background: #07183266; backdrop-filter: blur(2px
 .rules-meta div { display: grid; gap: 2px; min-width: 0; }
 .rules-meta dt {
   color: var(--ad-sub, #556680);
-  font-size: .74rem;
+  font-size: .75rem;
   font-weight: 650;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -510,7 +510,7 @@ dialog.rules-drawer::backdrop { background: #07183266; backdrop-filter: blur(2px
 }
 .rules-tech-list { display: grid; gap: 8px; margin: 6px 0 0; padding: 0; min-width: 0; }
 .rules-tech-list div { display: grid; gap: 2px; min-width: 0; }
-.rules-tech-list dt { color: var(--ad-sub, #556680); font-size: .74rem; font-weight: 650; }
+.rules-tech-list dt { color: var(--ad-sub, #556680); font-size: .75rem; font-weight: 650; }
 .rules-tech-list dd {
   margin: 0;
   color: var(--ad-ink, #142340);
@@ -543,7 +543,7 @@ dialog.rules-drawer::backdrop { background: #07183266; backdrop-filter: blur(2px
     clip: auto;
     white-space: normal;
     color: var(--ad-sub, #556680);
-    font-size: .72rem;
+    font-size: .75rem;
     font-weight: 650;
     letter-spacing: .04em;
     text-transform: uppercase;

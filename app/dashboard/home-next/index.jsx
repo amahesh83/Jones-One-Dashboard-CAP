@@ -14,6 +14,7 @@ import { Companies } from './companies.jsx';
 import { useCompanyHistory } from './company-history.js';
 import { Months } from './months.jsx';
 import { useMeasure } from './data.js';
+import { cutsAMonth } from './trend-model.js';
 import { moneyText } from './money.js';
 import { HOME_FIGURES, chosenCodes, figureView } from './model.js';
 import { Trend } from './trend.jsx';
@@ -149,6 +150,8 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
 
 // The parts that show figures. They share one read per measure, so a figure and its column can never differ.
 const MONTHLY = Object.freeze({ url: 'odata/v4/invoiced/monthly', periodic: true });
+const PAID_MONTHS = Object.freeze({ url: 'odata/v4/paid/monthly', periodic: true });
+const COMMITTED_MONTHS = Object.freeze({ url: 'odata/v4/committed/monthly', periodic: true });
 // Line counts by origin, for the share without a PO. No money is read from it.
 const ORIGINS = Object.freeze({ url: 'odata/v4/invoiced/summary', periodic: true });
 
@@ -160,7 +163,11 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   const committed = useMeasure(HOME_FIGURES[2], view);
   const open = useMeasure(HOME_FIGURES[3], view);
   const reads = { invoiced, paid, committed, open };
-  const [monthly, retryMonthly] = useMeasure(MONTHLY, view);
+  const monthly = {
+    invoiced: useMeasure(MONTHLY, view),
+    paid: useMeasure(PAID_MONTHS, view),
+    committed: useMeasure(COMMITTED_MONTHS, view),
+  };
   const [origins, retryOrigins] = useMeasure(ORIGINS, view);
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   const figures = HOME_FIGURES.map((figure) => {
@@ -169,24 +176,29 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   });
   const picked = companies.filter((company) => chosen.includes(company.code));
   const mix = mixView(origins, picked);
+  // Each series by month sits beside its own figure: the same version, and the same companies left out.
+  const series = figures.slice(0, 3).map(({ figure, result }) => {
+    const [state, retry] = monthly[figure.key];
+    return {
+      key: figure.key, label: figure.label, state, figure: result, onRetry: retry,
+      onReload: () => { reads[figure.key][1](); retry(); },
+    };
+  });
   return (
     <>
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
         coverage={coverage} onCoverage={setCoverage} />
       <div className="hn-row">
-      <Trend state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
-        figure={figures[0].result}
-        missing={figures[0].result.missing} bars={chartMode === 'bars'}
-        companies={companies.filter((company) => chosen.includes(company.code))}
-        exactFirst={amountMode === 'exact'} preferences={numberPreferences} />
+      <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
+        bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} />
       <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
         onNavigate={onNavigate} onMissing={() => setCoverage(true)} />
       </div>
       {chosen.length === 1 && (
-        <Months state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
-          figure={figures[0].result} company={companies.find((company) => company.code === chosen[0])}
-          canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences} />
+        <Months series={series} company={companies.find((company) => company.code === chosen[0])}
+          canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences}
+          wholeMonths={cutsAMonth(view.from, view.to)} />
       )}
       {chosen.length > 1 && (
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}

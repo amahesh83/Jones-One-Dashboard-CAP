@@ -84,6 +84,9 @@ view InvoiceLinesEur as
   select from core.InvoiceLines as line
   inner join Versions as batch
     on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  left join core.EurRatesUsed as used
+    on used.load_id = line.load_id and used.measure = 'invoiced' and used.rate_type = 'EURX'
+    and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
   {
     key batch.version,
     key line.company_code,
@@ -100,12 +103,21 @@ view InvoiceLinesEur as
         line.eur_original as original_amount,
         line.eur_original_currency as original_currency,
         line.eur_date,
-        line.eur_date_source
+        line.eur_date_source,
+        used.rate,
+        used.valid_from as rate_valid_from,
+        used.used_type as rate_type_used,
+        used.direction as rate_direction,
+        used.factor_from as rate_factor_from,
+        used.factor_to as rate_factor_to
   }
   union all
   select from core.InvoiceLines as line
   inner join Versions as batch
     on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  left join core.EurRatesUsed as used
+    on used.load_id = line.load_id and used.measure = 'invoiced' and used.rate_type = 'M'
+    and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
   {
     key batch.version,
     key line.company_code,
@@ -122,12 +134,21 @@ view InvoiceLinesEur as
         line.eur_original as original_amount,
         line.eur_original_currency as original_currency,
         line.eur_date,
-        line.eur_date_source
+        line.eur_date_source,
+        used.rate,
+        used.valid_from as rate_valid_from,
+        used.used_type as rate_type_used,
+        used.direction as rate_direction,
+        used.factor_from as rate_factor_from,
+        used.factor_to as rate_factor_to
   }
   union all
   select from core.InvoiceLines as line
   inner join Versions as batch
     on batch.load_id = line.load_id and batch.measure = 'invoiced' and batch.status = 'checked'
+  left join core.EurRatesUsed as used
+    on used.load_id = line.load_id and used.measure = 'invoiced' and used.rate_type = 'P'
+    and used.currency = line.eur_original_currency and used.rate_date = line.eur_date
   {
     key batch.version,
     key line.company_code,
@@ -144,5 +165,11 @@ view InvoiceLinesEur as
         line.eur_original as original_amount,
         line.eur_original_currency as original_currency,
         line.eur_date,
-        line.eur_date_source
+        line.eur_date_source,
+        used.rate,
+        used.valid_from as rate_valid_from,
+        used.used_type as rate_type_used,
+        used.direction as rate_direction,
+        used.factor_from as rate_factor_from,
+        used.factor_to as rate_factor_to
   };

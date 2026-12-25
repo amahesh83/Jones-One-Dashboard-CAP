@@ -87,7 +87,7 @@ export default `
 .allocation .allocation-scroll-cue {
   margin: 0 0 6px;
   color: var(--text-muted-strong, var(--sub, var(--muted)));
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 .allocation .allocation-table-block { min-width: 0; max-width: 100%; }
@@ -122,7 +122,7 @@ export default `
 .allocation .allocation-table thead th {
   border-top: 0;
   color: var(--text-muted-strong, var(--sub, var(--muted)));
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   background: var(--surface-soft, var(--mist, var(--panel2)));
   white-space: nowrap;
@@ -158,7 +158,7 @@ export default `
 }
 .allocation .allocation-note-head strong { font-weight: 700; }
 .allocation .allocation-note code {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted-strong, var(--sub, var(--muted)));
 }
 .allocation .allocation-note p { margin: 0; }
@@ -255,7 +255,7 @@ export default `
 .allocation .allocation-dialog-facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
 .allocation .allocation-dialog-facts dt {
   color: var(--text-muted-strong, var(--sub, var(--muted)));
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .06em;

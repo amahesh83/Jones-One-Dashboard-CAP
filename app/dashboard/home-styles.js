@@ -81,7 +81,7 @@ export default `
 .jo-tag.warn { color: color-mix(in srgb, var(--jo-amber) 78%, var(--jo-ink)); background: color-mix(in srgb, var(--jo-amber) 8%, var(--jo-paper)); }
 .jo-cellbtn { cursor: pointer; }
 .jo-cellbtn:hover { text-decoration: underline; }
-.jo-tag small { font-size: .68rem; font-weight: 500; padding-left: 2px; }
+.jo-tag small { font-size: .75rem; font-weight: 500; padding-left: 2px; }
 .jo-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--c, #3b69ef); flex: none; }
 .jo-dotlabel { display: inline-flex; align-items: center; gap: 7px; font-size: .84rem; color: var(--jo-sub); }
 .jo-legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; }
@@ -149,7 +149,7 @@ export default `
 .jo-tasktext strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .jo-tasktext small { display: block; font-size: .78rem; font-weight: 400; color: var(--jo-sub); line-height: 1.4; }
 .jo-item > b { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.jo-item > b small { font-weight: 500; color: var(--jo-sub); font-size: .72rem; }
+.jo-item > b small { font-weight: 500; color: var(--jo-sub); font-size: .75rem; }
 .jo-item .jo-ico:last-child { width: 16px; height: 16px; margin-left: 0; }
 
 /* Financials */
@@ -162,7 +162,7 @@ export default `
 .jo-moneycard > b { font-size: clamp(1.07rem, 1.65vw, 1.56rem); letter-spacing: -.025em; overflow-wrap: anywhere; max-width: 100%; font-weight: 680; }
 .jo-moneycard small { font-size: .8rem; color: var(--jo-sub); line-height: 1.4; overflow-wrap: anywhere; }
 .jo-moneycard small.jo-period { color: var(--jo-ink); font-weight: 600; }
-.jo-company-table small.jo-period { display: block; margin-top: 2px; font-size: .74rem; font-weight: 400; color: var(--jo-sub); }
+.jo-company-table small.jo-period { display: block; margin-top: 2px; font-size: .75rem; font-weight: 400; color: var(--jo-sub); }
 .jo-company-table td small.jo-period { white-space: normal; max-width: 10rem; margin-left: auto; }
 .jo-company-table td small.jo-period > span { white-space: nowrap; }
 .jo-moneycard:hover, .jo-moneycard.picked { border-color: var(--jo-blue); background: var(--jo-shade); }
@@ -201,7 +201,7 @@ export default `
 .jo-sortbtn { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 560; cursor: pointer; white-space: nowrap; }
 .jo-sortbtn:hover { color: var(--jo-blue); text-decoration: underline; }
 .jo-company { display: flex; align-items: center; gap: 10px; text-align: left; line-height: 1.2; min-width: 0; }
-.jo-badge { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, #3669ee 8%, var(--jo-paper)); font-size: .74rem; color: color-mix(in srgb, #3669ee 70%, var(--jo-ink)); font-weight: 720; flex: none; }
+.jo-badge { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, #3669ee 8%, var(--jo-paper)); font-size: .75rem; color: color-mix(in srgb, #3669ee 70%, var(--jo-ink)); font-weight: 720; flex: none; }
 .jo-company-text { min-width: 0; }
 .jo-company-name { display: block; font-weight: 570; overflow-wrap: anywhere; }
 .jo-company small { display: block; font-size: .76rem; margin-top: 4px; font-weight: 450; color: var(--jo-sub); }
@@ -279,7 +279,7 @@ export default `
   .jo-stack { gap: 14px; }
   .jo-charts { gap: 13px; }
   .jo-scopeband .jo-scopeband-meta { font-size: .75rem; }
-  .jo-ghit em { font-size: .7rem; }
+  .jo-ghit em { font-size: .75rem; }
 }
 @media (max-width: 700px) {
   .jo-rank { grid-template-columns: 1.7fr 1fr 64px; gap: 7px; padding-inline: 0; }
@@ -296,9 +296,9 @@ export default `
   .jo-card { padding: 13px 10px; gap: 6px; }
   .jo-card-row { font-size: .81rem; gap: 5px; }
   .jo-card .jo-icwell { width: 24px; height: 24px; }
-  .jo-card small { font-size: .73rem; }
+  .jo-card small { font-size: .75rem; }
   .jo-gframe { margin-left: 30px; }
-  .jo-gframe > span.jo-gtick { font-size: .67rem; }
+  .jo-gframe > span.jo-gtick { font-size: .75rem; }
   .jo-scopeband { padding: 9px; }
   .jo-scopeband-actions .jo-meta, .jo-scopeband-main .jo-scopeband-meta { display: none; }
   .jo-scopeband-btn { font-size: .78rem; }
@@ -310,7 +310,7 @@ export default `
   .jo-table th, .jo-table td { padding: 9px 10px; font-size: .8rem; }
   .jo-table th:first-child, .jo-table td:first-child { padding-left: 10px; }
   .jo-rank b { font-size: .82rem; }
-  .jo-ghit em { font-size: .64rem; }
+  .jo-ghit em { font-size: .75rem; }
 }
 @media (max-width: 430px) {
   .jo-cards { gap: 9px; }
@@ -321,7 +321,7 @@ export default `
   .jo-rank-position { display: none; }
   .jo-rank-row { grid-template-columns: minmax(60px, 1.3fr) minmax(40px, .8fr) 46px; }
   .jo-company-name { font-size: .8rem; }
-  .jo-company small { font-size: .68rem; }
+  .jo-company small { font-size: .75rem; }
   .jo-scopeband { flex-direction: column; align-items: stretch; }
 }
 @media (prefers-reduced-motion: reduce) {

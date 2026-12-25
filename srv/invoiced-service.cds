@@ -204,8 +204,12 @@ annotate InvoicedService.LinesEur with @(
   jod.export.order     : ['company_code', 'posting_date', 'document_key', 'line_key'],
   jod.export.columns   : ['company_code', 'posting_date', 'document_key', 'line_key', 'origin', 'event_kind',
     'amount_eur', 'currency', 'eur_status', 'original_amount', 'original_currency', 'rate_type', 'eur_date',
-    'eur_date_source']
+    'eur_date_source',
+    'rate', 'rate_valid_from', 'rate_type_used', 'rate_direction', 'rate_factor_from', 'rate_factor_to']
 ) {
+  rate             @jod.number: true;
+  rate_factor_from @jod.number: true;
+  rate_factor_to   @jod.number: true;
   amount_eur      @jod.currency: 'currency';
   original_amount @jod.currency: 'original_currency';
 }

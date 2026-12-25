@@ -29,6 +29,7 @@ import { MonthDetailDialog } from './compare-dialogs.jsx';
 import { datedText } from './date-format.js';
 import { SHORT_LIST, ShortListToggle, shortList } from './short-list.jsx';
 import { noStop } from './sentence.js';
+import { SUPPLIER_CLASS_ORIGIN_NOTE } from './report-notes.js';
 
 const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
 
@@ -812,7 +813,7 @@ function SupplierClassDetails({
       <h3>Spend by supplier class</h3>
       <p className="jo-note">
         Buckets exactly as returned by company, basis and currency; amounts only, no shares are calculated here.
-        Supplier-key mapping is not certified or reconciled to SAP.
+        Supplier-key mapping is not certified or reconciled to SAP. {SUPPLIER_CLASS_ORIGIN_NOTE}
       </p>
       {unreadable && <PanelState label="Supplier class breakdown" state={{ error: invoicedState.error }} onRefresh={onRefresh} />}
       {!invoicedState.loading && !unreadable && invoicedState.spendError && (

@@ -113,7 +113,7 @@ export default `
   min-width: 0;
 }
 .admin-setting-technical-list div { min-width: 0; }
-.admin-setting-technical-list dt { color: var(--ad-sub, #556680); font-size: .74rem; font-weight: 650; }
+.admin-setting-technical-list dt { color: var(--ad-sub, #556680); font-size: .75rem; font-weight: 650; }
 .admin-setting-technical-list dd { margin: 2px 0 0; font-size: .8rem; line-height: 1.45; overflow-wrap: anywhere; }
 .admin-setting-technical-list code {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;

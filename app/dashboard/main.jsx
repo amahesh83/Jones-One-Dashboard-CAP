@@ -242,7 +242,7 @@ const REPORT_STATUS_STYLES = `
 .availability-dot.dot-unpublished { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px solid #80b9fb; border-radius: 50%; background: transparent; }
 .availability-dot.dot-held { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 2px; background: #ffd790; }
 .availability-dot.dot-upcoming { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px dashed #c5d4e9; border-radius: 50%; background: transparent; }
-.availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 9px; line-height: 1.35; }
+.availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 12px; line-height: 1.35; }
 .availability-legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .availability-legend-note { flex-basis: 100%; }
 `;

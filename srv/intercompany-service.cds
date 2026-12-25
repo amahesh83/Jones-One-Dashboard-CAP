@@ -51,12 +51,19 @@ service IntercompanyService {
     name  : String(32);
     lines : Integer;
   }
+  type Amount {
+    currency : String(3);
+    amount   : String;
+    lines    : Integer;
+  }
   // A WAITING answer carries the state and the version only: the stored totals do not agree with the lines.
   type Overview {
     state                : String(8); // READY or WAITING
     version              : Integer;
     published_at         : Timestamp;
     account_list_changed : Boolean;   // the list was changed since this report was built
+    partner_list_changed : Boolean;   // the group partner list was changed since this report was built
+    outside              : many Amount; // invoices the partner list takes out, company currency
     account_groups_set   : Boolean;   // false: no account group was used as a sign of a group company
     companies            : many String(4);
     totals               : many Total;

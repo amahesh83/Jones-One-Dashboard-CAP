@@ -3,7 +3,8 @@
 import cds from '@sap/cds';
 import { addTo } from './group.ts';
 import type { RateBook } from './group-currency.ts';
-import { eurColumns } from './measures/intercompany-eur.ts';
+import { eurBuild } from './eur.ts';
+import { intercompanyEur } from './measures/intercompany-eur.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, type Decimal } from './measures/decimal.ts';
 import type { IntercompanyResult, Line } from './measures/intercompany.ts';
 import type { Partner, PartnerPoint } from './measures/intercompany-partners.ts';
@@ -76,7 +77,11 @@ export function tieProblems(result: IntercompanyResult): string[] {
 
 /** `book` is the load's SAP rates; with none, the EUR columns stay empty. */
 export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null,
-  built: { partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; account_groups_set?: boolean } = { partners: [], points: [] }): Promise<void> {
+  built: {
+    partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; partner_list_version?: string;
+    account_groups_set?: boolean;
+    outside?: { company: string; document: string; year: string; item: string; currency: string; amount: string }[];
+  } = { partners: [], points: [] }): Promise<void> {
   const problems = tieProblems(result);
   if (problems.length) throw new Error(`Intercompany totals do not tie: ${problems.slice(0, 5).join('; ')}`.slice(0, 500));
 
@@ -86,6 +91,8 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
   });
   for (const row of result.unlinked) linkOf.set(row.line, { link_no: null as unknown as number, match_label: row.label });
   const partNumbers = new Map<number, number>();
+  // None where the load holds no rates: then EUR comes with the next load.
+  const eur = book && eurBuild(book, load_id, 'intercompany');
 
   const rows: Record<string, Record<string, unknown>[]> = {
     IntercompanyLines: result.lines.map((line, line_no) => ({
@@ -98,7 +105,7 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       order_number: line.order, reference_text: line.reference, cross_company_number: line.cross_company_number,
       header_text: line.header_text, clearing_document: line.clearing_document,
       match_label: linkOf.get(line_no)?.match_label ?? null, link_no: linkOf.get(line_no)?.link_no ?? null,
-      ...(book ? eurColumns(line, book) : {}),
+      ...(eur ? intercompanyEur(eur, line) : {}),
     })),
     IntercompanyAccounts: result.accounts.map((part) => {
       const part_no = partNumbers.get(part.line) ?? 0;
@@ -112,15 +119,23 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       ...result.unconfirmed_accounts.map((row) => ({ code: 'ACCOUNT_NOT_CONFIRMED', line_no: null, chart: row.chart, account: row.account })),
       ...built.points.map((point) => ({ code: point.code, line_no: null, side: point.side, partner_number: point.number }))]
       .map((row, seq) => ({ seq, ...row })),
-    IntercompanyExcluded: result.excluded.map((row) => ({
-      company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: row.reason,
-    })),
+    IntercompanyExcluded: [
+      ...result.excluded.map((row) => ({
+        company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: row.reason,
+        currency_code: null, amount: null,
+      })),
+      ...(built.outside ?? []).map((row) => ({
+        company_code: row.company, document_number: row.document, fiscal_year: row.year, item: row.item, reason: 'OUTSIDE_BY_LIST',
+        currency_code: row.currency, amount: row.amount,
+      })),
+    ],
     IntercompanyPartners: built.partners.map((partner) => ({
       side: partner.side, partner_number: partner.number, partner_company: partner.company, state: partner.state,
       evidence: partner.evidence.join(' ').slice(0, 255),
     })),
     // What the report was built with, so that a screen can say when a changed account list needs a new build.
     IntercompanyBuilds: [{ account_list_version: built.account_list_version ?? '',
+      partner_list_version: built.partner_list_version ?? '',
       account_groups_set: built.account_groups_set ?? false, built_at: new Date().toISOString() }],
   };
 
@@ -133,5 +148,10 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
     for (const table of TABLES) {
       if (rows[table].length) await tx.run(INSERT.into(`jod.core.${table}`).entries(rows[table].map((row) => ({ load_id, ...row }))));
     }
+    // Shared by every measure with EUR, and cleared by measure on a rebuild.
+    const used = eur?.ratesUsed() ?? [];
+    const gaps = eur?.gaps() ?? [];
+    if (used.length) await tx.run(INSERT.into('jod.core.EurRatesUsed').entries(used));
+    if (gaps.length) await tx.run(INSERT.into('jod.core.EurGaps').entries(gaps));
   });
 }

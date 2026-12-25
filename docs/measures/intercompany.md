@@ -74,6 +74,18 @@ One record for each supplier or customer number. Evidence, in order:
   pair, every value shown.
 - A line `VBUND` alone never makes a number a group company.
 - A flag or account group without a company is "Group company, not identified": no pair.
+- The **Finance list** above is the **group partner list**, an app table an admin replaces on Admin Settings
+  with a CSV file: side, number, company, state and, if wanted, a note. State is PROPOSED, CONFIRMED or
+  OUTSIDE. The numbers are never written in the program or in the repository.
+- A listed number is a group company even when the list names no company, or one the load does not know:
+  "Group company, not identified", no pair. An unknown company code is also listed as a point. A list that
+  says CONFIRMED and names no company is confirmed as a group company.
+- **OUTSIDE** says the number is no group company. It wins over a trading partner alone: the number leaves
+  every figure, and the count and amount of its invoices and credit notes are told, in company currency.
+  Payments and special G/L items are not counted. Against an `IC` number, the internal flag or a listed
+  account group it is a conflict: the number stays, to be confirmed.
+- The list is read when the report is built, inside the load run. A published report is not rebuilt, so
+  upload the list before the load; the screen says when the list has changed since.
 - A flag value other than `Y` is listed as a point and not interpreted.
 - A missing flag never removes a company that another rule found. A supplier named by its `IC` number or
   trading partner with no `Y` is listed as a point for Finance.
@@ -102,8 +114,14 @@ One record for each supplier or customer number. Evidence, in order:
   described its own rule; Finance confirms this choice later.
 - The report is built only when the Paid figure of the same load passed its check. A refused Paid build
   leaves its lines stored, so the lines alone are not enough.
+- The group currency amount of a line is its document currency amount for every company (rule 2 of
+  [group-currency.md](group-currency.md)), at the translation date, so that both sides of a pair start from the
+  same amount. A company with books in EUR can therefore show a slightly different EUR amount here than in
+  Invoiced, for an invoice in another currency. The amounts are worked out when the load is built, with the
+  rates used, the lines without a rate and the checks E1 to E5.
 - For its group currency amount a paid line is dated by its payment document. When that document is not in
-  the load, the line has no date and says so; it has no EUR amount unless it is already in EUR.
+  the load, the line has no date and says so; it has no EUR amount unless it is already in EUR, and it is
+  counted with the lines without a rate.
 - "Paid on account, not yet cleared" is shown as its own line in the detail and is never added to Paid.
 - Special G/L lines are shown in the detail and added to nothing.
 - A line without its header is left out and counted.
@@ -255,7 +273,8 @@ document; linked documents in different months, or with different natures; no or
 not known; 100,000 or more and a multiple of 50,000 first, PROPOSED); booked as an invoice but not a
 purchase; nature not known, by reason; account not confirmed (one for each account that gave a nature); reference or text says dividend, div, loan or
 interest while the nature is goods and services or not known (shown as "Text says ..."); migration entries,
-by company, partner and currency; chain without an order; own supplier or customer.
+by company, partner and currency; chain without an order; own supplier or customer; taken out by the group
+partner list (with count and amount); the list says outside but another sign says group company.
 
 A person is counted the points of the lines in the books they hold. A point about a partner or an account
 belongs to no line, so it is counted only for a person who holds every company of the report.

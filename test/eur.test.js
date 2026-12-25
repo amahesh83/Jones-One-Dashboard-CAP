@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import {
-  checkEuroCompanies, checkEuroLines, checkGaps, checkGroups, checkRecalculation, checkTotal, eurBuild, eurSource, eurStatus,
+  checkEuroCompanies, checkEuroLines, checkGaps, checkGroups, checkRecalculation, checkTotal, eurBuild, eurLine, eurSource, eurStatus,
 } from '../srv/eur.ts';
 import { rateBook } from '../srv/group-currency.ts';
 
@@ -283,4 +283,54 @@ test('E4 reads the rate rows once, however many sums it checks', () => {
     eur: { EURX: { amount: '100.00', lines: 1 }, M: { amount: '0', lines: 0 }, P: { amount: '0', lines: 0 } } };
   assert.deepEqual(checkRecalculation(Array.from({ length: 500 }, () => sum), tablesOf(counted)), []);
   assert.ok(reads <= counted.length, `${reads} reads of ${counted.length} rows`);
+});
+
+// A zero amount needs no rate. There is no P rate at all, and no M rate for USD.
+test('a line with both amounts zero is 0.00 EUR without a rate: no rate is used and no gap is counted', () => {
+  const book = eurBuild(rateBook(tables), 'load-1', 'invoiced');
+  const line = eurLine(book, 'S001', amounts('0.000', 'GBP', '0', 'USD'), { date: DATE, source: 'order' });
+  assert.deepEqual([line.eur_eurx, line.eur_m, line.eur_p], ['0.00', '0.00', '0.00']);
+  assert.deepEqual([line.eur_eurx_reason, line.eur_m_reason, line.eur_p_reason],
+    ['no_rate_needed', 'no_rate_needed', 'no_rate_needed']);
+  assert.deepEqual([book.ratesUsed(), book.gaps()], [[], []]);
+  assert.deepEqual(eurStatus(book.gaps(), []).map((state) => state.state), ['ready', 'ready', 'ready']);
+  // A report that holds one amount only tests that one.
+  assert.equal(book.line({ company_code: 'S001', source: { amount: '-0.00', currency: 'USD' }, rateDate: DATE }).eur_p, '0.00');
+});
+
+test('zero is per line, of both amounts, before rounding; an empty amount is not zero', () => {
+  const book = eurBuild(rateBook(tables), 'load-1', 'invoiced');
+  const under = (line) => eurLine(book, 'S001', line, { date: DATE, source: 'order' });
+  // An exchange difference: nothing in the document currency, something in the books.
+  assert.equal(under(amounts('0.01', 'GBP', '0', 'USD')).eur_p_reason, 'no_rate');
+  // Too small to show, but not zero.
+  assert.equal(under(amounts('0.001', 'BHD', '0.001', 'BHD')).eur_p, null);
+  // Lines that add up to zero each need their rate.
+  assert.deepEqual([under(amounts('5', 'GBP', '5', 'USD')).eur_p, under(amounts('-5', 'GBP', '-5', 'USD')).eur_p], [null, null]);
+  for (const empty of ['', null]) {
+    const source = { amount: '0', currency: 'USD' };
+    assert.equal(book.line({ company_code: 'S001', source, rateDate: DATE, other: empty }).eur_p, null, `other ${empty}`);
+  }
+  // One zero line and one other line without a rate: incomplete, and one line counted.
+  const two = eurBuild(rateBook(tables), 'load-1', 'invoiced');
+  for (const line of [amounts('0', 'GBP', '0', 'USD'), amounts('5', 'GBP', '5', 'USD')]) {
+    eurLine(two, 'S001', line, { date: DATE, source: 'order' });
+  }
+  assert.deepEqual(two.gaps().filter((gap) => gap.rate_type === 'P').map((gap) => gap.lines), [1]);
+});
+
+test('E2 and E4 hold the zero lines to 0.00 and count them themselves', () => {
+  const zero = { company_code: 'S001', eur_eurx: '0.00', eur_m: '0.00', eur_p: '0.00', eur_eurx_reason: 'no_rate_needed',
+    eur_m_reason: 'no_rate_needed', eur_p_reason: 'no_rate_needed' };
+  assert.deepEqual(checkGaps([zero], []), []);
+  assert.deepEqual(checkGaps([{ ...zero, eur_p: '1.00' }], []), [{ check: 'E2', rate_type: 'P', company_code: 'S001' }]);
+  // Two lines of one currency and day: 80 and a zero one. There is no P rate, so only the zero line has a P amount.
+  const stored = (amount, lines, zeros) => ({ amount, lines, zeros });
+  const sum = { ...SUM, lines: 2, zeros: 1, eur: { EURX: stored(SUM.eur.EURX.amount, 2, 1), M: stored(SUM.eur.M.amount, 2, 1), P: stored('0.00', 1, 1) } };
+  assert.deepEqual(failedTypes(sum), []);
+  assert.deepEqual(failedTypes({ ...sum, zeros: 0 }), ['EURX', 'M', 'P'], 'a line says it needs no rate, and is not zero');
+  assert.deepEqual(failedTypes({ ...sum, eur: { ...sum.eur, P: stored('0.00', 0, 0) } }), ['P'], 'a zero line left without an amount');
+  // Only zero lines: no rate is looked for.
+  const only = { ...SUM, source: '0', lines: 1, zeros: 1, eur: { EURX: stored('0.00', 1, 1), M: stored('0.00', 1, 1), P: stored('0.00', 1, 1) } };
+  assert.deepEqual(failedTypes(only), []);
 });

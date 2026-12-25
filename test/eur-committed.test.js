@@ -85,6 +85,9 @@ test('each line has its EUR amount at its order date; a company with books in EU
     // 2.750 BHD (three decimals) at 2.5.
     ['S004', 6.88, 'BHD', '2026-01-11', 'order'],
   ]);
+  // The rate of each line: none where the amount was EUR already.
+  assert.deepEqual(rows.map((row) => [row.rate === null ? null : Number(row.rate), row.rate_valid_from, row.rate_type_used]),
+    [[null, null, null], [null, null, null], [2.5, '2026-01-11', 'EURX']]);
   const { body } = await inEur('bob');
   assert.deepEqual(cells(body.totals), [['S003', 'ready', '10.00', 2, 0], ['S004', 'ready', '6.88', 1, 0]]);
   assert.deepEqual(body.totals.map((row) => [row.basis, row.currency]), [['EUR', 'EUR'], ['EUR', 'EUR']]);

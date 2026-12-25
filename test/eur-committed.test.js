@@ -25,7 +25,11 @@ const controls = (basis, company_code, currency, count, total) => ({ basis, comp
 const month = (basis, company_code, currency, lines, total) =>
   ({ company_code, period: '2026-01', basis, currency, lines, total });
 
-async function publish({ rates = true, damage } = {}) {
+async function publish({ rates = true, damage, closed = false, free = false } = {}) {
+  // Free: the order of S004 has a second line, of zero, beside the one with an amount.
+  const count = free ? 2 : 1;
+  // Closed: the only order line of S004 is free of charge.
+  const left = closed ? '0.000' : '2.750';
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
@@ -35,14 +39,19 @@ async function publish({ rates = true, damage } = {}) {
       FFACT: 1, TFACT: 1,
     }))));
   }
+  if (closed) await db.run(UPDATE('jod.raw.EKPO').set({ NETWR: '0.00' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+  if (free) {
+    const [item] = await db.run(SELECT.from('jod.raw.EKPO').where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+    await db.run(INSERT.into('jod.raw.EKPO').entries({ ...item, EBELP: '00020', NETWR: '0.00' }));
+  }
   await buildCommitted(db, load_id, [
     controls('DOCUMENT', 'S003', 'EUR', 2, '20.00'), controls('LOCAL', 'S003', 'EUR', 2, '20.00'),
-    controls('DOCUMENT', 'S004', 'BHD', 1, '2.750'), controls('LOCAL', 'S004', 'BHD', 1, '2.750'),
+    controls('DOCUMENT', 'S004', 'BHD', count, left), controls('LOCAL', 'S004', 'BHD', count, left),
   ]);
   if (damage) await damage(load_id);
   const staged = await stageCommitted(db, load_id, [
     month('DOCUMENT', 'S003', 'EUR', 2, '10'), month('LOCAL', 'S003', 'EUR', 2, '10'),
-    month('DOCUMENT', 'S004', 'BHD', 1, '2.750'), month('LOCAL', 'S004', 'BHD', 1, '2.750'),
+    month('DOCUMENT', 'S004', 'BHD', count, left), month('LOCAL', 'S004', 'BHD', count, left),
   ]);
   assert.deepEqual([staged.status, staged.problem], ['checked', '']);
   await publishMeasure(db, 'committed', staged.version);
@@ -134,4 +143,30 @@ test('a failed check holds EUR back for that rate type, and company currency is 
   const held = await inEur('bob');
   assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
   assert.equal((await summary('bob')).status, 200);
+});
+
+test('a line of zero needs no rate: 0.00 EUR, complete, under a type that has no rate for its currency', async () => {
+  const zeroed = await publish({ closed: true });
+  assert.deepEqual(await states(zeroed), ['EURX ready', 'M ready', 'P ready']);
+  assert.equal((await set('M')).status, 204);
+  const { body } = await inEur('bob');
+  assert.deepEqual(cells(body.totals), [['S003', 'ready', '10.00', 2, 0], ['S004', 'ready', '0.00', 1, 0]]);
+  assert.deepEqual([body.eur.state, body.eur.total, body.eur.not_converted, body.eur.oldest_rate], ['ready', '10.00', [], null]);
+  const [line] = (await call('bob', "committed/LinesEur?companies=all&$filter=company_code eq 'S004'")).body.value;
+  assert.deepEqual([Number(line.amount_eur), line.eur_status, line.missing_reason, line.rate, line.rate_type_used],
+    [0, 'no_rate_needed', null, null, null]);
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('a zero line is converted beside a line of the same currency and date that has no rate', async () => {
+  const mixed = await publish({ free: true });
+  // There is no M rate for BHD: one line is missing, the zero line is not, and the checks hold.
+  assert.deepEqual(await states(mixed), ['EURX ready', 'M incomplete', 'P incomplete']);
+  assert.equal((await set('M')).status, 204);
+  const { body } = await inEur('bob');
+  assert.deepEqual(cells(body.totals), [['S003', 'ready', '10.00', 2, 0], ['S004', 'incomplete', '0.00', 2, 1]]);
+  const rows = (await call('bob', "committed/LinesEur?companies=all&$filter=company_code eq 'S004'&$orderby=line_key")).body.value;
+  assert.deepEqual(rows.map((row) => [row.amount_eur === null ? null : Number(row.amount_eur), row.eur_status, row.missing_reason]),
+    [[null, 'missing_rate', 'no_rate'], [0, 'no_rate_needed', null]]);
+  assert.equal((await set('EURX')).status, 204);
 });

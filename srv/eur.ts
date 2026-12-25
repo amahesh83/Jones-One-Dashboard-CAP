@@ -57,6 +57,8 @@ export async function loadRates(db: any, load_id: string): Promise<RateRows | nu
 
 export interface EurLine {
   company_code: string; source: Money; rateDate: string;
+  /** The line's amount in its other currency, company or document, where the report holds both. */
+  other?: string | null;
   /** Other amounts of the same line, in the same currency: it has no rate when one of them is too long in EUR. */
   alongside?: readonly string[];
 }
@@ -75,6 +77,11 @@ export interface EurGap {
 const DIGITS = 15;
 const fits = (amount: string) => amount.replace('-', '').split('.')[0].length <= DIGITS;
 
+/** The reason of a line that shows 0.00 EUR without a rate. It is not a gap. */
+export const NO_RATE_NEEDED = 'no_rate_needed';
+// Exactly zero as stored. An empty or unreadable amount is not zero.
+const isZero = (amount: unknown) => /^-?0+(\.0*)?$/.test(String(amount ?? ''));
+
 const add = (total: string, amount: string) => plain(addDecimal(parseDecimal(total), parseDecimal(amount)));
 const plain = (value: Decimal) => toFixedDecimal(value, value.scale);
 
@@ -82,7 +89,8 @@ const plain = (value: Decimal) => toFixedDecimal(value, value.scale);
 export function eurLine(build: ReturnType<typeof eurBuild>, company_code: string, line: LineAmounts, rate: RateDate) {
   const source = eurSource(line);
   return {
-    ...build.line({ company_code, source, rateDate: rate.date }),
+    // Zero needs no rate only when both amounts are zero: the one of the two that is not, if any, says so.
+    ...build.line({ company_code, source, rateDate: rate.date, other: isZero(line.local) ? line.document : line.local }),
     eur_original: source.amount, eur_original_currency: source.currency, eur_date: rate.date, eur_date_source: rate.source,
   };
 }
@@ -96,10 +104,17 @@ export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: s
   const used = new Map<string, EurRateUsed>();
   const gaps = new Map<string, EurGap>();
   return {
-    line({ company_code, source, rateDate, alongside = [] }: EurLine): EurColumns & EurReasons {
+    line({ company_code, source, rateDate, other, alongside = [] }: EurLine): EurColumns & EurReasons {
       const columns: EurColumns & EurReasons = {
         eur_eurx: null, eur_m: null, eur_p: null, eur_eurx_reason: null, eur_m_reason: null, eur_p_reason: null,
       };
+      // A line of exactly zero in another currency than EUR is 0.00 EUR: no rate is looked for, used or missed.
+      if (source.currency !== EUR && isZero(source.amount) && (other === undefined || isZero(other))) {
+        return {
+          eur_eurx: '0.00', eur_m: '0.00', eur_p: '0.00',
+          eur_eurx_reason: NO_RATE_NEEDED, eur_m_reason: NO_RATE_NEEDED, eur_p_reason: NO_RATE_NEEDED,
+        };
+      }
       for (const rate_type of RATE_TYPES) {
         const answer = book.find(rate_type, source.currency, rateDate);
         const converted = toEur(parseDecimal(source.amount), answer);
@@ -160,11 +175,20 @@ export function checkEuroLines<Line extends EurColumns & { company_code: string 
 }
 export const checkEuroCompanies = (lines: readonly CheckedLine[]): EurFailure[] => checkEuroLines(lines, books);
 
-/** E2: every line has a EUR amount or is counted in the gaps, company by company. */
-export function checkGaps(lines: ReadonlyArray<EurColumns & { company_code: string }>, gaps: readonly EurGap[]): EurFailure[] {
+/**
+ * E2: every line has a EUR amount or is counted in the gaps, company by company; a line that needs no rate shows 0.00.
+ */
+export function checkGaps(
+  lines: ReadonlyArray<EurColumns & Partial<EurReasons> & { company_code: string }>, gaps: readonly EurGap[],
+): EurFailure[] {
   return RATE_TYPES.flatMap((type) => {
     const open = new Map<string, number>();
     for (const line of lines) if (line[COLUMN[type]] === null) open.set(line.company_code, (open.get(line.company_code) ?? 0) + 1);
+    for (const line of lines) {
+      if (line[`${COLUMN[type]}_reason` as keyof EurReasons] === NO_RATE_NEEDED && !isZero(line[COLUMN[type]])) {
+        open.set(line.company_code, NaN); // never balanced by a gap
+      }
+    }
     for (const gap of gaps) if (gap.rate_type === type) open.set(gap.company_code, (open.get(gap.company_code) ?? 0) - gap.lines);
     return failures('E2', type, [...open].filter(([, left]) => left !== 0).map(([company]) => company));
   });
@@ -203,13 +227,17 @@ export function checkGroups<Line extends EurColumns & { company_code: string }>(
  */
 export interface SourceSum {
   company_code: string; currency: string; rateDate: string; source: string; lines: number;
-  eur: Record<RateType, { amount: string; lines: number }>;
+  /** Of those lines, the ones with both amounts zero in another currency than EUR, counted by the query itself. */
+  zeros?: number;
+  /** `zeros`: the stored lines that say they need no rate. */
+  eur: Record<RateType, { amount: string; lines: number; zeros?: number }>;
 }
 
 /**
  * E4: the independent recalculation. It finds the rate in the raw rows itself and converts each summed source amount;
  * it must not call `group-currency.ts`, so that a wrong direction or swapped factors there are seen here. The stored
- * sum may differ by at most 0.005 EUR for each line, the rounding of the lines.
+ * sum may differ by at most 0.005 EUR for each line, the rounding of the lines. Lines of exactly zero need no rate:
+ * they are left out of the search for one, and their number must be that of the lines stored as such.
  */
 export function checkRecalculation(sums: readonly SourceSum[], tables: RateTables): EurFailure[] {
   // The rows are grouped once: a load has many thousands of rates and a report many thousands of sums.
@@ -218,12 +246,15 @@ export function checkRecalculation(sums: readonly SourceSum[], tables: RateTable
   for (const sum of sums) {
     for (const type of RATE_TYPES) {
       const stored = sum.eur[type];
-      const worked = sum.currency === EUR ? Number(sum.source) : recalculated(held, type, sum);
+      const zeros = sum.zeros ?? 0;
+      // Only zero lines: nothing to search a rate for.
+      const worked = zeros === sum.lines ? 0 : sum.currency === EUR ? Number(sum.source) : recalculated(held, type, sum);
       const again = worked === null || Math.abs(worked) < 10 ** DIGITS ? worked : null;
-      // One currency and date has one rate: all of its lines have an amount, or none. Floating point is enough here,
-      // because the allowance is half a cent a line.
-      const holds = again === null ? stored.lines === 0
-        : stored.lines === sum.lines && Math.abs(again - Number(stored.amount)) <= 0.005 * stored.lines + 1e-6;
+      // One currency and date has one rate: all of its other lines have an amount, or none. Floating point is enough
+      // here, because the allowance is half a cent a line.
+      const holds = (stored.zeros ?? 0) === zeros && (again === null
+        ? stored.lines === zeros && Math.abs(Number(stored.amount)) <= 1e-6
+        : stored.lines === sum.lines && Math.abs(again - Number(stored.amount)) <= 0.005 * stored.lines + 1e-6);
       if (!holds) {
         wrong.push({ check: 'E4', rate_type: type, company_code: sum.company_code });
       }

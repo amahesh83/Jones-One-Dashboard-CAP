@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Field from './Field.jsx';
 import AppliedRule from './AppliedRule.jsx';
+import EurRateStatus from './EurRateStatus.jsx';
 import {
   canonicalCurrent, display, editorFor, editorIdFor, filterSettings, groupHeadingId,
   initialDraft, isChanged, isUnused, lastChange, metaFor, QUARANTINE_NOTICE,
@@ -134,6 +135,7 @@ export function SettingCard({ setting, onSet, onReset }) {
             fieldError={error?.field ? error.message : null}
             meta={meta}
           />
+          {setting.name === 'currency.eur_rate_type' && <EurRateStatus chosen={draft} saved={setting.value} />}
           <div className="admin-setting-actions">
             <button
               type="button"

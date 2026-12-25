@@ -88,7 +88,7 @@ async function accessible(page) {
 
 async function fitsNarrow(page) {
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => globalThis.document.documentElement.scrollWidth - globalThis.document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 }
 
 test('the list, its next page, a project, its cost groups and an element’s order lines', async ({ page }) => {

@@ -5,6 +5,10 @@ import { json } from './api.js';
 const MY_COMPANIES_URL = 'odata/v4/companies/myCompanies()';
 let shared = null;
 let underWay = false;
+let lastCount = null;
+
+// How many companies the last answer held, so that a screen can hold the right room while it reads them again.
+export const knownCompanyCount = () => lastCount;
 
 // `fresh` asks the server again (after an access change or an explicit refresh).
 // `current` joins a read already under way but never takes an earlier answer:
@@ -14,7 +18,7 @@ export function readMyCompanies({ fresh = false, current = false } = {}) {
   if (fresh || !shared || (current && !underWay)) {
     const read = json(MY_COMPANIES_URL).then(
       (result) => {
-        if (shared === read) underWay = false;
+        if (shared === read) { underWay = false; lastCount = result?.value?.length ?? null; }
         return result;
       },
       (error) => {

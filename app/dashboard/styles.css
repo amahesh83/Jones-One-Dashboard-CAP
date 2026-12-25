@@ -58,6 +58,7 @@
   --purple: #714ab2;
   --good: var(--safe);
   --warn: var(--held);
+  --warning: var(--amber);
   --bad: var(--error);
   /* Chart hues (approved palette starts at these five) */
   --chart-1: #3669ee;
@@ -153,6 +154,7 @@
   --purple: #cdb2fa;
   --good: var(--safe);
   --warn: var(--held);
+  --warning: var(--amber);
   --bad: var(--error);
   --chart-1: #6f97ff;
   --chart-2: #53dec4;
@@ -188,6 +190,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 button, input, select { font: inherit; }
+/* AUD-81: the "Sort by" list of a rows table, styled like its other fields. */
+.report-rows-sort-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.report-rows-sort-control label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.report-rows-sort-control select { max-width: 100%; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-solid); color: var(--text); font-size: 13px; }
 button { color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: .56; }
 a { color: var(--accent); }

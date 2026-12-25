@@ -18,7 +18,7 @@ import { loadSynthetic, parseCsv } from '../load/synthetic.ts';
 import { buildReceived, receivedTotals } from '../srv/core-received.ts';
 import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
-import { failedCondition } from '../srv/open-commitment-detail-check.ts';
+import { failedCondition, proveLines } from '../srv/open-commitment-detail-check.ts';
 import { startServer } from './server.js';
 import { PLANS } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
@@ -1019,8 +1019,12 @@ test('the drill-down check passes every Open Commitment group of a real run, and
   assert.equal(result.status, 'published');
   const { load_id } = result;
   const groups = await db.run(SELECT.from('jod.mart.OpenCommitmentGroups').where({ version: 1 }));
-  const check = (group) => failedCondition(db, { company_code: group.company_code, basis: group.basis,
-    currency: group.currency, category: group.category, open: { version: 1, load_id }, ageing: { version: 1, load_id } });
+  // As a request will: P1 to P5, then the proof of P6 to P8 (which walks the real run's RAW rows line by line).
+  const check = async (group) => {
+    const pair = { company_code: group.company_code, basis: group.basis, currency: group.currency, category: group.category,
+      open: { version: 1, load_id }, ageing: { version: 1, load_id } };
+    return (await failedCondition(db, pair)) ?? (await proveLines(db, pair)).failed;
+  };
   assert.deepEqual([...new Set(groups.map((group) => group.basis))].sort(), ['DOCUMENT', 'LOCAL']);
   for (const group of groups) assert.equal(await check(group), null, `${group.company_code} ${group.basis} ${group.currency}`);
 

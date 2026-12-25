@@ -3,6 +3,7 @@ import { actionWithCsrf, text } from '../../api.js';
 import { resolveTabTarget } from '../../focus-trap.js';
 import styles from './styles.js';
 import { dated } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 const SERVICE = 'odata/v4/snapshots/';
 
@@ -324,7 +325,7 @@ function Page() {
             {overview && <button type="button" className="btn" onClick={refreshSnapshot}>Refresh overview</button>}
           </div>
           {overviewError && <p className="snapshots-error" role="alert">
-            Snapshot overview could not be loaded: {overviewError.message}.{' '}
+            Snapshot overview could not be loaded: {noStop(overviewError.message)}.{' '}
             <button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Retry</button>
           </p>}
           {!overview && !overviewError && <p className="snapshots-status" role="status">Loading snapshot overview…</p>}
@@ -343,7 +344,7 @@ function Page() {
             <button type="button" className="btn" onClick={refreshSnapshot}>Refresh history</button>
           </div>
           {versionsError && <p className="snapshots-error" role="alert">
-            Version history could not be loaded: {versionsError.message}.{' '}
+            Version history could not be loaded: {noStop(versionsError.message)}.{' '}
             <button type="button" className="btn" onClick={() => setVersionsReload((value) => value + 1)}>Retry</button>
           </p>}
           {!versions && !versionsError && <p className="snapshots-status" role="status">Loading version history…</p>}

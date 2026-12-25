@@ -160,3 +160,49 @@ test('company currency is answered as before', async (t) => {
   assert.deepEqual([body.parent_total, body.population_total, body.population_rows, !body.rate_type, body.rows[0].rate ?? null],
     ['270.00', '270.00', 5, true, null]);
 });
+
+// Thirty more lines in USD, so that the figure has a second page.
+const many = () => [...ORDERS, ...Array.from({ length: 30 }, (_, i) => ({ ...ORDERS[0], document_key: `H${String(i + 10)}`, open: 2 }))];
+
+test('age bands that differ only in the lines without a rate hold the figure back', async (t) => {
+  const { explore, app, load } = await server(t);
+  await app.db.run(UPDATE('jod.core.CommitmentAgeingGroupsEur').set({ lines_without_rate: 1 })
+    .where({ load_id: load.load_id, company_code: 'S001', rate_type: 'EURX' }));
+  const { body } = await explore();
+  assert.deepEqual([body.state, body.rows, body.ties], ['WAITING', [], false]);
+});
+
+test('a marker of one rate type is refused at another', async (t) => {
+  const { explore, set } = await server(t, many());
+  const first = (await explore({ top: 25 })).body;
+  const next = { top: 25, marker: first.next_marker, expected_detail_version: first.detail_version };
+  assert.equal((await explore({ ...next, expected_rate_type: 'EURX' })).status, 200);
+  assert.equal((await set('P')).status, 204);
+  assert.equal((await explore({ ...next, expected_rate_type: 'P' })).status, 400);
+});
+
+test('a rate type changed while the answer is made up is refused', async (t) => {
+  const { explore, set, app } = await server(t);
+  assert.equal((await set('P')).status, 204);
+  assert.equal((await set('EURX')).status, 204);
+  assert.equal((await explore()).status, 200);
+  // The setting changes after the request has read it, while it reads the lines.
+  let changed = false;
+  app.db.after('READ', 'jod.core.CommitmentAgeingLines', async () => {
+    if (changed) return;
+    changed = true;
+    await app.db.run(UPDATE('jod.settings.Values').set({ value: '"P"' }).where({ name: 'currency.eur_rate_type' }));
+  });
+  const { status, body } = await explore();
+  assert.deepEqual([changed, status, body.error?.code], [true, 409, 'RateTypeChanged']);
+});
+
+test('the lines without a rate under a filter are counted apart from all of them', async (t) => {
+  const { explore, set } = await server(t);
+  assert.equal((await set('M')).status, 204);
+  // M has no rate for USD: five of the six lines of the company, one of which starts with A, and E is in EUR.
+  for (const [search, rows, without] of [['A', 1, 1], ['E', 1, 0]]) {
+    const { body } = await explore({ search });
+    assert.deepEqual([body.lines_without_rate, body.filtered_rows, body.filtered_without_rate], [5, rows, without], search);
+  }
+});

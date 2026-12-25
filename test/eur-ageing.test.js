@@ -158,3 +158,41 @@ test('a failed check holds EUR back, and company currency is still published', a
     assert.equal((await call('bob', 'commitment-ageing/Groups?companies=all')).status, 200);
   }
 });
+
+test('one answer gives the bands of the chosen companies and their sums, in each currency view', async () => {
+  const { version } = await publish();
+  const ask = (user, more = '') => call(user, `commitment-ageing/summary(companies='all'${more})`);
+  const { status, body } = await ask('bob');
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual([body.readiness, body.key_date, body.version], ['ready', '2026-12-31', version]);
+  // Every band sum is the report's own.
+  const groups = (await call('bob', 'commitment-ageing/Groups?companies=all')).body.value;
+  const sumOf = (rows, field = 'open_commitment') => rows
+    .reduce((total, row) => addDecimal(total, parseDecimal(String(row[field]))), parseDecimal('0'));
+  const same = (text, value) => assert.equal(Number(text), Number(toFixedDecimal(value, 3)));
+  for (const list of ['bands', 'totals', 'band_totals', 'currency_totals']) assert.ok(body[list].length, list);
+  for (const row of [...body.bands, ...body.totals, ...body.band_totals, ...body.currency_totals]) {
+    const held = groups.filter((group) => ['company_code', 'basis', 'currency', 'bucket']
+      .every((key) => !row[key] || group[key] === row[key]));
+    same(row.total, sumOf(held));
+    assert.equal(row.lines, held.reduce((count, group) => count + group.lines, 0));
+  }
+  assert.deepEqual(body.coverage.map((row) => row.company_code), ['S003', 'S004']);
+  assert.ok(!body.eur, 'no EUR part unless asked for');
+
+  const own = (await ask('alice')).body;
+  assert.deepEqual([...new Set([...own.bands, ...own.totals].map((row) => row.company_code))], ['S003']);
+  assert.deepEqual(own.currency_totals.map((row) => row.lines),
+    own.totals.map((row) => row.lines), 'nothing of another company in a sum');
+  assert.equal((await ask('bob', ',expected_version=0')).status, 409);
+
+  const eur = (await ask('bob', ",currency_view='EUR',expected_version=" + version)).body;
+  assert.deepEqual(eur.currency_totals.map((row) => [row.currency, row.state]), [['EUR', 'ready']]);
+  assert.deepEqual([eur.eur.rate_type, eur.eur.date_rule, eur.eur.total], ['EURX', 'rate at key date', eur.currency_totals[0].total]);
+  const stored = (await call('bob', 'commitment-ageing/GroupsEur?companies=all')).body.value;
+  for (const row of [...eur.bands, ...eur.totals, ...eur.band_totals]) {
+    const held = stored.filter((group) => ['company_code', 'bucket'].every((key) => !row[key] || group[key] === row[key]));
+    assert.equal(Number(row.total), Number(toFixedDecimal(sumOf(held, 'amount_eur'), 2)), `${row.company_code} ${row.bucket}`);
+  }
+  assert.equal((await ask('bob', ",currency_view='EUR',expected_rate_type='M'")).status, 409);
+});

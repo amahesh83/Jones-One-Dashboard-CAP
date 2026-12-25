@@ -42,6 +42,13 @@ Open commitment follows 4.4's per-line floor and then return sign. Document and 
 - The lines and the age bands of a company are those of the company currency figures. A failed EUR check holds back EUR
   for that rate type only. A load without rates gives no EUR figure.
 
+## One answer for the Home page
+
+`summary` gives the age bands of the chosen companies the reader may see: per company, basis, currency and band, and
+summed over those companies, always within one currency. It names the key date and, for each company, the lines in the
+report and the lines left out by its look-back window, so that a total can say what it covers. In EUR the same sums come
+with what could not be converted and the rates used.
+
 ## Parity
 
 `parity/commitment-ageing/` reuses only the synthetic 4.4 ledger and controls. The expected default groups mirror pinned reference `open_ageing`; line samples assert negative return values and preserve document/local currency identity. Tests cover every bucket edge, old/future out-of-window counts, and an uncapped line list that leaves aggregates complete. Synthetic publication preserves per-company coverage and the complete sorted line list (Coverage keeps `lines_truncated` as always false for the published contract); the line list is read or exported one company at a time. A version built before the line cap was removed can still say `lines_truncated` for a company; no line export is made for it, because the file would hold only the first 5,000 lines. No SAP data or reconciliation is included.

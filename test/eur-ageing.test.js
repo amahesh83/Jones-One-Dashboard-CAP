@@ -55,11 +55,23 @@ function sourceTotals(rows, base) {
   return { controls, open };
 }
 
-// S003 keeps its books in EUR; S004 keeps them and orders in BHD.
-async function publish({ rates = true, damage } = {}) {
+// S003 keeps its books in EUR; S004 keeps them in BHD and orders in BHD, or in `ordersIn`.
+async function publish({ rates = true, damage, ordersIn = 'BHD', more = [] } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
-  await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+  await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: ordersIn, ...(ordersIn === 'BHD' ? {} : { WKURS: '0.4' }) })
+    .where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+  // The order's own rate into company currency, which a line in a foreign currency needs.
+  if (ordersIn !== 'BHD') {
+    await db.run(INSERT.into('jod.raw.TCURF').entries({
+      load_id, source: 'synthetic', MANDT: '300', KURST: 'M', FCURR: ordersIn, TCURR: 'BHD', GDATU: gdatu('20260101'), FFACT: 1, TFACT: 1,
+    }));
+  }
+  for (const [KURST, FCURR, UKURS] of more) {
+    await db.run(INSERT.into('jod.raw.TCURR').entries({
+      load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR', GDATU: gdatu('20260101'), UKURS, FFACT: 1, TFACT: 1,
+    }));
+  }
   // The made-up orders expect no invoice; an open line needs one.
   await db.run(UPDATE('jod.raw.EKPO').set({ REPOS: 'X' }).where({ load_id }));
   if (rates) {
@@ -156,5 +168,18 @@ test('a failed check holds EUR back, and company currency is still published', a
     const held = await inEur('bob');
     assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
     assert.equal((await call('bob', 'commitment-ageing/Groups?companies=all')).status, 200);
+  }
+});
+
+test('a document in a third currency is converted from that currency, at the rate of the set type', async () => {
+  const { load_id } = await publish({ ordersIn: 'USD', more: [['EURX', 'USD', '0.8'], ['M', 'USD', '0.6'], ['P', 'USD', '0.7']] });
+  const stored = await db.run(SELECT.from('jod.core.CommitmentAgeingLines').where({ load_id, company_code: 'S004' }));
+  assert.ok(stored.length, 'S004 has an open line');
+  for (const [rate_type, rate] of [['P', 0.7], ['M', 0.6], ['EURX', 0.8]]) {
+    assert.equal((await set(rate_type)).status, 204);
+    const { body } = await call('bob', 'commitment-ageing/LinesEur?companies=S004');
+    assert.deepEqual(body.value.map((row) => [row.rate_type, row.original_currency, Number(row.original_amount), Number(row.amount_eur), Number(row.rate)]),
+      stored.map((line) => [rate_type, 'USD', Number(line.open_document), Math.round(Number(line.open_document) * rate * 100) / 100, rate]),
+      rate_type);
   }
 });

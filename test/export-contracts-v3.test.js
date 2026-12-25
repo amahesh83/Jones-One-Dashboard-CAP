@@ -193,7 +193,7 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     CommitmentAgeingService: ['exportCoverage', 'exportGroups', 'exportLines'],
     CommittedService: ['exportLines', 'exportLinesEur'],
     DiagnosticsService: ['exceptionReportCsv', 'runLogCsv'],
-    DpcService: ['exportChains', 'exportCoverage', 'exportGroups'],
+    DpcService: ['exportChains', 'exportChainsEur', 'exportCoverage', 'exportGroups', 'exportGroupsEur'],
     FiscalPeriodService: ['exportPeriods', 'exportPeriodsEur'],
     InvoicedService: ['exportLines', 'exportLinesEur'],
     LifecycleService: ['exportDownPayments', 'exportStatuses'],
@@ -209,7 +209,7 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     assert.deepEqual(Object.keys(def.actions ?? {}).filter((action) => /^export|Csv$/.test(action)), [], name);
   }
   const annotated = Object.entries(cds.model.definitions).filter(([, def]) => def['@jod.export.measure']);
-  assert.equal(annotated.length, 24, 'every measure export function has one annotated entity');
+  assert.equal(annotated.length, 26, 'every measure export function has one annotated entity');
   for (const [name, def] of annotated) {
     const service = name.slice(0, name.lastIndexOf('.'));
     const entity = name.slice(name.lastIndexOf('.') + 1);

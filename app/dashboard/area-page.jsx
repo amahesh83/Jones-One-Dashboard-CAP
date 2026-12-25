@@ -37,6 +37,7 @@ import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 import { companyBasisFirst, companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 import { datedText } from './date-format.js';
+import { SUPPLIER_CLASS_ORIGIN_NOTE } from './report-notes.js';
 import { DataDates } from './data-dates.jsx';
 import { AREA_MEASURES } from './data-dates-pages.js';
 
@@ -2165,6 +2166,7 @@ function SuppliersDashboard({ area, results, reports, hasScope, onNavigate, onRe
         <HeadlinePanel descriptor={spendDescriptor} result={spendResult} hasScope={hasScope}
           reportTitle={titleFor('supplier-classes', 'Spend by supplier class')} onNavigate={onNavigate} onRetry={onRetry} />
       </div>
+      <p className="area-chart-note">{SUPPLIER_CLASS_ORIGIN_NOTE}</p>
     </section>
   );
 }

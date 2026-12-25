@@ -1,8 +1,9 @@
 // Payables Ageing in group currency EUR (decision 37): the server's total, companies and age groups, with the rate
 // type and date rule, and its reasons when it has none. Nothing is converted or added here, and no other currency
 // stands under a EUR label.
+import { useEffect, useState } from 'react';
 import { MIGRATED, MIGRATED_NOTE, bucketLabel } from '../../age-bucket.js';
-import { text } from '../../api.js';
+import { json, text } from '../../api.js';
 import {
   EUR_CELL_STATES, EurCompanies, EurFigure, eurReason, eurRefused, eurTableStyles, money, usedTypes,
 } from '../../eur-figures.jsx';
@@ -27,6 +28,23 @@ const SELECT = ['version', 'rate_type', 'company_code', 'bucket', 'age_basis', '
 
 // The total and the companies. Read in company currency too: Group EUR can be chosen only when the server has it.
 export const eurTotalsUrl = (companies) => `${SERVICE}totalsEur(companies=${text(companies)})`;
+
+// The as-of date of the publication, from its coverage: there is one even where nothing is open.
+function useAsOf(companies, version) {
+  const [state, setState] = useState({ url: null, asOf: null });
+  const url = version === undefined ? null
+    : `${SERVICE}Coverage?companies=${encodeURIComponent(companies)}&expected_version=${version}&$select=version,as_of&$top=1`;
+  useEffect(() => {
+    if (!url) return undefined;
+    const controller = new AbortController();
+    json(url, { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setState({ url, asOf: data?.value?.[0]?.as_of ?? null }); })
+      // Without it the heading keeps its dash; the age groups carry their own as-of date.
+      .catch(() => {});
+    return () => controller.abort();
+  }, [url]);
+  return state.url === url ? state.asOf : null;
+}
 
 function amount(row, preferences) {
   const missing = Number(row.lines_without_rate) || 0;
@@ -69,6 +87,7 @@ export default function PayablesAgeingEur({
 }) {
   const data = summary.data;
   const eur = data?.eur;
+  const asOf = useAsOf(companies, data?.version);
   const failed = summary.error && !eurRefused(summary.error)
     ? ageingFailureInfo(summary.error, failureMessageFor(summary.error, 'Payables Ageing')) : null;
   const status = summary.error ? (failed ? (
@@ -119,6 +138,7 @@ export default function PayablesAgeingEur({
         definition={DEFINITION}
         calculation={calculation}
         dataVersion={data?.version}
+        asOf={asOf ?? undefined}
         scopeBar={(
           <div className="eur-scope">
             <EurSwitch value="eur" available={Boolean(data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
@@ -138,7 +158,7 @@ export default function PayablesAgeingEur({
         figure={eur ? (
           <div className="payables-ageing-figure">
             <p className="eyebrow">Open invoices, group currency EUR</p>
-            <p className="payables-ageing-figure-value"><EurFigure eur={eur} cell={eur} preferences={preferences} /></p>
+            <p className="payables-ageing-eur-value"><EurFigure eur={eur} cell={eur} preferences={preferences} /></p>
             <p className="muted">Invoice age is counted from the posting date; it is never a due date.</p>
           </div>
         ) : null}

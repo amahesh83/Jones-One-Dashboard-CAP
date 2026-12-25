@@ -14,11 +14,11 @@ import {
 import {
   THRESHOLDS,
   activityModel, basisLabel, buildActivityDrill, canonicalCodes, compareDescThenCode,
-  compareNumberPreferences, countOf, exactBarWidth, explicitCodes, figureOfRows,
+  compareNumberPreferences, countOf, coverageGapText, exactBarWidth, explicitCodes, figureOfRows,
   formatCountDisplay, formatMoneyResult, formatRateDisplay,
   invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
   noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
-  scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, tableSortMixesBases, topSupplier,
+  scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, splitNotPublished, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
 import { savedNumberFormat } from './number-format.js';
 import { GROUP_DATES_NOTE, companyPeriod, countPeriod, figurePeriod } from './figure-period.js';
@@ -27,6 +27,7 @@ import {
 } from './home-chart.js';
 import { MonthDetailDialog } from './compare-dialogs.jsx';
 import { datedText } from './date-format.js';
+import { SHORT_LIST, ShortListToggle, shortList } from './short-list.jsx';
 import { noStop } from './sentence.js';
 
 const CC = ['#3669ee', '#00ac94', '#9665e5', '#e48537', '#357bb0'];
@@ -191,6 +192,8 @@ export function BusinessActivityPanel({
         </div>
       )}
       <PanelState label="Fiscal periods" state={fiscalState} onRefresh={onRefresh} />
+      {/* AUD-73: the chart's room is held while its months are read. */}
+      {fiscalState.loading && <div className="jo-activity-wait" aria-hidden="true" />}
       {incomplete && (
         <p role="status" className="jo-state jo-empty">
           <strong>{TREND_WITHHELD_TITLE}.</strong> {TREND_WITHHELD_REASON} Load more periods to complete it.
@@ -511,7 +514,7 @@ function figureSpoken(figures) {
 
 function statusTone(status) {
   if (status === 'PO + Invoiced' || status === 'Published zero') return 'good';
-  if (status === 'Checking') return '';
+  if (status === 'Checking' || status === 'No invoices') return '';
   return 'warn';
 }
 
@@ -920,7 +923,7 @@ function ExactMeasuresDetails({
         {defs.map(([key, label, state, noDates, origin]) => {
           const data = state?.data;
           const rows = Array.isArray(data?.totals) ? data.totals : [];
-          const notPublished = canonicalCodes(data?.not_published);
+          const gapText = coverageGapText(splitNotPublished(data));
           const status = state?.loading ? 'Loading…'
             : isUnpublishedError(state?.error) ? 'Not published yet'
               : state?.error ? (isVersionError(state.error) ? 'Version changed' : 'Could not be loaded')
@@ -936,7 +939,7 @@ function ExactMeasuresDetails({
                 {data ? `Version ${data.version ?? 'unknown'} · ` : ''}
                 {noDates ? 'No date range applies' : data?.covered_from && data?.covered_to
                   ? `Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : 'Coverage unavailable'}
-                {notPublished.length > 0 ? ` · Not published: ${notPublished.join(', ')}` : ''}
+                {gapText ? ` · ${gapText}` : ''}
                 {data?.readiness ? ` · Readiness ${data.readiness}` : ''}
               </p>
               {rows.length > 0 ? (
@@ -1000,6 +1003,7 @@ export function FinancialsPanel({
   numberPreferences = savedNumberFormat(), display: displayProp = null, view,
 }) {
   const [selectedMetric, setSelectedMetric] = useState('invoiced');
+  const [allCompanies, setAllCompanies] = useState(false);
   const prefs = compareNumberPreferences(numberPreferences);
   const resolvedExact = exact === undefined || exact === null ? prefs.display !== 'compact' : Boolean(exact);
   const display = displayProp ?? (resolvedExact ? 'exact' : 'compact');
@@ -1028,9 +1032,11 @@ export function FinancialsPanel({
     const totalLines = countEntry ? countEntry.total : null;
     const nonPoLines = countEntry ? countEntry.nonPo : null;
     const poCount = poRow ? countOf(poRow.po_headers) : null;
-    const invoicesMissing = Boolean(states.invoiced?.error && !isVersionError(states.invoiced.error))
+    // AUD-18: read by the load with no invoices is not the same as not published.
+    const quietInvoices = quietCodes(invoicedData ?? states.invoiced?.error, [company.code]).length > 0;
+    const invoicesMissing = !quietInvoices && (Boolean(states.invoiced?.error && !isVersionError(states.invoiced.error))
       || canonicalCodes(invoicedData?.not_published).includes(company.code)
-      || invoicedData?.readiness === 'wrong-period';
+      || invoicedData?.readiness === 'wrong-period');
     const poMissing = Boolean(poState?.error) || !poRow;
     const invoiceVersionMissing = Boolean(invoicedData
       && (invoicedData.version === null || invoicedData.version === undefined));
@@ -1048,6 +1054,10 @@ export function FinancialsPanel({
       status = 'Partial';
       statusDetail = poMissing ? 'PO counts are not published for this company; invoices are available.'
         : 'Invoices are not published for this company; PO counts are available.';
+    } else if (quietInvoices) {
+      const words = splitNotPublished(invoicedData, [company.code]).quietText;
+      status = poMissing ? 'Partial' : 'No invoices';
+      statusDetail = `${words} for this company; ${poMissing ? 'PO counts are not published.' : 'PO counts are available.'}`;
     } else if (invoiceVersionMissing || poVersionMissing) {
       status = 'Refresh required';
       statusDetail = 'A source did not return a publication version; refresh before relying on these figures.';
@@ -1093,7 +1103,8 @@ export function FinancialsPanel({
     let spoken;
     if (state?.loading) value = '…';
     else if (state?.error) {
-      small = isUnpublishedError(state.error) ? 'Not published yet'
+      small = coverage.status === 'empty' ? coverage.label
+        : isUnpublishedError(state.error) ? 'Not published yet'
         : isVersionError(state.error) ? 'Version changed · refresh required'
           : 'Could not be loaded';
     } else if (singleGroupCompany) {
@@ -1106,11 +1117,13 @@ export function FinancialsPanel({
         spoken = figures.map((figure) => figure.accessibleText ?? figure.text).join(', ');
         small = `${basisLabel(rows.basis)} · ${group.currency} · ${metric.dateBasis}`
           + (coverage.partial ? ` · ${coverage.label}` : '');
+      } else if (coverage.quiet?.length) {
+        small = coverage.quietText;
       } else if (state?.data?.readiness === 'no-data') {
         small = 'No activity in published data';
       }
     } else {
-      small = `${coverage.label}${coverage.missing?.length ? ` · Not published: ${coverage.missing.join(', ')}` : ''}`;
+      small = [coverage.label, coverageGapText(coverage)].filter(Boolean).join(' · ');
     }
     const version = state?.data?.version;
     const covered = state?.data?.covered_from && state?.data?.covered_to
@@ -1143,6 +1156,11 @@ export function FinancialsPanel({
   const barBases = new Set(barItems.map((item) => item.basis).filter(Boolean));
   const mixedBases = barBases.size > 1;
   const maxBar = mixedBases ? null : maxExactMagnitude(barItems.map((item) => item.value));
+  // Home lists the first few companies; the bars keep the scale of all of them.
+  const shortened = variant === 'home' && !allCompanies;
+  const barCompanies = [...new Set(barItems.map((item) => item.company.code))];
+  const barCodes = new Set(shortened ? shortList(barCompanies) : barCompanies);
+  const shownTableRows = shortened ? shortList(tableRows) : tableRows;
 
   const heading = headingProp ?? (group.currency !== '' && groups.length === 1 && !singleCompany
     ? 'Financials'
@@ -1154,7 +1172,7 @@ export function FinancialsPanel({
       : 'Select a currency to compare companies on the same scale. Company amounts stay separate.';
 
   return (
-    <section className="jo-panel jo-finance" aria-label="Financials" data-panel="financials">
+    <section className={`jo-panel jo-finance${variant === 'home' ? ' jo-finance-home' : ''}`} aria-label="Financials" data-panel="financials">
       <div className="jo-between jo-panel-head">
         <div>
           <h2>{heading}</h2>
@@ -1236,7 +1254,7 @@ export function FinancialsPanel({
             {cards.map((card) => (
               <li key={card.key}>
                 <strong>{card.label}</strong> {card.coverage.label}
-                {card.coverage.missing?.length ? ` · Not published: ${card.coverage.missing.join(', ')}` : ''}
+                {coverageGapText(card.coverage) ? ` · ${coverageGapText(card.coverage)}` : ''}
                 {card.version !== null && card.version !== undefined ? ` · Version ${card.version}` : ''}
                 {card.covered ? ` · Coverage ${card.covered}` : ''}
               </li>
@@ -1255,14 +1273,19 @@ export function FinancialsPanel({
                 <h3>{cards.find((card) => card.key === selectedMetric)?.label ?? 'Invoiced'} · {group.currency}</h3>
                 <small>Select an amount above to change the chart</small>
               </div>
-              {barItems.length === 0 ? (
+              {activeMetric.state?.loading ? (
+                // AUD-73: the room for the bars is held while the amounts are read.
+                <div className="jo-bars-wait" style={{ minHeight: `${Math.min(SHORT_LIST, groupCompanies.length) * 47 + (groupCompanies.length > SHORT_LIST ? 56 : 0)}px` }}>
+                  <p className="jo-muted">Loading amounts…</p>
+                </div>
+              ) : barItems.length === 0 ? (
                 <p className="jo-muted">No published amounts for this measure and currency.</p>
               ) : mixedBases ? (
                 <p className="jo-state" role="note">
                   Companies report this measure on different bases ({[...barBases].map(basisLabel).join(', ')}). Amounts are
                   shown separately in the table with each row’s basis and are not ranked together across bases.
                 </p>
-              ) : barItems.map((item) => {
+              ) : barItems.filter((item) => barCodes.has(item.company.code)).map((item) => {
                 const company = item.company;
                 const origin = item.row.origin ? ` · ${originLabel(item.row.origin)}` : '';
                 const formatted = formatMoneyResult(item.row.total, {
@@ -1282,6 +1305,7 @@ export function FinancialsPanel({
                   </button>
                 );
               })}
+              {variant === 'home' && !mixedBases && <ShortListToggle total={barCompanies.length} expanded={allCompanies} onChange={setAllCompanies} />}
             </div>
           )}
           {groups.length > 1 && (
@@ -1297,13 +1321,14 @@ export function FinancialsPanel({
               open: figurePeriod(states.open?.data, { noDates: true }),
             }}
             datesFor={(code, measure) => (companies.length > 1 ? companyPeriod(states[measure]?.data, code, view) : '')}
-            rows={tableRows}
+            rows={shownTableRows}
             sortable={variant === 'compare'}
             onOpenCompany={onOpenCompany}
             onOpenCoverage={onOpenCoverage}
             regionLabel={variant === 'compare' ? 'Company financials' : 'Company amounts by currency'}
             currency={group.currency}
           />
+          {variant === 'home' && <ShortListToggle total={tableRows.length} expanded={allCompanies} onChange={setAllCompanies} />}
           <p className="jo-note" role="note">
             Amounts stay in each company’s own code currency; there is no total column and no cross-currency sum.
             Invoiced is shown separately for PO and No PO origins, so PO-only invoicing stays distinct. Each measure
@@ -1557,6 +1582,7 @@ export function SingleCompanyDetail({
             ) : (
               <p className="jo-muted">
                 {state?.loading ? 'Loading…'
+                  : coverage.quiet?.length ? `${coverage.quietText} for ${company.code}.`
                   : isUnpublishedError(state?.error) ? 'Not published for this selection.'
                     : state?.error ? (isVersionError(state.error) ? 'Version changed; refresh required.' : 'Could not be loaded.')
                       : state?.data ? `No rows returned for this company on the published basis${rows.basis ? ` (${basisLabel(rows.basis)})` : ''}.` : 'Status unavailable.'}
@@ -1642,7 +1668,7 @@ export function PublicationCoveragePanel({
   const missing = new Set();
   for (const state of [states.invoiced, states.paid, states.committed, states.open]) {
     if (state?.data) {
-      for (const code of canonicalCodes(state.data.not_published)) missing.add(code);
+      for (const code of splitNotPublished(state.data).missing) missing.add(code);
     }
   }
   if (gaps?.checking) {
@@ -1682,7 +1708,7 @@ export function PublicationCoveragePanel({
       <div className="jo-coverage-list jo-space" role="list">
         {sources.map(([label, state, noDates, basisText]) => {
           const data = state?.data;
-          const missingCodes = canonicalCodes(data?.not_published);
+          const gapText = coverageGapText(splitNotPublished(data));
           const status = state?.loading ? 'Loading…'
             : isUnpublishedError(state?.error) ? 'Not published'
               : isVersionError(state?.error) ? 'Version changed'
@@ -1698,7 +1724,7 @@ export function PublicationCoveragePanel({
                 <strong>{label}</strong> · {basisText}
                 {data?.version !== undefined && data?.version !== null ? ` · Version ${data.version}` : ''}
                 {data?.covered_from && data?.covered_to && !noDates ? ` · Coverage ${datedText(data.covered_from)} to ${datedText(data.covered_to)}` : ''}
-                {missingCodes.length > 0 ? ` · Not published: ${missingCodes.join(', ')}` : ''}
+                {gapText ? ` · ${gapText}` : ''}
               </span>
               <span className={`jo-tag ${status === 'Published' ? 'good' : status === 'Loading…' || status === 'Unknown' ? '' : 'warn'}`}>{status}</span>
             </div>

@@ -7,6 +7,7 @@ import {
 } from './rules/rules-client.js';
 import { consumeSettingHandoff } from '../admin-rules/handoff.js';
 import { actionWithCsrf } from '../../api.js';
+import { noStop } from '../../sentence.js';
 
 const SETTINGS_URL = 'odata/v4/settings/list()';
 const CATALOGUE_URL = 'odata/v4/rules/catalogue()';
@@ -222,7 +223,7 @@ function Page() {
         {loading && <p role="status" className="admin-settings-status">Loading settings…</p>}
         {settings.error && <p role="alert" className="admin-settings-error">
           {settings.rows !== null ? 'Settings could not be refreshed. Showing the last successfully loaded values. ' : 'Settings could not be loaded. '}
-          {settings.error.message}.{' '}
+          {noStop(settings.error.message)}.{' '}
           <button type="button" className="btn" onClick={refreshSettings}>Retry</button>
         </p>}
         {catalogue.error && <p role="alert" className="admin-settings-error admin-settings-catalogue-error">

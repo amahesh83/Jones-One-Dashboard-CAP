@@ -7,6 +7,7 @@ import { checkNewTables } from '../load/check-new-tables.ts';
 import { loadCreatorEmails, loadCreatorNames } from '../load/creator-names.ts';
 import { loadFromSource, relationFor } from '../load/loader.ts';
 import { PLANNER_VERSION } from '../load/plan.ts';
+import { runConfig } from '../srv/run-service.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
 
 const model = await cds.load('db');
@@ -147,6 +148,34 @@ test('partners known only by a listed account group get line text, and an empty 
   await assert.rejects(loadFromSource(db, { accountGroups: { customer: 'ZC' } }), /Account groups are lists of codes/);
 });
 
+test('the account groups set for the deployment reach the load', async () => {
+  const db = await database();
+  const env = (cds.env.jod ??= {});
+  const before = env.load;
+  env.load = { ...before, accountGroups: { supplier: ['ZG'], customer: ['ZC'] } };
+  try {
+    // As a run does it: the deployment's load settings go to the loader.
+    const result = await loadFromSource(db, { ...runConfig().load });
+    assert.equal(result.status, 'complete', result.problem);
+    const texts = await column(db, 'BSEG_TEXT', result.load_id, 'BELNR');
+    assert.ok(texts.includes('1000000007') && texts.includes('1400000006'), 'the partners known by their account group');
+  } finally {
+    env.load = before;
+  }
+});
+
+test('a time-sheet document of one company does not take away the text of another company with the same number', async () => {
+  const db = await database();
+  await put(db, 'SRC_T001', { MANDT: M, BUKRS: 'C2', WAERS: 'EUR', KTOPL: 'P1', RCOMP: 'R2' });
+  const same = { MANDT: M, BUKRS: 'C2', BELNR: '1000000001', GJAHR: '2025' };
+  await put(db, 'SRC_BKPF', { ...same, AWTYP: 'CATS', WWERT: '20250131' });
+  await put(db, 'SRC_BSIK', { ...same, BUZEI: '001', LIFNR: '000000ICC1' });
+  const result = await loadFromSource(db);
+  assert.equal(result.status, 'complete', result.problem);
+  const texts = await column(db, 'BSEG_TEXT', result.load_id, 'BUKRS', 'BELNR', 'BUZEI');
+  assert.ok(texts.includes('C1/1000000001/001'));
+  assert.deepEqual(texts.filter((key) => key.startsWith('C2/')), []);
+});
 test('a customer number with other signs than letters and digits is copied, not a reason to stop', async () => {
   const db = await database();
   const number = "K-1/ '%_";

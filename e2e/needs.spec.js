@@ -13,6 +13,9 @@
 
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { sayOriginPublished, stopRoutes } from './origin-published.js';
+
+test.afterEach(stopRoutes);
 
 const VERSION = 3;
 
@@ -28,6 +31,7 @@ const coverageRow = (company_code, basis, currency, source_rows) => ({
 
 async function mockIncompleteOrigin(page, options = {}) {
   const requests = [];
+  if (!options.unpublished) await sayOriginPublished(page);
   await page.route(/\/odata\/v4\/incomplete-origin\//, async (route) => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);

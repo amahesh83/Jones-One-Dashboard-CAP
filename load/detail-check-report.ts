@@ -1,5 +1,6 @@
-// Read-only report: runs the drill-down conditions P1 to P7 (srv/open-commitment-detail-check.ts) for every company
-// of the live Open Commitment and Commitment Ageing versions, on the app's own database, and says how long they took.
+// Read-only report: runs the drill-down conditions (srv/open-commitment-detail-check.ts) for every company of the live
+// Open Commitment and Commitment Ageing versions, on the app's own database, and says how long they took: P1 to P5 as a
+// request checks them, then, for a company that passes them, the line proof of P6 to P8 that its first request starts.
 // It only reads. It prints company codes, pass or fail, line counts and milliseconds: never an amount, a currency or a
 // document number.
 //
@@ -8,7 +9,7 @@
 // Exit code: 0 the report was made (a company that fails is a result, not an error), 1 it could not be made.
 import { pathToFileURL } from 'node:url';
 import cds from '@sap/cds';
-import { failedCondition } from '../srv/open-commitment-detail-check.ts';
+import { failedCondition, proveLines } from '../srv/open-commitment-detail-check.ts';
 import { activeVersion } from '../srv/publish.ts';
 
 /** Writes one line per company to `print`. False when there is nothing published to check. */
@@ -58,8 +59,20 @@ export async function detailCheckReport(db: any, print: (line: string) => void):
     const result = failed.length
       ? `fail ${[...new Set(failed)].sort().join(' ')} (${failed.length} of ${times.length} checks)`
       : `pass (${times.length} checks)`;
+    // As in the app, the line proof is only made for a company that passes P1 to P5.
+    let proof = 'proof not run';
+    if (!failed.length && ageing) {
+      const at = performance.now();
+      try {
+        const { failed: condition, lines } = await proveLines(db, { company_code, open, ageing });
+        proof = `proof ${condition ? `fail ${condition}` : 'pass'}, ${lines} lines read, ${Math.round(performance.now() - at)} ms`;
+      } catch (error) {
+        // Only the code, and the next company is still tried.
+        proof = `proof not finished (${(error as any)?.code ?? 'error'})`;
+      }
+    }
     print(`${company_code}  ${result}  lines stored ${stored?.lines ?? 0}, published ${coverage?.included_lines ?? 0}  `
-      + `ms per check: slowest ${Math.round(Math.max(...times))}, all ${Math.round(times.reduce((a, b) => a + b, 0))}`);
+      + `ms per check: slowest ${Math.round(Math.max(...times))}, all ${Math.round(times.reduce((a, b) => a + b, 0))}  ${proof}`);
   }
   return true;
 }

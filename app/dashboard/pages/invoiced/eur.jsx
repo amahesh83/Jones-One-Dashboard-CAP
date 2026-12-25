@@ -9,7 +9,7 @@ import {
 } from '../../eur-figures.jsx';
 import { EurAmount, EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
-import { EXPORT_LIMIT_TEXT } from '../../export-limits.js';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { useExportRun } from '../../export-run.jsx';
 import { MigrationNote } from '../../migration-note.jsx';
 import { calculationLines, notesFor, SUPPLIER_CLASS_ORIGIN_NOTE } from '../../report-notes.js';
@@ -165,6 +165,7 @@ function Exports({ view, summary, onRateChanged }) {
         + `expected_version=${summary.version},expected_rate_type=${text(summary.eur.rate_type)})`);
       await save(response, `jod_invoiced_eur_v${summary.version}.${format}`);
     } catch (error) {
+      if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') onRateChanged();
       else setFailure(error.message);
     }

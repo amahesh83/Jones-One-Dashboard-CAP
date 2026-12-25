@@ -13,10 +13,10 @@ const SERVICE = 'odata/v4/people/';
 export const PEOPLE_EUR_DEFINITION = 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind and creator classification, in group currency EUR; business classification figures are a floor.';
 export const PEOPLE_EUR_VALUATION = 'PR and PO document counts by company, document kind and creator class, with each order line converted to EUR by the server at its order date. A line without a rate has no EUR amount and is not counted as zero.';
 
-export function usePeopleEur(view, version, loaded) {
+export function usePeopleEur(view, version, loaded, unasked) {
   // Query options, not function parameters: a quoted value would be taken as part of the company or the version.
   const pinned = version === null ? '' : `&expected_version=${encodeURIComponent(version)}`;
-  return useEurProbe(loaded ? `${SERVICE}GroupsEur?companies=${encodeURIComponent(view.companies)}${pinned}&$select=version,rate_type&$top=1` : null);
+  return useEurProbe(loaded ? `${SERVICE}GroupsEur?companies=${encodeURIComponent(view.companies)}${pinned}&$select=version,rate_type&$top=1` : null, unasked);
 }
 
 export function PeopleEurScope({ groupEur, eur, onChange }) {

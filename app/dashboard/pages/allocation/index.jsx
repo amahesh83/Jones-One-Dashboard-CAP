@@ -19,7 +19,7 @@ import styles from './styles.js';
 import {
   EUR_DEFINITION, EUR_EXPLANATION, EurFigureBlock, EurOverview, EurRows, EurStatus, eurCalculation, eurSummaryUrl,
 } from './eur.jsx';
-import { EUR_NOTHING_PUBLISHED, eurReason, eurTableStyles, usedTypes, useEurRead } from '../../eur-figures.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, eurTableStyles, usedTypes, useEurRead } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
@@ -421,7 +421,9 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
       <div className="eur-scope">
         <EurSwitch value={groupEur ? 'eur' : 'company'} available={Boolean(eurSummary.data)}
           reason={eurSummary.loading ? 'Checking whether EUR is available'
-            : eurReason(isUnpublishedFailure(eurSummary.error) ? EUR_NOTHING_PUBLISHED : eurSummary.error)}
+            // A EUR refusal gives its own reason; any other "not published" means there is nothing to show in EUR.
+            : eurReason(!eurRefused(eurSummary.error) && isUnpublishedFailure(eurSummary.error)
+              ? EUR_NOTHING_PUBLISHED : eurSummary.error)}
           onChange={(next) => onGroupEurChange?.(next === 'eur')} />
         {eur && <EurLabelLine reportId="allocation" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}
         {(eur?.companies.length ?? 0) > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}

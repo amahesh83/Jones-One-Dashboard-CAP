@@ -43,8 +43,9 @@ export function useEurRead(url, key) {
 }
 
 // For a report that pages grouped EUR rows: one row says whether EUR can be chosen and which rate type it holds.
-// `url` null reads nothing. A changed rate type reads again and is remembered, so the page can say so.
-export function useEurProbe(url) {
+// `url` null reads nothing: `unasked` then says why there is nothing to ask, once that is known, and is null while the
+// report is still loading. A changed rate type reads again and is remembered, so the page can say so.
+export function useEurProbe(url, unasked = null) {
   const [run, setRun] = useState(0);
   const [rateChanged, setRateChanged] = useState(false);
   const asked = `${run} ${url}`;
@@ -62,7 +63,8 @@ export function useEurProbe(url) {
       });
     return () => controller.abort();
   }, [url, run]);
-  const current = state.asked === asked ? state : null;
+  let current = state.asked === asked ? state : null;
+  if (!url) current = unasked ? { rateType: null, error: unasked } : null;
   return {
     loading: !current,
     ready: Boolean(current && !current.error),
@@ -76,11 +78,15 @@ export function useEurProbe(url) {
   };
 }
 
-export const eurRefused = (error) => error?.code === 'EurNotAvailable' || error?.code === 'EurHeldBack';
+// The report holds nothing for this selection, so there is no EUR view to ask for.
+export const EUR_NOTHING_PUBLISHED = Object.freeze({ code: 'EurNothingPublished' });
+
+export const eurRefused = (error) => ['EurNotAvailable', 'EurHeldBack', 'EurNothingPublished'].includes(error?.code);
 
 export function eurReason(error) {
   if (error?.code === 'EurHeldBack') return EUR_HELD_BACK;
   if (error?.code === 'EurNotAvailable') return EUR_NOT_AVAILABLE;
+  if (error?.code === 'EurNothingPublished') return 'Nothing is published for this selection, so there is no EUR view.';
   return 'EUR could not be checked';
 }
 

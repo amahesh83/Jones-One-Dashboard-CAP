@@ -23,6 +23,8 @@ const SERVICE = 'odata/v4/payables-ageing/';
 const NOTES = notesFor('payables-ageing');
 const DEFINITION = 'Open supplier invoice items aged by posting date into whole-day buckets, net of cash and credits through the as-of date, in group currency EUR; not certified to SAP.';
 const VALUATION = 'Each open item is converted to EUR by the server at the rate of the key date and added into its age group. An item without a rate has no EUR amount and is not counted as zero.';
+// Said on the page as in company currency, not only among the calculation notes.
+const EXPLANATION = 'Invoice age — open since posting date. Only documents of the loaded year are included, so unpaid invoices from earlier years are missing. Each open item is converted to EUR by the server, which also adds the totals; the browser converts and totals nothing. Age does not imply a missed due date.';
 const NO_GROUPS = 'No age-bucket groups in this selection.';
 const SELECT = ['version', 'rate_type', 'company_code', 'bucket', 'age_basis', 'as_of', 'amount_eur', 'line_count', 'lines_without_rate', 'eur_status'];
 
@@ -128,6 +130,7 @@ export default function PayablesAgeingEur({
       <ReportFrame
         {...frame}
         definition={DEFINITION}
+        explanation={EXPLANATION}
         calculation={calculation}
         dataVersion={data?.version}
         asOf={asOf ?? undefined}
@@ -151,6 +154,8 @@ export default function PayablesAgeingEur({
           <div className="payables-ageing-figure">
             <p className="eyebrow">Open invoices, group currency EUR</p>
             <p className="payables-ageing-eur-value"><EurFigure eur={eur} cell={eur} preferences={preferences} /></p>
+            {/* The server's totals are not split by age group, so the filter cannot narrow them. */}
+            {bucket && <p><strong>All age groups.</strong> The total and the companies are not narrowed to {bucketLabel(bucket)}; only the age-group rows are.</p>}
             <p className="muted">Invoice age is counted from the posting date; it is never a due date.</p>
           </div>
         ) : null}

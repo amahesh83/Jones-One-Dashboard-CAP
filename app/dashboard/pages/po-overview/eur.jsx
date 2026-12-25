@@ -6,6 +6,7 @@ import { eurGroupAmount, eurReason, eurRefused } from '../../eur-figures.jsx';
 import { EurLabelLine } from '../../eur-parts.jsx';
 import { eurRateTypeChanged } from '../../eur-view.js';
 import { useExportRun } from '../../export-run.jsx';
+import { isExportBusy } from '../../export-limits.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
@@ -90,6 +91,7 @@ export function OrderStatusesEurExport({ eur, companies, version }) {
         + `expected_version=${version},expected_rate_type=${text(eur.rateType)})`);
       await save(response, `jod_po-overview-order-statuses-eur_v${version}.${format}`);
     } catch (error) {
+      if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') eur.onRateChanged();
       else setFailure(error.message);
     }

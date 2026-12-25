@@ -70,6 +70,7 @@ test('People in Group EUR shows the server amounts with their states, and nothin
   await choose(report, 'Group EUR');
   await expect(page).toHaveURL(/currency=EUR/);
   await expect(report.getByText('EUR, rate type EURX, order date', { exact: true })).toBeVisible();
+  await expect(report.getByText('in group currency EUR; business classification', { exact: false }).first()).toBeVisible();
 
   await report.getByRole('tab', { name: 'Rows' }).click();
   const table = report.getByRole('table', { name: /People groups/ });
@@ -127,4 +128,13 @@ test('a changed rate type reads the rows again and says so', async ({ page }) =>
   await expect(report.getByText('EUR, rate type M, order date', { exact: true })).toBeVisible();
   await expect(table).toContainText('1,250.50');
   expect(requests.filter((item) => item.entity === 'GroupsEur').at(-1).query.get('expected_rate_type')).toBe('M');
+});
+
+test('a link asking for EUR with nothing published does not check for ever', async ({ page }) => {
+  await mockPeople(page);
+  await page.route(/\/odata\/v4\/people\/Coverage\?/, (route) => fail(route, 424, 'SourceNotPublished'));
+  const report = await openPeople(page);
+  await page.evaluate(() => { globalThis.location.hash = '#/report/people?currency=EUR'; });
+  await expect(report.getByText('Nothing is published for this selection, so there is no EUR view.')).toBeVisible();
+  await expect(report.getByText('Checking whether EUR is available')).toHaveCount(0);
 });

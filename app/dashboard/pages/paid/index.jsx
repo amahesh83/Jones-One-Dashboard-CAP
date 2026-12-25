@@ -23,6 +23,9 @@ import { typedMoney } from '../po-overview/procurement-cf.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { isExportBusy } from '../../export-limits.js';
+import PaidEur, { eurSummaryUrl } from './eur.jsx';
+import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 
 // The Paid page inside ReportFrame: the applied scope, the chart and concise
 // figure, the shared rows table (preview on Overview, full paged table on Rows)
@@ -381,7 +384,7 @@ function PaidChart({ summaryState, summary, currency, slice, onSlice, summaryDat
   );
 }
 
-function Page({ view, routeTab = null, onRouteState }) {
+function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('paid');
   const preferences = useReportNumberPreferences();
   const [reload, setReload] = useState(0);
@@ -403,6 +406,10 @@ function Page({ view, routeTab = null, onRouteState }) {
   const pinRef = useRef(null);
   const lastTabRef = useRef(routeTabOf(routeTab));
   const period = monthScope(view);
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurSummary = useEurRead(period?.invalid ? null : eurSummaryUrl(view), eurReload);
   const scopeKey = `${view.companies}|${view.from ?? ''}|${view.to ?? ''}`;
   const lastScopeRef = useRef(scopeKey);
 
@@ -528,6 +535,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   }, []);
 
   useEffect(() => {
+    // In Group EUR nothing in company currency is read or shown.
+    if (groupEur) return undefined;
     const controller = new AbortController();
     setSummaryState({ status: 'loading', data: null, error: null });
     fetch(`${SERVICE}summary(companies=${text(view.companies)}${dated(view)})`, { signal: controller.signal })
@@ -549,7 +558,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         }
       });
     return () => controller.abort();
-  }, [view, reload]);
+  }, [view, reload, groupEur]);
 
   const filterFields = linesFilterFields(view, seen, slice);
   const appliedFilters = {
@@ -842,7 +851,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     },
     {
       label: 'Currency',
-      text: 'Document and local currencies are kept separate. Group EUR is unavailable because no approved server-side conversion contract exists; amounts are never converted or combined in the browser.',
+      text: 'Document and local currencies are kept separate. Group EUR is converted by the server and has its own view; nothing is converted or combined in the browser.',
     },
     {
       label: 'Net Paid and liability',
@@ -900,9 +909,44 @@ function Page({ view, routeTab = null, onRouteState }) {
     <span className="tag">{!period ? 'Export unavailable · select a date range' : period.invalid ? 'Export unavailable · invalid date range' : 'Export unavailable'}</span>
   ) : null;
 
+  if (groupEur) {
+    // Basis and currency belong to company and document currency; the other parts of a slice still apply.
+    const eurChips = sliceChips.filter((chip) => ['company_code', 'entry_class'].includes(chip.key));
+    return (
+      <PaidEur
+        view={view}
+        period={period}
+        summary={eurSummary}
+        reload={eurReload}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        slice={slice}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onRows={() => changeTab('rows')}
+        onExports={() => changeTab('exports')}
+        frame={{
+          ariaLabel: 'Paid report', reportTitle: 'Paid', pinned, onTogglePin: togglePinned,
+          backLabel: 'Finance & Payables', backHref: '#/area/payables', eyebrow: 'Payables / report',
+          availableFilters: ['company_code', 'month', 'entry_class'], dateSemantics: 'event-month',
+          from: view.from ?? '', to: view.to ?? '', companyLabel: companyScopeText(view.companies),
+          onOpenCompanyPicker: openScopePicker, periodControl, question: 'Which payments were released?',
+          tab, onTabChange: changeTab, slice, onSliceChange,
+          sliceChips: eurChips.length ? eurChips : undefined, sliceLabel: slice?.label,
+          onClearFilters: slice ? () => { beginQuery(); setSlice(null); } : undefined,
+          explore: [
+            { key: 'invoiced', label: 'Invoiced', href: '#/report/invoiced' },
+            { key: 'payables-ageing', label: 'Payables Ageing', href: '#/report/payables-ageing' },
+          ],
+        }}
+      />
+    );
+  }
+
   return (
     <>
-      <style>{paidStyles}</style>
+      <style>{paidStyles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Paid report"
         reportTitle="Paid"
@@ -930,10 +974,18 @@ function Page({ view, routeTab = null, onRouteState }) {
         basis={basisValue}
         onBasisChange={changeBasis}
         currencyModes={['DOCUMENT', 'LOCAL']}
+        basisNote="Company and document currencies stay separate. The currency button also offers Group EUR, converted by the server, where it has it."
         question="Which payments were released?"
         explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; Paid is the gross amount from the service and Net Paid is withheld. Supplier payment lines are VENDOR_PAYMENT; non-cash key 21, unclassified settlements and down payments stay in their own classes and out of Paid. Invoice minus payment is never used to infer a liability."
         coverage={coverage}
-        scopeBar={<AppliedScope view={view} period={period} versionText={versionText} />}
+        scopeBar={(
+          <>
+            <AppliedScope view={view} period={period} versionText={versionText} />
+            <EurSwitch value="company" available={Boolean(eurSummary.data)}
+              reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+          </>
+        )}
         tab={tab}
         onTabChange={changeTab}
         slice={slice}

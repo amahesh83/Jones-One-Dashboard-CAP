@@ -93,6 +93,7 @@ test('Committed by month is the card split by order month, with each month over 
 
   await db.run(UPDATE('jod.core.CommittedLines').set({ document_date: '2026-02-11' }).where(rows));
   const two = (await committed('bob', dates('2026-01-05', '2026-02-20'))).body;
+  assert.equal(two.readiness, 'partial', 'the range starts before the first published order date');
   assert.deepEqual(two.months.filter((r) => r.basis === 'LOCAL').map((r) => [r.month, r.company_code, r.date_from, r.date_to]), [
     ['2026-01', 'S003', '2026-01-05', '2026-01-31'], ['2026-02', 'S004', '2026-02-01', '2026-02-20'],
   ]);
@@ -170,6 +171,8 @@ test('Paid by month counts what the card counts, month by month', async () => {
     ['S002', 'DOCUMENT', 'BHD', '3300.000'], ['S002', 'LOCAL', 'BHD', '0.330'],
   ], 'the card still adds up to its months');
 
+  assert.equal((await paid('carol', dates('2025-12-01', '2026-02-10'))).body.readiness, 'partial',
+    'the range starts before the first published month');
   assert.equal((await paid('carol', dates('2027-01-01', '2027-01-31'))).body.readiness, 'wrong-period');
   assert.equal((await paid('carol', `,expected_version=${staged.version + 1}`)).status, 409);
   const audit = await db.run(SELECT.from('jod.audit.Events').where({ subject: 'PaidService.monthly' }));

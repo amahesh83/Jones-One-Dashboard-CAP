@@ -16,7 +16,7 @@ const groups = [
     ['blocked-parked', 'Blocked and parked invoices', 'Block reasons and parked-invoice coverage are not available yet.'],
   ]],
   ['suppliers', 'Suppliers', [
-    ['vendors-360', 'Vendors 360', 'A combined vendor view needs a distinct service for spend, open orders and other vendor activity. PO counts alone do not provide it.'],
+    ['vendors-360', 'Suppliers 360', 'A combined supplier view needs a distinct service for spend, open orders and other supplier activity. PO counts alone do not provide it.'],
     ['concentration', 'Supplier concentration', 'The ranked supplier-spend measures needed for concentration are not available yet.'],
   ]],
   ['projects', 'Projects', [

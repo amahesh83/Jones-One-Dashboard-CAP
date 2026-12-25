@@ -297,7 +297,7 @@ function PaidChart({ summaryState, summary, currency, slice, onSlice, summaryDat
         : 'No matching Paid summary version is loaded for this row view; the chart is withheld rather than mixing versions.';
     return (
       <section className="report-chart panel" aria-label="Paid chart">
-        <div className="report-chart-head"><div><h2>Vendor payment lines by company</h2>
+        <div className="report-chart-head"><div><h2>Supplier payment lines by company</h2>
           <p className="muted">Paid total class only (VENDOR_PAYMENT); other entry classes stay separate.</p></div></div>
         <ReportStatePanel
           state={summaryState.status === 'error' ? 'error' : summaryState.status === 'loading' || summaryState.status === 'idle' ? 'loading' : 'stale'}
@@ -312,7 +312,7 @@ function PaidChart({ summaryState, summary, currency, slice, onSlice, summaryDat
   if (!visible.length) {
     return (
       <section className="report-chart panel" aria-label="Paid chart">
-        <div className="report-chart-head"><div><h2>Vendor payment lines by company</h2>
+        <div className="report-chart-head"><div><h2>Supplier payment lines by company</h2>
           <p className="muted">Paid total class only (VENDOR_PAYMENT); other entry classes stay separate.</p></div></div>
         <ReportStatePanel
           state="empty"
@@ -327,7 +327,7 @@ function PaidChart({ summaryState, summary, currency, slice, onSlice, summaryDat
     company: item.company_code,
     basis: item.basis,
     effectiveDates: summaryDates,
-    label: 'Vendor payment lines',
+    label: 'Supplier payment lines',
     preferences,
   }));
   const counts = visible.map((item) => Math.max(0, Number(item.lines) || 0));
@@ -336,11 +336,11 @@ function PaidChart({ summaryState, summary, currency, slice, onSlice, summaryDat
     <section className="report-chart panel" aria-label="Paid chart">
       <div className="report-chart-head">
         <div>
-          <h2>Vendor payment lines by company</h2>
+          <h2>Supplier payment lines by company</h2>
           <p className="muted">Paid total class only (VENDOR_PAYMENT), counted by company, basis and currency; other entry classes stay separate. No amounts are combined across currencies.</p>
         </div>
       </div>
-      <div className="report-chart-bars" role="group" aria-label="Vendor payment lines by company bars">
+      <div className="report-chart-bars" role="group" aria-label="Supplier payment lines by company bars">
         {visible.map((item, index) => {
           const active = Boolean(slice)
             && slice.company_code === item.company_code
@@ -931,7 +931,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         onBasisChange={changeBasis}
         currencyModes={['DOCUMENT', 'LOCAL']}
         question="Which payments were released?"
-        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; Paid is the gross amount from the service and Net Paid is withheld. Vendor payment lines are VENDOR_PAYMENT; non-cash key 21, unclassified settlements and down payments stay in their own classes and out of Paid. Invoice minus payment is never used to infer a liability."
+        explanation="Payment events by company, event month, entry class, source year, payment, line and event identity. Entry classes, basis and currencies stay separate; Paid is the gross amount from the service and Net Paid is withheld. Supplier payment lines are VENDOR_PAYMENT; non-cash key 21, unclassified settlements and down payments stay in their own classes and out of Paid. Invoice minus payment is never used to infer a liability."
         coverage={coverage}
         scopeBar={<AppliedScope view={view} period={period} versionText={versionText} />}
         tab={tab}

@@ -66,7 +66,7 @@ test('mobile report rail and palette keep keyboard focus on close and navigation
 
   // Tabbing forward from the last visible sidebar control closes the menu
   // and returns focus to the menu button.
-  const allReports = page.getByRole('link', { name: 'All reports', exact: true });
+  const allReports = page.getByRole('link', { name: 'Reports', exact: true });
   await allReports.focus();
   await page.keyboard.press('Tab');
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');

@@ -391,7 +391,7 @@ test('mobile rail drawer is accessible and keyboard operable at 768, 390 and 320
   await page.setViewportSize({ width: 320, height: 844 });
   const menuButton = page.getByRole('button', { name: 'Open navigation' });
   await menuButton.click();
-  await primary.getByRole('link', { name: 'All reports' }).click();
+  await primary.getByRole('link', { name: 'Reports' }).click();
   await expect(page).toHaveURL(/#\/reports$/);
   await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
   await expect(menuButton).toHaveAttribute('aria-expanded', 'false');

@@ -10,7 +10,7 @@ export const CORE_TABLES: Record<string, string[]> = {
   'fiscal-periods': ['FiscalPeriodCalendar', 'FiscalPeriodTotals', 'FiscalPeriodTotalsEur'],
   'committed': ['CommittedLines', 'CommittedCoverage'],
   'received': ['ReceivedEvents'],
-  'open-commitment': ['OpenCommitmentGroups'],
+  'open-commitment': ['OpenCommitmentEurLines', 'OpenCommitmentGroups', 'OpenCommitmentGroupsEur'],
   'commitment-ageing': ['CommitmentAgeingCoverage', 'CommitmentAgeingGroups', 'CommitmentAgeingGroupsEur', 'CommitmentAgeingLines'],
   'po-counts': ['PoCountCoverage', 'PoCountGroups', 'VendorPoCountGroups'],
   'allocation': ['AllocationCoverage', 'AllocationGroups', 'AllocationLines'],

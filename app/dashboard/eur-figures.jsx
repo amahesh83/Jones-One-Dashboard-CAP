@@ -42,11 +42,51 @@ export function useEurRead(url, key) {
   return state.asked === asked ? state : waiting;
 }
 
-export const eurRefused = (error) => error?.code === 'EurNotAvailable' || error?.code === 'EurHeldBack';
+// For a report that pages grouped EUR rows: one row says whether EUR can be chosen and which rate type it holds.
+// `url` null reads nothing: `unasked` then says why there is nothing to ask, once that is known, and is null while the
+// report is still loading. A changed rate type reads again and is remembered, so the page can say so.
+export function useEurProbe(url, unasked = null) {
+  const [run, setRun] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const asked = `${run} ${url}`;
+  const [state, setState] = useState({ asked: null });
+  useEffect(() => {
+    if (!url) return undefined;
+    const controller = new AbortController();
+    json(url, { signal: controller.signal })
+      .then((data) => {
+        if (!Array.isArray(data?.value)) throw new Error('The service returned no EUR rows.');
+        if (!controller.signal.aborted) setState({ asked, rateType: data.value[0]?.rate_type ?? null, error: null });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setState({ asked, rateType: null, error });
+      });
+    return () => controller.abort();
+  }, [url, run]);
+  let current = state.asked === asked ? state : null;
+  if (!url) current = unasked ? { rateType: null, error: unasked } : null;
+  return {
+    loading: !current,
+    ready: Boolean(current && !current.error),
+    rateType: current?.rateType ?? null,
+    error: current?.error ?? null,
+    run,
+    rateChanged,
+    reload: () => setRun((value) => value + 1),
+    onRateChanged: () => { setRateChanged(true); setRun((value) => value + 1); },
+    forget: () => setRateChanged(false),
+  };
+}
+
+// The report holds nothing for this selection, so there is no EUR view to ask for.
+export const EUR_NOTHING_PUBLISHED = Object.freeze({ code: 'EurNothingPublished' });
+
+export const eurRefused = (error) => ['EurNotAvailable', 'EurHeldBack', 'EurNothingPublished'].includes(error?.code);
 
 export function eurReason(error) {
   if (error?.code === 'EurHeldBack') return EUR_HELD_BACK;
   if (error?.code === 'EurNotAvailable') return EUR_NOT_AVAILABLE;
+  if (error?.code === 'EurNothingPublished') return 'Nothing is published for this selection, so there is no EUR view.';
   return 'EUR could not be checked';
 }
 
@@ -107,6 +147,15 @@ function lineAmount(row, preferences) {
   }
   if (row.eur_status === 'missing_rate') return <EurAmount state="no-rate" />;
   return money(row.amount_eur, 'EUR', preferences) ?? '—';
+}
+
+// A grouped row of a report: its EUR amount with the state, and the lines that have no rate.
+export function eurGroupAmount(row, preferences) {
+  const missing = Number(row.lines_without_rate) || 0;
+  return (
+    <EurAmount state={EUR_CELL_STATES[row.eur_status] ?? 'ready'} amount={money(row.amount_eur, 'EUR', preferences)}
+      detail={missing ? `${missing} ${missing === 1 ? 'line has' : 'lines have'} no EUR rate` : null} />
+  );
 }
 
 // The rate the line was converted at, as the server names it: none for an amount that was EUR already.

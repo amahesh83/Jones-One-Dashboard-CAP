@@ -1,9 +1,7 @@
 // People in group currency EUR (decision 37): the server's groups and creators in EUR, each order line at its order
 // date, held to the version of the coverage and to one rate type. Nothing is converted or added here.
-import { useEffect, useState } from 'react';
-import { json } from '../../api.js';
-import { EUR_CELL_STATES, eurReason, eurRefused, eurTableStyles, money } from '../../eur-figures.jsx';
-import { EurAmount, EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { eurGroupAmount, eurReason, eurRefused, eurTableStyles, useEurProbe } from '../../eur-figures.jsx';
+import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { eurRateTypeChanged } from '../../eur-view.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { ReportStatePanel } from '../../report-status.jsx';
@@ -15,40 +13,10 @@ const SERVICE = 'odata/v4/people/';
 export const PEOPLE_EUR_DEFINITION = 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind and creator classification, in group currency EUR; business classification figures are a floor.';
 export const PEOPLE_EUR_VALUATION = 'PR and PO document counts by company, document kind and creator class, with each order line converted to EUR by the server at its order date. A line without a rate has no EUR amount and is not counted as zero.';
 
-// One row of GroupsEur says whether EUR can be chosen and which rate type it holds. `url` null reads nothing.
-export function usePeopleEur(view, version, loaded) {
-  const [run, setRun] = useState(0);
-  const [rateChanged, setRateChanged] = useState(false);
+export function usePeopleEur(view, version, loaded, unasked) {
   // Query options, not function parameters: a quoted value would be taken as part of the company or the version.
   const pinned = version === null ? '' : `&expected_version=${encodeURIComponent(version)}`;
-  const url = loaded ? `${SERVICE}GroupsEur?companies=${encodeURIComponent(view.companies)}${pinned}&$select=version,rate_type&$top=1` : null;
-  const asked = `${run} ${url}`;
-  const [state, setState] = useState({ asked: null });
-  useEffect(() => {
-    if (!url) return undefined;
-    const controller = new AbortController();
-    json(url, { signal: controller.signal })
-      .then((data) => {
-        if (!Array.isArray(data?.value)) throw new Error('The service returned no EUR rows.');
-        if (!controller.signal.aborted) setState({ asked, rateType: data.value[0]?.rate_type ?? null, error: null });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setState({ asked, rateType: null, error });
-      });
-    return () => controller.abort();
-  }, [url, run]);
-  const current = state.asked === asked ? state : null;
-  return {
-    loading: !current,
-    ready: Boolean(current && !current.error),
-    rateType: current?.rateType ?? null,
-    error: current?.error ?? null,
-    run,
-    rateChanged,
-    reload: () => setRun((value) => value + 1),
-    onRateChanged: () => { setRateChanged(true); setRun((value) => value + 1); },
-    forget: () => setRateChanged(false),
-  };
+  return useEurProbe(loaded ? `${SERVICE}GroupsEur?companies=${encodeURIComponent(view.companies)}${pinned}&$select=version,rate_type&$top=1` : null, unasked);
 }
 
 export function PeopleEurScope({ groupEur, eur, onChange }) {
@@ -72,19 +40,11 @@ const count = (row, key, label) => (
   <ReportNumber value={row[key] === null || row[key] === undefined ? null : String(row[key])} role="count" company={row.company_code} label={label} />
 );
 
-function amount(row, preferences) {
-  const missing = Number(row.lines_without_rate) || 0;
-  return (
-    <EurAmount state={EUR_CELL_STATES[row.eur_status] ?? 'ready'} amount={money(row.amount_eur, 'EUR', preferences)}
-      detail={missing ? `${missing} ${missing === 1 ? 'line has' : 'lines have'} no EUR rate` : null} />
-  );
-}
-
 // The columns after the company (and the creator) of both tables.
 const valueColumns = (preferences) => [
   { key: 'document_kind', label: 'Document kind' },
   { key: 'classification', label: 'Classification' },
-  { key: 'amount_eur', label: 'EUR amount', amount: true, render: (row) => amount(row, preferences) },
+  { key: 'amount_eur', label: 'EUR amount', amount: true, render: (row) => eurGroupAmount(row, preferences) },
   { key: 'documents', label: 'Documents', amount: true, render: (row) => count(row, 'documents', 'Documents') },
   { key: 'lines', label: 'Lines', amount: true, render: (row) => count(row, 'lines', 'Lines') },
 ];

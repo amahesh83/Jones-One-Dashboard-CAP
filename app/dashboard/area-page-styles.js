@@ -111,9 +111,10 @@ export default `
 .area-chart-unit { margin: 0 0 10px; font-size: .78rem; color: var(--ap-sub); overflow-wrap: anywhere; }
 .area-chart-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; min-width: 0; }
 .area-chart-controls .sort-control { margin: 0; }
-.area-chart-bars { display: grid; gap: 5px; }
+/* AUD-82: one set of columns for the whole chart, so that every track has the same length. */
+.area-chart-bars { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(70px, 1.6fr) minmax(78px, auto); gap: 5px 12px; }
 .area-bar-row {
-  display: grid; grid-template-columns: minmax(110px, 1fr) minmax(70px, 1.6fr) minmax(78px, auto);
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
   align-items: center; gap: 12px; width: 100%; padding: 8px 9px; border-radius: 10px;
   background: transparent; color: var(--ap-ink); font-size: .84rem; text-align: left;
 }
@@ -325,11 +326,12 @@ a.area-bar-row { text-decoration: none; }
 @media (max-width: 630px) {
   .area-cards { grid-template-columns: minmax(0, 1fr); }
   .area-card { padding: 14px; }
-  .area-bar-row { grid-template-columns: minmax(84px, 1fr) minmax(48px, 1fr) minmax(64px, auto); gap: 8px; font-size: .78rem; }
+  .area-chart-bars { grid-template-columns: minmax(84px, 1fr) minmax(48px, 1fr) minmax(64px, auto); column-gap: 8px; }
+  .area-bar-row { gap: 8px; font-size: .78rem; }
   .area-panel { padding: 16px; }
 }
 @media (max-width: 420px) {
-  .area-bar-row { grid-template-columns: minmax(0, 1fr) minmax(44px, auto); }
+  .area-chart-bars { grid-template-columns: minmax(0, 1fr) minmax(44px, auto); }
   .area-bar-track { grid-column: 1 / -1; grid-row: 2; }
 }
 @media (prefers-reduced-motion: reduce) {

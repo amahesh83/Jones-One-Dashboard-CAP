@@ -7,6 +7,7 @@ import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../
 import { ReportStatePanel } from '../../report-status.jsx';
 import { resolveReportValue } from '../../report-values.js';
 import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
+import { MigrationNote } from '../../migration-note.jsx';
 // The Invoiced page inside ReportFrame: the summary card (scope bar, published
 // totals, company bars, supplier classes), the rows (first page on Overview,
 // the full paged table on Rows) and the exports on their own tab.
@@ -1277,6 +1278,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       ) : (
         <ReportStatePanel state="empty" title="No matching data" reason="No invoiced totals for this basis in the current selection." />
       )}
+      <MigrationNote entries={card.migration_entries} basis={activeBasis ?? 'LOCAL'}
+        companies={visibleTotals.map((item) => item.company_code)} />
       <p className="muted">Group EUR unavailable; currencies are never converted or combined.</p>
     </div>
   ) : null;

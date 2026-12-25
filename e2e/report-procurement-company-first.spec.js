@@ -333,7 +333,7 @@ test('Commitment Ageing keeps ordered buckets with an unknown bucket, reference 
   await expect(open).toBeVisible();
   await expect(open.getByText(/current published position, not a dated as-of balance/)).toBeVisible();
   await expect(open.getByText(/The global dashboard date range does not filter these groups/)).toBeVisible();
-  await expect(open.getByText(/Line-level open commitment detail is not published/).first()).toBeVisible();
+  await expect(open.getByText(/View items beside a PO group lists its order lines/).first()).toBeVisible();
   await expect(open.getByRole('row', { name: /S001.*PO.*DOCUMENT.*EUR.*exact source 90\.125000.*9$/ })).toBeVisible();
   await expect(open.getByRole('region', { name: 'Open commitment chart' }).getByText('EUR 90.13', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Exports' }).click();

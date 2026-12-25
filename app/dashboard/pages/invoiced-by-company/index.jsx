@@ -20,6 +20,7 @@ import styles from './styles.js';
 import { isSignInFailure } from '../../service-state.js';
 import { datedText } from '../../date-format.js';
 import { noStop } from '../../sentence.js';
+import { MigrationNote } from '../../migration-note.jsx';
 
 const SERVICE = 'odata/v4/invoiced/';
 const PREFIX = 'invoiced-by-company';
@@ -440,6 +441,7 @@ function Page({ view, routeTab = null, onRouteState }) {
               </p>
             );
           })()}
+          <MigrationNote entries={data.migration_entries} basis={combo.basis} currency={combo.currency} />
           <ExactTable rows={combo.rows} effectiveDates={effectiveDates}
             caption="Exact invoiced amounts and line counts by company, basis, currency and source, for the selected basis and currency" />
           {showEurNote && (

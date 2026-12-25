@@ -204,7 +204,7 @@ function ChainTable({ rows }) {
       <caption className="visually-hidden">Exact returned chain rows with their period measures, separate Certified running total,
         flags and contributing segment keys</caption>
       <thead><tr><th scope="col">Company</th><th scope="col">Currency</th><th scope="col">Chain</th>
-        <th scope="col">Purchase order</th><th scope="col">PO item</th><th scope="col">Vendor code</th>
+        <th scope="col">Purchase order</th><th scope="col">PO item</th><th scope="col">Supplier code</th>
         {MEASURES.map(([key, label]) => <th scope="col" key={key} className={key === 'certified_running_total' ? 'dpcl-running-head' : undefined}>{label}</th>)}
         <th scope="col">Flags</th><th scope="col">Row keys</th></tr></thead>
       <tbody>{rows.map((row, index) => <tr key={`${IDENTITY.map((field) => String(row[field])).join('|')}|${index}`}>
@@ -675,7 +675,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
             <p className="dpcl-synthetic">{originText(origin, 'Synthetic list · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP')}</p>
             <p>Dashboard dates ({dates}) are not applied. Each row is one published chain of the live version, with its own
               period measures; the Certified running total is shown separately and is not added to them.</p>
-            <p>Vendor codes are shown. Vendor and company names follow the role rule and are not requested by this list.</p>
+            <p>Supplier codes are shown. Supplier and company names follow the role rule and are not requested by this list.</p>
             <p>Applied company scope: <strong>{companies}</strong></p>
             <p className="dpcl-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
           </section>

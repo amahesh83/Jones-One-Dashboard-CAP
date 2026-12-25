@@ -103,17 +103,24 @@ export function EurCell({ cell, preferences }) {
   return <EurAmount state={EUR_CELL_STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)} />;
 }
 
-// One figure: over the chosen companies (`company` empty) or of one company, with what could not be converted.
-export function EurFigure({ eur, cell, company = '', preferences }) {
+// What could not be converted, in words, over the chosen companies (`company` empty) or for one of them.
+export function eurShortfall({ eur, cell, company = '', preferences }) {
   const notConverted = (eur.not_converted ?? [])
     .filter((item) => (item.company_code ?? '') === company)
     .map((item) => ({ amount: money(item.amount, item.currency, preferences) ?? `${item.currency} ${item.amount}`, lines: item.lines }));
-  const detail = eurIncompleteText({
+  return eurIncompleteText({
     rateType: eur.rate_type,
     converted: cell.state === 'incomplete' ? money(cell.total, 'EUR', preferences) : null,
     notConverted,
   });
-  return <EurAmount state={EUR_CELL_STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)} detail={detail} />;
+}
+
+// One figure: over the chosen companies (`company` empty) or of one company, with what could not be converted.
+export function EurFigure({ eur, cell, company = '', preferences }) {
+  return (
+    <EurAmount state={EUR_CELL_STATES[cell.state] ?? 'ready'} amount={money(cell.total, 'EUR', preferences)}
+      detail={eurShortfall({ eur, cell, company, preferences })} />
+  );
 }
 
 export function EurCompanies({ eur, preferences, measure }) {

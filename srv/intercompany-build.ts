@@ -170,17 +170,25 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
   // The invoices of the numbers the list takes out, so that the report can say what it left out. Payments and
   // special G/L items are not invoices. Credit adds in the buyer's books, debit in the seller's.
   const takenOut = new Set(recognised.outside.map((row) => partnerKey(row.side, row.number)));
-  const outside = sides.flatMap(([side, rows, column]) => rows
+  const takenRows = sides.flatMap(([side, rows, column]) => rows
     .filter((row) => takenOut.has(partnerKey(side, sapNumber(row[column]))) && !paymentKeys.has(text(row.BSCHL)) && !text(row.UMSKZ))
-    .map((row) => {
-      const value = amount(row.DMBTR, local.get(row.BUKRS) as string, row.BUKRS);
-      const adds = text(row.SHKZG) === (side === 'SUPPLIER' ? 'H' : 'S');
-      return {
-        company: row.BUKRS as string, document: row.BELNR as string, year: row.GJAHR as string, item: row.BUZEI as string,
-        currency: local.get(row.BUKRS) as string,
-        amount: adds || /^0(\.0+)?$/.test(value) ? value : value.startsWith('-') ? value.slice(1) : `-${value}`,
-      };
-    }));
+    .map((row) => ({ side, row })));
+  // Their headers give the translation date. They are read apart: these documents are in no figure.
+  const takenHeads = new Map((await readFor('BKPF', 'BELNR', takenRows.map(({ row }) => String(row.BELNR))))
+    .map((row) => [documentKey(row), row]));
+  const outside = takenRows.map(({ side, row }) => {
+    const adds = text(row.SHKZG) === (side === 'SUPPLIER' ? 'H' : 'S');
+    const signed = (value: string) => (adds || /^0(\.0+)?$/.test(value) ? value : value.startsWith('-') ? value.slice(1) : `-${value}`);
+    const header = takenHeads.get(documentKey(row));
+    const posting_date = sapDate(header?.BUDAT) ?? '';
+    return {
+      company: row.BUKRS as string, document: row.BELNR as string, year: row.GJAHR as string, item: row.BUZEI as string,
+      currency: local.get(row.BUKRS) as string,
+      amount: signed(amount(row.DMBTR, local.get(row.BUKRS) as string, row.BUKRS)),
+      document_currency: text(row.WAERS), document_amount: signed(amount(row.WRBTR, text(row.WAERS), row.BUKRS)),
+      month: posting_date.slice(0, 7), posting_date, rate_date: sapDate(header?.WWERT) ?? '',
+    };
+  });
 
   const input: IntercompanyInput = {
     companies, decimals, partners: recognised.partners,

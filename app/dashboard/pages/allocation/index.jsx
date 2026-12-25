@@ -364,12 +364,13 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
   }
 
   const companies = companyScopeText(view.companies);
-  // What is on screen: the EUR answer in Group EUR, the company currency read otherwise.
-  const shown = groupEur ? eurSummary.data : data;
-  const eur = groupEur ? eurSummary.data?.eur : null;
-  const eurStatus = <EurStatus summary={eurSummary} companies={companies} onRetry={refreshReport} />;
-  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionChanged = isVersionChangedFailure(error);
+  // A version that changed under the page withholds the EUR figures too, until the report is refreshed.
+  const eurData = versionChanged ? null : eurSummary.data;
+  // What is on screen: the EUR answer in Group EUR, the company currency read otherwise.
+  const shown = groupEur ? eurData : data;
+  const eur = groupEur ? eurData?.eur : null;
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const failureKind = error ? classifyServiceFailure(error) : null;
   const status = isUnpublishedFailure(error) ? (
     <UnpublishedState
@@ -392,6 +393,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
           : null)}
     </p>
   ) : null;
+  const eurStatus = versionChanged ? status : <EurStatus summary={eurSummary} companies={companies} onRetry={refreshReport} />;
   const loadingStatus = !data && !error
     ? <p role="status" className="allocation-status">Loading Allocation publication…</p>
     : null;
@@ -428,8 +430,8 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
         {eur && <EurLabelLine reportId="allocation" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}
         {(eur?.companies.length ?? 0) > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}
         {groupEur && rateChanged && eur && <p role="status">{eurRateTypeChanged(eur.rate_type)}</p>}
-        {groupEur && eurSummary.data?.not_published.length > 0 && (
-          <p className="eur-label">Not published, so not in these figures: {eurSummary.data.not_published.join(', ')}.</p>
+        {groupEur && eurData?.not_published.length > 0 && (
+          <p className="eur-label">Not published, so not in these figures: {eurData.not_published.join(', ')}.</p>
         )}
       </div>
     </section>
@@ -468,7 +470,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
     </section>
   );
   const eurRows = {
-    companies: view.companies, summary: eurSummary.data, preferences, reload: eurReload, filterFields,
+    companies: view.companies, summary: eurData, preferences, reload: eurReload, filterFields,
     onRefresh: refreshReport, onRateChanged: rateTypeChanged,
   };
 

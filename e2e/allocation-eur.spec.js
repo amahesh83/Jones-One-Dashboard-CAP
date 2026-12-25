@@ -171,6 +171,30 @@ test('the EUR export names its version and asks for the rate type on screen', as
   expect(seen.find((url) => url.includes('/exportLinesEur('))).toMatch(/expected_version=7,expected_rate_type='EURX'\)/);
 });
 
+test('a version changed while exporting in EUR says so, withholds the figures and refreshes', async ({ page }) => {
+  let changed = true;
+  await serve(page, {
+    refuse: (url) => (changed && url.includes('/exportLinesEur(')
+      ? { status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } } : null),
+  });
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(eurGroups(page)).toBeVisible();
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  await report(page).getByRole('group', { name: 'Export Allocation share lines in eur' })
+    .getByRole('button', { name: 'Export CSV' }).click();
+  await page.getByRole('dialog', { name: /Export Share lines in EUR/ }).getByRole('button', { name: 'Download CSV' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('The publication version changed');
+  await expect(report(page).getByRole('group', { name: /^Export Allocation/ })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(eurGroups(page)).toHaveCount(0);
+  await expect(page.getByText('Allocated, group currency EUR')).toHaveCount(0);
+  changed = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Allocated, group currency EUR')).toBeVisible();
+  await expect(eurGroups(page)).toBeVisible();
+});
+
 for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the next load'], ['EurHeldBack', 'EUR is held back: a check failed']]) {
   test(`${code} shows no figure and leaves a way back to company currency`, async ({ page }) => {
     await serve(page, { refuse: () => ({ status: 424, json: { error: { code, message: reason } } }) });

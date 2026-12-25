@@ -31,15 +31,27 @@ const SOURCE_ACCOUNTS = [
   { company_code: 'S003', account_rows: 3, assigned_lines: 2 }, { company_code: 'S004', account_rows: 2, assigned_lines: 1 },
 ];
 
-async function publish({ rates = true, damage } = {}) {
+// The third-currency case: S004 orders in GBP at 2 BHD for one, and GBP has a P rate of its own.
+const gbp = (KURST, UKURS) => ({ ...RATE, KURST, FCURR: 'GBP', UKURS });
+async function publish({ rates = true, damage, third = false } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
   await db.run(INSERT.into('jod.raw.EKKN').entries(ACCOUNTS.map(([EBELN, EBELP, ZEKKN, MENGE]) => ({
     load_id, source: 'synthetic', MANDT: '300', EBELN, EBELP, ZEKKN, MENGE, KOSTL: `CC${ZEKKN}`, SAKTO: '600000',
   }))));
-  if (rates) await db.run(INSERT.into('jod.raw.TCURR').entries({ load_id, source: 'synthetic', MANDT: '300', ...RATE }));
-  const built = await buildAllocationFromLoad(db, load_id, '2026', CONTROLS, SOURCE_ACCOUNTS);
+  if (third) {
+    await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'GBP', WKURS: '2' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+    await db.run(INSERT.into('jod.raw.TCURF').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'M',
+      FCURR: 'GBP', TCURR: 'BHD', GDATU: String(99_999_999 - 20250101), FFACT: 1, TFACT: 1 }));
+  }
+  const added = third ? [gbp('EURX', '1.2'), gbp('P', '1.25')] : [RATE];
+  if (rates) {
+    await db.run(INSERT.into('jod.raw.TCURR').entries(added.map((row) => ({ load_id, source: 'synthetic', MANDT: '300', ...row }))));
+  }
+  const controls = third ? CONTROLS.map((row) => (row.company_code !== 'S004' ? row
+    : row.basis === 'DOCUMENT' ? { ...row, currency: 'GBP', total: '27.50' } : { ...row, total: '55.000' })) : CONTROLS;
+  const built = await buildAllocationFromLoad(db, load_id, '2026', controls, SOURCE_ACCOUNTS);
   if (damage) await damage(load_id);
   const staged = await stageAllocation(db, load_id, built);
   assert.deepEqual([staged.status, staged.problem], ['checked', '']);
@@ -126,6 +138,19 @@ test('a line without a rate has no EUR share, never zero', async () => {
   for (const line of [/rate_type,M/, /date_rule,order date/, /row_count,5\b/]) assert.match(file.body, line);
   const grouped = await call('bob', `allocation/exportGroupsEur(companies='all',format='csv',expected_version=${version})`);
   assert.equal(grouped.status, 200, String(grouped.body));
+  assert.equal((await set('EURX')).status, 204);
+});
+
+test('an order in a third currency is converted from that currency, each rate type at its own rate', async () => {
+  const version = await publish({ third: true });
+  assert.deepEqual(await states(version), ['EURX ready', 'M incomplete', 'P ready']);
+  const own = async () => (await lines('bob')).slice(3).map((row) => [row.account_line, Number(row.amount_eur),
+    Number(row.original_amount), row.original_currency, Number(row.rate)]);
+  // 27.50 GBP is 33.00 at 1.2 and 34.38 at 1.25; the 55.000 BHD of the books is not what is converted.
+  assert.deepEqual(await own(), [['01', 11, 9.17, 'GBP', 1.2], ['02', 22, 18.33, 'GBP', 1.2]]);
+  assert.equal((await set('P')).status, 204);
+  assert.deepEqual(await own(), [['01', 11.46, 9.17, 'GBP', 1.25], ['02', 22.92, 18.33, 'GBP', 1.25]]);
+  assert.deepEqual(cells((await inEur('bob')).body.totals), [['S003', 'ready', '10.00', 2, 3, 0], ['S004', 'ready', '34.38', 1, 2, 0]]);
   assert.equal((await set('EURX')).status, 204);
 });
 

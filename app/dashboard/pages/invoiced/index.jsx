@@ -1,7 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { ExportDialog } from '../../export-dialog.jsx';
 import { EXPORT_BUSY_TEXT } from '../../export-limits.js';
-import { calculationLines, notesFor } from '../../report-notes.js';
+import { calculationLines, notesFor, SUPPLIER_CLASS_ORIGIN_NOTE } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, parseCount, sanitizeFilters } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
@@ -466,7 +466,8 @@ function SupplierClasses({ view, version, basisFilter, onRefresh, onSlice, local
         <span className="supplier-class-tag">{originText(origin, 'Synthetic calculation', 'Not reconciled to SAP')}</span>
       </div>
       <p className="supplier-class-note" role="note">
-        Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.
+        Supplier-key mapping is not certified or reconciled to SAP. Amounts stay separate by company, basis and currency.{' '}
+        {SUPPLIER_CLASS_ORIGIN_NOTE}
       </p>
       <SupplierSpendWindowControls
         view={view}

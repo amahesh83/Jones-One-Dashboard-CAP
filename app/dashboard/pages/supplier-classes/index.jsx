@@ -1,5 +1,5 @@
 import { ReportFrame } from '../../report-frame.jsx';
-import { calculationLines, notesFor } from '../../report-notes.js';
+import { calculationLines, notesFor, SUPPLIER_CLASS_ORIGIN_NOTE } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 // Spend by supplier class inside ReportFrame: the applied scope, the selected
@@ -550,9 +550,14 @@ function Page({ view, routeTab = null, onRouteState }) {
     </>
   );
 
+  const originNote = !loading && !error && summary && !spendError && groups.length > 0 && (
+    <p role="note" className="supplier-classes-hint">{SUPPLIER_CLASS_ORIGIN_NOTE}</p>
+  );
+
   const overview = (
     <>
       {statusBlock}
+      {originNote}
       {!loading && !error && summary && !spendError && groups.length > 0 && (
         <p role="note" className="supplier-classes-hint">
           EUR group view: Coming later. There is no group total in EUR or any other currency;
@@ -572,6 +577,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     <section aria-label="Rows">
       <h2>Rows</h2>
       {statusBlock}
+      {originNote}
       {!loading && !error && summary && !spendError && groups.length > 0 && (
         <>
           <p role="status" className="supplier-classes-hint">

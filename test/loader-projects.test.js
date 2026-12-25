@@ -36,19 +36,22 @@ async function database() {
   await put(db, 'TCURR', { MANDT: M, KURST: 'M', FCURR: 'USD', TCURR: 'EUR', GDATU: '79999999', UKURS: '0.90000' });
   const project = (MANDT, PSPNR) => ({ MANDT, PSPNR, PSPID: `AA${PSPNR}`, POST1: 'Made-up project', OBJNR: `PD${PSPNR}`, VBUKR: 'C1' });
   // Project 1 is active in the year, project 2 only through a commitment, project 4 has no row in the year and
-  // project 5 only a statistical one.
+  // project 5 only rows the report does not read.
   await put(db, 'PROJ', ...['00000001', '00000002', '00000004', '00000005'].map((n) => project(M, n)), project('100', '00000003'));
   const wbs = (MANDT, PSPNR, PSPHI) => ({ MANDT, PSPNR, PSPHI, POSID: `AA${PSPHI}.${PSPNR}`, POST1: 'Made-up element', OBJNR: `PR${PSPNR}`, PBUKR: 'C1', STUFE: '1', BELKZ: 'X', FAKKZ: '', LOEVM: '' });
   await put(db, 'PRPS', wbs(M, '00000011', '00000001'), wbs(M, '00000012', '00000001'), wbs(M, '00000021', '00000002'), wbs('100', '00000031', '00000003'),
     wbs(M, '00000013', '00000001'), wbs(M, '00000041', '00000004'), { ...wbs(M, '00000051', '00000005'), PBUKR: 'C2' });
   await put(db, 'RPSCO',
-    total(), total({ BELTP: '2', WLP01: '-20.50' }), total({ LEDNR: '0002', TWAER: 'GBP' }), total({ TRGKZ: 'P' }), total({ PERBL: '001' }),
-    total({ OBJNR: 'PR00000012', WRTTP: '11' }), total({ OBJNR: 'PR00000021', WRTTP: '21' }), total({ OBJNR: 'PR00000021', WRTTP: '22', WLP16: '1.01', WTP16: '2.02' }),
+    total(), total({ BELTP: '2', WLP01: '-20.50' }), total({ TRGKZ: 'P' }), total({ PERBL: '001' }), total({ OBJNR: 'PR00000021', WRTTP: '21' }), total({ OBJNR: 'PR00000021', WRTTP: '22', WLP16: '1.01', WTP16: '2.02' }),
     // Earlier fiscal years of the active projects, also on a WBS element with nothing in the year.
     total({ GJAHR: '2024' }), total({ OBJNR: 'PR00000013', GJAHR: '2011' }), total({ OBJNR: 'PR00000021', GJAHR: '2024', WRTTP: '22' }),
     // A later year is not copied, whatever the value type.
     total({ GJAHR: '2026' }), total({ OBJNR: 'PR00000021', GJAHR: '2026', WRTTP: '22' }), total({ OBJNR: 'PR00000013', GJAHR: '2027', WRTTP: '21' }),
-    // A statistical row does not make a project active, and project 4 has nothing in the year: neither has its other years copied.
+    // Another ledger, another plan version and statistical rows are not copied and do not make a project active.
+    total({ LEDNR: '0002', TWAER: 'GBP' }), total({ VERSN: '001' }), total({ OBJNR: 'PR00000012', WRTTP: '11' }),
+    total({ OBJNR: 'PR00000021', GJAHR: '2024', LEDNR: '0002' }), total({ OBJNR: 'PR00000021', GJAHR: '2023', VERSN: '001' }),
+    total({ OBJNR: 'PR00000051', LEDNR: '0002' }), total({ OBJNR: 'PR00000051', VERSN: '001' }),
+    // Project 4 has nothing in the year, so its other years are not copied either.
     total({ OBJNR: 'PR00000051', WRTTP: '11' }), total({ OBJNR: 'PR00000051', GJAHR: '2024' }), total({ OBJNR: 'PR00000041', GJAHR: '2024' }),
     // Not copied: plan values, another client, and an object that is not a WBS element.
     total({ WRTTP: '01' }), total({ WRTTP: '01', GJAHR: '2024' }), total({ MANDT: '100' }), total({ OBJNR: 'NP00000099' }));
@@ -68,8 +71,7 @@ async function database() {
 const read = (db, table, load_id) => db.run(cds.ql.SELECT.from(`jod.raw.${table}`).where({ load_id }));
 const column = async (db, table, load_id, ...names) => (await read(db, table, load_id)).map((row) => names.map((n) => row[n]).join('/')).sort();
 const YEAR = ['PR00000011/2025/0001/04/1/000/1', 'PR00000011/2025/0001/04/1/000/2', 'PR00000011/2025/0001/04/1/001/1', 'PR00000011/2025/0001/04/P/000/1',
-  'PR00000011/2025/0002/04/1/000/1', 'PR00000012/2025/0001/11/1/000/1', 'PR00000021/2025/0001/21/1/000/1', 'PR00000021/2025/0001/22/1/000/1',
-  'PR00000051/2025/0001/11/1/000/1'];
+  'PR00000021/2025/0001/21/1/000/1', 'PR00000021/2025/0001/22/1/000/1'];
 const OTHER_YEARS = ['PR00000011/2024/0001/04/1/000/1', 'PR00000013/2011/0001/04/1/000/1', 'PR00000021/2024/0001/22/1/000/1'];
 const EXPECTED = [...YEAR, ...OTHER_YEARS].sort();
 const KEYS = ['OBJNR', 'GJAHR', 'LEDNR', 'WRTTP', 'TRGKZ', 'PERBL', 'BELTP'];
@@ -87,7 +89,8 @@ test('the project masters are copied whole, and the project totals up to the loa
   assert.deepEqual([Number(order.WLP16), Number(order.WTP16)], [1.01, 2.02], 'the last period is copied in both currencies');
   // One slice for each value type of the load year, so each has its own count against the source; then the earlier years.
   const slices = await db.run(cds.ql.SELECT.from('jod.load.LoadProgress').where({ load_id: load, table_name: 'RPSCO' }));
-  assert.deepEqual(slices.map((row) => `${row.slice_label} ${row.loaded_rows}`).sort(), ['OBJNR PR00000011..PR00000021 3', 'WRTTP 04 5', 'WRTTP 11 2', 'WRTTP 21 1', 'WRTTP 22 1']);
+  assert.deepEqual(slices.map((row) => `${row.slice_label} ${row.loaded_rows}`).sort(), ['OBJNR PR00000011..PR00000021 3', 'WRTTP 04 4', 'WRTTP 21 1', 'WRTTP 22 1']);
+  assert.deepEqual([...new Set(await column(db, 'RPSCO', load, 'LEDNR', 'VERSN'))], ['0001/000']);
   assert.deepEqual(await column(db, 'SETHEADER', load, 'SETNAME'), ['ALL_GROUPS', 'LABOUR']);
   assert.deepEqual(await column(db, 'SETHEADERT', load, 'LANGU', 'DESCRIPT'), ['E/Made-up groups']);
   assert.deepEqual(await column(db, 'SETNODE', load, 'SETNAME', 'SUBSETNAME'), ['ALL_GROUPS/LABOUR']);

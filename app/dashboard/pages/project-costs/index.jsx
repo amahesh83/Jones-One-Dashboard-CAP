@@ -10,7 +10,7 @@ import { failureMessageFor, isUnpublishedFailure, isVersionChangedFailure } from
 import { panelStateForFailure } from '../po-overview/procurement-cf.js';
 import {
   COMMITMENT_NAME, CURRENCY_NOTE, DRAFT_NOTE, GROUP_NOTE, LINES_NOTE, LINES_TITLE, ORDERS, SERVICE, commitmentNote,
-  groupTitle, groupsNote, hiddenText, percentText, periodNames,
+  groupTitle, groupsNote, hiddenText, leftOutNotes, partNote, percentText, periodNames,
 } from './logic.js';
 import styles from './styles.js';
 
@@ -49,7 +49,15 @@ function Money({ value, label, company }) {
 
 const FIGURES = [['revenue', 'Revenue'], ['cost', 'Actual cost'], ['margin', 'Margin']];
 // Requisitions and orders are never shown as one sum.
-const COST_COLUMNS = ['cost', 'cost_year', 'requisition_year', 'purchase_order_year'];
+const COST_COLUMNS = ['cost', 'cost_year', 'requisition', 'purchase_order'];
+
+function LeftOut({ left }) {
+  return leftOutNotes(left).map((note) => (
+    <p key={note.key} className="project-costs-note">
+      {note.text} {note.company && <Money value={note.amount} company={note.company} label="Amount in no figure" />}
+    </p>
+  ));
+}
 
 // The two periods side by side, each clearly named.
 function PeriodHead({ year, leading }) {
@@ -95,11 +103,11 @@ function Commitment({ row, year, company, open, setOpen }) {
       {open && (
         <>
           <p className="project-costs-note">{commitmentNote(year)}</p>
-          <Table label={`${COMMITMENT_NAME}, fiscal year ${year}`}>
-            <thead><tr><th scope="col" className="amount">Requisitions</th><th scope="col" className="amount">Purchase orders</th></tr></thead>
+          <Table label={`${COMMITMENT_NAME}, dated up to ${year}`}>
+            <thead><tr><th scope="col" className="amount">Requisitions, dated up to {year}</th><th scope="col" className="amount">Purchase orders, dated up to {year}</th></tr></thead>
             <tbody><tr>
-              <td className="amount"><Money value={row.requisition_year} company={company} label="Requisitions" /></td>
-              <td className="amount"><Money value={row.purchase_order_year} company={company} label="Purchase orders" /></td>
+              <td className="amount"><Money value={row.requisition} company={company} label="Requisitions" /></td>
+              <td className="amount"><Money value={row.purchase_order} company={company} label="Purchase orders" /></td>
             </tr></tbody>
           </Table>
         </>
@@ -178,6 +186,8 @@ function ProjectDetail({ company, project, version, onBack }) {
       {back}
       <section className="project-costs-section">
         <h2>{body.project_number} {body.project_name} · company {body.company_code}</h2>
+        <p className="project-costs-note">{partNote(body.company_code)}</p>
+        <LeftOut left={body.left_out} />
         <Table label="Project figures">
           <PeriodHead year={year} leading={['Project']} />
           <tbody><tr><th scope="row">{body.project_number}</th><PeriodCells row={body.total} year={year} company={company} /></tr></tbody>
@@ -210,8 +220,8 @@ function ProjectDetail({ company, project, version, onBack }) {
             <th scope="col">Cost group and cost element</th>
             <th scope="col" className="amount">Actual cost, to end of {year}</th>
             <th scope="col" className="amount">Actual cost, {year}</th>
-            <th scope="col" className="amount">Requisitions, {year}</th>
-            <th scope="col" className="amount">Purchase orders, {year}</th>
+            <th scope="col" className="amount">Requisitions, dated up to {year}</th>
+            <th scope="col" className="amount">Purchase orders, dated up to {year}</th>
           </tr></thead>
           <tbody>{body.cost_groups.map((group) => [
             <tr key={`${group.group_code}|${group.group_name}`} className="group-row">
@@ -272,6 +282,7 @@ function ProjectList({ companies, asked, onAsked, onOpen }) {
       <section className="project-costs-section">
         <h2>By company</h2>
         <p className="project-costs-note">All projects of each company that had a posting or commitment in {year}. There is no total across companies.</p>
+        <LeftOut left={body.left_out} />
         <Table label="Totals by company">
           <PeriodHead year={year} leading={['Company', 'Projects']} />
           <tbody>{body.totals.map((row) => (

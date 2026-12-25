@@ -4,8 +4,23 @@ export const SERVICE = 'odata/v4/project-costs/';
 export const DRAFT_NOTE = 'Draft: Finance has not confirmed this definition of margin, and it is not reconciled to SAP.';
 export const GROUP_NOTE = 'Not a consolidated margin: sales and costs between group companies are included.';
 export const COMMITMENT_NAME = 'Project commitment';
-export const commitmentNote = (year) => `Purchase requisitions and orders that SAP holds on the project for fiscal year ${year}, `
-  + 'as they stood at the data load. Not the app’s Open Commitment, and not part of the margin.';
+export const commitmentNote = (year) => `Purchase requisitions and orders that SAP holds on the project, dated up to ${year}, `
+  + 'as they stood at the data load. Later years are not read. Not the app’s Open Commitment, and not part of the margin.';
+export const partNote = (company) => `These are company ${company}’s part of the project. Elements of another company are not in them.`;
+
+const many = (count, one, more) => `${count} ${count === 1 ? one : more}`;
+
+/** What the figures leave out, in words. Amounts of other postings are shown beside their company's sentence. */
+export function leftOutNotes(left) {
+  const notes = [];
+  if (left?.unplaced_elements) notes.push({ key: 'unplaced', text: `${many(left.unplaced_elements, 'WBS element has no company and is', 'WBS elements have no company and are')} in no figure.` });
+  if (left?.unmatched_rows) notes.push({ key: 'unmatched', text: `${many(left.unmatched_rows, 'project total belongs to no loaded WBS element and is', 'project totals belong to no loaded WBS element and are')} in no figure.` });
+  for (const row of left?.other_postings ?? []) {
+    notes.push({ key: `other-${row.company_code}`, company: row.company_code, amount: row.amount,
+      text: `Company ${row.company_code}: ${many(row.postings, 'actual posting is', 'actual postings are')} marked neither cost nor revenue and in no figure. Amount:` });
+  }
+  return notes;
+}
 export const CURRENCY_NOTE = 'EUR as SAP stores it for each posting. The exchange rate setting of this app does not apply.';
 export const LINES_TITLE = (year) => `Order lines dated ${year} for this WBS element`;
 export const LINES_NOTE = 'These do not add up to the project’s figures: cost also comes from labour, invoices without an order '

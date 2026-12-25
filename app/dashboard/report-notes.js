@@ -128,7 +128,7 @@ export const REPORT_NOTES = {
     definition: 'Draft: revenue, actual cost and margin of each project, by project, WBS element and cost element. Not a consolidated margin: sales and costs between group companies are included.',
     calculation: {
       valuation: 'Amounts as SAP stores them in its project totals, in the controlling area currency. Revenue is posted revenue, actual cost is posted cost, margin is revenue less actual cost, and margin % is margin over revenue. Commitment is shown apart and is in no margin.',
-      exclusions: 'Statistical postings are left out. A project is listed when it had a posting or commitment in the loaded fiscal year. Commitment is that year’s only.',
+      exclusions: 'Statistical postings are left out. A project is listed when it had a posting or commitment in the loaded fiscal year. Commitment is what is dated up to that year, its fiscal years added up; later years are not read.',
       dateRule: 'Fiscal years: from the start of the project to the end of the loaded year, and the loaded year by itself. The dashboard date range is ignored.',
       asOf: 'The data load of the published version.',
     },

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  COMMITMENT_NAME, DRAFT_NOTE, GROUP_NOTE, LINES_TITLE, groupTitle, groupsNote, hiddenText, percentText, periodNames,
+  COMMITMENT_NAME, DRAFT_NOTE, GROUP_NOTE, LINES_TITLE, commitmentNote, groupTitle, groupsNote, hiddenText, leftOutNotes,
+  partNote, percentText, periodNames,
 } from '../app/dashboard/pages/project-costs/logic.js';
 
 const page = readFileSync(new URL('../app/dashboard/pages/project-costs/index.jsx', import.meta.url), 'utf8');
@@ -23,6 +24,16 @@ test('a project without revenue says so instead of showing a percentage', () => 
   assert.equal(percentText('0.0', '5.00', 'in 2025'), '0.0%');
 });
 
+test('commitment is labelled by its last year, and what is left out is said', () => {
+  assert.match(commitmentNote('2025'), /dated up to 2025.*Later years are not read/);
+  assert.equal(partNote('C1'), 'These are company C1’s part of the project. Elements of another company are not in them.');
+  assert.deepEqual(leftOutNotes({ unplaced_elements: 0, unmatched_rows: 0, other_postings: [] }), []);
+  const notes = leftOutNotes({ unplaced_elements: 1, unmatched_rows: 2, other_postings: [{ company_code: 'C1', postings: 1, amount: '3.00' }] });
+  assert.deepEqual(notes.map((note) => note.key), ['unplaced', 'unmatched', 'other-C1']);
+  assert.match(notes[0].text, /^1 WBS element has no company/);
+  assert.deepEqual([notes[2].company, notes[2].amount], ['C1', '3.00']);
+});
+
 test('cost groups and lines of other companies are told plainly', () => {
   assert.equal(groupsNote('READY'), '');
   for (const state of ['NOT_SET', 'NOT_FOUND', 'AMBIGUOUS']) assert.match(groupsNote(state), /without groups/);
@@ -33,7 +44,7 @@ test('cost groups and lines of other companies are told plainly', () => {
 
 test('requisitions and orders are two figures on the screen, never one sum', () => {
   assert.ok(!page.includes('commitment_year'));
-  assert.match(page, /'requisition_year', 'purchase_order_year'/);
+  assert.match(page, /'requisition', 'purchase_order'/);
 });
 
 test('the screen adds up, rounds and converts nothing', () => {

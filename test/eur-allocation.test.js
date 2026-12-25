@@ -33,7 +33,7 @@ const SOURCE_ACCOUNTS = [
 
 // The third-currency case: S004 orders in GBP at 2 BHD for one, and GBP has a P rate of its own.
 const gbp = (KURST, UKURS) => ({ ...RATE, KURST, FCURR: 'GBP', UKURS });
-async function publish({ rates = true, damage, third = false } = {}) {
+async function publish({ rates = true, damage, third = false, closed = false } = {}) {
   const load_id = await loadSynthetic(db, 'committed');
   await db.run(UPDATE('jod.raw.T001').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', BUKRS: 'S004' }));
   await db.run(UPDATE('jod.raw.EKKO').set({ WAERS: 'BHD' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
@@ -49,8 +49,11 @@ async function publish({ rates = true, damage, third = false } = {}) {
   if (rates) {
     await db.run(INSERT.into('jod.raw.TCURR').entries(added.map((row) => ({ load_id, source: 'synthetic', MANDT: '300', ...row }))));
   }
-  const controls = third ? CONTROLS.map((row) => (row.company_code !== 'S004' ? row
+  // Closed: the only order of S004 is deleted with nothing received, so nothing of it is left.
+  if (closed) await db.run(UPDATE('jod.raw.EKPO').set({ LOEKZ: 'L' }).where({ load_id, MANDT: '300', EBELN: '4500000092' }));
+  let controls = third ? CONTROLS.map((row) => (row.company_code !== 'S004' ? row
     : row.basis === 'DOCUMENT' ? { ...row, currency: 'GBP', total: '27.50' } : { ...row, total: '55.000' })) : CONTROLS;
+  if (closed) controls = controls.map((row) => (row.company_code === 'S004' ? { ...row, total: '0.000' } : row));
   const built = await buildAllocationFromLoad(db, load_id, '2026', controls, SOURCE_ACCOUNTS);
   if (damage) await damage(load_id);
   const staged = await stageAllocation(db, load_id, built);
@@ -152,6 +155,16 @@ test('an order in a third currency is converted from that currency, each rate ty
   assert.deepEqual(await own(), [['01', 11.46, 9.17, 'GBP', 1.25], ['02', 22.92, 18.33, 'GBP', 1.25]]);
   assert.deepEqual(cells((await inEur('bob')).body.totals), [['S003', 'ready', '10.00', 2, 3, 0], ['S004', 'ready', '34.38', 1, 2, 0]]);
   assert.equal((await set('EURX')).status, 204);
+});
+
+test('a company with nothing left shows 0.00 EUR, as it shows zero in its own currency', async () => {
+  await publish({ closed: true });
+  const own = (await summary('bob')).body.totals.filter((row) => row.company_code === 'S004' && row.basis === 'LOCAL');
+  assert.deepEqual(own.map((row) => Number(row.source_total)), [0]);
+  const { totals } = (await inEur('bob')).body;
+  assert.deepEqual(cells(totals), [['S003', 'ready', '10.00', 2, 3, 0], ['S004', 'ready', '0.00', 1, 2, 0]]);
+  assert.deepEqual((await groups('bob')).map((row) => [row.company_code, Number(row.amount_eur), row.eur_status]),
+    [['S003', 10, 'ready'], ['S004', 0, 'ready']]);
 });
 
 test('a share that no longer adds up to its line holds EUR back, and company currency is still published', async () => {

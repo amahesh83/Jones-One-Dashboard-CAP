@@ -34,13 +34,12 @@ export const ATTENTION_LIMIT = 4;
 // `needs` is 'pending', 'unavailable' or { count } of incomplete-origin groups. `figures` are the four figureViews.
 // "Nothing needs attention" may only be said when every check has finished and none failed.
 export function attentionView({ needs, figures, mix }) {
-  const results = figures.map((figure) => figure);
-  const pending = needs === 'pending' || mix.state === 'loading' || results.some((item) => item.kind === 'loading');
+  const pending = needs === 'pending' || mix.state === 'loading' || figures.some((item) => item.kind === 'loading');
   const unavailable = needs === 'unavailable' || !['ready', 'partial', 'empty', 'loading'].includes(mix.state)
-    || results.some((item) => item.kind === 'error' || item.kind === 'stale');
+    || figures.some((item) => item.kind === 'error' || item.kind === 'stale');
   const items = [];
   if (needs?.count > 0) items.push({ key: 'origin', count: needs.count });
-  const missing = [...new Set(results.flatMap((item) => item.missing ?? []))].sort();
+  const missing = [...new Set(figures.flatMap((item) => item.missing ?? []))].sort();
   if (missing.length) items.push({ key: 'missing', codes: missing });
   if (mix.top?.length) items.push({ key: 'no-po', company: mix.top[0] });
   return { items: items.slice(0, ATTENTION_LIMIT), pending, unavailable };

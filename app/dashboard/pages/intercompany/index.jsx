@@ -68,8 +68,9 @@ function PairTable({ label, rows, onOpen, onFigure }) {
 function Cell({ cell, currency, label }) {
   const eur = useContext(Eur);
   if (!cell) return <span className="intercompany-none">—</span>;
-  return <>{eur ? <EurValue part={cell.amount} /> : <Money value={cell.amount} currency={currency} label={label} />}
-    {' '}<small>({cell.lines})</small></>;
+  // A EUR figure can say what is missing under it, so its count goes on a line of its own.
+  if (eur) return <><EurValue part={cell.amount} /><small className="intercompany-count">({cell.lines})</small></>;
+  return <><Money value={cell.amount} currency={currency} label={label} /> <small>({cell.lines})</small></>;
 }
 
 // What the group partner list took out, so that nothing leaves the report unsaid.
@@ -82,7 +83,8 @@ function LeftOut({ answer }) {
       <p className="intercompany-note">Invoices and credit notes of numbers the list marks as no group company. They are
         in none of the figures above. Payments and special G/L items are not counted.</p>
       <ul>
-        {eur ? <li><EurValue part={answer.outside_eur} /> {answer.outside_eur.lines} lines</li>
+        {eur ? <li><EurValue part={answer.outside_eur} />
+          <span className="intercompany-count">{answer.outside_eur.lines} lines</span></li>
           : answer.outside.map((row) => (
             <li key={row.currency}>
               <Money value={row.amount} currency={row.currency} label="Left out" /> in company currency, {row.lines} lines</li>

@@ -1,8 +1,8 @@
 // What the intercompany screen says and how it arranges an answer. Made-up companies and amounts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NO_ACCESS, accountWords, bookTables, errorWords, figureOfBlock, figureOfPair, figureWords, holds, natureOfLine,
-  outcomeWords, pairCounts, rowWords, splitPairs }
+import { NO_ACCESS, accountWords, bookTables, errorWords, eurTotalRows, figureOfBlock, figureOfPair, figureWords, holds, natureOfLine,
+  outcomeWords, pairCounts, pointWords, rowWords, splitPairs }
   from '../app/dashboard/pages/intercompany/words.js';
 
 const total = (figure, nature, amount, extra = {}) =>
@@ -62,4 +62,14 @@ test('a failed request says what the person can do, and repeats nothing they sen
   assert.equal(errorWords({ status: 424 }), 'The intercompany report has not been published for these companies.');
   assert.equal(errorWords({ status: 409 }), 'The data has changed. Refresh.');
   assert.equal(errorWords({ status: 500, message: 'secret' }), 'Could not load. Try again.');
+});
+
+test('EUR totals make one table for each state with the service figure, and the partner list is told in words', () => {
+  const part = { state: 'incomplete', total: '9.00', lines: 4 };
+  const [table] = bookTables(eurTotalRows([{ state: 'CONFIRMED', figure: 'SOLD', nature: 'ALL', reason: '', eur: part }]));
+  assert.deepEqual([table.currency, table.rows.at(-1).SOLD], ['EUR', { amount: part, lines: 4 }]);
+  assert.equal(pointWords('OUTSIDE_BY_LIST'), 'Numbers the group partner list leaves out');
+  assert.match(pointWords('OUTSIDE_CONFLICT'), /marks as outside, but another sign says group company$/);
+  assert.equal(errorWords({ status: 424, code: 'EurHeldBack' }), 'EUR is held back: a check failed');
+  assert.equal(errorWords({ status: 424, code: 'EurNotAvailable' }), 'EUR is available after the next load');
 });

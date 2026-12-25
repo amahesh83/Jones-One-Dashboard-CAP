@@ -13,4 +13,5 @@ export default `
 .intercompany-table-wrap td, .intercompany-table-wrap th { font-variant-numeric: tabular-nums; vertical-align: top; }
 .intercompany-all th, .intercompany-all td { font-weight: 700; border-top: 2px solid var(--line-strong); }
 .intercompany-none { color: var(--muted); }
+.intercompany-count { display: block; }
 `;

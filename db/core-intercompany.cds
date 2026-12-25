@@ -115,9 +115,20 @@ entity IntercompanyExcluded {
   key fiscal_year     : String(4);
   key item            : String(3);
       reason          : String(20) not null;
-      // Only for OUTSIDE_BY_LIST: the invoice amount taken out, in company currency.
-      currency_code   : String(3);
-      amount          : Decimal(28, 6);
+      // Only for OUTSIDE_BY_LIST: the invoice amount taken out, in company currency, in document currency, and in EUR
+      // from the latter, as for the lines of the report.
+      currency_code     : String(3);
+      amount            : Decimal(28, 6);
+      document_currency : String(3);
+      document_amount   : Decimal(28, 6);
+      eur_eurx          : Decimal(28, 6);
+      eur_m             : Decimal(28, 6);
+      eur_p             : Decimal(28, 6);
+      eur_date          : Date;
+      eur_date_source   : String(12);
+      eur_eurx_reason   : String(20);
+      eur_m_reason      : String(20);
+      eur_p_reason      : String(20);
 }
 
 // One row for each built load: the versions of the lists it read (empty: no list).

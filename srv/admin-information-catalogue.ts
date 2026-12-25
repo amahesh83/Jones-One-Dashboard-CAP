@@ -55,8 +55,8 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
   {
     "sheet": "incomplete-origin",
     "title": "Incomplete invoice origin",
-    "status": "synthetic-only calculation, CORE/MART publication, read-only `IncompleteOriginService` and Action-centre/Area-page read path; not reconciled to SAP; no real-source build or run-now job; no dedicated report route or export.",
-    "definition": "For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when an origin explicitly required by Finance is absent. The required-origin setting has no default until Finance records step 0.9. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.",
+    "status": "built from a load's checked Invoiced lines by the load run, with group currency EUR; read through `IncompleteOriginService` by the Action centre and the area page; not yet published or reconciled on real data; no dedicated report route and no export. The required origins are a working rule, to be confirmed by Finance.",
+    "definition": "For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when a required origin is absent. Which origins are required is a working rule, to be confirmed by Finance: every company is expected to have invoices both with and without a purchase order. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.",
     "tooltip": null
   },
   {

@@ -173,7 +173,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Paid', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(panel.getByText(/Vendor cash payments from cleared payment documents/)).toBeVisible();
+  await expect(panel.getByText(/Supplier cash payments from cleared payment documents/)).toBeVisible();
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();
@@ -678,7 +678,7 @@ test('Paid target report shell: back link, question, date semantics, coverage, c
   const panel = page.getByRole('region', { name: 'Paid report' });
   await expect(panel.getByRole('link', { name: /Finance & Payables/ })).toHaveAttribute('href', '#/area/payables');
   await expect(panel.getByRole('heading', { name: 'Which payments were released?' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: 'Vendor payment lines by company' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Supplier payment lines by company' })).toBeVisible();
   await expect(panel.getByText('Event month · 15 Jan 2026 to 20 Feb 2026 inclusive')).toBeVisible();
   await expect(panel.getByRole('button', { name: '1 / 1 reporting' })).toBeVisible();
   await expect(panel.getByText('3 payment event rows in this selection')).toBeVisible();

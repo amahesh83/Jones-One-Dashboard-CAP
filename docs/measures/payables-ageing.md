@@ -31,6 +31,13 @@ are **not delivered**. SAP payment-terms, baseline-date, net-due-date and paymen
 (ZFBDT, ZTERM, T052 and the payment block) are not in the RAW allow-list, so net-due-date ageing
 is unavailable until the owner approves a wider source allow-list and Finance confirms the rule.
 
+## Migration items
+
+Old items taken over from the former system are booked as document type `ZZ` (`BKPF-BLART`). Their posting date is
+the day of the upload, not an invoice date. They stay in the payable, in a group of their own with the bucket value
+`MIGRATED` instead of an age bucket (owner's decision, 24 December 2026). The report total and the source control
+count them like any other item.
+
 ## What is now implemented from real RAW
 
 `srv/core-payables-ageing.ts` adds `buildPayablesAgeingFromLoad(db, load_id, { settings, as_of,

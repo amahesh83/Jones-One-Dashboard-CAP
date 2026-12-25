@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { stageCommitmentAgeingEur } from './commitment-ageing-eur.ts';
 import type { ControlTotal } from './invoiced.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import type { CommitmentAgeingPublication } from './core-commitment-ageing.ts';
@@ -156,13 +157,17 @@ function totals(groups: CommitmentAgeingPublication['groups'], coverage: Commitm
   return [...grouped.values(), ...markers];
 }
 
-export function stageCommitmentAgeing(db: any, load_id: string, expected: CommitmentAgeingPublication): Promise<Staged> {
+/** The columns of a stored line that the calculation gave; the EUR columns are checked by the EUR checks. */
+const LINE_COLUMNS = ['company_code', 'document_key', 'line_key', 'currency_document', 'currency_local', 'category',
+  'document_date', 'age_days', 'bucket', 'open_document', 'open_local'];
+
+export async function stageCommitmentAgeing(db: any, load_id: string, expected: CommitmentAgeingPublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
-  return stageMeasure(db, 'commitment-ageing', load_id, totals(expected.groups, expected.coverage) as unknown as ControlTotal[], async () => {
+  const staged = await stageMeasure(db, 'commitment-ageing', load_id, totals(expected.groups, expected.coverage) as unknown as ControlTotal[], async () => {
     const [coverage, groups, lines] = await Promise.all([
       db.run(SELECT.from('jod.core.CommitmentAgeingCoverage').where({ load_id })),
       db.run(SELECT.from('jod.core.CommitmentAgeingGroups').where({ load_id })),
-      db.run(SELECT.from('jod.core.CommitmentAgeingLines').where({ load_id })),
+      db.run(SELECT.from('jod.core.CommitmentAgeingLines').columns(...LINE_COLUMNS).where({ load_id })),
     ]);
     if (!matches(coverage, expected.coverage)) throw new Error('Commitment ageing CORE coverage differs from the calculated results');
     if (!matches(groups, expected.groups)) throw new Error('Commitment ageing CORE groups differ from the calculated results');
@@ -170,6 +175,8 @@ export function stageCommitmentAgeing(db: any, load_id: string, expected: Commit
     return totals(groups.map(canonicalRow) as unknown as CommitmentAgeingPublication['groups'],
       coverage.map(canonicalRow) as unknown as CommitmentAgeingPublication['coverage']) as unknown as ControlTotal[];
   });
+  await stageCommitmentAgeingEur(db, staged.version, load_id);
+  return staged;
 }
 
 export const publishCommitmentAgeing = (db: any, version: number): Promise<void> =>

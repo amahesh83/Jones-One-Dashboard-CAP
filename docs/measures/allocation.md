@@ -124,3 +124,7 @@ signed amount** with positive shares yields zero amounts as today.
 ## Parity and evidence
 
 `parity/allocation/expected.json` is a synthetic golden derived from reference `datastore.allocation.split` / `planned_allocation` at commit `0446c82` and synthetic values; `test/allocation.test.js` checks it, including the negative and positive sub-cent split edge cases and a scope that selects the positive first share. Reference tests: `tests/test_allocation.py`, `tests/test_scopes.py`. No SAP evidence or business data is used. Real-data certification requires SAP source evidence and owner/Finance confirmation.
+
+## Group currency EUR
+
+Rule sheet: `group-currency.md` (decisions 37 and 38). Each selected PO line is converted once, at its order date, from the same amount as in Committed, so a line has one EUR value in both reports. That rounded EUR amount is then split over the account lines by the same rule as the line itself (rule A2 and the two zero-share cases), so the shares add up to the line. A line without a rate has no EUR amount in any of its shares; it is counted, never zero. `GroupsEur` and `LinesEur` hold the three rate types and a reader sees the administrator's one; `LinesEur` also gives the rate used on each line. Coverage holds no amounts. A version built from a load without rates has no EUR figure (`EurNotAvailable`).

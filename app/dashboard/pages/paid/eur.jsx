@@ -43,7 +43,7 @@ const SORT = {
   defaultField: 'month',
   defaultDirection: 'desc',
   fieldTypes: { month: 'date', ...EUR_FIELD_TYPES },
-  labels: Object.fromEntries(columns().map(({ key, label }) => [key, label])),
+  labels: { ...Object.fromEntries(columns().map(({ key, label }) => [key, label])), source_year: 'Source year', event_key: 'Event key' },
 };
 
 // The summary in EUR is also how the company-currency page learns whether EUR can be chosen. A half range is not sent.

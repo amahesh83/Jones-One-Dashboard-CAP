@@ -35,6 +35,9 @@ import {
   classifySupplierSpendError, normalizeDate, supplierSpendUrl, supplierWindow, supplierWindowError,
 } from '../../supplier-spend-window.js';
 import styles from './styles.js';
+import InvoicedEur, { eurProbeUrl, eurSummaryUrl } from './eur.jsx';
+import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { orderSupplierGroups } from './group-order.js';
 import {
   basisLabel,
@@ -906,7 +909,7 @@ function Export({
   );
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const preferences = useReportNumberPreferences();
   const [card, setCard] = useState(null);
   const [error, setError] = useState(null);
@@ -929,6 +932,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const accessibleTotal = useAccessibleTotal(view.companies);
   const [linesCount, setLinesCount] = useInvoicedLineCount();
   const summaryRequest = useRef(null);
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurSummary = useEurRead(groupEur ? eurSummaryUrl(view) : eurProbeUrl(view), eurReload);
   // Document currency selected in the shell filters is applied as the Document
   // basis; a slice basis chosen on the report takes precedence. With Company
   // currency (the default view) both returned bases stay separate, as before.
@@ -977,9 +984,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     }
   }
   useEffect(() => {
-    load();
+    // In Group EUR nothing in company currency is read or shown.
+    if (!groupEur) load();
     return () => summaryRequest.current?.abort();
-  }, []);
+  }, [groupEur]);
 
   function updateRoute(nextTab, nextSlice) {
     const normalizedTab = routeTabOf(nextTab);
@@ -1126,7 +1134,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         </span>
       )}
       {slice?.bucket && (
-        <span className="invoiced-slice-note">Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.</span>
+        <span className="invoiced-slice-note">{groupEur
+          ? 'Supplier class is not a field of the lines, so rows are not filtered by class.'
+          : 'Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.'}</span>
       )}
       {sliceHasDimensions(slice) && (
         <button type="button" className="linkish" onClick={clearAllFilters}>Clear slice filter</button>
@@ -1290,7 +1300,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       )}
       <MigrationNote entries={card.migration_entries} basis={activeBasis ?? 'LOCAL'}
         companies={visibleTotals.map((item) => item.company_code)} />
-      <p className="muted">Group EUR unavailable; currencies are never converted or combined.</p>
+      <p className="muted">Company and document currencies are never converted or combined.</p>
     </div>
   ) : null;
 
@@ -1371,7 +1381,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     },
     {
       label: 'Currency',
-      text: 'Document and local currencies are kept separate. Group EUR is unavailable because there is no approved server-side conversion contract; amounts are never converted or combined in the browser.',
+      text: 'Document and local currencies are kept separate. Group EUR is converted by the server and has its own view; nothing is converted or combined in the browser.',
     },
     { label: 'Data version', text: `Data version ${card.version}, covering ${datedText(card.covered_from)} to ${datedText(card.covered_to)}.` },
   ] : undefined;
@@ -1387,9 +1397,42 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     { key: 'invoice-timing', label: 'Invoice Timing', href: '#/report/invoice-timing' },
   ];
 
+  if (groupEur) {
+    // Basis and currency belong to company and document currency; the other parts of a slice still apply.
+    const eurChips = sliceChips.filter((chip) => ['company_code', 'origin'].includes(chip.key));
+    return (
+      <InvoicedEur
+        view={view}
+        summary={eurSummary}
+        reload={eurReload}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        bounds={bounds}
+        outsideMessage={outsideMessage}
+        slice={slice}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onMonth={(month) => updateRoute('rows', { ...slice, month })}
+        onRows={() => changeTab('rows')}
+        onExports={() => changeTab('exports')}
+        frame={{
+          ariaLabel: 'Invoiced', reportTitle: 'Invoiced', pinned, onTogglePin: togglePinned,
+          backLabel: 'Finance & Payables', backHref: '#/area/payables', eyebrow: 'Payables / report',
+          availableFilters: ['company_code', 'posting_date', 'origin'], dateSemantics: 'posting-date',
+          from: view.from ?? '', to: view.to ?? '', companyLabel: companyScopeText(view.companies),
+          onOpenCompanyPicker: openScopePicker, periodControl, question: 'Which invoices came through without a PO?',
+          tab, onTabChange: changeTab, slice: frameSlice, onSliceChange,
+          sliceChips: eurChips.length ? eurChips : undefined, sliceLabel: frameSlice?.label,
+          onClearFilters: slice ? clearAllFilters : undefined, filterBar, explore,
+        }}
+      />
+    );
+  }
+
   return (
     <>
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Invoiced"
         reportTitle="Invoiced"
@@ -1412,12 +1455,16 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         basis={basisValue}
         onBasisChange={changeBasis}
         currencyModes={['DOCUMENT', 'LOCAL']}
+        basisNote="Company and document currencies stay separate. The currency button also offers Group EUR, converted by the server, where it has it."
         question="Which invoices came through without a PO?"
         explanation="Includes PO, non-PO and unresolved origins; PO and No PO stay separate. Document and local currencies are kept separate and never converted or combined. Choosing Document currency in filters limits totals, chart, supplier classes and row columns to the Document basis; exports still contain both bases."
         coverage={coverage}
         scopeBar={(
           <>
             <AppliedScope view={view} activeBasis={activeBasis} />
+            <EurSwitch value="company" available={Boolean(eurSummary.data)}
+              reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
             {exportBusy && <p className="export-run-status" role="status">{EXPORT_BUSY_TEXT}</p>}
           </>
         )}

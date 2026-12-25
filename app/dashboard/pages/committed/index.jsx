@@ -16,7 +16,10 @@ import { noStop } from '../../sentence.js';
 import { usePinned } from '../../use-pinned.js';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
-import { EurCompanies, EurFigure, eurColumns, eurReason, useEurSummary } from './eur.jsx';
+import {
+  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCompanies, EurFigure, eurReason, eurRefused as isRefused, eurTableStyles, usedTypes,
+} from '../../eur-figures.jsx';
+import { eurColumns, useEurSummary } from './eur.jsx';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
 // version, the company/currency filter options and the document-date scope;
@@ -54,15 +57,11 @@ const LINES_SORT = {
   labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
 };
 const EUR_SORT = {
-  allowed: ['company_code', 'document_date', 'document_key', 'line_key', 'category', 'amount_eur', 'original_amount',
-    'original_currency', 'rate_type', 'rate', 'rate_valid_from', 'eur_date'],
+  allowed: ['company_code', 'document_date', 'document_key', 'line_key', 'category', ...EUR_AMOUNT_FIELDS],
   tieBreakers: ORDER,
   defaultField: 'document_date',
   defaultDirection: 'desc',
-  fieldTypes: {
-    document_date: 'date', rate_valid_from: 'date', eur_date: 'date', amount_eur: 'amount', original_amount: 'amount',
-    rate: 'amount',
-  },
+  fieldTypes: { document_date: 'date', ...EUR_FIELD_TYPES },
   labels: Object.fromEntries(eurColumns().map(({ key, label }) => [key, label])),
 };
 const EUR_DEFINITION = 'The signed value of purchase order and scheduling agreement lines for the selected purchase order dates, '
@@ -314,7 +313,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
     ? (data?.companies ?? [])
     : view.companies.split(',');
   const eurError = groupEur ? eurSummary.error : null;
-  const eurRefused = eurError?.code === 'EurNotAvailable' || eurError?.code === 'EurHeldBack';
+  const eurRefused = isRefused(eurError);
   const shownError = error ?? (eurRefused ? null : eurError);
   const failurePanel = shownError
     ? panelStateForFailure(shownError, {
@@ -344,12 +343,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
       <p>Applied document-date scope: <strong>{appliedDates}</strong></p>
       <p>PO document-date basis only: both boundary dates are inclusive on the PO document date. No posting date, creation date or other date adjustment is substituted.</p>
       {data && <p className="committed-version">{data.version === null ? 'Data version unavailable for this empty scope.' : `Data version ${data.version}`}</p>}
-      <div className="committed-currency">
+      <div className="eur-scope">
         <EurSwitch value={groupEur ? 'eur' : 'company'} available={Boolean(eurSummary.data)}
           reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
           onChange={(next) => onGroupEurChange?.(next === 'eur')} />
         {eur && <EurLabelLine reportId="committed" rateType={eur.rate_type} postingDateLines={eur.posting_date_lines}
-          usedTypes={(eur.used_types ?? []).map((used) => ({ rateType: used.rate_type, currencies: used.currencies }))} />}
+          usedTypes={usedTypes(eur)} />}
         {eur && companyOptions.length > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}
         {groupEur && rateChanged && eur && <p role="status">{eurRateTypeChanged(eur.rate_type)}</p>}
       </div>
@@ -411,7 +410,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
     <>
       {status}
       {data && (data.version === null ? noRowsStatus : <>
-        {eur && <EurCompanies eur={eur} preferences={numberPreferences} />}
+        {eur && <EurCompanies eur={eur} preferences={numberPreferences} measure="Committed" />}
         <p className="committed-table-hint">{groupEur
           ? 'Preview of the first page of EUR lines from the server; the Rows tab shows every page. Returns are negative, and the original amount stands beside each EUR amount.'
           : 'Preview of the first page of rows from the server; the Rows tab shows every page. Eligible signed lines include returns (negative) and scheduling agreements; document and company local currency columns are shown separately and never added together.'}</p>
@@ -439,7 +438,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   );
 
   return <div className="committed-report">
-    <style>{styles}{eurPartStyles}</style>
+    <style>{styles}{eurPartStyles}{eurTableStyles}</style>
     <ReportFrame
       ariaLabel="Committed report"
       reportTitle="Committed"

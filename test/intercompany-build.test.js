@@ -6,6 +6,7 @@ import cds from '@sap/cds';
 import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.ts';
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 import { stagePaid } from '../srv/paid-publish.ts';
+import { partnerListVersion, replacePartnerList } from '../srv/intercompany-partner-list.ts';
 
 const model = await cds.load('db');
 const { SELECT, INSERT } = cds.ql;
@@ -133,6 +134,36 @@ test('every supplier and customer line reaches the calculation with its number, 
     '1800000001 D ICBB01', '1900000001 K ICSS01', '1900000001 K OTHER1', '1900000002 K ICSS01',
   ]);
 });
+test('the group partner list is read by the build: a number is kept without a company, or taken out with its amount told', async () => {
+  const of = (db, entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
+  // An outside supplier that carries a group company's trading partner.
+  const traded = async () => {
+    const db = await database();
+    await db.run(cds.ql.UPDATE('jod.raw.LFA1').set({ VBUND: 'SS0001' }).where({ LIFNR: 'OTHER1' }));
+    return db;
+  };
+  const numbers = async (db) => (await of(db, 'IntercompanyPartners')).map((row) => `${row.partner_number} ${row.partner_company}`).sort();
+
+  const without = await traded();
+  await buildIntercompany(without, load_id);
+  assert.deepEqual(await numbers(without), ['ICBB01 BB01', 'ICSS01 SS01', 'OTHER1 SS01']);
+  assert.equal((await of(without, 'IntercompanyBuilds'))[0].partner_list_version, '');
+
+  const db = await traded();
+  await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,OTHER1,,OUTSIDE\nSUPPLIER,700001,,PROPOSED');
+  await buildIntercompany(db, load_id);
+  // The listed number with no company is a group company that is not identified; OTHER1 is in no figure.
+  assert.deepEqual(await numbers(db), ['0000700001 ', 'ICBB01 BB01', 'ICSS01 SS01']);
+  assert.ok((await of(db, 'IntercompanyLines')).every((row) => row.partner_number !== 'OTHER1'));
+  const outside = (await of(db, 'IntercompanyExcluded')).filter((row) => row.reason === 'OUTSIDE_BY_LIST');
+  assert.deepEqual(outside.map((row) => [row.company_code, row.document_number, row.currency_code, Number(row.amount)]),
+    [['BB01', '1900000003', 'EUR', 8]]);
+  assert.equal((await of(db, 'IntercompanyBuilds'))[0].partner_list_version, partnerListVersion([
+    { side: 'SUPPLIER', number: 'OTHER1', company: '', state: 'OUTSIDE' },
+    { side: 'SUPPLIER', number: '0000700001', company: '', state: 'PROPOSED' },
+  ]));
+});
+
 test('without the Paid measure nothing is built', async () => {
   const db = await database('');
   await assert.rejects(buildIntercompany(db, load_id), /needs a checked Paid figure/);

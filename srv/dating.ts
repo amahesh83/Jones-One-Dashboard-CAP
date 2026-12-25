@@ -25,6 +25,7 @@ export const DATING: Record<string, Basis> = {
   'commitment-ageing': { basis: 'as-of date', entity: 'jod.core.CommitmentAgeingCoverage', asOf: 'business_date' },
   'payables-ageing': { basis: 'as-of date', entity: 'jod.core.PayablesAgeCoverage', asOf: 'as_of' },
   'fiscal-periods': { basis: 'fiscal period', entity: 'jod.core.FiscalPeriodTotals' },
+  'project-costs': { basis: 'fiscal year in SAP', entity: 'jod.core.ProjectCostLines', from: 'fiscal_year', to: 'fiscal_year' },
   'open-commitment': { basis: NOT_STORED },
   'invoice-timing': { basis: NOT_STORED },
   lifecycle: { basis: NOT_STORED },

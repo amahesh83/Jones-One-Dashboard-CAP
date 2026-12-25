@@ -46,7 +46,7 @@ function escapeRegExp(text) {
 // stay verbatim and the amount carries its explicit currency, basis, company,
 // effective event month, display status and exact source value.
 function paidRowName({
-  month = '2026-01', entryClass = 'VENDOR_PAYMENT', basis = 'DOCUMENT', currency = 'BHD',
+  month = 'Jan 2026', entryClass = 'VENDOR_PAYMENT', basis = 'DOCUMENT', currency = 'BHD',
   sourceYear = '2026', paymentKey = '1500000001', lineKey = '001', eventKey = '5100000001',
   display = 'BHD 110.00', source = '110.000000', status = 'Published',
 } = {}) {
@@ -169,7 +169,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await openPaid(page);
   const panel = page.getByRole('region', { name: 'Paid report' });
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
-  await expect(panel.getByText('Applied month scope: 2026-01 through 2026-02')).toBeVisible();
+  await expect(panel.getByText('Applied month scope: Jan 2026 through Feb 2026')).toBeVisible();
   await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Paid', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
@@ -185,8 +185,8 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await expect(panel.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
   await expect(panel.getByRole('row', { name: paidRowName() })).toBeVisible();
   await expect(panel.getByRole('row', { name: paidRowName({ entryClass: 'NON_CASH_21', paymentKey: '1500000002', lineKey: '002', eventKey: '5100000002', display: 'BHD 0.00', source: '0.000000', status: 'Published zero' }) })).toBeVisible();
-  await expect(panel.getByRole('row', { name: paidRowName({ month: '2026-02', paymentKey: '1500000003', lineKey: '003', eventKey: '5100000003', display: 'BHD (110.00)', source: '-110.000000' }) })).toBeVisible();
-  await expect(panel.getByRole('row', { name: paidRowName({ month: '2026-02', entryClass: 'DOWN_PAYMENT', paymentKey: '1500000004', lineKey: '004', eventKey: '5100000004', display: 'BHD 44.00', source: '44.000000' }) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ month: 'Feb 2026', paymentKey: '1500000003', lineKey: '003', eventKey: '5100000003', display: 'BHD (110.00)', source: '-110.000000' }) })).toBeVisible();
+  await expect(panel.getByRole('row', { name: paidRowName({ month: 'Feb 2026', entryClass: 'DOWN_PAYMENT', paymentKey: '1500000004', lineKey: '004', eventKey: '5100000004', display: 'BHD 44.00', source: '44.000000' }) })).toBeVisible();
   await expect(panel.getByRole('row', { name: paidRowName({ basis: 'LOCAL', currency: 'JPY', paymentKey: '1500000006', lineKey: '006', eventKey: '5100000006', display: 'JPY 1,100.00', source: '1100.000000' }) })).toBeVisible();
   await expect(panel.getByRole('row', { name: paidRowName({ paymentKey: '1500000201', lineKey: '201', eventKey: '5100000201', display: 'BHD 200.00', source: '200.000000' }) })).toHaveCount(0);
   await expect(panel.getByText('Synthetic company name must stay hidden')).toHaveCount(0);

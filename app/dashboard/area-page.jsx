@@ -718,7 +718,7 @@ function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
   const parts = [
     source,
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
-    meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
+    meta.coveredFrom && meta.coveredTo ? `Coverage ${datedText(meta.coveredFrom)} to ${datedText(meta.coveredTo)}` : null,
     meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
     meta.readiness === 'partial' ? 'Partial coverage for the selected dates' : null,
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,

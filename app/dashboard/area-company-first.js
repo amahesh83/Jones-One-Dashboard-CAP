@@ -5,6 +5,7 @@
 // decimal strings from the service and is formatted through the shared
 // number-format module; nothing is summed, converted, ranked across currencies
 // or parsed through Number. Node tests import this file directly.
+import { datedText } from './date-format.js';
 import {
   NUMBER_FORMAT_DEFAULTS,
   formatNumber,
@@ -269,7 +270,7 @@ function summaryCell(result, companyCode, iso, label) {
     };
   }
   const meta = payload.meta ?? {};
-  const coverage = meta.coveredFrom && meta.coveredTo ? `${meta.coveredFrom} to ${meta.coveredTo}` : undefined;
+  const coverage = meta.coveredFrom && meta.coveredTo ? `${datedText(meta.coveredFrom)} to ${datedText(meta.coveredTo)}` : undefined;
   return {
     state: 'ready',
     value: String(row.total),

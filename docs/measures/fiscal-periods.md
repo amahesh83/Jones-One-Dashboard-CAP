@@ -39,6 +39,20 @@ This module does not change measure signs, rounding, or currency conversion. It 
 subtraction for period changes. Each comparison is for one explicit currency; document and local
 currency remain separate series. No exchange-rate conversion or cross-currency total is produced.
 
+## Group currency EUR
+
+The pure module above converts nothing. The published periods of Invoiced also have their amounts in EUR (decision 37):
+
+- The build adds up the stored EUR of each Invoiced line into its period, once for each rate type, and keeps the number
+  of lines without a rate. No rate is applied here.
+- Before the figures are shown, the periods of each company must add up to its EUR lines, and each period and origin
+  must hold as many lines as in company currency. A failure holds back EUR for that rate type only.
+- `trend` with `currency_view` `EUR` gives one row for each period and origin over the chosen companies, with basis
+  `EUR`, at the administrator's rate type. A row with lines without a rate is not a total; a row with none converted has
+  no amount.
+- `PeriodsEur` and its export hold the same periods per company.
+- `compare` answers in company and document currency only.
+
 ## Parity cases
 
 There is no reference-app fiscal-calendar calculation or matching test in the reference commit.

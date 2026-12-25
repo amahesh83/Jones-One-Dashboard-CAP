@@ -7,7 +7,7 @@ import cds from '@sap/cds';
 /** The CORE tables each measure fills for a load (all keyed by load_id). A test checks that every CORE table is listed once. */
 export const CORE_TABLES: Record<string, string[]> = {
   'invoiced': ['InvoiceLines', 'InvoiceNotes'],
-  'fiscal-periods': ['FiscalPeriodCalendar', 'FiscalPeriodTotals'],
+  'fiscal-periods': ['FiscalPeriodCalendar', 'FiscalPeriodTotals', 'FiscalPeriodTotalsEur'],
   'committed': ['CommittedLines', 'CommittedCoverage'],
   'received': ['ReceivedEvents'],
   'open-commitment': ['OpenCommitmentGroups'],

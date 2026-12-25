@@ -85,4 +85,10 @@ test('on a phone the three columns stay inside the page', async ({ page }) => {
   await openOne(page);
   await expect(byMonth(page).locator('thead th')).toHaveCount(4);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  // The table scrolls inside its card, and the keyboard can reach it.
+  const table = byMonth(page).getByRole('group', { name: 'Monthly amounts' });
+  await table.focus();
+  await expect(table).toBeFocused();
+  const size = await byMonth(page).locator('tbody td').first().evaluate((cell) => Number.parseFloat(window.getComputedStyle(cell).fontSize));
+  expect(size).toBeGreaterThanOrEqual(12);
 });

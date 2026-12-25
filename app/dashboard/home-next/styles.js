@@ -135,5 +135,9 @@ ${eurPartStyles}
   .filter-choice { flex: 1 1 140px; }
   .filter-choices .eur-switch button { flex: 1; }
 }
+@container (max-width: 520px) {
+  .hn-month-table { font-size: .8rem; }
+  .hn-month-table :is(th, td) { padding-inline: 5px; }
+}
 @media (pointer: coarse) { .hn-info { width: 44px; height: 44px; } .hn-link { min-height: 44px; } }
 `;

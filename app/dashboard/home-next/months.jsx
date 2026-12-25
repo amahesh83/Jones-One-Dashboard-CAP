@@ -33,7 +33,8 @@ export function Months({ series, company, canGoBack, onBack, preferences, wholeM
       ))}
       {view?.kind === 'no-amounts' && <p className="hn-text">No amounts in this period</p>}
       {months && (
-        <div className="hn-month-scroll">
+        // Three amounts do not fit a phone: the table scrolls inside the card, also by keyboard.
+        <div className="hn-month-scroll" role="group" aria-label="Monthly amounts" tabIndex={0}>
           <table className="hn-month-table">
             <thead>
               <tr>

@@ -4,6 +4,7 @@
 import cds from '@sap/cds';
 import { rateType } from './eur-read.ts';
 import { RATE_TYPES } from './group-currency.ts';
+import { addTo } from './group.ts';
 
 // Fiscal periods are the Invoiced lines again, so the gaps of their load are stored under Invoiced.
 const GAPS_OF: Record<string, string> = { 'fiscal-periods': 'invoiced' };
@@ -25,7 +26,7 @@ export async function eurOverview(db: any) {
   for (const report of [...new Set<string>(states.map((row: any) => row.measure))]) {
     const { load_id } = versions.find((row: any) => row.measure === report && row.version === live.get(report));
     const key = `${load_id}\0${GAPS_OF[report] ?? report}`;
-    readers.set(key, [...(readers.get(key) ?? []), report]);
+    addTo(readers, key, report);
   }
   const stored = readers.size ? await db.run(SELECT.from('jod.core.EurGaps')
     .where({ load_id: { in: [...new Set([...readers.keys()].map((key) => key.split('\0')[0]))] } })

@@ -102,9 +102,6 @@ service IntercompanyService {
     amount               : String;
     local_currency       : String(3);
     local_amount         : String;
-    eur_eurx             : String;
-    eur_m                : String;
-    eur_p                : String;
     eur_date             : Date;
     eur_date_source      : String(12);
     order_number         : String(10);

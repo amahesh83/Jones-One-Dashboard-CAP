@@ -132,6 +132,31 @@ test('a figure opens exactly its own lines, page by page, and they add up to it'
   assert.deepEqual(next.rows.map((row) => row.line_no), all.slice(1, 26));
 });
 
+test('a figure of more than one page is walked by its marker, and every line comes once', async () => {
+  const numbers = Array.from({ length: 60 }, (_, at) => 9100 + at);
+  await db.run(INSERT.into('jod.core.IntercompanyLines').entries(numbers.map((line_no) => ({
+    load_id, line_no, company_code: 'ZA01', partner_company: 'ZB01', partner_number: 'ICZB01', side: 'SUPPLIER',
+    state: 'CONFIRMED', figure: 'SPECIAL_GL', nature: 'NOT_KNOWN', nature_proposed: false, route: 'DIRECT',
+    document_number: `990000${line_no}`, fiscal_year: '2025', item: '001', currency_code: 'EUR', amount: '1.00',
+    local_currency: 'EUR', local_amount: '1.00', month: '2025-04', event_document: '9900000000', posting_date: '2025-04-02',
+  }))));
+  const seen = [];
+  let marker = '';
+  let pages = 0;
+  let total_lines = 0;
+  do {
+    const body = await linesOf('both', { figure: 'SPECIAL_GL', nature: null, ...(marker ? { marker } : {}) });
+    seen.push(...body.rows.map((row) => row.line_no));
+    ({ next_marker: marker, total_lines } = body);
+    pages += 1;
+  } while (marker && pages < 10);
+  assert.ok(total_lines > 60 && pages >= 3);
+  assert.equal(seen.length, total_lines);
+  assert.equal(new Set(seen).size, total_lines);
+  assert.ok(numbers.every((number) => seen.includes(number)));
+  await db.run(cds.ql.DELETE.from('jod.core.IntercompanyLines').where({ load_id, line_no: { in: numbers } }));
+});
+
 test('a pair with no invoice to compare and the held back lines open too', async () => {
   const loan = await linesOf('both', { currency: 'CHF', nature: 'LOAN' });
   assert.deepEqual([loan.state, loan.total_lines > 0], ['READY', true]);
@@ -174,6 +199,59 @@ test('a document opens only from a figure that holds its line, with the partner 
   const events = await db.run(SELECT.from('jod.audit.Events').where({ subject: 'IntercompanyService.document' }));
   assert.ok(events.length && events.every((row) => row.filter.includes('"filters":["currency","state","figure","nature"]')));
   assert.ok(events.every((row) => !row.filter.includes(matched.document_number)));
+});
+
+test('a held back customer line is in the seller\'s book, under the pair in that direction', async () => {
+  const held = async (user, seller, buyer) => (await pairOf(user, seller, buyer)).held_back
+    .reduce((found, row) => ({ ...found, [row.figure]: (found[row.figure] ?? 0) + row.lines }), {});
+  const [sale, purchase] = [await held('both', 'ZA01', 'ZB01'), await held('both', 'ZB01', 'ZA01')];
+  const line = (line_no, figure) => ({
+    load_id, line_no, company_code: 'ZA01', partner_company: 'ZB01', partner_number: 'ICZB01', side: 'CUSTOMER',
+    state: 'CONFIRMED', figure, nature: 'NOT_KNOWN', nature_proposed: false, route: 'DIRECT', document_number: `99000000${line_no % 100}`,
+    fiscal_year: '2025', item: '001', currency_code: 'EUR', amount: '5.00', local_currency: 'EUR', local_amount: '5.00',
+    month: '2025-04', event_document: '9900000000', posting_date: '2025-04-02',
+  });
+  await db.run(INSERT.into('jod.core.IntercompanyLines').entries(line(9001, 'ON_ACCOUNT'), line(9002, 'SPECIAL_GL')));
+  for (const user of ['both', 'one']) {
+    const found = await held(user, 'ZA01', 'ZB01');
+    assert.deepEqual([found.ON_ACCOUNT, found.SPECIAL_GL],
+      [(sale.ON_ACCOUNT ?? 0) + 1, (sale.SPECIAL_GL ?? 0) + 1], user);
+  }
+  assert.deepEqual(await held('both', 'ZB01', 'ZA01'), purchase);
+  await db.run(cds.ql.DELETE.from('jod.core.IntercompanyLines').where({ load_id, line_no: { in: [9001, 9002] } }));
+});
+
+test('points about a partner or an account are counted only for someone who holds every company of the report', async () => {
+  await db.run(INSERT.into('jod.core.IntercompanyPoints').entries(
+    { load_id, seq: 9001, code: 'UNKNOWN_IC_NUMBER', line_no: null, side: 'SUPPLIER', partner_number: 'ICQQ01' },
+    { load_id, seq: 9002, code: 'ACCOUNT_NOT_CONFIRMED', line_no: null, chart: 'CHRT', account: '0000400000' }));
+  const names = async (user) => (await overview(user)).points.map((row) => row.name);
+  for (const code of ['UNKNOWN_IC_NUMBER', 'ACCOUNT_NOT_CONFIRMED']) {
+    assert.ok((await names('both')).includes(code), code);
+    assert.ok(!(await names('one')).includes(code), code);
+    assert.ok(!(await names('other')).includes(code), code);
+  }
+  await db.run(cds.ql.DELETE.from('jod.core.IntercompanyPoints').where({ load_id, seq: { in: [9001, 9002] } }));
+});
+
+test('access lost while the report is read gives no answer and no audit row', async () => {
+  const held = () => db.run(SELECT.from('jod.access.UserCompanies').where({ user_id: 'other' }));
+  const answers = () => db.run(SELECT.from('jod.audit.Events').where({ action: 'query' }));
+  const before = (await answers()).length;
+  let revoked = false;
+  let armed = true;
+  db.before('READ', 'jod.core.IntercompanyBuilds', async () => {
+    if (!armed) return;
+    armed = false;
+    revoked = true;
+    await db.run(cds.ql.DELETE.from('jod.access.UserCompanies').where({ user_id: 'other' }));
+  });
+  const response = await act('other', 'overview', { companies: 'all' });
+  assert.ok(revoked, 'the access was taken away while the answer was being made');
+  assert.equal(response.status, 403);
+  assert.match(response.body.error.message, /access changed/);
+  assert.equal((await answers()).length, before);
+  if (!(await held()).length) await grant(db, 'other', 'ZB01');
 });
 
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {

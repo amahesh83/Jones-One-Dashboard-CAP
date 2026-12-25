@@ -65,7 +65,7 @@ test('the new Home has its own address, is not in the menu and leaves Home as it
   await expect(page).toHaveURL(/#\/home-next$/);
   await expect(home(page).getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   await expect(home(page).getByText('Company currency, no conversion')).toBeVisible();
-  await expect(home(page).getByRole('button', { name: 'Group EUR' })).toBeDisabled();
+  await expect(home(page).getByRole('button', { name: 'Group EUR' })).toHaveAttribute('aria-pressed', 'false');
   await expect(home(page).getByRole('button', { name: 'Company currency' })).toHaveAttribute('aria-pressed', 'true');
   await page.goto('/#/home');
   await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();

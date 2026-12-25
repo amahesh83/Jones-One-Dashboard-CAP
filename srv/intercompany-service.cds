@@ -1,12 +1,44 @@
 // The intercompany report (docs/measures/intercompany.md). Actions, so that nothing a person asks for stays in the
 // address. An action gets none of the checks the measure services share on READ: the handler makes each one itself.
 // A person who holds one of the two companies sees that company's book only.
+using { EurNotConverted, EurUsedType } from './eur-types';
+
 @path    : 'intercompany'
 @requires: 'DASH_Viewer'
 @impl    : './intercompany-service.ts'
 service IntercompanyService {
   // Amounts are exact decimal text in the currency's own places. An empty value is one that is not known or not
   // shown; it is never zero.
+  // Group currency EUR, only when asked for: the converted part of a figure, a total only when `state` is `ready`.
+  type EurPart {
+    state              : String(10);  // ready, incomplete or none
+    total              : String;
+    lines              : Integer;
+    lines_without_rate : Integer;
+    not_converted      : many EurNotConverted;
+  }
+  type EurHead {
+    rate_type          : String(4);
+    eur_status         : String(10);  // of the whole version: ready or incomplete
+    date_rule          : String;
+    posting_date_lines : Integer;
+    oldest_rate        : Date;
+    used_types         : many EurUsedType;
+    from_eur           : many String(3);
+  }
+  type PairEur {
+    name : String(20);                // the column of the pair row
+    eur  : EurPart;
+  }
+  // Over every document currency, so there is none to name.
+  type EurTotal {
+    state  : String(16);
+    figure : String(12);
+    nature : String(16);
+    reason : String(20);
+    eur    : EurPart;
+  }
+
   type PairRow {
     seller           : String(4);
     buyer            : String(4);
@@ -26,6 +58,8 @@ service IntercompanyService {
     migration_sold   : String;
     migration_count  : Integer;
     other_state      : Boolean;
+    eur              : many PairEur;
+    eur_difference   : String;           // bought less sold in EUR; only when both are complete
   }
   // Booked invoices of the person's companies in company currency, by what they are.
   type Total {
@@ -46,6 +80,7 @@ service IntercompanyService {
     reason    : String(20);
     amount    : String;
     lines     : Integer;
+    eur       : EurPart;
   }
   type Count {
     name  : String(32);
@@ -69,6 +104,9 @@ service IntercompanyService {
     totals               : many Total;
     pairs                : many PairRow;
     points               : many Count;
+    group_eur            : EurHead;
+    eur_totals           : many EurTotal;
+    outside_eur          : EurPart;           // what `outside` adds up to in EUR
   }
   type Pair {
     state        : String(8);
@@ -78,6 +116,7 @@ service IntercompanyService {
     blocks       : many Block;        // the person's books, document currency
     matches      : many Count;        // bought and sold lines by how the partner document was found
     held_back    : many Block;        // lines in no figure above, by currency and state: ON_ACCOUNT and SPECIAL_GL
+    group_eur    : EurHead;
   }
 
   // The part of a line's amount booked on an account, or on the accounts of its order.
@@ -117,7 +156,16 @@ service IntercompanyService {
     cross_company_number : String(16);
     clearing_document    : String(10);
     match_label          : String(24);
-    accounts             : many AccountPart;
+    accounts             : many AccountPart;  // in document and company currency only
+    // Only with EUR. No amount means no rate; `missing_reason` says why.
+    amount_eur           : String;
+    missing_reason       : String(20);
+    rate                 : Decimal(9, 5);
+    rate_valid_from      : Date;
+    rate_type_used       : String(4);
+    rate_direction       : String(8);
+    rate_factor_from     : Decimal(9, 0);
+    rate_factor_to       : Decimal(9, 0);
   }
   // `total` is of every line of the figure, not only this page.
   type Lines {
@@ -128,6 +176,8 @@ service IntercompanyService {
     total_lines  : Integer;
     rows         : many LineRow;
     next_marker  : String;            // empty on the last page
+    group_eur    : EurHead;
+    eur          : EurPart;           // of every line of the figure
   }
   type Document {
     state         : String(8);
@@ -137,16 +187,20 @@ service IntercompanyService {
     lines         : many LineRow;     // every intercompany line of this document
     chain         : many LineRow;     // other lines of the same order, in your books
     partner_lines : many LineRow;     // the partner's side of the same link
+    group_eur     : EurHead;
   }
 
-  action overview(companies : String, expected_version : Integer) returns Overview;
-  action pair(seller : String, buyer : String, expected_version : Integer) returns Pair;
+  // `currency_view` is `EUR` or empty, and `expected_rate_type` the type a page shows.
+  action overview(companies : String, expected_version : Integer, currency_view : String, expected_rate_type : String) returns Overview;
+  action pair(seller : String, buyer : String, expected_version : Integer, currency_view : String, expected_rate_type : String) returns Pair;
 
   // The values a person types have no length here: the handler checks them, so that no refusal repeats one.
   // `reason` and `direction` narrow a nature to one row of a pair's blocks; empty means the lines that have none.
   action lines(seller : String, buyer : String, currency : String, state : String, figure : String, nature : String,
-    reason : String, direction : String, expected_version : Integer, top : Integer, marker : String) returns Lines;
+    reason : String, direction : String, expected_version : Integer, top : Integer, marker : String,
+    currency_view : String, expected_rate_type : String) returns Lines;
 
   action document(seller : String, buyer : String, currency : String, state : String, figure : String, nature : String,
-    reason : String, direction : String, line_no : Integer, expected_version : Integer) returns Document;
+    reason : String, direction : String, line_no : Integer, expected_version : Integer,
+    currency_view : String, expected_rate_type : String) returns Document;
 }

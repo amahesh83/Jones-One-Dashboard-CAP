@@ -576,6 +576,8 @@ export function ReportFrame({
   basis,
   onBasisChange,
   currencyModes,
+  // For a report that has Group EUR: what its definition says about currency.
+  basisNote,
   currencyStated,
   question,
   explanation,
@@ -1214,7 +1216,7 @@ export function ReportFrame({
                   <div>
                     <span>Currency</span>
                     <b>{basisInfo.kind === 'none' ? basisInfo.label : (basisInfo.kind === 'tag' ? basisInfo.label : (basisInfo.value === 'document' ? 'Document currency' : 'Company currency'))}</b>
-                    <small>{basisInfo.note || GROUP_EUR_NOTE}</small>
+                    <small>{basisNote || basisInfo.note || GROUP_EUR_NOTE}</small>
                   </div>
                 )}
                 {extraDefinitionItems.map((line, index) => (

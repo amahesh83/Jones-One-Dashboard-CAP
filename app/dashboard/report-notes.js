@@ -10,6 +10,9 @@
 
 export const NOT_AVAILABLE = 'Not available in the repository';
 
+// Shown beside every supplier class breakdown: its amounts can add up to more than the Invoiced total.
+export const SUPPLIER_CLASS_ORIGIN_NOTE = 'Includes any invoice lines of unknown origin, which the Invoiced total leaves out.';
+
 export const CALCULATION_LABELS = {
   valuation: 'Valuation',
   exclusions: 'Exclusions',

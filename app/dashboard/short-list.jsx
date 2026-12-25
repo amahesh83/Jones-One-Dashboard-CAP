@@ -8,11 +8,12 @@ export function shortList(items, keep = () => false) {
   return [...chosen, ...items.filter((item) => !keep(item))].slice(0, SHORT_LIST);
 }
 
-export function ShortListToggle({ total, expanded, onChange }) {
+// Where the short list is not the largest or the newest, the caller says how the first few were picked.
+export function ShortListToggle({ total, expanded, onChange, order = '' }) {
   if (total <= SHORT_LIST) return null;
   return (
     <div className="short-list-more">
-      <span role="status">{expanded ? total : SHORT_LIST} of {total} companies</span>
+      <span role="status">{`${expanded ? total : SHORT_LIST} of ${total} companies${!expanded && order ? `, ${order}` : ''}`}</span>
       <button type="button" className="short-list-button" aria-expanded={expanded} onClick={() => onChange(!expanded)}>
         {expanded ? 'Show fewer companies' : `Show all ${total} companies`}
       </button>

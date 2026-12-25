@@ -45,7 +45,7 @@ setting of the remote source, not of the loader), one slice at a time, EKBE by i
 | LFA1 | suppliers that appear in the loaded EKKO, RBKP, BSIK or BSAK, 200 per request | data minimisation |
 | PROJ, PRPS | whole table, `MANDT` (no fiscal year); cut by digits of `PSPNR` only if the agent runs out of memory | project and WBS element masters |
 | RPSCO, load year | one per value type 04, 11, 21 and 22, WBS element objects, all ledgers; cut by digits of `OBJNR` only if out of memory | one count check per value type |
-| RPSCO, other years | every other fiscal year of all WBS elements of the projects with a row of value type 04, 21 or 22 in the load year, 200 elements per request | owner, 25 Dec: all years, for active projects |
+| RPSCO, earlier years | every fiscal year before the load year (no later year) of all WBS elements of the projects with a row of value type 04, 21 or 22 in the load year, 200 elements per request | owner, 25 Dec: the years before, for active projects |
 | SETHEADER, SETHEADERT, SETNODE, SETLEAF | whole, `MANDT` and set class 0102 (English texts) | cost element groups; all of them, so no group name is in the code |
 | CSKU | English names for the loaded companies' charts of accounts | cost element names |
 

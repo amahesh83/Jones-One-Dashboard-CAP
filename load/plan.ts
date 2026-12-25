@@ -307,13 +307,14 @@ export const PLANS: Plan[] = [
   { table: 'SKAT', slices: byList({ col: 'KTOPL', sources: [{ table: 'T001' }] }, (c) => `${mandt(c)} AND SPRAS = 'E'`) },
   // Project costs. The project and WBS element masters have no fiscal year, so they are read whole. The project totals
   // of WBS elements come in two steps, all ledgers: first the load year, one slice (and so one count check against SAP)
-  // per value type; then every other fiscal year of the projects active in the load year, by exact WBS element.
+  // per value type; then every earlier fiscal year of the projects active in the load year, by exact WBS element. No
+  // later year is read: the load year is the last one (the owner approved the years before it).
   { table: 'PROJ', slices: async (c) => [byDigits('whole table', mandt(c), 'PSPNR', '', 8)] },
   { table: 'PRPS', needs: 'PROJ', slices: async (c) => [byDigits('whole table', mandt(c), 'PSPNR', '', 8)] },
   { table: 'RPSCO', needs: 'PRPS', slices: async (c) => PROJECT_VALUE_TYPES.map((type) =>
     byDigits(`WRTTP ${type}`, `${mandtYear(c)} AND OBJNR LIKE 'PR%' AND WRTTP = '${type}'`, 'OBJNR', 'PR', 8)) },
   { table: 'RPSCO', slices: byList({ col: 'OBJNR', sources: [{ table: 'PRPS', where: activeWbs }] },
-    (c) => `${mandt(c)} AND GJAHR <> ${lit(c.year)} AND ${valueTypes(PROJECT_VALUE_TYPES)}`) },
+    (c) => `${mandt(c)} AND GJAHR < ${lit(c.year)} AND ${valueTypes(PROJECT_VALUE_TYPES)}`) },
   // Cost element groups (configuration that Accounting maintains: every group of the client, so that no group name is
   // written here) and the English names of the cost elements of the loaded companies' charts of accounts.
   { table: 'SETHEADER', slices: whole(costElementGroups) },

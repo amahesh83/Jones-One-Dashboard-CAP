@@ -1,5 +1,5 @@
 // What the load copies for the project margin report (planner version 6): the project and WBS element masters, the
-// project totals of every fiscal year of the projects active in the load year, and the cost element groups and names.
+// project totals up to the load year of the projects active in it, and the cost element groups and names.
 // All values are made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -44,8 +44,10 @@ async function database() {
   await put(db, 'RPSCO',
     total(), total({ BELTP: '2', WLP01: '-20.50' }), total({ LEDNR: '0002', TWAER: 'GBP' }), total({ TRGKZ: 'P' }), total({ PERBL: '001' }),
     total({ OBJNR: 'PR00000012', WRTTP: '11' }), total({ OBJNR: 'PR00000021', WRTTP: '21' }), total({ OBJNR: 'PR00000021', WRTTP: '22', WLP16: '1.01', WTP16: '2.02' }),
-    // Other fiscal years of the active projects, earlier and later, also on a WBS element with nothing in the year.
-    total({ GJAHR: '2024' }), total({ OBJNR: 'PR00000013', GJAHR: '2011' }), total({ OBJNR: 'PR00000021', GJAHR: '2026', WRTTP: '22' }),
+    // Earlier fiscal years of the active projects, also on a WBS element with nothing in the year.
+    total({ GJAHR: '2024' }), total({ OBJNR: 'PR00000013', GJAHR: '2011' }), total({ OBJNR: 'PR00000021', GJAHR: '2024', WRTTP: '22' }),
+    // A later year is not copied, whatever the value type.
+    total({ GJAHR: '2026' }), total({ OBJNR: 'PR00000021', GJAHR: '2026', WRTTP: '22' }), total({ OBJNR: 'PR00000013', GJAHR: '2027', WRTTP: '21' }),
     // A statistical row does not make a project active, and project 4 has nothing in the year: neither has its other years copied.
     total({ OBJNR: 'PR00000051', WRTTP: '11' }), total({ OBJNR: 'PR00000051', GJAHR: '2024' }), total({ OBJNR: 'PR00000041', GJAHR: '2024' }),
     // Not copied: plan values, another client, and an object that is not a WBS element.
@@ -68,11 +70,11 @@ const column = async (db, table, load_id, ...names) => (await read(db, table, lo
 const YEAR = ['PR00000011/2025/0001/04/1/000/1', 'PR00000011/2025/0001/04/1/000/2', 'PR00000011/2025/0001/04/1/001/1', 'PR00000011/2025/0001/04/P/000/1',
   'PR00000011/2025/0002/04/1/000/1', 'PR00000012/2025/0001/11/1/000/1', 'PR00000021/2025/0001/21/1/000/1', 'PR00000021/2025/0001/22/1/000/1',
   'PR00000051/2025/0001/11/1/000/1'];
-const OTHER_YEARS = ['PR00000011/2024/0001/04/1/000/1', 'PR00000013/2011/0001/04/1/000/1', 'PR00000021/2026/0001/22/1/000/1'];
+const OTHER_YEARS = ['PR00000011/2024/0001/04/1/000/1', 'PR00000013/2011/0001/04/1/000/1', 'PR00000021/2024/0001/22/1/000/1'];
 const EXPECTED = [...YEAR, ...OTHER_YEARS].sort();
 const KEYS = ['OBJNR', 'GJAHR', 'LEDNR', 'WRTTP', 'TRGKZ', 'PERBL', 'BELTP'];
 
-test('the project masters are copied whole, and the project totals of every year of the projects active in the load year', async () => {
+test('the project masters are copied whole, and the project totals up to the load year of the projects active in it', async () => {
   const db = await database();
   const result = await loadFromSource(db);
   assert.equal(result.status, 'complete', result.problem);
@@ -83,7 +85,7 @@ test('the project masters are copied whole, and the project totals of every year
   assert.deepEqual(await column(db, 'RPSCO', load, ...KEYS), EXPECTED);
   const [order] = (await read(db, 'RPSCO', load)).filter((row) => row.WRTTP === '22' && row.GJAHR === '2025');
   assert.deepEqual([Number(order.WLP16), Number(order.WTP16)], [1.01, 2.02], 'the last period is copied in both currencies');
-  // One slice for each value type of the load year, so each has its own count against the source; then the other years.
+  // One slice for each value type of the load year, so each has its own count against the source; then the earlier years.
   const slices = await db.run(cds.ql.SELECT.from('jod.load.LoadProgress').where({ load_id: load, table_name: 'RPSCO' }));
   assert.deepEqual(slices.map((row) => `${row.slice_label} ${row.loaded_rows}`).sort(), ['OBJNR PR00000011..PR00000021 3', 'WRTTP 04 5', 'WRTTP 11 2', 'WRTTP 21 1', 'WRTTP 22 1']);
   assert.deepEqual(await column(db, 'SETHEADER', load, 'SETNAME'), ['ALL_GROUPS', 'LABOUR']);
@@ -93,14 +95,14 @@ test('the project masters are copied whole, and the project totals of every year
   assert.deepEqual(await column(db, 'CSKU', load, 'KTOPL', 'KSTAR', 'KTEXT'), ['P1/0000100000/Made-up cost', 'P1/LABOUR/Made-up labour']);
 });
 
-test('a canary copies the other years only for its own company', async () => {
+test('a canary copies the earlier years only for its own company', async () => {
   const db = await database();
   // Project 5 belongs to another company; give it a row that makes it active.
   await put(db, 'RPSCO', total({ OBJNR: 'PR00000051' }));
   const result = await loadFromSource(db, { canaryCompany: 'C1' });
   assert.equal(result.status, 'complete', result.problem);
   const rows = result.tables.find((t) => t.table === 'RPSCO');
-  assert.equal(rows.loaded_rows, YEAR.length + 1 + OTHER_YEARS.length, 'project 5 has its year row but not its other year');
+  assert.equal(rows.loaded_rows, YEAR.length + 1 + OTHER_YEARS.length, 'project 5 has its year row but not its earlier year');
 });
 
 test('a slice the agent cannot hold is cut by the next digit, and no row is lost or copied twice', async () => {

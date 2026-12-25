@@ -82,7 +82,7 @@ When the load finished but a measure failed or was refused, fix the code, redepl
 The same steps as for version 5 below: deploy, `node load/check-new-tables.ts`, a canary of one company, then the
 full load. The source relations of the eight new tables must exist in the source catalog, or the deployment stops.
 A load made by an earlier planner version is not reused by a rebuild, so the first build after this deployment needs
-a new load. The canary takes the other fiscal years only for the projects of its company; `PROJ`, `PRPS` and the
+a new load. The canary takes the earlier fiscal years only for the projects of its company; `PROJ`, `PRPS` and the
 load year of `RPSCO` are not filtered by company.
 
 ## Before the load for the intercompany report and group currency (planner version 5)

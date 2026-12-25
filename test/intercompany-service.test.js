@@ -424,7 +424,7 @@ const pairExports = () => db.run(SELECT.from('jod.audit.Events').where({ action:
 test('inside a $batch the pair file is refused, and the rest of the batch is answered', async () => {
   const recorded = (await pairExports()).length;
   const answer = await call('both', 'intercompany/$batch', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(15000),
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: globalThis.AbortSignal.timeout(15000),
     body: JSON.stringify({ requests: [
       { id: '1', method: 'GET', url: `exportPairs(companies='all',format='csv',expected_version=${staged.version})` },
       { id: '2', method: 'POST', url: 'overview', headers: { 'content-type': 'application/json' }, body: { companies: 'all' } },

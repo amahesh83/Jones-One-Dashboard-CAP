@@ -1,6 +1,6 @@
 // What each of the four figures on the new Home may show. Pure, so Node tests can read it. It never converts
 // or adds amounts: a figure over several companies comes from the server or is not shown.
-import { isUnpublishedError } from '../compare-model.js';
+import { compareDescThenCode, isUnpublishedError } from '../compare-model.js';
 
 export const HOME_FIGURES = Object.freeze([
   {
@@ -73,4 +73,20 @@ export function figureView(state, codes) {
   const amounts = sums.map(amount).sort((a, b) => companiesIn.get(b.currency).size - companiesIn.get(a.currency).size
     || a.currency.localeCompare(b.currency));
   return { ...base, kind: 'amounts', amounts };
+}
+
+// Companies without an amount come last: no amounts in the period, then no invoices, then not published.
+const RANK = { amounts: 0, loading: 1, error: 1, stale: 1, 'no-amounts': 2, 'no-invoices': 3, unpublished: 4 };
+
+// Company currency: companies stay together by currency, the currency with most companies first, because amounts in
+// different currencies cannot be ranked. Inside a currency the chosen column, highest first.
+export function orderCompanies(rows, sort) {
+  if (sort === 'code') return [...rows].sort((a, b) => a.code.localeCompare(b.code));
+  const size = new Map();
+  for (const row of rows) size.set(row.currency, (size.get(row.currency) ?? 0) + 1);
+  const value = (row) => (row.cells[sort].kind === 'amounts' ? row.cells[sort].amounts[0].total : null);
+  return [...rows].sort((a, b) => size.get(b.currency) - size.get(a.currency)
+    || String(a.currency ?? '').localeCompare(String(b.currency ?? ''))
+    || RANK[a.cells[sort].kind] - RANK[b.cells[sort].kind]
+    || compareDescThenCode(value(a), value(b), a.code, b.code));
 }

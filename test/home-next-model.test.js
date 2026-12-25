@@ -1,7 +1,7 @@
 // What a figure on the new Home may show. All figures are made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chosenCodes, figureView } from '../app/dashboard/home-next/model.js';
+import { chosenCodes, figureView, orderCompanies } from '../app/dashboard/home-next/model.js';
 
 const companies = [{ code: 'T001' }, { code: 'T002' }, { code: 'T003' }];
 const row = (company_code, currency, total, basis = 'LOCAL') => ({ company_code, currency, total, basis });
@@ -55,4 +55,21 @@ test('each failure says what it is', () => {
   assert.equal(failed({ status: 409 }), 'stale');
   assert.equal(failed({ status: 500 }), 'error');
   assert.equal(figureView({ loading: true }, ['T001']).kind, 'loading');
+});
+
+test('companies stay together by currency, and a missing amount comes after the amounts', () => {
+  const cell = (total) => ({ kind: 'amounts', amounts: [{ total }] });
+  const company = (code, currency, invoiced) => ({ code, currency, cells: { invoiced } });
+  const rows = [
+    company('T001', 'SEK', cell('900000.00')),
+    company('T002', 'DKK', cell('2.00')),
+    company('T003', 'DKK', { kind: 'unpublished' }),
+    company('T004', 'DKK', cell('10.00')),
+    company('T005', 'DKK', { kind: 'no-invoices' }),
+    company('T006', 'DKK', cell('-5.00')),
+  ];
+  const codes = (sort) => orderCompanies(rows, sort).map((row) => row.code);
+  // DKK has the most companies, so it comes first although the SEK amount is the largest number.
+  assert.deepEqual(codes('invoiced'), ['T004', 'T002', 'T006', 'T005', 'T003', 'T001']);
+  assert.deepEqual(codes('code'), ['T001', 'T002', 'T003', 'T004', 'T005', 'T006']);
 });

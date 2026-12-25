@@ -78,12 +78,17 @@ async function paidTotals(db: any, load_id: string, where: Record<string, unknow
     }));
 }
 
+// The published companies with a payment event of any class in the chosen months.
+async function withEvents(db: any, where: Record<string, unknown>): Promise<Set<string>> {
+  const { SELECT } = (cds as any).ql;
+  return new Set((await db.run(SELECT.distinct.from(LINES).columns('company_code').where(where)))
+    .map((row: any) => row.company_code));
+}
+
 // A published company with no payment event at all in the chosen months paid nothing: zero in its own currency (basis
 // LOCAL; it has no document currency to name). A company with down payments only still has no Paid total.
-async function nothingPaid(db: any, live: { load_id: string; published: string[] }, where: Record<string, unknown>) {
+async function nothingPaid(db: any, live: { load_id: string; published: string[] }, held: Set<string>) {
   const { SELECT } = (cds as any).ql;
-  const held = new Set((await db.run(SELECT.distinct.from(LINES).columns('company_code').where(where)))
-    .map((row: any) => row.company_code));
   const empty = live.published.filter((company) => !held.has(company));
   if (!empty.length) return [];
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
@@ -97,20 +102,24 @@ async function nothingPaid(db: any, live: { load_id: string; published: string[]
 // The Paid card: headline Paid totals per company, basis and currency from the live version.
 async function summarisePaid(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { live, answer, where, outside, partial } = await chosen(db, companies, date_from, date_to);
-  if (outside) return { ...answer, readiness: 'wrong-period', totals: [], currency_totals: [] };
+  if (outside) return { ...answer, readiness: 'wrong-period', totals: [], currency_totals: [], down_payments_only: [] };
+  const held = await withEvents(db, where);
   const totals = [...await paidTotals(db, live.load_id, where, ['company_code']),
-    ...await nothingPaid(db, live, where)];
+    ...await nothingPaid(db, live, held)];
   totals.sort((a: any, b: any) => [a.basis, a.company_code, a.currency].join().localeCompare([b.basis, b.company_code, b.currency].join()));
+  // Events and no total: down payments alone. Named, so that a screen can say why the company has no figure.
+  const down_payments_only = [...held].filter((code) => !totals.some((row: any) => row.company_code === code)).sort();
   return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals,
-    currency_totals: currencyTotals(totals as any) };
+    currency_totals: currencyTotals(totals as any), down_payments_only };
 }
 
 // The same figures in group currency EUR (decision 37), by company.
 async function summarisePaidEur(db: any, companies: string[], data: any) {
   const at = await chosen(db, companies, data.date_from, data.date_to);
-  const { totals = [], currency_totals = [], eur } = await paidEurFigures(db, at, data.expected_rate_type, false);
+  const { totals = [], currency_totals = [], down_payments_only = [], eur } =
+    await paidEurFigures(db, at, data.expected_rate_type, false);
   const readiness = at.outside ? 'wrong-period' : at.partial ? 'partial' : totals.length ? 'ready' : 'no-data';
-  return { ...at.answer, readiness, totals, currency_totals, eur };
+  return { ...at.answer, readiness, totals, currency_totals, down_payments_only, eur };
 }
 
 async function monthlyPaidEur(db: any, companies: string[], data: any) {

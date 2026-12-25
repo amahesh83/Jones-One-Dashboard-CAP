@@ -60,6 +60,8 @@ currency. It counts the same entry classes as the card. Every month of the chose
   Paid, a company or month with other settlements only shows 0.00, and down payments alone give no figure.
 - In `summary`, a published company with no payment event at all in the chosen months shows zero in both views (in
   company currency in its own currency, basis `LOCAL`). By month, a month without events stays absent.
+- A company with down payments only has no Paid figure and no row; `summary` names it in `down_payments_only`, in both
+  views, so that a screen can say so.
 - A line that needs no rate (both amounts zero) shows 0.00 with status `no_rate_needed`.
 - EUR is held back when the `DOCUMENT` and `LOCAL` rows do not hold the same lines and amounts.
 - `LinesEur` and its export hold one row for each payment line at the administrator's rate type.

@@ -111,15 +111,16 @@ export async function paidEurFigures(db: any, at: PaidSelection, expected_rate_t
   const counted = rows.filter((row) => seen.has(row.company_code));
   // A published company with no payment event at all in the chosen months paid nothing: zero, not missing. By month,
   // a month without events stays absent.
+  const held = new Set(rows.map((row) => String(row.company_code)));
+  const down_payments_only = [...held].filter((company_code) => !seen.has(company_code)).sort();
   if (!monthly && !at.outside) {
-    const held = new Set(rows.map((row) => row.company_code));
     companies.push(...at.live.published.filter((company_code) => !held.has(company_code))
       .map((company_code) => ({ company_code, ...ZERO })));
     companies.sort((a, b) => String(a.company_code).localeCompare(String(b.company_code)));
   }
   const whole = counted.length ? paid(counted) : companies.length ? ZERO : eurCell([]);
   const eur = { ...note, date_rule: 'translation date', ...whole, companies };
-  if (!monthly) return { totals: companies.map((row) => ({ ...EUR_ROW, ...row })), currency_totals: eurTotals(eur), eur };
+  if (!monthly) return { totals: companies.map((row) => ({ ...EUR_ROW, ...row })), down_payments_only, currency_totals: eurTotals(eur), eur };
 
   const byMonth = (a: EurRow, b: EurRow) => `${a.month}${a.company_code}`.localeCompare(`${b.month}${b.company_code}`);
   const ordered = [...rows].sort(byMonth);

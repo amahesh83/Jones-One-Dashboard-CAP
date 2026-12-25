@@ -37,6 +37,8 @@ service PaidService {
     not_published : many String; // chosen companies the live version does not hold
     totals        : many Total;
     currency_totals : many CurrencyTotal; // over the chosen companies
+    // Published companies with down payments only in the chosen months: no Paid figure, and no row in `totals`.
+    down_payments_only : many String;
     eur           : EurFigures; // in EUR only
   }
 

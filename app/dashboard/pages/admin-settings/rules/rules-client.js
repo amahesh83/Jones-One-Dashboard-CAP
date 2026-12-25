@@ -21,6 +21,7 @@ export const KNOWN_EDITABLE_SETTINGS = Object.freeze([
   'diagnostics.retention_days',
   'snapshots.rollback_steps',
   'currency.eur_rate_type',
+  'intercompany.migration_document_types',
 ]);
 const KNOWN_EDITABLE = new Set(KNOWN_EDITABLE_SETTINGS);
 
@@ -58,6 +59,12 @@ export const UI_META = Object.freeze({
     examples: ['A report that has no EUR figures for a rate type says so and shows none.'],
     rangeHint: 'Used by every report in Group EUR from the next read. Document and company currency figures do not change.',
     searchTerms: 'currency eur group exchange rate type eurx',
+  }),
+  'intercompany.migration_document_types': Object.freeze({
+    privacyNote: null,
+    examples: ['ZZ (service default): entries of the SAP type for migration uploads are shown apart.'],
+    rangeHint: 'Two letters or digits each, separated by commas. Leave it empty to treat no entry as migration.',
+    searchTerms: 'intercompany migration document type upload zz',
   }),
   'people.show_creator': Object.freeze({
     privacyNote: 'Privacy D7/DPIA approval remains mandatory before real creator or requester details are shown. This setting only controls display of existing authorized data; it does not grant access.',
@@ -117,6 +124,9 @@ const UNKNOWN_UI_META = Object.freeze({
 // them, else from this fallback. The option sets below mirror
 // srv/admin-settings-registry.ts; the server still validates every value.
 export const EDITOR_CONFIG = Object.freeze({
+  'intercompany.migration_document_types': Object.freeze({
+    kind: 'codes', message: 'Give document types of two letters or digits each, none twice.',
+  }),
   'currency.eur_rate_type': Object.freeze({
     kind: 'choice', options: Object.freeze(['EURX', 'M', 'P']), message: 'Choose EURX, M or P.',
   }),
@@ -254,6 +264,7 @@ export function editorFor(setting) {
     };
   }
   if (kind === 'choice') return { kind: 'choice', options: config.options, message: config.message };
+  if (kind === 'codes') return { kind: 'codes', message: config.message };
   if (kind === 'boolean') {
     return {
       kind: 'boolean',
@@ -261,6 +272,11 @@ export function editorFor(setting) {
     };
   }
   return { kind: 'json' };
+}
+
+// Short codes typed by hand, such as document types: in capitals and sorted, as the service stores them.
+export function parseCodes(text) {
+  return String(text ?? '').split(/[\s,;]+/).filter(Boolean).map((code) => code.toUpperCase()).sort();
 }
 
 export function canonicalList(editor, selected) {
@@ -275,6 +291,7 @@ export function initialDraft(editor, setting) {
     return fallback === true ? 'true' : 'false';
   }
   if (editor.kind === 'choice') return canonicalCurrent(editor, setting);
+  if (editor.kind === 'codes') return parseList(setting?.value).join(', ');
   return normalizeRaw(setting?.value);
 }
 
@@ -288,6 +305,7 @@ export function canonicalCurrent(editor, setting) {
   if (editor.kind === 'list') {
     return canonicalList(editor, parseList(setting?.value));
   }
+  if (editor.kind === 'codes') return JSON.stringify(parseList(setting?.value));
   if (editor.kind === 'number') {
     const parsed = typeof setting?.value === 'number' ? setting.value : parseJson(setting?.value);
     if (Number.isInteger(parsed)) return JSON.stringify(parsed);
@@ -297,6 +315,7 @@ export function canonicalCurrent(editor, setting) {
 }
 
 export function isChanged(editor, setting, draft) {
+  if (editor.kind === 'codes') return JSON.stringify(parseCodes(draft)) !== canonicalCurrent(editor, setting);
   if (editor.kind === 'list') {
     return canonicalList(editor, parseList(draft)) !== canonicalCurrent(editor, setting);
   }
@@ -318,6 +337,11 @@ export function validateDraft(editor, draft) {
     if (!canonical.length) return { error: editor.emptyMessage };
     if (editor.required.some((item) => !canonical.includes(item))) return { error: editor.requiredMessage };
     return { value: canonicalList(editor, selected) };
+  }
+  if (editor.kind === 'codes') {
+    const codes = parseCodes(draft);
+    const valid = codes.every((code) => /^[A-Z0-9]{2}$/.test(code)) && new Set(codes).size === codes.length;
+    return valid ? { value: JSON.stringify(codes) } : { error: editor.message };
   }
   if (editor.kind === 'choice') {
     return editor.options.includes(draft) ? { value: JSON.stringify(draft) } : { error: editor.message };
@@ -354,6 +378,7 @@ export function readableSettingValue(setting, rawValue = setting?.value) {
     return display(rawValue);
   }
   if (config?.kind === 'choice') return optionLabel(name, parseJson(rawValue) ?? rawValue);
+  if (config?.kind === 'codes' && Array.isArray(parseJson(rawValue))) return parseList(rawValue).join(', ') || 'None';
   if (config?.kind === 'list') {
     const list = parseList(rawValue);
     if (list.length) return list.map((item) => optionLabel(name, item)).join(', ');

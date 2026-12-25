@@ -4,6 +4,7 @@
 import cds from '@sap/cds';
 import type { ControlTotal } from './invoiced.ts';
 import { stageEurLines } from './eur-stage.ts';
+import { outsideEurFailures } from './intercompany-outside-eur.ts';
 import { publishMeasure, rollbackMeasure, stageMeasure, type Staged } from './publish.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 
@@ -32,7 +33,8 @@ export async function stageIntercompany(db: any, load_id: string, calculated: Co
       .columns('company_code', 'month', 'figure', { ref: ['currency_code'], as: 'currency' }, 'amount').where({ load_id }))),
     { empty_explained: calculated.length === 0 });
   await stageEurLines(db, { measure: 'intercompany', version: staged.version, load_id, table: 'jod.core.IntercompanyLines',
-    local: 'local_amount', localCurrency: 'local_currency', document: 'amount', documentCurrency: 'currency_code', fromDocument: true });
+    local: 'local_amount', localCurrency: 'local_currency', document: 'amount', documentCurrency: 'currency_code', fromDocument: true,
+    also: () => outsideEurFailures(db, load_id) });
   return staged;
 }
 

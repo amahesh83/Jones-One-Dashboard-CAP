@@ -1,6 +1,6 @@
 // Builds one load's intercompany report from its copied SAP rows (docs/measures/intercompany.md): who is a group
 // company, their items with headers and the other lines of each document, then the calculation and the store.
-// The Paid measure must have been built for the load: Paid lines are taken from it, never worked out again.
+// The load's Paid figure must have passed its check: Paid lines are taken from it, never worked out again.
 import cds from '@sap/cds';
 import { storeIntercompany } from './core-intercompany.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
@@ -98,8 +98,12 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
 
   // Paid lines of the group suppliers, as the Paid measure built them: its vendor payments only, so that other
   // clearings, credit memos and down payments are never counted as paid (docs/measures/intercompany.md, "Figures").
-  const [anyPaid] = await db.run(SELECT.from('jod.core.PaidLines').columns('load_id').where({ load_id }).limit(1));
-  if (!anyPaid && open.length + cleared.length > 0) throw new Error('Intercompany needs the Paid measure built for this load');
+  // A refused Paid build leaves its lines stored, so rows alone prove nothing: the load's Paid version must be checked.
+  const [paidVersion] = await db.run(SELECT.from('jod.mart.Versions').columns('status').where({ measure: 'paid', load_id }));
+  if (paidVersion?.status !== 'checked') {
+    throw new Error(paidVersion ? 'Intercompany is not built: the Paid figure of this load was refused by its check'
+      : 'Intercompany needs a checked Paid figure for this load, and it has none');
+  }
   const supplierItems = new Set(items.filter((item) => item.side === 'SUPPLIER')
     .map(({ row }) => `${row.BUKRS}/${row.GJAHR}/${row.BELNR}/${row.BUZEI}`));
   const events = new Map<string, Partial<PaidEvent>>();

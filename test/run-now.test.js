@@ -106,7 +106,10 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'published'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
+  // Intercompany is built on a checked Paid figure only, and says so when there is none.
+  assert.match(result.measures.find((m) => m.measure === 'intercompany').problem, /needs a checked Paid figure/);
+  assert.equal(await activeVersion(db, 'intercompany'), null);
   assert.equal(await activeVersion(db, 'invoiced'), 1);
   assert.equal(await activeVersion(db, 'committed'), null);
   assert.equal(await activeVersion(db, 'paid'), null);

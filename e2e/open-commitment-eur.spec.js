@@ -111,3 +111,15 @@ test('without EUR figures the choice says why and company currency stays as it w
   await expect(report(page).getByText('EUR is available after the next load')).toBeVisible();
   await expect(report(page).getByRole('region', { name: 'Open commitment chart' })).toBeVisible();
 });
+
+test('a company chosen in company currency is said to narrow the rows only', async ({ page }) => {
+  const seen = [];
+  await serve(page, { seen });
+  await openAll(page);
+  await page.evaluate(() => { globalThis.location.hash = '#/report/open-commitment/rows?slice=company%3DS001%3Bbasis%3DLOCAL%3Bcurrency%3DDKK'; });
+  await expect(report(page).getByRole('tab', { name: 'Rows' })).toHaveAttribute('aria-selected', 'true');
+  await currency(page).getByRole('button', { name: 'Group EUR', exact: true }).click();
+  await expect(report(page).getByText('Only the rows are narrowed to S001. The total and the companies cover the whole company scope.')).toBeVisible();
+  await expect.poll(() => seen.join(' ')).toContain("company_code eq 'S001'");
+  expect(seen.join(' ')).not.toContain('DKK');
+});

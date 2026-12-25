@@ -83,6 +83,8 @@ export default function OpenCommitmentEur({
   const predicates = [];
   if (slice?.company_code) predicates.push(`company_code eq ${odataLiteral(slice.company_code)}`);
   if (slice?.category) predicates.push(`category eq ${odataLiteral(slice.category)}`);
+  // The server's total and companies are not split by this choice, so it cannot narrow them.
+  const narrowed = [slice?.company_code, slice?.category].filter(Boolean).join(' · ');
 
   const status = summary.error ? (eurRefused(summary.error) ? (
     <ReportStatePanel state="unsupported" title={eurReason(summary.error)}
@@ -135,6 +137,7 @@ export default function OpenCommitmentEur({
             {data && <p><strong>{covers(data)}</strong></p>}
             {data?.key_date && <p>Open amounts as they stand at {datedText(data.key_date)}, converted at the rate of that day. The dashboard date range does not filter them.</p>}
             <p>Applied company scope: <strong>{chosen}</strong></p>
+            {narrowed && <p><strong>Only the rows are narrowed to {narrowed}. The total and the companies cover the whole company scope.</strong></p>}
             <EurSwitch value="eur" available={Boolean(data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {eur && <EurLabelLine reportId="open-commitment" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}

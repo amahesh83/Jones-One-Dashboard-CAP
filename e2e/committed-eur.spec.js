@@ -1,7 +1,9 @@
 // Committed in group currency EUR (decision 37). The answers are made up and shaped as srv/committed-service.cds gives
 // them: the server alone converts and adds.
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { buildSync } from 'esbuild';
 
 const COMPANY = { version: 3, readiness: 'ready', covered_from: '2025-01-01', covered_to: '2025-12-31', totals: [], not_published: [] };
 
@@ -150,4 +152,46 @@ test('when the rate type has been changed the report is read again and says so',
   await choose(page, 'Group EUR');
   await expect(page.getByRole('status').filter({ hasText: 'The EUR rate type was changed to M' })).toBeVisible();
   await expect(page.getByText('EUR, rate type M, order date', { exact: true })).toBeVisible();
+});
+
+test('Back keeps the reader’s last choice, and an opened link still sets Group EUR', async ({ page }) => {
+  await serve(page);
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(page).toHaveURL(/#\/report\/committed\?currency=EUR$/);
+  await report(page).getByRole('tab', { name: 'Rows' }).click();
+  await choose(page, 'Company currency');
+  await expect(page).not.toHaveURL(/currency=EUR/);
+
+  // The entry behind was written while EUR was chosen.
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/report\/committed$/);
+  await expect(page.getByRole('columnheader', { name: /Document amount/ })).toBeVisible();
+  await expect(page.getByText('Committed, group currency EUR')).toHaveCount(0);
+  await page.goForward();
+  await expect(page).not.toHaveURL(/currency=EUR/);
+  await expect(page.getByText('Committed, group currency EUR')).toHaveCount(0);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed?currency=EUR'; });
+  await expect(page.getByText('Committed, group currency EUR')).toBeVisible();
+});
+
+// The filter dialog never applies such a range, so the page is mounted on its own with one.
+test('a date range with one end only says so in Group EUR too, and does not load for ever', async ({ page }) => {
+  const built = buildSync({
+    stdin: {
+      contents: `import { createRoot } from 'react-dom/client';
+        import committed from './app/dashboard/pages/committed/index.jsx';
+        const view = { companies: 'all', from: '2025-01-01', to: '', currency: 'company' };
+        createRoot(document.getElementById('root')).render(<committed.Page view={view} groupEur onGroupEurChange={() => {}} />);`,
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      loader: 'jsx',
+    },
+    bundle: true, format: 'iife', jsx: 'automatic', write: false, logLevel: 'silent',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  await page.route('**/range-harness', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Range</title><div id="root"></div>' }));
+  await page.goto('/range-harness');
+  await page.addScriptTag({ content: built.outputFiles[0].text });
+  await expect(page.locator('#root')).toContainText('Choose a complete, forward-moving dashboard date range');
 });

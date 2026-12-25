@@ -25,6 +25,14 @@ export function writeEurChoice(storage, chosen) {
   }
 }
 
+// An address with the choice in it sets it where the entry is new: a link or a typed address. An entry reached again
+// with Back or Forward was marked when first shown, and keeps the reader's last choice.
+const SEEN = 'jodSeen';
+export const seenEntry = (history) => Boolean(history.state?.[SEEN]);
+export function markEntry(history) {
+  if (!seenEntry(history)) history.replaceState({ ...history.state, [SEEN]: true }, '');
+}
+
 /** The same address with the choice in it, or without it. */
 export function addressWithEur(hash, shown) {
   const [path, query = ''] = String(hash ?? '').split('?');

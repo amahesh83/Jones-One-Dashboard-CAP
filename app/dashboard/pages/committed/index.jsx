@@ -242,12 +242,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
     const controller = new AbortController();
     setProbe(null);
     setError(null);
-    // In Group EUR nothing in company currency is read or shown.
-    if (groupEur) return () => controller.abort();
     if (period?.invalid) {
       setError(Object.assign(new Error('Choose a complete, forward-moving dashboard date range for PO document dates.'), { code: 'InvalidDateRange' }));
       return () => controller.abort();
     }
+    // In Group EUR nothing in company currency is read or shown.
+    if (groupEur) return () => controller.abort();
     readProbe(view, period, controller.signal).then((result) => {
       if (!controller.signal.aborted) setProbe(result);
     }).catch((failure) => {

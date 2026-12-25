@@ -21,7 +21,9 @@ import {
   readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
 } from './shell-preferences.js';
 import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
-import { EUR_PAGES, addressWithEur, eurInAddress, readEurChoice, writeEurChoice } from './eur-choice.js';
+import {
+  EUR_PAGES, addressWithEur, eurInAddress, markEntry, readEurChoice, seenEntry, writeEurChoice,
+} from './eur-choice.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
@@ -894,10 +896,11 @@ function App({ pages }) {
 
   // The Group EUR choice is kept for this tab and written into the address of a page that shows EUR.
   useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
+  useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
     if (route.name !== 'report') return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
-    if (next !== window.location.hash) window.history.replaceState(null, '', next);
+    if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
   }, [route, groupEur, eurPage]);
 
   useEffect(() => {
@@ -906,7 +909,8 @@ function App({ pages }) {
       if (parsed.name === 'skip') return;
       const canonical = canonicalAdminHash(parsed);
       if (canonical) window.history.replaceState(null, '', canonical);
-      if (eurInAddress(window.location.hash)) setGroupEur(true);
+      if (eurInAddress(window.location.hash) && !seenEntry(window.history)) setGroupEur(true);
+      markEntry(window.history);
       setRoute(parsed);
       setPaletteOpen(false);
       setProfileOpen(false);

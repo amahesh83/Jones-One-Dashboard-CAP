@@ -2,7 +2,7 @@
 // sums per group, what could not be converted, and which rates were really used. The database adds the lines; only its
 // group sums are added here, in exact decimals. A figure with no converted line has no amount, never zero.
 import cds from '@sap/cds';
-import { COLUMN } from './eur.ts';
+import { COLUMN, NO_RATE_NEEDED } from './eur.ts';
 import type { RateType } from './group-currency.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
@@ -117,7 +117,10 @@ export async function eurFigures(db: any, at: EurSelection) {
   ];
 
   // The rates behind the selected lines: one rate for each currency and date.
-  const days = await db.run(SELECT.from(at.view).where(inFigures)
+  // A line that needs no rate is not one of the lines a rate or its date is said about.
+  const rated = { ...inFigures, ...(at.stored ? { [column.reason]: { '!=': NO_RATE_NEEDED } }
+    : { eur_status: { '!=': NO_RATE_NEEDED } }) };
+  const days = await db.run(SELECT.from(at.view).where(rated)
     .columns({ ref: [column.currency], as: 'original_currency' }, 'eur_date', count({ ref: [column.amount] }, 'converted'))
     .groupBy(column.currency, 'eur_date'));
   const wanted = new Set(days.map((row: any) => `${row.original_currency}\0${String(row.eur_date).slice(0, 10)}`));
@@ -126,7 +129,7 @@ export async function eurFigures(db: any, at: EurSelection) {
     .filter((rate: any) => wanted.has(`${rate.currency}\0${String(rate.rate_date).slice(0, 10)}`));
   const currencies = (rates: any[]) => [...new Set<string>(rates.map((rate) => rate.currency))].sort();
   const others = [...new Set<string>(taken.map((rate: any) => rate.used_type))].filter((type) => type !== at.rate_type).sort();
-  const [posting] = await db.run(SELECT.from(at.view).where({ ...inFigures, eur_date_source: 'posting' })
+  const [posting] = await db.run(SELECT.from(at.view).where({ ...rated, eur_date_source: 'posting' })
     .columns(count({ val: 1 }, 'lines')));
 
   return {

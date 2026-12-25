@@ -7,6 +7,7 @@ import { calculate } from '../parity/intercompany/calculate.js';
 import { readCase } from '../parity/intercompany/read.js';
 import { storeIntercompany } from '../srv/core-intercompany.ts';
 import { replaceList } from '../srv/intercompany-account-list.ts';
+import { replacePartnerList } from '../srv/intercompany-partner-list.ts';
 import { intercompanyTotals, publishIntercompany, stageIntercompany } from '../srv/intercompany-publish.ts';
 import { grant, startServer } from './server.js';
 
@@ -252,6 +253,21 @@ test('access lost while the report is read gives no answer and no audit row', as
   assert.match(response.body.error.message, /access changed/);
   assert.equal((await answers()).length, before);
   if (!(await held()).length) await grant(db, 'other', 'ZB01');
+});
+
+test('what the group partner list took out is told for the books a person holds, and a changed list is told', async () => {
+  const before = await overview('both');
+  assert.deepEqual([before.partner_list_changed, before.outside], [false, []]);
+  const item = (company_code, document_number, amount) => ({
+    load_id, company_code, document_number, fiscal_year: '2025', item: '001', reason: 'OUTSIDE_BY_LIST', currency_code: 'EUR', amount,
+  });
+  await db.run(INSERT.into('jod.core.IntercompanyExcluded').entries(
+    item('ZA01', '9900000001', '10.50'), item('ZA01', '9900000002', '-0.25'), item('ZB01', '9900000003', '7.00')));
+  assert.deepEqual((await overview('both')).outside, [{ currency: 'EUR', amount: '17.25', lines: 3 }]);
+  assert.deepEqual((await overview('one')).outside, [{ currency: 'EUR', amount: '10.25', lines: 2 }]);
+
+  await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,700001,ZA01,CONFIRMED');
+  assert.equal((await overview('both')).partner_list_changed, true);
 });
 
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {

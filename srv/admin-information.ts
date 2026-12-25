@@ -9,7 +9,7 @@ export const SHEET_MEASURE: Record<string, string> = {
   allocation: 'allocation', 'commitment-ageing': 'commitment-ageing', committed: 'committed',
   'down-payment-chains': 'down-payment-chains', 'fiscal-periods': 'fiscal-periods', invoiced: 'invoiced',
   lifecycle: 'lifecycle', 'open-commitment': 'open-commitment', paid: 'paid', 'payables-ageing': 'payables-ageing',
-  'incomplete-origin': 'incomplete-origin', people: 'people',
+  'incomplete-origin': 'incomplete-origin', intercompany: 'intercompany', people: 'people',
   'po-counts': 'po-counts', received: 'received', timing: 'invoice-timing',
 };
 

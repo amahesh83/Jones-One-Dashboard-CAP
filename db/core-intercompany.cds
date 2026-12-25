@@ -2,6 +2,7 @@ namespace jod.core;
 
 // The intercompany report of one load (docs/measures/intercompany.md). Amounts keep their sign and their currency;
 // nothing is added across currencies. A EUR column is null where SAP holds no rate for the line.
+@jod.measure: 'intercompany'
 entity IntercompanyLines {
   key load_id              : String(36);
   key line_no              : Integer;

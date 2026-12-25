@@ -105,12 +105,36 @@ CREATE VIEW <REF>.CTL_LIFECYCLE AS (
 -- map: company_code=BUKRS, category=CATEGORY, dimension=DIM, status=STATUS, currency=CCY, lines=LINES, total=AMOUNT
 -- Note: a deleted line carries its net here (status CANCELLED), not what was consumed.
 
--- payables_ageing: normal vendor items only (KIND = 'NORMAL'), summed per company, basis and currency for FBL1N.
-CREATE VIEW <REF>.CTL_PAYABLES AS (
-  SELECT BUKRS, BASIS, CCY, SUM(ITEMS) AS ITEMS, SUM(AMOUNT) AS AMOUNT
-  FROM <REF>.EXP_PAYABLES_AGEING WHERE KIND = 'NORMAL' GROUP BY BUKRS, BASIS, CCY);
--- map CTL_PAYABLES to payables_ageing (company_code=BUKRS, basis=BASIS, currency=CCY, lines=ITEMS, total=AMOUNT);
--- EXP_PAYABLES_AGEING is materialized for one fixed AS_OF, so rebuild it for the run's key date first.
+-- payables_ageing: normal vendor items (blank special G/L indicator) of the year, posted up to <AS_OF> and not
+-- cleared by it, straight from the source copy, per company, basis and currency. <AS_OF> is YYYYMMDD, <YEAR> the load's
+-- year. A table for one fixed <AS_OF>: drop and create it again for another key date.
+-- Not from EXP_PAYABLES_AGEING: that takes open items as they were on the day of the copy, whatever their posting year.
+-- A slice whose items are all cleared still gets a row, with 0 items and 0: the app stages it that way (coverage),
+-- so a table that left it out would be refused.
+-- The factor turns SAP's stored two decimals into the currency's own (TCURX); a currency without a row has two.
+CREATE COLUMN TABLE <REF>.CTL_PAYABLES AS (
+  WITH v AS (
+    SELECT BUKRS, SHKZG, WAERS, WRBTR, DMBTR, AUGDT FROM <SRC>.BSIK
+    WHERE MANDT = '<CLIENT>' AND GJAHR = '<YEAR>' AND BUDAT <= '<AS_OF>' AND LENGTH(TRIM(COALESCE(UMSKZ,''))) = 0
+    UNION ALL
+    SELECT BUKRS, SHKZG, WAERS, WRBTR, DMBTR, AUGDT FROM <SRC>.BSAK
+    WHERE MANDT = '<CLIENT>' AND GJAHR = '<YEAR>' AND BUDAT <= '<AS_OF>' AND LENGTH(TRIM(COALESCE(UMSKZ,''))) = 0),
+  i AS (
+    SELECT v.BUKRS, v.WAERS AS CCY_DOC, t.WAERS AS CCY_LOC,
+           CASE WHEN LENGTH(TRIM(COALESCE(v.AUGDT,''))) = 0 OR v.AUGDT = '00000000' OR v.AUGDT > '<AS_OF>' THEN 1 ELSE 0 END AS OPEN_,
+           CASE v.SHKZG WHEN 'H' THEN 1 ELSE -1 END AS SIGN_, v.WRBTR, v.DMBTR
+    FROM v JOIN <SRC>.T001 t ON t.BUKRS = v.BUKRS AND t.MANDT = '<CLIENT>'),
+  x AS (
+    SELECT BUKRS, 'DOCUMENT' AS BASIS, CCY_DOC AS CCY, OPEN_, SIGN_ * WRBTR AS AMOUNT FROM i
+    UNION ALL
+    SELECT BUKRS, 'LOCAL', CCY_LOC, OPEN_, SIGN_ * DMBTR FROM i)
+  SELECT x.BUKRS, x.BASIS, x.CCY, SUM(x.OPEN_) AS ITEMS,
+         SUM(x.OPEN_ * x.AMOUNT * CASE c.CURRDEC WHEN 0 THEN 100 WHEN 1 THEN 10 WHEN 3 THEN 0.1 WHEN 4 THEN 0.01
+                                              WHEN 5 THEN 0.001 WHEN 6 THEN 0.0001 ELSE 1 END) AS AMOUNT,
+         TO_DATE('<COPIED>') AS COPIED_FROM_SAP_ON, CURRENT_DATE AS CREATED_ON
+  FROM x LEFT JOIN <SRC>.TCURX c ON c.CURRKEY = x.CCY
+  GROUP BY x.BUKRS, x.BASIS, x.CCY);
+-- map payables_ageing: company_code=BUKRS, basis=BASIS, currency=CCY, lines=ITEMS, total=AMOUNT
 
 -- payables_ageing special G/L: standard SAP special G/L items shown separately, for a manual check against the
 -- special_gl_item DataNote (not a run control; they are not part of the normal payable total and not Jones DPC chains).
@@ -119,4 +143,4 @@ CREATE VIEW <REF>.CTL_PAYABLES_SPECIAL AS (
   FROM <REF>.EXP_PAYABLES_AGEING WHERE KIND = 'SPECIAL_GL' GROUP BY BUKRS, BASIS, CCY);
 
 -- Clean-up when the test is over:
--- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP TABLE <REF>.CTL_PEOPLE_ORDERS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP VIEW <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;
+-- DROP VIEW <REF>.CTL_NET; DROP VIEW <REF>.CTL_PROGRESS; DROP VIEW <REF>.CTL_OPEN; DROP VIEW <REF>.CTL_COMMITTED; DROP VIEW <REF>.CTL_PO_COUNTS; DROP TABLE <REF>.CTL_PEOPLE_ORDERS; DROP VIEW <REF>.CTL_ALLOC; DROP VIEW <REF>.CTL_LIFECYCLE; DROP TABLE <REF>.CTL_PAYABLES; DROP VIEW <REF>.CTL_PAYABLES_SPECIAL;

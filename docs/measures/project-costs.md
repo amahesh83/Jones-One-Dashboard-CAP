@@ -1,0 +1,66 @@
+# Project cost and margin
+
+Status: **draft, synthetic implementation; not certified and not reconciled to SAP.** Finance has not confirmed the
+definition. The reference app has no such report, so there is no parity case against it.
+
+## Definition
+
+Revenue, actual cost, margin and commitment of each project that had an actual or commitment posting in the loaded year,
+by project, WBS element and cost element. The main figures run from the project's start to the end of the loaded year;
+the loaded year is shown beside them. It is not a consolidated margin: sales and costs between group companies are
+included.
+
+## Tooltip
+
+"Project costs as SAP holds them in its project totals, in EUR (SAP's own stored amounts, not the app's exchange
+rates). Margin is revenue less actual cost, to the end of the loaded year. Commitment is that of the loaded year only,
+with requisitions, and is not the app's Open Commitment. Not a consolidated margin: sales and costs between group
+companies are included."
+
+## Source fields
+
+| Field | Source | Use |
+|---|---|---|
+| `WLP00`-`WLP16` | `RPSCO` | Amount of a row in ledger currency; the 17 columns are added |
+| `WRTTP`, `BELTP` | `RPSCO` | Actual (04) or commitment (21, 22); cost (1) or revenue (2) |
+| `LEDNR`, `VERSN` | `RPSCO` | Ledger 0001 and version 000 only |
+| `GJAHR` | `RPSCO` | Fiscal year |
+| `ACPOS` | `RPSCO` | Cost element |
+| `PSPNR`, `PSPHI`, `PBUKR`, `OBJNR` | `PRPS` | WBS element, its project and company |
+| `PSPID`, `POST1` | `PROJ` | Project number and name |
+| `KTEXT`, `LTEXT` | `CSKU` | Cost element name |
+| `SETNODE`, `SETLEAF`, `SETHEADERT` | sets of class 0102 | Cost groups |
+
+## Rules
+
+| # | Rule | Reference file and lines |
+|---|---|---|
+| 1 | Revenue is minus the sum of actual rows with `BELTP` 2; actual cost is the sum of actual rows with `BELTP` 1 | none: new report |
+| 2 | Margin is revenue less actual cost. Margin % is margin over revenue, one decimal, blank when revenue is zero or less | none |
+| 3 | Commitment (requisitions and purchase orders) is the loaded year's only, until it is proved how SAP carries it between years. It is never added into cost | none |
+| 4 | A project is shown when it has an actual or commitment row in the loaded year; then all its years up to that year and all its WBS elements count | owner, 25 December 2026 |
+| 5 | Statistical postings (`WRTTP` 11) are left out | none |
+| 6 | A project belongs to the company of its WBS element (`PBUKR`). A person sees only the companies they hold | none |
+| 7 | Cost groups are the sets directly under the set the deployment names (`jod.load.costGroups`). An element in two groups is shown as in both and counted once; an element in none keeps its own name | none |
+
+## Sign and currency basis
+
+SAP stores revenue as a negative amount; the report shows it positive. EUR only (ledger 0001). Amounts are added as
+exact decimals and rounded only for display. No total across companies.
+
+## Parity cases
+
+Synthetic cases in `test/project-costs.test.js`: signs, ledger and version filters, years, commitment years,
+cost groups including an element in two groups, and the three forms of a cost element number.
+
+## Reconciliation test
+
+At publication, revenue, cost and commitment by company and fiscal year of the stored lines must equal the same totals
+added up by the database from the loaded project totals. Against SAP, the project totals of chosen projects are compared by hand.
+
+## Open points
+
+- Whether this is Finance's definition of margin (posted revenue, no work in progress or accrual adjustment).
+- How commitment adds up over fiscal years.
+- Whether `RPSCO-ACPOS` holds the single cost element for every project, and how the cost group sets are stored.
+- Which revenue cost elements are sales between group companies.

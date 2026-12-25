@@ -37,6 +37,8 @@ import { publishPaid, stagePaid } from '../srv/paid-publish.ts';
 import { publishInvoiced, publishMeasure, stageCommitted, stageInvoiced } from '../srv/publish.ts';
 import { buildIntercompany } from '../srv/intercompany-build.ts';
 import { intercompanyTotals, publishIntercompany, stageIntercompany } from '../srv/intercompany-publish.ts';
+import { buildProjectCosts } from '../srv/project-costs-build.ts';
+import { publishProjectCosts, stageProjectCosts } from '../srv/project-costs-publish.ts';
 import { refuse } from '../srv/scope.ts';
 import { recordBoundaryProblem, persistRunProblems, RunProblem } from '../srv/run-problems.ts';
 import type { ControlContext, ControlSource } from './controls.ts';
@@ -71,7 +73,7 @@ interface Job {
   measure: string;
   publish: (db: any, version: number) => Promise<void>;
   run: (db: any, load_id: string, controls: ControlSource, c: ControlContext,
-    settings?: { payables?: RunConfig['payables']; source?: { relations?: Record<string, string>; schema?: string }; accountGroups?: LoadOptions['accountGroups'] }) => Promise<{ version: number; status: string; problem: string }>;
+    settings?: { payables?: RunConfig['payables']; source?: { relations?: Record<string, string>; schema?: string }; accountGroups?: LoadOptions['accountGroups']; costGroups?: LoadOptions['costGroups'] }) => Promise<{ version: number; status: string; problem: string }>;
 }
 // The ageing settings of config/commitment-ageing.json, written out here because the load code does not read config files.
 // A test keeps the two the same; change both together.
@@ -275,6 +277,16 @@ export const JOBS: Job[] = [
     },
   },
   {
+    // Cost, revenue and margin by project, from the load's own project totals (docs/measures/project-costs.md). A draft:
+    // Finance has not confirmed the definition.
+    measure: 'project-costs',
+    publish: publishProjectCosts,
+    async run(db, load_id, _controls, c, settings) {
+      const { expected } = await buildProjectCosts(db, load_id, { year: c.year, costGroups: settings?.costGroups });
+      return stageProjectCosts(db, load_id, expected);
+    },
+  },
+  {
     // People publishes the supported PO activity from RAW on the document-date basis and marks
     // creator classification not available. It counts every order created, so it is checked against the source's
     // own order headers, not against PO counts, which count only orders with an eligible line.
@@ -473,7 +485,7 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
         try {
           // What the earlier attempt left is cleared so the measure can be staged again (the plan already left live ones out).
           if (plan && !(await clearUnpublished(db, load.load_id, job.measure)).cleared) throw new Error('Version became live meanwhile: not rebuilt');
-          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables, source: { relations: config.load.relations, schema: config.load.schema }, accountGroups: config.load.accountGroups });
+          const staged = await job.run(db, load.load_id, config.controls, { db, load_id: load.load_id, year, client: config.load.client ?? '300', run_id }, { payables: config.payables, source: { relations: config.load.relations, schema: config.load.schema }, accountGroups: config.load.accountGroups, costGroups: config.load.costGroups });
           done.version = staged.version;
           if (staged.status === 'checked') {
             done.status = 'publish-refused';

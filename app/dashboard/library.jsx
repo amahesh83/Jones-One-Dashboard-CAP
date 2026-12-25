@@ -48,6 +48,7 @@ export const REPORT_DEFINITIONS = {
   'payables-ageing': 'Open supplier invoice items aged by posting date into whole-day buckets, with amounts already net of cash and credits through the supplied as-of date; not certified to SAP.',
   'down-payment-summary': 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',
   'dpc-chain-list': 'Every published down payment chain with its period measures, and the certified running total shown separately.',
+  'project-costs': 'Draft: revenue, actual cost and margin of each project, by project, WBS element and cost element. Not a consolidated margin: sales and costs between group companies are included.',
   'supplier-classes': 'Invoiced spend split into exclusive supplier classes by basis, company and currency; credits and reversals stay signed and unknown suppliers remain unclassified.',
   'supplier-po-counts': 'Distinct ordered purchase orders counted separately for each company, supplier and currency.',
   'fiscal-trend': 'Invoiced amounts assigned to each company fiscal period by its own fiscal calendar, with currencies compared separately and missing prior periods left unknown.',
@@ -71,6 +72,7 @@ export const REPORT_QUESTIONS = {
   paid: 'Which payments were released?',
   'down-payment-summary': 'How much certified work is still unpaid?',
   'dpc-chain-list': 'Which contracts explain the balance?',
+  'project-costs': 'Which projects are losing margin?',
   'supplier-classes': 'Which supplier groups account for spend?',
   'supplier-po-counts': 'Which suppliers receive the most orders?',
   'invoiced-by-company': 'How much was invoiced in each company?',
@@ -83,7 +85,7 @@ export const REPORT_QUESTIONS = {
 export const REPORT_ORDER = {
   procurement: ['po-overview', 'po-counts', 'committed', 'open-commitment', 'commitment-ageing', 'received', 'people'],
   payables: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid'],
-  projects: ['down-payment-summary', 'dpc-chain-list'],
+  projects: ['down-payment-summary', 'dpc-chain-list', 'project-costs'],
   suppliers: ['supplier-classes', 'supplier-po-counts'],
   'group-finance': ['invoiced-by-company', 'fiscal-trend', 'allocation'],
 };

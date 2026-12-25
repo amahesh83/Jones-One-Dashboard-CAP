@@ -175,6 +175,10 @@ export function currencySummary(view, meta, companies = null) {
   const context = meta?.context ?? 'general';
   const modes = meta?.currencyModes ?? ['DOCUMENT', 'LOCAL'];
   if (context === 'report') {
+    // Project totals are stored in one currency by SAP; no choice on this bar changes them.
+    if (meta?.pageId === 'project-costs') {
+      return { value: 'EUR as SAP stores it', note: 'The currency choice does not apply to project figures.' };
+    }
     if (modes.length === 0) {
       return {
         value: 'Not applied — this report has no currency amounts',

@@ -19,6 +19,7 @@ export const PAGE_MEASURES = {
   'dpc-chain-list': ['down-payment-chains'],
   'fiscal-trend': ['fiscal-periods'],
   allocation: ['allocation'],
+  'project-costs': ['project-costs'],
 };
 
 // Home is not a report; these are the measures its figures come from.

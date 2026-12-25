@@ -15,6 +15,7 @@ after(stop);
 const { DELETE, INSERT, SELECT, UPDATE } = cds.ql;
 await grant(db, 'alice', 'S003');
 await grant(db, 'bob', 'S003', 'S004');
+await grant(db, 'root', 'S003', 'S004');
 
 const gdatu = (day) => String(99_999_999 - Number(day));
 const identities = { technicalUsers: new Set(), requesterAliases: new Map() };
@@ -100,6 +101,36 @@ test('creators in EUR are served only while creator display is on', async () => 
   assert.equal((await db.run(SELECT.from('jod.core.PeopleCreatorGroupsEur').where({ load_id }))).length, 6,
     'each creator, once for each rate type');
   await setSetting(db, 'root', 'people.show_creator', 'false');
+});
+
+test('creator names in EUR follow the rule of the company currency list', async () => {
+  await setSetting(db, 'root', 'people.show_creator', 'true');
+  const { load_id } = await publish();
+  await db.run(INSERT.into('jod.core.PeopleCreatorNames')
+    .entries({ load_id, creator_id: 'BUYER01', creator_name: 'Test Person One' }));
+  const list = (user, more = '') => call(user, `people/CreatorsEur?companies=all&$orderby=company_code${more}`);
+
+  const named = await list('root');
+  assert.equal(named.status, 200);
+  assert.deepEqual(named.body.value.map((row) => [row.creator_id, row.creator_name ?? null]),
+    [['BUYER01', 'Test Person One'], ['TECH01', null]], 'a creator with no name stays listed');
+
+  const plain = await list('bob');
+  assert.equal(plain.status, 200);
+  assert.equal(plain.body.value.length, 2);
+  for (const row of plain.body.value) assert.equal('creator_name' in row, false);
+  for (const query of ['$select=creator_name', "$filter=creator_name eq 'Test Person One'", '$orderby=creator_name']) {
+    assert.equal((await call('bob', `people/CreatorsEur?companies=all&${query}`)).status, 403, query);
+  }
+  assert.deepEqual((await call('bob', 'people/CreatorsEur?companies=all&$search=Test')).body.value, [],
+    'a name matches nothing for a role that may not see it');
+
+  await call('root', "people/CreatorsEur?companies=all&$filter=creator_name eq 'Test Person One'");
+  const audit = await db.run(SELECT.from('jod.audit.Events'));
+  assert.ok(!JSON.stringify(audit).includes('Test Person'), 'no name reaches the audit log');
+
+  await setSetting(db, 'root', 'people.show_creator', 'false');
+  assert.equal((await list('root')).status, 403, 'the switch also withholds names from an admin');
 });
 
 test('a failed check holds EUR back, and company currency is still published', async () => {

@@ -439,6 +439,8 @@ function App({ pages }) {
   const restoreCheckedRef = useRef(false);
   const [needsYou, setNeedsYou] = useState(null);
   const needsYouCacheRef = useRef(new Map());
+  // The company choice whose check has answered, found something or not, so the new Home knows when to stop waiting.
+  const [needsYouAnswered, setNeedsYouAnswered] = useState('');
   const [initialPreferences] = useState(() => readPreferences(browserStorage()));
   const [theme, setTheme] = useState(initialPreferences.theme);
   const [menuPosition, setMenuPosition] = useState(initialPreferences.menu);
@@ -757,9 +759,11 @@ function App({ pages }) {
     const key = view.companies;
     if (needsYouCacheRef.current.has(key)) {
       setNeedsYou(needsYouCacheRef.current.get(key));
+      setNeedsYouAnswered(key);
       return undefined;
     }
     setNeedsYou(null);
+    setNeedsYouAnswered('');
     const controller = new AbortController();
     let cancelled = false;
     // AUD-57: nothing is asked of the check while it has no published data.
@@ -769,10 +773,12 @@ function App({ pages }) {
         if (cancelled) return;
         needsYouCacheRef.current.set(key, result);
         setNeedsYou(result);
+        setNeedsYouAnswered(key);
       })
       .catch(() => {
         if (cancelled) return;
         setNeedsYou(null);
+        setNeedsYouAnswered(key);
       });
     return () => { cancelled = true; controller.abort(); };
   }, [view]);
@@ -1673,7 +1679,11 @@ function App({ pages }) {
             }}
             amountMode={amountMode}
             chartMode={chartMode}
-            numberPreferences={numberPreferences} />}
+            numberPreferences={numberPreferences}
+            needs={needsYouAnswered !== view?.companies ? 'pending'
+              : needsYouPublished ? { count: needsYouPublished.count } : 'unavailable'}
+            pins={pinnedIds.map((id) => reportPages.find((page) => page.id === id)).filter(Boolean)
+              .map((page) => ({ id: page.id, title: page.title }))} />}
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
             filterBar={filterBar}

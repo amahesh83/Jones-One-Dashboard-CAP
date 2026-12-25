@@ -1,7 +1,9 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { eurAsked } from './eur-read.ts';
 import { exportRows } from './export.ts';
 import { formatAmount } from './invoiced.ts';
+import { paidEurFigures } from './paid-eur.ts';
 import { chosenCompanies } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
 import { monthDays } from './invoiced-eur.ts';
@@ -25,10 +27,11 @@ async function chosen(db: any, companies: string[], date_from?: string, date_to?
   const fromMonth = date_from?.slice(0, 7);
   const toMonth = date_to?.slice(0, 7);
   const outside = Boolean(fromMonth && toMonth && (toMonth < covered.first || fromMonth > covered.last));
-  const where: Record<string, unknown> = fromMonth ? { ...scope, month: { between: fromMonth, and: toMonth } } : scope;
+  const months: Record<string, unknown> = fromMonth ? { month: { between: fromMonth, and: toMonth } } : {};
+  const where: Record<string, unknown> = { ...scope, ...months };
   // A range that reaches past the published months is only partly covered, whatever it holds.
   const partial = Boolean(fromMonth && toMonth && (fromMonth < covered.first || toMonth > covered.last));
-  return { live, answer, where, outside, partial };
+  return { live, answer, where, months, outside, partial };
 }
 
 // Paid totals per `keys`, basis and currency. A group whose rows are only DOWN_PAYMENT has no Paid total and is
@@ -82,6 +85,22 @@ async function summarisePaid(db: any, companies: string[], date_from?: string, d
   return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
 }
 
+// The same figures in group currency EUR (decision 37), by company.
+async function summarisePaidEur(db: any, companies: string[], data: any) {
+  const at = await chosen(db, companies, data.date_from, data.date_to);
+  const { totals = [], eur } = await paidEurFigures(db, at, data.expected_rate_type, false);
+  const readiness = at.outside ? 'wrong-period' : at.partial ? 'partial' : totals.length ? 'ready' : 'no-data';
+  return { ...at.answer, readiness, totals, eur };
+}
+
+async function monthlyPaidEur(db: any, companies: string[], data: any) {
+  const at = await chosen(db, companies, data.date_from, data.date_to);
+  checkVersion(at.live, data.expected_version);
+  const { months = [], month_totals = [], eur } = await paidEurFigures(db, at, data.expected_rate_type, true);
+  const readiness = at.outside ? 'wrong-period' : at.partial ? 'partial' : months.length ? 'ready' : 'no-data';
+  return { ...at.answer, readiness, months, month_totals, eur };
+}
+
 // The card month by month, and each month over the chosen companies within one basis and currency.
 async function monthlyPaid(db: any, companies: string[], data: any) {
   const { live, answer, where, outside, partial } = await chosen(db, companies, data.date_from, data.date_to);
@@ -100,19 +119,23 @@ export default class PaidService extends (cds as any).ApplicationService {
     (this as any).on('summary', async (req: any) => {
       const db = (cds as any).db;
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
-      const answer = await summarisePaid(db, companies, req.data.date_from, req.data.date_to);
+      const answer = eurAsked(req.data.currency_view) ? await summarisePaidEur(db, companies, req.data)
+        : await summarisePaid(db, companies, req.data.date_from, req.data.date_to);
       await recordQuery(db, req.user.id, 'PaidService.summary', JSON.stringify(req.data));
       return answer;
     });
     (this as any).on('monthly', async (req: any) => {
       const db = (cds as any).db;
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
-      const answer = await monthlyPaid(db, companies, req.data);
+      const answer = eurAsked(req.data.currency_view) ? await monthlyPaidEur(db, companies, req.data)
+        : await monthlyPaid(db, companies, req.data);
       await recordQuery(db, req.user.id, 'PaidService.monthly', JSON.stringify(req.data));
       return answer;
     });
     (this as any).on('exportLines', (req: any) => exportRows((cds as any).db, req.user, req.data,
       'PaidService.Lines', this as any));
+    (this as any).on('exportLinesEur', (req: any) => exportRows((cds as any).db, req.user, req.data,
+      'PaidService.LinesEur', this as any));
     return super.init();
   }
 }

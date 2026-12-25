@@ -34,7 +34,7 @@ Paid follows the pinned reference's payment and clearing events, grouped by even
 
 ## Sign and currency basis
 
-Amounts are exact decimal strings. Vendor payment is positive; a reversal is negative on its own date. Key-21 and unclassified classes keep their source sign. Document and local currencies are grouped independently; there are no cross-currency totals or FX conversion. No `PAID_NET` field or total is exposed.
+Amounts are exact decimal strings. Vendor payment is positive; a reversal is negative on its own date. Key-21 and unclassified classes keep their source sign. Document and local currencies are grouped independently; neither view converts or adds across currencies (group currency EUR is below). No `PAID_NET` field or total is exposed.
 
 ## Fiscal-year scope and the four classes
 
@@ -44,6 +44,21 @@ Owner decision recorded in issue #58, comment posted 2026-12-17T02:44:42Z UTC: t
 
 `monthly` gives the card month by month and adds each month over the chosen companies, one sum for each basis and
 currency. It counts the same entry classes as the card. Every month of the chosen dates counts in full.
+
+## Group currency EUR
+
+- Each line is converted at the translation date (BKPF `WWERT`) of the document of its event: the payment for a cash
+  payment or down payment, the clearing document for another settlement, and the reversal document for a reversal. When
+  that document or its date is not in the load, the date of the event is used and the line is counted as such.
+- A company with books in EUR keeps its books amount; for the others the document currency amount is converted. A
+  reversal has its own rate, so a payment and its reversal need not add up to zero in EUR.
+- The month filter is the event month, as in company currency, so EUR moves no line.
+- `summary` and `monthly` with `currency_view` `EUR` count the same classes as company currency: `VENDOR_PAYMENT` is
+  Paid, a company or month with other settlements only shows 0.00, and down payments alone give no figure. A published
+  company with no payment events in the chosen months has no row, as in company currency.
+- `LinesEur` and its export hold one row for each payment line at the administrator's rate type.
+- A line without a rate has no EUR amount and is counted. A failed EUR check holds back EUR for that rate type only.
+- A load without rates gives no EUR figure.
 
 ## Parity cases
 

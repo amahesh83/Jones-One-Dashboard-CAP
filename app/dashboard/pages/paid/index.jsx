@@ -219,7 +219,7 @@ function RowDrawer({ row, onClose }) {
   );
   const facts = [
     ['Company', row.company_code ?? '—'],
-    ['Month', row.month ?? '—'],
+    ['Month', datedText(row.month ?? '—')],
     ['Entry class', row.entry_class ?? '—'],
     ['Basis', row.basis ?? '—'],
     ['Currency', row.currency ?? '—'],
@@ -254,7 +254,7 @@ function RowDrawer({ row, onClose }) {
 function AppliedScope({ view, period, versionText }) {
   const companies = companyScopeText(view.companies);
   const appliedMonths = period?.invalid ? 'Invalid date range'
-    : period ? `${period.from} through ${period.to}` : 'All available months (no dashboard date range selected)';
+    : period ? `${datedText(period.from)} through ${datedText(period.to)}` : 'All available months (no dashboard date range selected)';
   const partialNotice = partialMonthNotice(view, period);
   return (
     <section className="paid-applied-scope scopeband panel" aria-label="Applied scope">
@@ -852,8 +852,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   const basisValue = slice?.basis === 'DOCUMENT' ? 'document' : 'company';
   const periodControl = (
     <button type="button" className="btn ghost sm report-frame-period" onClick={openScopePicker}
-      title={period?.invalid ? 'Invalid date range' : period ? `${period.from} through ${period.to}` : 'All available months'}>
-      Event months: {period?.invalid ? 'Invalid date range' : period ? `${period.from} through ${period.to}` : 'All months'}
+      title={period?.invalid ? 'Invalid date range' : period ? `${datedText(period.from)} through ${datedText(period.to)}` : 'All available months'}>
+      Event months: {period?.invalid ? 'Invalid date range' : period ? `${datedText(period.from)} through ${datedText(period.to)}` : 'All months'}
     </button>
   );
   // AUD-77: the same server totals as Home's Paid, in the chosen currency and only for a matching version.

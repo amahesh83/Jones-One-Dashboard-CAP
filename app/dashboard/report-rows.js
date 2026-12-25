@@ -425,3 +425,13 @@ export function drillName(label, row, identifier) {
   }
   return base;
 }
+
+// AUD-20: the search looks through the rows on the screen, so it says how many of the selection those are.
+export function searchScopeText(active, info, count = String) {
+  if (active.status !== 'ready') return 'Searches the rows on this page.';
+  const shown = active.rows.length;
+  const all = info.totalKnown ? info.total : (info.hasNext || info.hasPrev ? null : shown);
+  if (all === null) return `Searches only the ${count(shown)} rows on this page, not the other pages.`;
+  if (all > shown) return `Searches only the ${count(shown)} rows on this page, not all ${count(all)}.`;
+  return shown === 1 ? 'Searches the one row.' : `Searches all ${count(shown)} rows.`;
+}

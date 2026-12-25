@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { JOBS } from '../load/run-now.ts';
+import { measureDating } from '../srv/dating.ts';
 import { accountKey, costGroups, shortAccount } from '../srv/measures/costGroups.ts';
 import { buildProjectCosts } from '../srv/project-costs-build.ts';
 import { publishProjectCosts, stageProjectCosts } from '../srv/project-costs-publish.ts';
@@ -135,6 +136,8 @@ test('a checked build publishes, and lines that no longer agree with the loaded 
   assert.equal(staged.status, 'checked', staged.problem);
   await publishProjectCosts(db, staged.version);
   assert.equal(await activeVersion(db, 'project-costs'), staged.version);
+  const { measures: [dated] } = await measureDating(db, ['C1']);
+  assert.deepEqual([dated.date_basis, dated.covered_from, dated.covered_to], ['fiscal year in SAP', '2023', '2025'], 'the years the figures hold');
 
   const changed = await database(TOTALS);
   const { expected } = await buildProjectCosts(changed, load_id, { year: '2025' });

@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { knownSource } from './load-source.ts';
+import { keyDateOf, openCommitmentEur } from './open-commitment-eur.ts';
 import { ledgerNotes, poLedger, type LedgerExclusion } from './po-ledger.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems, type LedgerReconciliation } from './po-reconciliation.ts';
 import { calculateOpenCommitment, type ControlMarker, type OpenCommitmentOptions, type OpenCommitmentRow } from './measures/openCommitment.ts';
@@ -83,7 +84,7 @@ export async function buildOpenCommitmentFromLoad(
   await writeOpenCommitment(db, load, rows, { ...controls, ...base,
     control_adjustments: adjustments,
     control_markers: ledgerMarkers(excluded, 'build') as ControlMarker[],
-    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, run_id, orphanRecords);
+    progress_markers: ledgerMarkers(excluded, 'progress') as ControlMarker[] }, excluded, run_id, orphanRecords, year);
   // The stage control is one ALL group per company: markers come in that shape, never in the progress shape.
   return { excluded, adjustments, markers: ledgerMarkers(excluded, 'all'), empty_explained: base.empty_explained };
 }
@@ -91,6 +92,8 @@ export async function buildOpenCommitmentFromLoad(
 async function writeOpenCommitment(
   db: any, load: any, rows: OpenCommitmentRow[], options: OpenCommitmentOptions, ledgerExcluded: LedgerExclusion[] = [],
   run_id?: string, orphanRecords: import('./run-problems.ts').ProblemRecord[] = [],
+  /** The year of the load: without it there is no key date and so no EUR (rows supplied by a caller). */
+  year: string | null = null,
 ): Promise<void> {
   const { SELECT, INSERT } = (cds as any).ql;
   const load_id: string = load.load_id;
@@ -134,7 +137,13 @@ async function writeOpenCommitment(
   const groups = calculateOpenCommitment(rows, { ...options, currency_decimals: effectiveDecimals });
   const entries = groups.map((group) => ({ load_id, basis: group.basis, company_code: group.company_code,
     currency: group.currency, category: group.category, open_commitment: group.total, line_count: group.row_keys.length }));
+  const eur = await openCommitmentEur(db, load_id, keyDateOf(year), rows, groups, options.settings,
+    effectiveDecimals);
   await db.tx(async (tx: any) => {
+    for (const [entity, stored] of [['jod.core.OpenCommitmentEurLines', eur.lines], ['jod.core.OpenCommitmentGroupsEur', eur.groups],
+      ['jod.core.EurRatesUsed', eur.used], ['jod.core.EurGaps', eur.gaps]] as const) {
+      if (stored.length) await tx.run(INSERT.into(entity).entries(stored));
+    }
     if (entries.length) await tx.run(INSERT.into('jod.core.OpenCommitmentGroups').entries(entries));
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'open-commitment', ledgerExcluded)));
     const data = ledgerDataNotes(load_id, 'open-commitment', ledgerExcluded, orphanRecords);

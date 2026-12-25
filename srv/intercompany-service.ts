@@ -6,6 +6,7 @@ import { recordQuery } from './audit.ts';
 import { checkStillAllowed, noStore } from './export.ts';
 import { addTo } from './group.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
+import { partnerList, partnerListVersion } from './intercompany-partner-list.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
@@ -144,6 +145,11 @@ async function overview(db: any, held: string[], expected: unknown) {
   return {
     state: 'READY', ...head,
     account_list_changed: (build?.account_list_version ?? '') !== listVersion(await accountList(db)),
+    partner_list_changed: (build?.partner_list_version ?? '') !== partnerListVersion(await partnerList(db)),
+    // What the partner list took out of the books the person holds: invoices, in company currency.
+    outside: grouped((await stored(db, 'Excluded', live.load_id))
+      .filter((row: any) => row.reason === 'OUTSIDE_BY_LIST' && companies.has(row.company_code)),
+    { currency: 'currency_code' }, 'amount', 'currency_code', text),
     account_groups_set: Boolean(build?.account_groups_set),
     companies: live.published,
     totals: [

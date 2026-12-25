@@ -3,7 +3,7 @@
 // are converted; the others are added up from those in EUR, so that the columns still add up to the cent.
 import cds from '@sap/cds';
 import {
-  checkEuroLines, checkGaps, checkRecalculation, checkTotal, COLUMN, eurBuild, eurStatus, loadRates,
+  checkEuroLines, checkGaps, checkRecalculation, checkTotal, COLUMN, eurBuild, eurStatus, loadRates, NO_RATE_NEEDED,
   type EurColumns, type EurFailure, type SourceSum,
 } from './eur.ts';
 import { RATE_TYPES, rateBook, toEur, type RateType } from './group-currency.ts';
@@ -41,14 +41,17 @@ export async function chainsInEur(db: any, load_id: string, chains: Chain[], rat
   for (const chain of chains) {
     // One record of the rate used, or of the gap, for each chain: that of its certified amount. The chain's other
     // figures must fit their columns as well, or the insert would take the document currency rows with it.
+    // The chain needs no rate only when all of its amounts are zero.
     const line = eur.line({ company_code: chain.company_code,
       source: { amount: chain.certified_period, currency: chain.currency }, rateDate: rate_date,
-      alongside: CONVERTED.map((field) => chain[field]) });
+      alongside: CONVERTED.map((field) => chain[field]),
+      other: CONVERTED.map((field) => chain[field]).find((amount) => parseDecimal(amount).coefficient !== 0n) });
     for (const rate_type of RATE_TYPES) {
       const missing = line[COLUMN[rate_type]] === null;
       const answer = book.find(rate_type, chain.currency, rate_date);
+      const zero = line[`${COLUMN[rate_type]}_reason`] === NO_RATE_NEEDED;
       const figures = missing ? noFigures() : addedUp(Object.fromEntries(CONVERTED.map((field) => [field,
-        toEur(parseDecimal(chain[field]), answer)])) as Figures);
+        zero ? '0.00' : toEur(parseDecimal(chain[field]), answer)])) as Figures);
       rows.push({ load_id, company_code: chain.company_code, currency: chain.currency, chain_id: chain.chain_id, rate_type,
         ...figures, missing_reason: line[`${COLUMN[rate_type]}_reason`],
         eur_date: rate_date });
@@ -132,6 +135,15 @@ async function checked(db: any, load_id: string) {
   }
   for (const group of stored.values()) wrong(group.rate_type, group.company_code, 'E3');
   // E4: the converted figures, recalculated from the sums of the chains' own amounts, added up by a query of their own.
+  // The chains with nothing but zeros are counted from those amounts, and beside them the rows that say so.
+  const zeroChains = await db.run(SELECT.from('jod.core.DpcChains')
+    .where({ ...where, ...Object.fromEntries(CONVERTED.map((field) => [field, 0])) })
+    .columns('company_code', 'currency', count({ val: 1 }, 'lines')).groupBy('company_code', 'currency'));
+  const marked = await db.run(SELECT.from('jod.core.DpcChainsEur').where({ ...where, missing_reason: NO_RATE_NEEDED })
+    .columns('company_code', 'currency', 'rate_type', count({ val: 1 }, 'lines'))
+    .groupBy('company_code', 'currency', 'rate_type'));
+  const counted = (rows: any[], source: any, rate_type?: RateType) => Number(rows.find((row) => row.company_code
+    === source.company_code && row.currency === source.currency && row.rate_type === rate_type)?.lines ?? 0);
   for (const field of CONVERTED) {
     const sources = await db.run(SELECT.from('jod.core.DpcChains').where(where)
       .columns('company_code', 'currency', count({ val: 1 }, 'lines'), sum(field, 'source'))
@@ -144,9 +156,10 @@ async function checked(db: any, load_id: string) {
       return {
         company_code: source.company_code, currency: source.currency, rateDate: String(mine[0]?.eur_date).slice(0, 10),
         source: text(source.source), lines: Number(source.lines),
+        zeros: source.currency === 'EUR' ? 0 : counted(zeroChains, source),
         eur: Object.fromEntries(RATE_TYPES.map((type) => {
           const row = mine.find((entry: any) => entry.rate_type === type);
-          return [type, { amount: text(row?.amount), lines: Number(row?.lines ?? 0) }];
+          return [type, { amount: text(row?.amount), lines: Number(row?.lines ?? 0), zeros: counted(marked, source, type) }];
         })) as SourceSum['eur'],
       };
     });

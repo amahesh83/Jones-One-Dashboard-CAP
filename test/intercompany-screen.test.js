@@ -1,0 +1,49 @@
+// What the intercompany screen says and how it arranges an answer. Made-up companies and amounts.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { NO_ACCESS, bookTables, errorWords, holds, outcomeWords, pairCounts, rowWords, splitPairs }
+  from '../app/dashboard/pages/intercompany/words.js';
+
+const total = (figure, nature, amount, extra = {}) =>
+  ({ currency: 'EUR', state: 'CONFIRMED', figure, nature, reason: '', amount, lines: 1, ...extra });
+
+test('booked invoices make one table for each currency and state, amounts as they came, with "Not known" always there', () => {
+  const [table, ...others] = bookTables([
+    total('BOUGHT', 'ALL', '150.00'), total('BOUGHT', 'DIVIDEND', '50.00'), total('BOUGHT', 'GOODS_SERVICES', '100.00'),
+    total('SOLD', 'GOODS_SERVICES', '90.00'),
+  ]);
+  assert.equal(others.length, 0);
+  assert.deepEqual(table.rows.map((row) => [rowWords(row), row.BOUGHT?.amount, row.SOLD?.amount, Boolean(row.none)]), [
+    ['Goods and services', '100.00', '90.00', false], ['Dividend', '50.00', undefined, false],
+    ['Not known', undefined, undefined, true], ['All booked', '150.00', undefined, false],
+  ]);
+  const unknown = bookTables([total('BOUGHT', 'NOT_KNOWN', '1.00', { reason: 'ACCOUNT_NOT_LISTED' }),
+    total('BOUGHT', 'GOODS_SERVICES', '2.00', { state: 'TO_BE_CONFIRMED' })]);
+  assert.deepEqual(unknown.map((found) => found.state), ['CONFIRMED', 'TO_BE_CONFIRMED']);
+  assert.deepEqual(unknown[0].rows.map(rowWords), ['Not known: account not in the list']);
+});
+
+test('a result is told only with both books, and a book that is not held says so', () => {
+  const row = { access: 'BOTH', compared: true, outcome: 'CANNOT_COMPARE', outcome_reason: 'NOT_LOADED' };
+  assert.equal(outcomeWords(row), 'Cannot compare: the other company is not in this load');
+  assert.equal(outcomeWords({ ...row, compared: false }), 'Not compared');
+  assert.equal(outcomeWords({ ...row, access: 'BUYER' }), 'Needs both books');
+  assert.deepEqual(['BOUGHT', 'PAID', 'SOLD'].map((figure) => holds({ access: 'BUYER' }, figure)), [true, true, false]);
+  assert.equal(holds({ access: 'SELLER' }, 'SOLD'), true);
+  assert.equal(NO_ACCESS, 'You do not have access to this company');
+});
+
+test('pairs with nothing to compare stand apart, and only pairs seen in both books can agree', () => {
+  const pairs = [
+    { compared: true, access: 'BOTH', outcome: 'AGREES' }, { compared: true, access: 'BOTH', outcome: 'DIFFERS' },
+    { compared: true, access: 'SELLER', outcome: null }, { compared: false, access: 'BOTH', outcome: null },
+  ];
+  assert.deepEqual(splitPairs(pairs).map((rows) => rows.length), [3, 1]);
+  assert.deepEqual(pairCounts(pairs), { agree: 1, both: 2, one: 1 });
+});
+
+test('a failed request says what the person can do, and repeats nothing they sent', () => {
+  assert.equal(errorWords({ status: 424 }), 'The intercompany report has not been published for these companies.');
+  assert.equal(errorWords({ status: 409 }), 'The data has changed. Refresh.');
+  assert.equal(errorWords({ status: 500, message: 'secret' }), 'Could not load. Try again.');
+});

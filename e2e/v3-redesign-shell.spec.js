@@ -6,7 +6,7 @@ import { ACCEPTANCE_COMPANIES, installAcceptanceRoutes, chooseScope, openScopePi
 
 const AREAS = [
   { label: 'Procurement', id: 'procurement', reports: ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Commitment Ageing', 'Received', 'People'] },
-  { label: 'Finance & Payables', id: 'payables', reports: ['Invoiced', 'Payables Ageing', 'Invoice Timing', 'Paid'] },
+  { label: 'Finance & Payables', id: 'payables', reports: ['Invoiced', 'Payables Ageing', 'Invoice Timing', 'Paid', 'Intercompany'] },
   { label: 'Projects & Margins', id: 'projects', reports: ['Down Payment Chains — FY2025 activity', 'Down Payment Chain List'] },
   { label: 'Suppliers', id: 'suppliers', reports: ['Spend by supplier class', 'Suppliers by PO count'] },
   { label: 'Group finance', id: 'group-finance', reports: ['Invoiced by company', 'Fiscal Trend', 'Allocation'] },

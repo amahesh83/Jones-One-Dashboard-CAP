@@ -4,6 +4,21 @@ import { compareDescThenCode, exactBarWidth } from '../compare-model.js';
 
 const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
+const WORDS = {
+  unpublished: 'Not published yet', 'no-invoices': 'No amounts in this period', 'no-amounts': 'No amounts in this period',
+};
+
+// Why there are no months to show, and what the reader can do. No message while the answer is still on its way.
+export function monthsMessage(figure, state) {
+  if (figure.kind === 'unpublished' || figure.kind === 'no-invoices') return { message: WORDS[figure.kind] };
+  if (state.loading || figure.kind === 'loading') return { message: null };
+  if (state.error) return { message: 'The monthly amounts could not be loaded', action: 'retry' };
+  // The months have to add up to the figure above them, so two versions are never shown together.
+  const version = figure.version ?? null;
+  if (version !== null && state.data.version !== version) return { message: 'Data was updated.', action: 'reload' };
+  return { message: null };
+}
+
 // Every calendar month from the first to the last one with an amount, so that a month without one is a gap.
 function calendar(months) {
   const sorted = [...months].sort();

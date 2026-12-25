@@ -8,6 +8,8 @@ import { datedText } from '../date-format.js';
 import homeStyles from '../home-styles.js';
 import { notesFor } from '../report-notes.js';
 import { Companies } from './companies.jsx';
+import { useCompanyHistory } from './company-history.js';
+import { Months } from './months.jsx';
 import { useMeasure } from './data.js';
 import { moneyText } from './money.js';
 import { HOME_FIGURES, chosenCodes, figureView } from './model.js';
@@ -146,7 +148,8 @@ function Figures({ figures, companies, chosen, amountMode, numberPreferences, on
 // The parts that show figures. They share one read per measure, so a figure and its column can never differ.
 const MONTHLY = Object.freeze({ url: 'odata/v4/invoiced/monthly', periodic: true });
 
-function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onSelectCompany }) {
+function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies }) {
+  const history = useCompanyHistory(view, onChooseCompanies);
   const invoiced = useMeasure(HOME_FIGURES[0], view);
   const paid = useMeasure(HOME_FIGURES[1], view);
   const committed = useMeasure(HOME_FIGURES[2], view);
@@ -163,20 +166,25 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
       <Trend state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
-        figure={figures[0].result} figureVersion={figures[0].result.version ?? null}
+        figure={figures[0].result}
         missing={figures[0].result.missing} bars={chartMode === 'bars'}
         companies={companies.filter((company) => chosen.includes(company.code))}
         exactFirst={amountMode === 'exact'} preferences={numberPreferences} />
+      {chosen.length === 1 && (
+        <Months state={monthly} onRetry={retryMonthly} onReload={() => { invoiced[1](); retryMonthly(); }}
+          figure={figures[0].result} company={companies.find((company) => company.code === chosen[0])}
+          canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences} />
+      )}
       {chosen.length > 1 && (
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
-          exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={onSelectCompany} />
+          exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} />
       )}
     </>
   );
 }
 
 export function HomeNextPage({
-  view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onSelectCompany,
+  view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onChooseCompanies,
   amountMode, chartMode, numberPreferences,
 }) {
   const origin = useDataOrigin(...MEASURES);
@@ -213,7 +221,7 @@ export function HomeNextPage({
     body = (
       <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
-        onSelectCompany={onSelectCompany} />
+        onChooseCompanies={onChooseCompanies} />
     );
   }
   return (

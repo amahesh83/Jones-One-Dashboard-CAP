@@ -1666,7 +1666,11 @@ function App({ pages }) {
             onShowAll={() => applyScope({ companies: 'all', from: '', to: '', currency: 'company' })}
             onOpenScope={openFilterDialog}
             onNavigate={navigateFromHome}
-            onSelectCompany={selectCompanyScope}
+            // Opening a company, or going back, removes the control that was used: focus moves to the page.
+            onChooseCompanies={(codes) => {
+              applyScope({ companies: codes, from: view?.from ?? '', to: view?.to ?? '', currency: 'company' });
+              requestAnimationFrame(() => mainContentRef.current?.focus());
+            }}
             amountMode={amountMode}
             chartMode={chartMode}
             numberPreferences={numberPreferences} />}

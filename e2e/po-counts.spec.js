@@ -261,7 +261,7 @@ test('PO counts shared rows tables sort on the server with stable tie-breaks and
   await openPoCounts(page);
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
   const companyTable = panel.getByRole('region', { name: 'Company PO count rows' });
-  const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
+  const vendorTable = panel.getByRole('region', { name: 'Supplier PO count rows' });
 
   await expect(panel.getByText('Showing 1–1 of 1 rows')).toBeVisible();
   await expect(panel.getByText('Showing 1–3 of 3 rows')).toBeVisible();
@@ -318,7 +318,7 @@ test('PO counts rows pages on the server with the real @odata.count total', asyn
   await openPoCounts(page);
   const panel = page.getByRole('region', { name: 'Purchase order counts' });
   await page.getByRole('tab', { name: 'Rows' }).click();
-  const vendorTable = panel.getByRole('region', { name: 'Vendor PO count rows' });
+  const vendorTable = panel.getByRole('region', { name: 'Supplier PO count rows' });
   await expect(vendorTable.getByText('Showing 1–50 of 60 rows')).toBeVisible();
   await expect(vendorTable.getByText('Page 1 of 2')).toBeVisible();
   await expect(vendorTable.getByRole('row', { name: /S001.*V060.*EUR.*1 Jan 2025.*–.*31 Jan 2025.*60$/ })).toBeVisible();

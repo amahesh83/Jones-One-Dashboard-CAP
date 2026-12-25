@@ -105,7 +105,7 @@ test('protected App Router entry loads every tree report from approuter resource
     await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible();
   }
 
-  await page.getByRole('button', { name: 'Help and definitions' }).click();
+  await page.getByRole('button', { name: 'Information and definitions' }).click();
   await expect(page.getByRole('heading', { name: 'Information', exact: true })).toBeVisible();
 
   // Non-tree pages are not in the rail by design: reference pages and an
@@ -148,19 +148,19 @@ test('Upcoming navigation through the packaged entry keeps working reports and h
   await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
   const suppliers = page.getByRole('article', { name: 'Suppliers' });
   await suppliers.locator('details > summary').click();
-  const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
+  const vendors = suppliers.getByRole('button', { name: /Suppliers 360.*Upcoming/ });
   await expect(vendors).toBeVisible();
   await vendors.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Suppliers 360', exact: true })).toBeVisible();
   await expect(page.getByText('Upcoming', { exact: true })).toBeVisible();
   await expect(page.getByText(/PO counts alone do not provide it/)).toBeVisible();
-  await page.getByRole('button', { name: 'Back to All reports' }).click();
+  await page.getByRole('button', { name: 'Back to Reports' }).click();
   await expect(page.getByRole('region', { name: 'Reports library' })).toBeVisible();
   await page.getByRole('button', { name: /Search/ }).click();
-  await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Vendors 360');
-  await page.getByRole('dialog').getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
-  await expect(page.getByRole('heading', { name: 'Vendors 360', exact: true })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search pages and actions' }).fill('Suppliers 360');
+  await page.getByRole('dialog').getByRole('button', { name: /Suppliers 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Suppliers 360', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Admin' }).click();

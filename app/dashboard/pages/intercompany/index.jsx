@@ -15,7 +15,7 @@ import Items from './items.jsx';
 import { Answer, Money, Refresh, useAction } from './shared.jsx';
 import styles from './styles.js';
 import { HELD_BACK, NO_ACCESS, bookTables, directionWords, eurTotalRows, figureOfBlock, figureOfPair, holds, matchWords,
-  outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
+  lineCount, outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
 
 /** A figure of a pair: an amount, nothing, or that the other book is not the person's to see. */
 function Figure({ row, figure, value, label, onFigure }) {
@@ -84,10 +84,10 @@ function LeftOut({ answer }) {
         in none of the figures above. Payments and special G/L items are not counted.</p>
       <ul>
         {eur ? <li><EurValue part={answer.outside_eur} />
-          <span className="intercompany-count">{answer.outside_eur.lines} lines</span></li>
+          <span className="intercompany-count">{lineCount(answer.outside_eur.lines)}</span></li>
           : answer.outside.map((row) => (
             <li key={row.currency}>
-              <Money value={row.amount} currency={row.currency} label="Left out" /> in company currency, {row.lines} lines</li>
+              <Money value={row.amount} currency={row.currency} label="Left out" /> in company currency, {lineCount(row.lines)}</li>
           ))}
       </ul>
     </section>

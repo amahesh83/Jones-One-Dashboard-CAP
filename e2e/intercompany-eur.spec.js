@@ -30,7 +30,7 @@ const PAIR_JPY = row({
 const PLAIN = {
   state: 'READY', version: 1, published_at: '2026-01-05T08:00:00Z', account_list_changed: false, account_groups_set: true,
   partner_list_changed: true, companies: ['ZA01', 'ZB01'], points: [{ name: 'OUTSIDE_BY_LIST', lines: 1 }],
-  outside: [{ currency: 'CHF', amount: '41.00', lines: 2 }],
+  outside: [{ currency: 'CHF', amount: '41.00', lines: 2 }, { currency: 'SEK', amount: '7.00', lines: 1 }],
   totals: [{ currency: 'CHF', state: 'CONFIRMED', figure: 'BOUGHT', nature: 'ALL', reason: '', amount: '2000.00', lines: 1 }],
   pairs: [row({}), row({ currency: 'JPY', bought: '5000', sold: '5000', difference: '0', paid: null })],
 };
@@ -53,6 +53,19 @@ const NO_RATE = {
   missing_reason: 'no_rate', rate: null, rate_valid_from: null, rate_type_used: null,
 };
 
+// A payment whose payment document is not in the load: no date, so no rate is looked for.
+const NO_PAYMENT = {
+  ...NO_RATE, line_no: 9, document_number: '5100000003', figure: 'PAID', currency: 'GBP', amount: '100.00',
+  missing_reason: 'no_payment', eur_date: null, eur_date_source: 'no_payment',
+};
+const UNCONVERTED = {
+  state: 'incomplete', total: '2400.00', lines: 3, lines_without_rate: 2,
+  not_converted: [
+    { company_code: '', currency: 'GBP', reason: 'no_payment', amount: '100.00', lines: 1 },
+    { company_code: '', currency: 'JPY', reason: 'no_rate', amount: '5000', lines: 1 },
+  ],
+};
+
 const answers = (rateType = 'EURX') => ({
   overview: overview(rateType),
   pair: {
@@ -60,8 +73,8 @@ const answers = (rateType = 'EURX') => ({
     blocks: [{ currency: 'GBP', state: 'CONFIRMED', figure: 'BOUGHT', nature: 'GOODS_SERVICES', direction: '', reason: '',
       amount: '2000.00', lines: 1, eur: part('2400.00') }],
   },
-  lines: { ...AT, group_eur: head(rateType), total: '2000.00', total_lines: 2, eur: partly('2400.00', 2, 'JPY', '5000'),
-    rows: [LINE, NO_RATE], next_marker: '' },
+  lines: { ...AT, group_eur: head(rateType), total: '2000.00', total_lines: 3, eur: UNCONVERTED,
+    rows: [LINE, NO_RATE, NO_PAYMENT], next_marker: '' },
   document: { ...AT, group_eur: head(rateType), partner_book: false, lines: [LINE], chain: [], partner_lines: [] },
 });
 
@@ -101,6 +114,7 @@ test('Group EUR shows the service’s figures, says what is incomplete, and what
   await open(page);
   const left = page.getByRole('region', { name: 'Left out by the group partner list' });
   await expect(left).toContainText(/CHF\s?41\.00 in company currency, 2 lines/);
+  await expect(left).toContainText(/SEK\s?7\.00 in company currency, 1 line(?!s)/);
   await expect(page.getByText('The group partner list has changed since this report was built.')).toBeVisible();
   await expect(page.getByText('Numbers the group partner list leaves out: 1')).toBeVisible();
 
@@ -141,7 +155,12 @@ test('pair, lines and document ask for the rate type on screen and show each lin
   await expect(page.getByRole('region', { name: 'Booked invoices of this pair' })).toContainText(/EUR\s?2,400\.00/);
   await page.getByRole('button', { name: 'Bought: show the lines' }).click();
   const lines = page.getByRole('region', { name: 'Lines', exact: true });
-  await expect(lines).toContainText(/EUR\s?2,400\.00 converted\. Not converted: JPY\s?5,000/);
+  await expect(lines).toContainText(/EUR\s?2,400\.00 converted\. Not converted: JPY\s?5,000\.00 \(1 line\), no EURX rate for this date\./);
+  await expect(lines).toContainText(/Not converted: GBP\s?100\.00 \(1 line\), the payment is not in this load, so there is no rate date\./);
+  const unpaid = lines.getByRole('row').filter({ hasText: '5100000003' });
+  await expect(unpaid).toContainText('the payment is not in this load, so there is no rate date');
+  await expect(unpaid).not.toContainText('No EUR rate');
+  await expect(unpaid).not.toContainText('EURX');
   await expect(lines.getByRole('row').filter({ hasText: '5100000001' })).toContainText(/EUR\s?2,400\.00.*1\.20000/);
   await expect(lines.getByRole('row').filter({ hasText: '5100000001' })).toContainText('taken from M');
   await expect(lines.getByRole('row').filter({ hasText: '5100000002' })).toContainText('No EUR rate');

@@ -1,6 +1,6 @@
 // What the intercompany screen says (docs/measures/intercompany.md) and how it arranges an answer. Pure functions only:
 // no amount is added up or converted here, and no document number or text is in any message.
-import { EUR_HELD_BACK, EUR_NOT_AVAILABLE } from '../../eur-view.js';
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, eurIncompleteText } from '../../eur-view.js';
 
 export const NATURES = [
   ['GOODS_SERVICES', 'Goods and services'], ['DIVIDEND', 'Dividend'], ['LOAN', 'Loan'], ['OTHER', 'Other'],
@@ -20,6 +20,11 @@ const REASONS = {
 const DIRECTIONS = { PAYABLE: 'payable', RECEIVABLE: 'receivable' };
 export const reasonWords = (reason) => REASONS[reason] ?? String(reason || '').toLowerCase().replaceAll('_', ' ');
 export const directionWords = (direction) => DIRECTIONS[direction] ?? String(direction || '').toLowerCase();
+
+export const lineCount = (lines) => `${lines} ${lines === 1 ? 'line' : 'lines'}`;
+
+// A line whose payment document is not in the load has no date to take a rate at: no rate is missing for it.
+export const NO_PAYMENT = 'the payment is not in this load, so there is no rate date';
 
 export const stateWords = (state) => (state === 'CONFIRMED' ? 'Confirmed' : 'To be confirmed');
 
@@ -47,6 +52,17 @@ export function pairCounts(pairs) {
   const compared = pairs.filter((row) => row.compared);
   const both = compared.filter((row) => row.access === 'BOTH');
   return { agree: both.filter((row) => row.outcome === 'AGREES').length, both: both.length, one: compared.length - both.length };
+}
+
+// What an incomplete EUR figure says when some of its lines have no payment in the load: those are told apart, and only
+// the others are said to have no rate. `converted` and each `amount` are formatted money text.
+export function noPaymentDetail({ rateType, converted, rated, unpaid }) {
+  const rest = unpaid.map((item) => `${item.amount} (${lineCount(item.lines)})`).join(', ');
+  return [
+    converted === null ? 'No EUR amount.' : `${converted} converted.`,
+    rated.length ? `${eurIncompleteText({ rateType, converted: '', notConverted: rated }).replace(/^ converted\. /, '')}.` : null,
+    `Not converted: ${rest}, ${NO_PAYMENT}.`,
+  ].filter(Boolean).join(' ');
 }
 
 // In EUR the totals run over every document currency: one table for each state, and each amount is the service's figure.

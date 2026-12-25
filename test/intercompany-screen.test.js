@@ -1,7 +1,7 @@
 // What the intercompany screen says and how it arranges an answer. Made-up companies and amounts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NO_ACCESS, accountWords, bookTables, errorWords, eurTotalRows, figureOfBlock, figureOfPair, figureWords, holds, natureOfLine,
+import { NO_ACCESS, accountWords, bookTables, errorWords, eurTotalRows, figureOfBlock, lineCount, noPaymentDetail, figureOfPair, figureWords, holds, natureOfLine,
   outcomeWords, pairCounts, pointWords, rowWords, splitPairs }
   from '../app/dashboard/pages/intercompany/words.js';
 
@@ -62,6 +62,16 @@ test('a failed request says what the person can do, and repeats nothing they sen
   assert.equal(errorWords({ status: 424 }), 'The intercompany report has not been published for these companies.');
   assert.equal(errorWords({ status: 409 }), 'The data has changed. Refresh.');
   assert.equal(errorWords({ status: 500, message: 'secret' }), 'Could not load. Try again.');
+});
+
+test('a payment that is not in the load is not called a missing rate', () => {
+  const unpaid = [{ amount: 'GBP 100.00', lines: 1 }];
+  assert.equal(noPaymentDetail({ rateType: 'EURX', converted: null, rated: [], unpaid }),
+    'No EUR amount. Not converted: GBP 100.00 (1 line), the payment is not in this load, so there is no rate date.');
+  assert.equal(noPaymentDetail({ rateType: 'M', converted: 'EUR 9.00', rated: [{ amount: 'JPY 5', lines: 2 }], unpaid }),
+    'EUR 9.00 converted. Not converted: JPY 5 (2 lines), no M rate for this date. ' +
+    'Not converted: GBP 100.00 (1 line), the payment is not in this load, so there is no rate date.');
+  assert.deepEqual([lineCount(1), lineCount(0), lineCount(3)], ['1 line', '0 lines', '3 lines']);
 });
 
 test('EUR totals make one table for each state with the service figure, and the partner list is told in words', () => {

@@ -234,7 +234,7 @@ test.describe('Redesign shared accessibility audit', () => {
     await expectVisibleFocusRing(page, primary.getByRole('button', { name: 'Procurement', exact: true }), 'Procurement nav');
 
     await expect(primary.getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(primary.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
+    await expect(primary.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '#/reports');
 
     // Toggle semantics: collapsed area toggle omits aria-controls, expands
     // to an existing controlled region and flips its accessible name.
@@ -263,7 +263,7 @@ test.describe('Redesign shared accessibility audit', () => {
         hash: '#/reports',
         heading: 'Reports',
         assertActive: async () => {
-          const allReports = page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' });
+          const allReports = page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Reports' });
           await expect(allReports).toHaveAttribute('aria-current', 'page');
           await expect(allReports).toHaveAttribute('href', '#/reports');
         },

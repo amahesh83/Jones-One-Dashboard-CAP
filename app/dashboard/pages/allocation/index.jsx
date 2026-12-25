@@ -19,7 +19,7 @@ import styles from './styles.js';
 import {
   EUR_DEFINITION, EUR_EXPLANATION, EurFigureBlock, EurOverview, EurRows, EurStatus, eurCalculation, eurSummaryUrl,
 } from './eur.jsx';
-import { eurReason, eurTableStyles, usedTypes, useEurRead } from '../../eur-figures.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurTableStyles, usedTypes, useEurRead } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
@@ -420,7 +420,8 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
       )}
       <div className="eur-scope">
         <EurSwitch value={groupEur ? 'eur' : 'company'} available={Boolean(eurSummary.data)}
-          reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+          reason={eurSummary.loading ? 'Checking whether EUR is available'
+            : eurReason(isUnpublishedFailure(eurSummary.error) ? EUR_NOTHING_PUBLISHED : eurSummary.error)}
           onChange={(next) => onGroupEurChange?.(next === 'eur')} />
         {eur && <EurLabelLine reportId="allocation" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}
         {(eur?.companies.length ?? 0) > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}
@@ -638,6 +639,20 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
     ? exportDisclosure({ ...pendingExport, companies: view.companies, version: shown.version })
     : null;
 
+  // Where the frame says something else in Group EUR: these stand in place of the props of company currency below.
+  const eurFrame = {
+    definition: EUR_DEFINITION,
+    calculation: eurCalculation(ALLOCATION_NOTES),
+    availableFilters: ['company_code', 'category'],
+    currencyModes: undefined,
+    explanation: EUR_EXPLANATION,
+    figure: eur ? <EurFigureBlock eur={eur} preferences={preferences} /> : null,
+    serviceState: shown && shown.version !== null ? 'ready' : undefined,
+    dataVersion: shown?.version ?? undefined,
+    // The reporting count comes from the company currency read: not shown beside figures of another version.
+    coverage: data?.version === shown?.version ? coverageInfo : null,
+  };
+
   return (
     <div className="allocation">
       <style>{styles}{eurPartStyles}{eurTableStyles}</style>
@@ -649,22 +664,21 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
         backLabel="Group finance"
         backHref="#/area/group-finance"
         eyebrow="Group finance / report"
-        definition={groupEur ? EUR_DEFINITION : ALLOCATION_NOTES.definition}
-        calculation={groupEur ? eurCalculation(ALLOCATION_NOTES) : calculationLines(ALLOCATION_NOTES)}
-        availableFilters={groupEur ? ['company_code', 'category'] : ['company_code', 'basis', 'currency', 'category']}
+        definition={ALLOCATION_NOTES.definition}
+        calculation={calculationLines(ALLOCATION_NOTES)}
+        availableFilters={['company_code', 'basis', 'currency', 'category']}
         dateSemantics="none"
         from={view.from}
         to={view.to}
-        serviceState={shown && shown.version !== null ? 'ready' : undefined}
-        dataVersion={shown?.version ?? undefined}
-        coverage={!groupEur || data?.version === eurSummary.data?.version ? coverageInfo : null}
+        serviceState={data && data.version !== null ? 'ready' : undefined}
+        dataVersion={data?.version ?? undefined}
+        coverage={coverageInfo}
         companyLabel={companies}
         onOpenCompanyPicker={openScopePicker}
-        currencyModes={groupEur ? undefined : ['DOCUMENT', 'LOCAL']}
+        currencyModes={['DOCUMENT', 'LOCAL']}
         basisNote="Company and document currencies stay separate. The currency button also offers Group EUR, converted by the server, where it has it."
         question="Which account assignments receive each planned order?"
-        explanation={groupEur ? EUR_EXPLANATION : 'Selected planned purchase order lines split once across their planned account lines. Amounts and assignment keys are shown as published; currencies, companies and bases stay separate, and no browser total is calculated.'}
-        figure={eur ? <EurFigureBlock eur={eur} preferences={preferences} /> : null}
+        explanation="Selected planned purchase order lines split once across their planned account lines. Amounts and assignment keys are shown as published; currencies, companies and bases stay separate, and no browser total is calculated."
         scopeBar={scopeBar}
         tab={tab}
         onTabChange={changeTab}
@@ -674,6 +688,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
         footNote={shown && shown.version !== null
           ? <>Source: published allocation · Coverage: the applied company scope · Version {shown.version} · Read only · {originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}</>
           : `Source: published allocation · Coverage: the applied company scope · Read only · ${originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}`}
+        {...(groupEur ? eurFrame : null)}
       />
       {pendingDisclosure && (
         <ExportDialog

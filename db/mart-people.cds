@@ -66,3 +66,54 @@ view PeopleCoverage as
         // Also filled at read time: whether this reader can be shown who each ID is.
         cast(null as Boolean) as labels_shown
   };
+
+// The class totals in group currency EUR. A reader is held to the administrator's rate type (srv/scoped-service.ts).
+@jod.measure: 'people'
+view PeopleGroupsEur as
+  select from core.PeopleGroupsEur as aggregate
+  inner join Versions as batch
+    on batch.load_id = aggregate.load_id and batch.measure = 'people' and batch.status = 'checked'
+  {
+    key batch.version,
+    key aggregate.company_code,
+    key aggregate.document_kind,
+    key aggregate.classification,
+    key aggregate.rate_type,
+        aggregate.amount as amount_eur,
+        'EUR' as currency : String(3),
+        aggregate.documents,
+        aggregate.lines,
+        aggregate.lines_without_rate,
+        case when aggregate.lines_without_rate = 0 then 'ready' when aggregate.amount is null then 'none'
+          else 'incomplete' end as eur_status : String(12),
+        aggregate.basis,
+        aggregate.label,
+        aggregate.ruleset
+  };
+
+@jod.measure: 'people'
+view PeopleCreatorsEur as
+  select from core.PeopleCreatorGroupsEur as aggregate
+  inner join Versions as batch
+    on batch.load_id = aggregate.load_id and batch.measure = 'people' and batch.status = 'checked'
+  left join core.PeopleCreatorNames as named
+    on named.load_id = aggregate.load_id and named.creator_id = aggregate.creator_id
+  {
+    key batch.version,
+    key aggregate.company_code,
+    key aggregate.document_kind,
+    key aggregate.classification,
+    key aggregate.creator_id,
+    key aggregate.rate_type,
+        named.creator_name,
+        aggregate.amount as amount_eur,
+        'EUR' as currency : String(3),
+        aggregate.documents,
+        aggregate.lines,
+        aggregate.lines_without_rate,
+        case when aggregate.lines_without_rate = 0 then 'ready' when aggregate.amount is null then 'none'
+          else 'incomplete' end as eur_status : String(12),
+        aggregate.basis,
+        aggregate.label,
+        aggregate.ruleset
+  };

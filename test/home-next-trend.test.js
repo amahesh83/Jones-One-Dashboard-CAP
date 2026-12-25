@@ -1,7 +1,7 @@
 // The monthly amounts on the new Home. All figures are made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { highest, plot, trendView } from '../app/dashboard/home-next/trend-model.js';
+import { chartView, cutsAMonth, highest, leftOut, plot, trendView } from '../app/dashboard/home-next/trend-model.js';
 
 const row = (month, currency, total, company_code = 'T001', basis = 'LOCAL') => ({
   month, currency, total, company_code, basis, lines: 2,
@@ -36,4 +36,28 @@ test('the highest month and the heights compare exact amounts, also below zero',
   assert.ok(Math.abs(small.zero - 25) < 0.01);
   assert.ok(Math.abs(small.points[0].y) < 0.01 && Math.abs(small.points[1].y - 100) < 0.01);
   assert.equal(plot([{ month: '2025-01', total: '0.00' }]).points[0].y, 0);
+});
+
+test('two measures share one currency and one calendar, and a measure without sums is left out', () => {
+  const invoiced = { months: [row('2025-01', 'DKK', '5.00')] };
+  const paid = { months: [row('2025-03', 'DKK', '7.00')] };
+  const one = chartView([{ key: 'invoiced', data: invoiced }, { key: 'paid', data: paid }], ['T001'], currencies);
+  assert.deepEqual(one.months.map((item) => [item.month, item.values.invoiced?.total ?? null, item.values.paid?.total ?? null]),
+    [['2025-01', '5.00', null], ['2025-02', null, null], ['2025-03', null, '7.00']]);
+  const several = chartView([
+    { key: 'invoiced', data: { month_totals: [{ month: '2025-01', basis: 'LOCAL', currency: 'DKK', total: '9.00', lines: 1 }] } },
+    { key: 'paid', data: paid },
+  ], ['T001', 'T002'], currencies);
+  assert.deepEqual(several.keys, ['invoiced']);
+});
+
+test('a month is cut only when the dates start or end inside it', () => {
+  assert.equal(cutsAMonth('', ''), false);
+  assert.equal(cutsAMonth('2025-01-01', '2024-02-29'), false);
+  assert.equal(cutsAMonth('2025-01-02', '2025-01-31'), true);
+  assert.equal(cutsAMonth('2025-01-01', '2025-02-27'), true);
+});
+
+test('left out means not published, except a company that has no activity', () => {
+  assert.deepEqual(leftOut({ not_published: ['T001', 'T002'], no_activity: ['T002'] }, ['T001', 'T002', 'T003']), ['T001']);
 });

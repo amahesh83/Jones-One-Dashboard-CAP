@@ -31,7 +31,7 @@ export default `
 .settings-options label, .settings-option-row { display: flex; min-height: 66px; align-items: center; justify-content: space-between; gap: var(--s4); border-bottom: 1px solid var(--border); }
 .settings-options label > span, .settings-option-row > span { display: grid; min-width: 0; gap: 5px; }
 .settings-options strong { font-size: 12px; }
-.settings-options small { color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.settings-options small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .settings-options select { min-width: 130px; min-height: 36px; padding: 0 9px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel-solid); color: var(--text); font-size: 12px; }
 .settings-seg { display: inline-flex; max-width: 100%; align-items: center; gap: 3px; padding: 4px; border-radius: 10px; background: var(--surface-soft); overflow: auto; }
 .settings-seg-button { padding: 6px 11px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -62,14 +62,14 @@ export default `
 .settings-numbers-preview { margin-top: var(--s3); padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft); min-width: 0; }
 .settings-numbers-preview-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 8px; }
 .settings-numbers-preview-head h3 { margin: 0; font-size: 13px; }
-.settings-numbers-preview-head small { color: var(--text-muted-strong); font-size: 11px; line-height: 1.45; }
+.settings-numbers-preview-head small { color: var(--text-muted-strong); font-size: 12px; line-height: 1.45; }
 .settings-number-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; margin: 0; }
 .settings-number-sample { display: grid; gap: 3px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--border); }
 .settings-number-sample dt { color: var(--text); font-size: 12px; font-weight: 600; }
-.settings-number-sample dt small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
+.settings-number-sample dt small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 .settings-number-sample dd { display: grid; gap: 2px; min-width: 0; margin: 0; }
 .settings-number-value { color: var(--text); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums lining-nums; overflow-wrap: anywhere; }
-.settings-number-exact { color: var(--text-muted-strong); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.settings-number-exact { color: var(--text-muted-strong); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .settings-number-invalid { color: var(--error-text); font-size: 12px; }
 .settings-numbers-foot { margin-top: var(--s3); }
 .settings-numbers-save { min-height: 36px; padding: 0 13px; border: 1px solid transparent; border-radius: 9px; background: var(--action); color: var(--action-text); cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
@@ -99,7 +99,7 @@ export default `
 .settings-pinned-link { display: grid; min-width: 0; gap: 2px; padding: 11px 4px; border-radius: 8px; color: var(--text); text-decoration: none; }
 .settings-pinned-link:hover { background: var(--surface-soft); }
 .settings-pinned-link strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.settings-pinned-link small { color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.settings-pinned-link small { color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .settings-pin-button { display: inline-flex; width: 39px; height: 39px; align-items: center; justify-content: center; padding: 0; border: 1px solid transparent; border-radius: 10px; background: transparent; color: color-mix(in srgb, var(--amber) 70%, var(--text)); cursor: pointer; }
 .settings-pin-button:hover { border-color: var(--border); background: var(--surface-soft); }
 .settings-ico { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.75; fill: color-mix(in srgb, var(--amber) 22%, transparent); stroke-linecap: round; stroke-linejoin: round; }

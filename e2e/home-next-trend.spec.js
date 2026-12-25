@@ -29,6 +29,16 @@ async function serve(page, { monthlyVersion = 1, monthTotals, notPublished = [],
       },
     });
   });
+  // Paid and Committed by month, each of the same version as its own figure, or all newer by the same step.
+  for (const [measure, version] of [['paid', 2], ['committed', 3]]) {
+    await page.route(`**/odata/v4/${measure}/monthly**`, (route) => route.fulfill({
+      json: {
+        ...base, version: version + answers.monthlyVersion - 1,
+        months: [1, 2, 3, 5].map((index) => month(index, { total: `${index * 90}.00` })),
+        ...(monthTotals ? { month_totals: monthTotals.map((row) => ({ ...row, total: '3210.00' })) } : {}),
+      },
+    }));
+  }
   return answers;
 }
 
@@ -45,7 +55,8 @@ test('one company shows its months, says each one, and links to the invoices', a
   await serve(page);
   await openOne(page);
   await expect(trend(page)).toContainText('Highest: May 2025');
-  await expect(trend(page).getByRole('button', { name: /invoiced$/ })).toHaveCount(4);
+  await expect(trend(page).getByRole('button', { name: /\d invoiced/ })).toHaveCount(4);
+  await expect(trend(page).getByRole('button', { name: /invoiced, .*\d paid$/ })).toHaveCount(4);
   await trend(page).getByRole('button', { name: /^Apr(il)? 2025/ }).focus();
   await expect(trend(page).locator('.hn-tip')).toContainText('no amount');
   // Checked before the list opens: what is behind an open window is not examined.
@@ -54,7 +65,7 @@ test('one company shows its months, says each one, and links to the invoices', a
     .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.html.slice(0, 120)).join(' | ')}`));
   expect(violations).toEqual([]);
   await trend(page).getByRole('button', { name: 'See the monthly amounts' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Invoiced by month' });
+  const dialog = page.getByRole('dialog', { name: 'Invoiced and Paid by month' });
   await expect(dialog.getByRole('listitem')).toHaveCount(5);
   await expect(dialog.getByRole('link')).toHaveCount(4);
   await expect(dialog.getByRole('link').first()).toHaveAttribute('href', /report\/invoiced\/rows\?slice=month%3D2025-01%3Bcompany%3DT001/);
@@ -74,11 +85,14 @@ test('the server’s monthly sums draw the chart for several companies', async (
   });
   await page.goto('/#/home-next');
   await page.getByRole('button', { name: 'Show all companies' }).click();
-  await expect(trend(page).getByRole('button', { name: /invoiced$/ })).toHaveAccessibleName(/4[,.\s]?321/);
+  await expect(trend(page).getByRole('button', { name: /invoiced/ })).toHaveAccessibleName(/4[,.\s]?321.* invoiced, .*3[,.\s]?210.* paid$/);
   // The company the figure leaves out is named next to the chart, and in the list of amounts.
-  await expect(trend(page)).toContainText('Without T002 Test Company Two: not published');
+  // Each measure names its own: the Invoiced figure leaves a company out here, Paid does not.
+  await expect(trend(page)).toContainText('Invoiced without T002 Test Company Two: not published');
+  await expect(trend(page)).not.toContainText('Paid without');
   await trend(page).getByRole('button', { name: 'See the monthly amounts' }).click();
-  await expect(page.getByRole('dialog', { name: 'Invoiced by month' })).toContainText('Without T002 Test Company Two');
+  await expect(page.getByRole('dialog', { name: 'Invoiced and Paid by month' }))
+    .toContainText('Invoiced without T002 Test Company Two');
 });
 
 test('months of another version than the figure are not drawn until refreshed', async ({ page }) => {
@@ -87,7 +101,8 @@ test('months of another version than the figure are not drawn until refreshed', 
   await expect(trend(page)).toContainText('Data was updated.');
   await expect(trend(page).locator('.hn-plot')).toHaveCount(0);
   answers.monthlyVersion = 1;
-  await trend(page).getByRole('button', { name: 'Refresh' }).click();
+  // Invoiced and Paid each offer their own.
+  await trend(page).getByRole('button', { name: 'Refresh' }).first().click();
   await expect(trend(page).locator('.hn-plot')).toBeVisible();
 });
 
@@ -99,13 +114,14 @@ test('a company the months leave out is named even when the figure above could n
   await page.goto('/#/home-next');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(trend(page).locator('.hn-plot')).toBeVisible();
-  await expect(trend(page)).toContainText('Without T002 Test Company Two: not published');
+  await expect(trend(page)).toContainText('Invoiced without T002 Test Company Two: not published');
 });
 
 test('the chart is drawn as bars when that is the saved choice', async ({ page }) => {
   await page.addInitScript(() => globalThis.localStorage.setItem('jod-chart-mode', 'bars'));
   await serve(page);
   await openOne(page);
-  await expect(trend(page).locator('.hn-bar')).toHaveCount(4);
+  await expect(trend(page).locator('.hn-bar.invoiced')).toHaveCount(4);
+  await expect(trend(page).locator('.hn-bar.paid')).toHaveCount(4);
   await expect(trend(page).locator('polyline, .hn-dot')).toHaveCount(0);
 });

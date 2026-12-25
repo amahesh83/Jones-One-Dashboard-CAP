@@ -1,21 +1,28 @@
 // The intercompany report: the overview of the companies in scope, one pair, and the lines of a figure of it. What is
 // open is held only in this component's memory. Every amount shown is one the service added up; the page adds and
-// converts nothing.
-import { useEffect, useRef, useState } from 'react';
+// converts nothing. In group EUR the same views show the service's EUR figures.
+import { useContext, useEffect, useRef, useState } from 'react';
 import { datedText } from '../../date-format.js';
+import { eurReason, eurRefused, eurTableStyles, usedTypes } from '../../eur-figures.jsx';
+import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { eurRateTypeChanged } from '../../eur-view.js';
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
+import { ReportStatePanel } from '../../report-status.jsx';
 import { usePinned } from '../../use-pinned.js';
+import { Eur, EurText, EurValue } from './eur.jsx';
 import Items from './items.jsx';
 import { Answer, Money, Refresh, useAction } from './shared.jsx';
 import styles from './styles.js';
-import { HELD_BACK, NO_ACCESS, bookTables, directionWords, figureOfBlock, figureOfPair, holds, matchWords,
+import { HELD_BACK, NO_ACCESS, bookTables, directionWords, eurTotalRows, figureOfBlock, figureOfPair, holds, matchWords,
   outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
 
 /** A figure of a pair: an amount, nothing, or that the other book is not the person's to see. */
 function Figure({ row, figure, value, label, onFigure }) {
+  const eur = useContext(Eur);
   if (!holds(row, figure)) return <span className="intercompany-none">{NO_ACCESS}</span>;
-  const amount = <Money value={value} currency={row.currency} label={label} />;
+  const amount = eur ? <EurValue part={row.eur?.find((cell) => cell.name === figure.toLowerCase())?.eur} />
+    : <Money value={value} currency={row.currency} label={label} />;
   if (!onFigure || value === null) return amount;
   return <button type="button" className="linkish" aria-label={`${label}: show the lines`}
     onClick={() => onFigure(figureOfPair(row, figure))}>{amount}</button>;
@@ -33,8 +40,11 @@ function Table({ label, head, children }) {
 }
 
 function PairTable({ label, rows, onOpen, onFigure }) {
+  const eur = useContext(Eur);
+  // In EUR no amount names the currency it was booked in, so the row does.
+  const head = ['Pair', 'State', ...(eur ? ['Booked in'] : []), 'Sold (seller)', 'Bought (buyer)', 'Difference', 'Result', 'Paid'];
   return (
-    <Table label={label} head={['Pair', 'State', 'Sold (seller)', 'Bought (buyer)', 'Difference', 'Result', 'Paid']}>
+    <Table label={label} head={head}>
       {rows.map((row) => (
         <tr key={pairKey(row)}>
           <th scope="row">
@@ -42,9 +52,11 @@ function PairTable({ label, rows, onOpen, onFigure }) {
               : `${row.seller} to ${row.buyer}`}
           </th>
           <td>{stateWords(row.state)}</td>
+          {eur && <td>{row.currency}</td>}
           <td><Figure row={row} figure="SOLD" value={row.sold} label="Sold" onFigure={onFigure} /></td>
           <td><Figure row={row} figure="BOUGHT" value={row.bought} label="Bought" onFigure={onFigure} /></td>
-          <td><Money value={row.difference} currency={row.currency} label="Difference" /></td>
+          <td>{eur ? <EurText value={row.eur_difference} />
+            : <Money value={row.difference} currency={row.currency} label="Difference" />}</td>
           <td>{outcomeWords(row)}</td>
           <td><Figure row={row} figure="PAID" value={row.paid} label="Paid" onFigure={onFigure} /></td>
         </tr>
@@ -54,11 +66,34 @@ function PairTable({ label, rows, onOpen, onFigure }) {
 }
 
 function Cell({ cell, currency, label }) {
+  const eur = useContext(Eur);
   if (!cell) return <span className="intercompany-none">—</span>;
-  return <><Money value={cell.amount} currency={currency} label={label} /> <small>({cell.lines})</small></>;
+  return <>{eur ? <EurValue part={cell.amount} /> : <Money value={cell.amount} currency={currency} label={label} />}
+    {' '}<small>({cell.lines})</small></>;
+}
+
+// What the group partner list took out, so that nothing leaves the report unsaid.
+function LeftOut({ answer }) {
+  const eur = useContext(Eur);
+  if (!answer.outside?.length) return null;
+  return (
+    <section className="panel" aria-labelledby="intercompany-outside">
+      <h2 id="intercompany-outside">Left out by the group partner list</h2>
+      <p className="intercompany-note">Invoices and credit notes of numbers the list marks as no group company. They are
+        in none of the figures above. Payments and special G/L items are not counted.</p>
+      <ul>
+        {eur ? <li><EurValue part={answer.outside_eur} /> {answer.outside_eur.lines} lines</li>
+          : answer.outside.map((row) => (
+            <li key={row.currency}>
+              <Money value={row.amount} currency={row.currency} label="Left out" /> in company currency, {row.lines} lines</li>
+          ))}
+      </ul>
+    </section>
+  );
 }
 
 function Overview({ answer, onOpen }) {
+  const eur = useContext(Eur);
   const [compared, rest] = splitPairs(answer.pairs);
   const counts = pairCounts(answer.pairs);
   return (
@@ -66,13 +101,16 @@ function Overview({ answer, onOpen }) {
       <p className="intercompany-note">Published {datedText(String(answer.published_at).slice(0, 10))}. Companies: {answer.companies.join(', ')}.</p>
       {answer.account_list_changed && <p role="status" className="intercompany-warning">
         The account list has changed since this report was built. The change shows after the next load.</p>}
+      {answer.partner_list_changed && <p role="status" className="intercompany-warning">
+        The group partner list has changed since this report was built. The change shows after the next load.</p>}
       {!answer.account_groups_set && <p className="intercompany-warning">
         No account groups set: group companies are recognised by the other signs only.</p>}
 
       <section className="panel" aria-labelledby="intercompany-booked">
         <h2 id="intercompany-booked">Booked invoices</h2>
-        <p className="intercompany-note">Your companies' books, in company currency. Line counts in brackets.</p>
-        {bookTables(answer.totals).map((table) => (
+        <p className="intercompany-note">Your companies' books, in {eur ? 'group EUR' : 'company currency'}. Line counts
+          in brackets.</p>
+        {bookTables(eur ? eurTotalRows(answer.eur_totals) : answer.totals).map((table) => (
           <div key={table.key}>
             <h3>{table.currency} · {stateWords(table.state)}</h3>
             <Table label={`Booked invoices ${table.currency} ${stateWords(table.state)}`} head={['What', 'Bought', 'Sold']}>
@@ -90,8 +128,10 @@ function Overview({ answer, onOpen }) {
 
       <section className="panel" aria-labelledby="intercompany-pairs">
         <h2 id="intercompany-pairs">Pairs of companies</h2>
-        <p className="intercompany-note">Goods and services only, in document currency. {counts.agree} of {counts.both} seen in
-          both books agree; {counts.one} seen in one book only. A company pair to be confirmed is shown apart.</p>
+        <p className="intercompany-note">Goods and services only, in {eur ? 'group EUR' : 'document currency'}.
+          {eur ? ' Whether a pair agrees is decided in the currency the invoices were booked in.' : ''} {counts.agree} of
+          {' '}{counts.both} seen in both books agree; {counts.one} seen in one book only. A company pair to be confirmed
+          is shown apart.</p>
         {compared.length ? <PairTable label="Pairs compared" rows={compared} onOpen={onOpen} />
           : <p>No pair with an invoice to compare.</p>}
         {rest.length > 0 && <>
@@ -105,17 +145,22 @@ function Overview({ answer, onOpen }) {
         {answer.points.length ? <ul>{answer.points.map((point) => <li key={point.name}>{pointWords(point.name)}: {point.lines}</li>)}</ul>
           : <p>None.</p>}
       </section>
+      <LeftOut answer={answer} />
     </>
   );
 }
 
-function PairView({ pair, version, onBack }) {
+// `currency` is what every request adds in EUR: the view, and the rate type on screen.
+function PairView({ pair, version, currency, onBack }) {
+  const eur = useContext(Eur);
   const [figure, setFigure] = useState(null);
   const heading = useRef(null);
   useEffect(() => { if (!figure) heading.current?.focus(); }, [figure]);
-  const result = useAction('pair', { seller: pair.seller, buyer: pair.buyer, expected_version: version }, pairKey(pair));
+  const result = useAction('pair', { seller: pair.seller, buyer: pair.buyer, expected_version: version, ...currency },
+    `${pairKey(pair)} ${currency.expected_rate_type ?? ''}`);
   if (figure) {
-    return <Items at={{ seller: pair.seller, buyer: pair.buyer, ...figure }} version={version} onBack={() => setFigure(null)} />;
+    return <Items at={{ seller: pair.seller, buyer: pair.buyer, ...figure }} version={version} currency={currency}
+      onBack={() => setFigure(null)} />;
   }
   return (
     <section aria-labelledby="intercompany-pair">
@@ -131,14 +176,16 @@ function PairView({ pair, version, onBack }) {
           <section className="panel" aria-label="Every invoice of this pair">
             <h3>Everything booked as an invoice</h3>
             <p className="intercompany-note">Dividends and loans are not purchases and are never compared.</p>
-            <Table label="Booked invoices of this pair" head={['Currency', 'State', 'Book', 'What', 'Amount', 'Lines', 'Open']}>
+            <Table label="Booked invoices of this pair"
+              head={[eur ? 'Booked in' : 'Currency', 'State', 'Book', 'What', 'Amount', 'Lines', 'Open']}>
               {answer.blocks.map((block) => (
                 <tr key={Object.values(block).join('|')}>
                   <td>{block.currency}</td>
                   <td>{stateWords(block.state)}</td>
                   <td>{block.figure === 'BOUGHT' ? `Bought by ${pair.buyer}` : `Sold by ${pair.seller}`}</td>
                   <th scope="row">{rowWords(block)}{block.direction ? `, ${directionWords(block.direction)}` : ''}</th>
-                  <td><Money value={block.amount} currency={block.currency} label="Amount" /></td>
+                  <td>{eur ? <EurValue part={block.eur} />
+                    : <Money value={block.amount} currency={block.currency} label="Amount" />}</td>
                   <td>{block.lines}</td>
                   <td><button type="button" className="linkish" onClick={() => setFigure(figureOfBlock(block))}
                     aria-label={`Show the lines: ${block.currency} ${stateWords(block.state)} ${block.figure} ${rowWords(block)}`}>
@@ -167,18 +214,47 @@ function PairView({ pair, version, onBack }) {
   );
 }
 
-function Report({ companies }) {
+function Report({ companies, groupEur, onGroupEurChange, preferences }) {
   const [pair, setPair] = useState(null);
-  const overview = useAction('overview', { companies }, companies);
+  // Read in company currency too: Group EUR can be chosen only when the server has it.
+  const inEur = useAction('overview', { companies, currency_view: 'EUR' }, companies);
+  const plain = useAction(groupEur ? null : 'overview', { companies }, companies);
+  const overview = groupEur ? inEur : plain;
+  const head = inEur.answer?.group_eur;
   const version = overview.answer?.version;
   const refresh = () => {
     setPair(null);
-    overview.retry();
+    inEur.retry();
+    plain.retry();
   };
+  // Another rate type than the one first shown here.
+  const firstType = useRef(null);
+  if (groupEur && head) firstType.current ??= head.rate_type;
+  const eur = groupEur && head ? { rate_type: head.rate_type, preferences } : null;
+  const currency = eur ? { currency_view: 'EUR', expected_rate_type: eur.rate_type } : {};
+  const refused = groupEur && eurRefused(inEur.error);
   return (
-    <Answer result={overview}>{(answer) => (pair
-      ? <Refresh.Provider value={refresh}><PairView pair={pair} version={version} onBack={() => setPair(null)} /></Refresh.Provider>
-      : <Overview answer={answer} onOpen={setPair} />)}</Answer>
+    <>
+      <div className="eur-scope">
+        <EurSwitch value={groupEur ? 'eur' : 'company'} companyText="Company and document currency"
+          available={Boolean(head)} reason={inEur.loading ? 'Checking whether EUR is available' : eurReason(inEur.error)}
+          onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+        {eur && <EurLabelLine reportId="intercompany" rateType={eur.rate_type} postingDateLines={head.posting_date_lines}
+          usedTypes={usedTypes(head)} />}
+        {eur && firstType.current !== eur.rate_type && <p role="status">{eurRateTypeChanged(eur.rate_type)}</p>}
+      </div>
+      {refused ? <ReportStatePanel state="unsupported" title={eurReason(inEur.error)}
+        reason="No figure is shown in Group EUR. Choose Company and document currency to see this report." />
+        : <Answer result={overview}>{(answer) => (
+          // Company amounts never stand under a EUR choice.
+          groupEur && answer.state === 'READY' && !answer.group_eur
+            ? <ReportStatePanel state="unsupported" title={eurReason(null)} reason="No figure is shown in Group EUR." />
+            : <Eur.Provider value={eur}>
+              {pair ? <Refresh.Provider value={refresh}>
+                <PairView pair={pair} version={version} currency={currency} onBack={() => setPair(null)} />
+              </Refresh.Provider> : <Overview answer={answer} onOpen={setPair} />}
+            </Eur.Provider>)}</Answer>}
+    </>
   );
 }
 
@@ -190,7 +266,15 @@ const DEFINITION = [
 
 const CURRENCIES = {
   label: 'Company and document currency',
-  note: 'Booked totals are in company currency; pairs and their lines in document currency. Group EUR is not on this screen yet. The browser converts and adds nothing.',
+  note: 'Booked totals are in company currency; pairs and their lines in document currency. The browser converts and adds nothing.',
+};
+const EUR_CURRENCIES = {
+  label: 'Group EUR',
+  note: 'Amounts in group EUR, converted by the server from the invoice currency at the translation date. Lines show the original amount beside. The browser converts and adds nothing.',
+};
+const EUR_DIFFERENCE = {
+  label: 'Group EUR',
+  text: 'Every company is converted from the invoice currency, so that both sides of a pair start from the same amount. A company with books in EUR can therefore show another EUR amount here than in Invoiced, for an invoice in another currency. Whether a pair agrees is decided in the booked currency.',
 };
 
 function openScopePicker() {
@@ -203,11 +287,11 @@ const companyScopeText = (companies) => {
   return companies ? `Companies: ${String(companies).split(',').join(', ')}` : 'No company selected';
 };
 
-function Page({ view }) {
+function Page({ view, numberPreferences, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('intercompany');
   return (
     <div className="intercompany-page">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}{eurTableStyles}</style>
       <ReportFrame
         ariaLabel="Intercompany"
         reportTitle="Intercompany"
@@ -218,17 +302,18 @@ function Page({ view }) {
         eyebrow="Finance & Payables / report"
         definition={NOTES.definition}
         calculation={calculationLines(NOTES)}
-        definitionDetails={DEFINITION}
+        definitionDetails={groupEur ? [...DEFINITION, EUR_DIFFERENCE] : DEFINITION}
         availableFilters={['company_code']}
         dateSemantics="data-load"
         companyLabel={companyScopeText(view.companies)}
         onOpenCompanyPicker={openScopePicker}
-        currencyStated={CURRENCIES}
+        currencyStated={groupEur ? EUR_CURRENCIES : CURRENCIES}
         question="Do the companies of the group agree what they bought and sold?"
         explanation="Goods and services each company booked as bought, against what the other booked as sold. Dividends, loans and migration entries stand apart."
         tabs={[['overview', 'Overview']]}
         // A new company selection starts at the overview again.
-        overview={<Report key={view.companies} companies={view.companies} />}
+        overview={<Report key={view.companies} companies={view.companies} preferences={numberPreferences}
+          groupEur={groupEur} onGroupEurChange={onGroupEurChange} />}
         footNote="Source: published intercompany report · Read only · subject to reconciliation"
       />
     </div>

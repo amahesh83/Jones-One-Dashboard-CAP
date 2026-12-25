@@ -7,22 +7,26 @@ import { errorWords } from './words.js';
 
 export const SERVICE = 'odata/v4/intercompany/';
 
-// One action, run again when `key` changes. A late answer changes nothing.
+// One action, run again when `key` changes; no name asks nothing. A late answer changes nothing, and the answer to an
+// earlier key is never handed out.
 export function useAction(name, body, key) {
-  const [state, setState] = useState({ loading: true, answer: null, error: null });
+  const asked = `${name} ${key}`;
+  const waiting = { asked, loading: true, answer: null, error: null };
+  const [state, setState] = useState(waiting);
   const [attempt, setAttempt] = useState(0);
   const sent = useRef(body);
   sent.current = body;
   useEffect(() => {
     const controller = new AbortController();
-    setState({ loading: true, answer: null, error: null });
+    setState(waiting);
+    if (!name) return undefined;
     actionWithCsrf(SERVICE, `${SERVICE}${name}`, sent.current, { signal: controller.signal })
       .then((response) => response.json())
-      .then((answer) => { if (!controller.signal.aborted) setState({ loading: false, answer, error: null }); })
-      .catch((error) => { if (!controller.signal.aborted) setState({ loading: false, answer: null, error }); });
+      .then((answer) => { if (!controller.signal.aborted) setState({ asked, loading: false, answer, error: null }); })
+      .catch((error) => { if (!controller.signal.aborted) setState({ asked, loading: false, answer: null, error }); });
     return () => controller.abort();
   }, [name, key, attempt]);
-  return { ...state, retry: () => setAttempt((value) => value + 1) };
+  return { ...(state.asked === asked ? state : waiting), retry: () => setAttempt((value) => value + 1) };
 }
 
 // Reads the overview again and goes back to it: what a view under it needs when a newer version was published.

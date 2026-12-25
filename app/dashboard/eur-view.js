@@ -20,6 +20,7 @@ const PERIOD_END = 'rate at period end';
 // The rate date never moves a line: months and date filters keep the posting date.
 const DATE_RULES = Object.freeze({
   invoiced: TRANSLATION,
+  intercompany: TRANSLATION,
   'invoiced-by-company': TRANSLATION,
   'supplier-classes': TRANSLATION,
   'fiscal-trend': TRANSLATION,

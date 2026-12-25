@@ -1,5 +1,6 @@
 // What the intercompany screen says (docs/measures/intercompany.md) and how it arranges an answer. Pure functions only:
 // no amount is added up or converted here, and no document number or text is in any message.
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE } from '../../eur-view.js';
 
 export const NATURES = [
   ['GOODS_SERVICES', 'Goods and services'], ['DIVIDEND', 'Dividend'], ['LOAN', 'Loan'], ['OTHER', 'Other'],
@@ -48,6 +49,9 @@ export function pairCounts(pairs) {
   return { agree: both.filter((row) => row.outcome === 'AGREES').length, both: both.length, one: compared.length - both.length };
 }
 
+// In EUR the totals run over every document currency: one table for each state, and each amount is the service's figure.
+export const eurTotalRows = (totals) => totals.map(({ eur, ...row }) => ({ ...row, currency: 'EUR', amount: eur, lines: eur.lines }));
+
 // The booked invoices, one table for each company currency and state, one line for each nature (and each reason a
 // nature is not known), then all booked. Migration entries and natures with nothing are left out; "Not known" never is.
 export function bookTables(totals) {
@@ -94,6 +98,8 @@ const POINTS = {
   UNKNOWN_FLAG_VALUE: 'Internal flag with an unknown value',
   UNKNOWN_IC_NUMBER: 'IC number with no company',
   UNKNOWN_FINANCE_COMPANY: 'Finance list names an unknown company',
+  OUTSIDE_BY_LIST: 'Numbers the group partner list leaves out',
+  OUTSIDE_CONFLICT: 'Numbers the group partner list marks as outside, but another sign says group company',
 };
 export const pointWords = (code) => POINTS[code] ?? String(code).toLowerCase().replaceAll('_', ' ');
 
@@ -145,6 +151,8 @@ export function errorWords(error) {
   if (status === 401 || error?.requiresSignIn) return 'Sign in again.';
   if (status === 403) return 'You do not have access.';
   if (status === 404) return 'This item is not available.';
+  if (error?.code === 'EurNotAvailable') return EUR_NOT_AVAILABLE;
+  if (error?.code === 'EurHeldBack') return EUR_HELD_BACK;
   if (status === 409 || error?.code === 'VersionChanged') return 'The data has changed. Refresh.';
   if (status === 424) return 'The intercompany report has not been published for these companies.';
   return 'Could not load. Try again.';

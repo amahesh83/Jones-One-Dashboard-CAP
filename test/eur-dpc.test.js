@@ -9,9 +9,12 @@ import { publishDpc, stageDpc } from '../srv/dpc-publish.ts';
 import { grant, startServer } from './server.js';
 
 const viewer = { roles: ['DASH_Viewer'] };
-const { db, call, stop } = await startServer({ bob: viewer, root: { roles: ['DASH_Viewer', 'DASH_Admin'] } });
+const { db, call, stop } = await startServer({
+  alice: viewer, bob: viewer, root: { roles: ['DASH_Viewer', 'DASH_Admin'] },
+});
 after(stop);
 const { SELECT, INSERT, UPDATE } = cds.ql;
+await grant(db, 'alice', 'S003', 'S004');
 await grant(db, 'bob', 'S003');
 
 const gdatu = (day) => String(99_999_999 - Number(day));
@@ -28,7 +31,14 @@ const FIGURES = ['certified_period', 'certified_running_total', 'awaiting_releas
 
 // The third-currency case: the books of S003 are in BHD and chain 11 is in GBP, which has a P rate of its own.
 const GBP = [['EURX', '1.2'], ['P', '1.25']];
-async function publish({ rates = true, damage, third = false } = {}) {
+// The made-up rows of chain 10 again, as a chain of company S004.
+async function secondCompany(load_id) {
+  for (const table of ['SAPPCE_TDPC01', 'SAPPCE_TDPC20', 'SAPPCE_TDPC21']) {
+    const rows = await db.run(SELECT.from(`jod.raw.${table}`).where({ load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10' }));
+    await db.run(INSERT.into(`jod.raw.${table}`).entries(rows.map((row) => ({ ...row, BUKRS: 'S004' }))));
+  }
+}
+async function publish({ rates = true, damage, third = false, second = false, raw } = {}) {
   const load_id = await loadSynthetic(db, 'down-payments');
   await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ CURRENCY: third ? 'GBP' : 'BHD' })
     .where({ load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '11' }));
@@ -41,9 +51,13 @@ async function publish({ rates = true, damage, third = false } = {}) {
       ...(third ? GBP.map(([KURST, UKURS]) => rate(KURST, 'GBP', '20250101', UKURS)) : []),
     ]));
   }
-  const calculated = await buildDpc(db, load_id, { windows, source_counts, fi_controls: [] });
+  if (second) await secondCompany(load_id);
+  if (raw) await raw(load_id);
+  const counts = second
+    ? [...source_counts, { company_code: 'S004', chain_rows: 1, document_rows: 3, segment_rows: 6 }] : source_counts;
+  const calculated = await buildDpc(db, load_id, { windows, source_counts: counts, fi_controls: [] });
   if (damage) await damage(load_id);
-  const staged = await stageDpc(db, load_id, { ...calculated, windows, source_counts });
+  const staged = await stageDpc(db, load_id, { ...calculated, windows, source_counts: counts });
   assert.deepEqual([staged.status, staged.problem], ['checked', '']);
   await publishDpc(db, staged.version);
   return staged.version;
@@ -141,4 +155,38 @@ test('a column that no longer adds up holds EUR back, and document currency is s
   const held = await totals();
   assert.deepEqual([held.status, held.body.error.code], [424, 'EurHeldBack']);
   assert.equal((await read('Chains', 'chain_id')).length, 2);
+});
+
+test('a chain with a figure too long in EUR cannot stop the document currency figures', async () => {
+  // Chain 10 gets a small certified amount beside a payment that is too long only once converted at 1.2.
+  const version = await publish({
+    third: true,
+    raw: async (load_id) => {
+      const chain = { load_id, MANDT: '300', BUKRS: 'S003', DPCNR: '10' };
+      await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ CURRENCY: 'GBP' }).where(chain));
+      await db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '900000000000000.00' })
+        .where({ ...chain, DCPNR: '0000000003' }));
+    },
+  });
+  assert.equal((await read('Chains', 'chain_id')).length, 2);
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'down-payment-chains', version }));
+  const stored = await db.run(SELECT.from('jod.core.DpcChainsEur').where({ load_id, rate_type: 'EURX' }).orderBy('chain_id'));
+  assert.deepEqual(stored.map((row) => [row.chain_id, figures(row).every((value) => value === null), row.missing_reason]),
+    [['10', true, 'unreadable'], ['11', false, null]]);
+  // The checks then hold EUR back, as for a line too long among others in the other reports.
+  assert.equal((await totals()).body.error.code, 'EurHeldBack');
+});
+
+test('the totals in EUR hold only the companies the reader has', async () => {
+  await publish({ second: true });
+  const of = async (user, companies = 'all') => (await call(user,
+    `down-payment-chains/totalsEur(companies='${companies}')`));
+  const figuresOf = (body) => body.figures.map((row) => [row.company_code, row.lines, row.certified_period]);
+  const one = (await of('bob')).body;
+  assert.deepEqual(figuresOf(one), [['S003', 2, '1233.31'], ['', 2, '1233.31']]);
+  assert.deepEqual([one.eur.total, one.eur.companies.map((row) => row.company_code)], ['1233.31', ['S003']]);
+  const both = (await of('alice')).body;
+  assert.deepEqual(figuresOf(both), [['S003', 2, '1233.31'], ['S004', 1, '1000.00'], ['', 3, '2233.31']]);
+  assert.deepEqual([both.eur.total, both.eur.companies.map((row) => row.company_code)], ['2233.31', ['S003', 'S004']]);
+  assert.equal((await of('bob', 'S004')).status, 403);
 });

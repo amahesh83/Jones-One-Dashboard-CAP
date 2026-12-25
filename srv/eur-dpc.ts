@@ -39,9 +39,11 @@ export async function chainsInEur(db: any, load_id: string, chains: Chain[], rat
   const rows: any[] = [];
   const groups = new Map<string, any>();
   for (const chain of chains) {
-    // One record of the rate used, or of the gap, for each chain: that of its certified amount.
+    // One record of the rate used, or of the gap, for each chain: that of its certified amount. The chain's other
+    // figures must fit their columns as well, or the insert would take the document currency rows with it.
     const line = eur.line({ company_code: chain.company_code,
-      source: { amount: chain.certified_period, currency: chain.currency }, rateDate: rate_date });
+      source: { amount: chain.certified_period, currency: chain.currency }, rateDate: rate_date,
+      alongside: CONVERTED.map((field) => chain[field]) });
     for (const rate_type of RATE_TYPES) {
       const missing = line[COLUMN[rate_type]] === null;
       const answer = book.find(rate_type, chain.currency, rate_date);

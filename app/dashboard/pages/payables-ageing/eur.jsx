@@ -5,9 +5,9 @@ import { useEffect, useState } from 'react';
 import { MIGRATED, MIGRATED_NOTE, bucketLabel } from '../../age-bucket.js';
 import { json, text } from '../../api.js';
 import {
-  EUR_CELL_STATES, EurCompanies, EurFigure, eurReason, eurRefused, eurTableStyles, money, usedTypes,
+  EurCompanies, EurFigure, eurGroupAmount, eurReason, eurRefused, eurTableStyles, usedTypes,
 } from '../../eur-figures.jsx';
-import { EurAmount, EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportFrame } from '../../report-frame.jsx';
@@ -46,14 +46,6 @@ function useAsOf(companies, version) {
   return state.url === url ? state.asOf : null;
 }
 
-function amount(row, preferences) {
-  const missing = Number(row.lines_without_rate) || 0;
-  return (
-    <EurAmount state={EUR_CELL_STATES[row.eur_status] ?? 'ready'} amount={money(row.amount_eur, 'EUR', preferences)}
-      detail={missing ? `${missing} ${missing === 1 ? 'line has' : 'lines have'} no EUR rate` : null} />
-  );
-}
-
 const columns = (preferences) => [
   { key: 'company_code', label: 'Company' },
   {
@@ -61,7 +53,7 @@ const columns = (preferences) => [
     label: 'Bucket',
     render: (row) => <>{bucketLabel(row.bucket)}{row.bucket === MIGRATED && <><br /><small>{MIGRATED_NOTE}</small></>}</>,
   },
-  { key: 'amount_eur', label: 'EUR amount', amount: true, render: (row) => amount(row, preferences) },
+  { key: 'amount_eur', label: 'EUR amount', amount: true, render: (row) => eurGroupAmount(row, preferences) },
   {
     key: 'line_count',
     label: 'Lines',

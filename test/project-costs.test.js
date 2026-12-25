@@ -79,18 +79,35 @@ test('lines keep the year, and totals run to the end of the load year with the y
   const project = totals.find((t) => t.project === '00000001' && t.wbs === '');
   assert.deepEqual([project.project_id, project.project_name], ['AA0100000000', 'Made-up project 1']);
   assert.deepEqual(money(project, 'revenue', 'cost', 'revenue_year', 'cost_year'), [1200.1, 795.28, 1000, 695.28]);
-  // Commitment of the load year only, requisitions and orders apart; the earlier year's is not added.
-  assert.deepEqual(money(project, 'requisition_year', 'purchase_order_year'), [7, 30]);
+  // Commitment adds up over the fiscal years, requisitions and orders apart: 30 of 2025 and 999 of 2024.
+  assert.deepEqual(money(project, 'requisition', 'purchase_order'), [7, 1029]);
   const older = await rows(db, 'ProjectCostLines', { fiscal_year: '2024', wbs: '00000011', cost_element: '100000' });
   assert.deepEqual(older.map((line) => money(line, 'purchase_order', 'cost')), [[999, 0]], 'the line keeps its year');
   const other = totals.find((t) => t.project === '00000002' && t.wbs === '');
-  assert.deepEqual(money(other, 'revenue', 'cost', 'purchase_order_year'), [0, 0, 12]);
+  assert.deepEqual(money(other, 'revenue', 'cost', 'purchase_order'), [0, 0, 12]);
   const [build] = await rows(db, 'ProjectCostBuilds');
   assert.deepEqual([build.fiscal_year, build.groups_state, build.unmatched_rows], ['2025', 'READY', 1]);
   // The outside totals are added up by the database, one per company, year and figure; every year's commitment is checked.
   assert.deepEqual(expected.filter((c) => Number(c.total)).map((c) => `${c.company_code} ${c.period} ${c.basis} ${Number(c.total)}`).sort(), [
     'C1 2023 COST 100', 'C1 2024 COMMIT 999', 'C1 2024 REVENUE 200.1', 'C1 2025 COMMIT 37', 'C1 2025 COST 695.28', 'C1 2025 REVENUE 1000', 'C2 2025 COMMIT 12',
   ]);
+});
+
+test('what is in no figure is counted: an element with no company, and a posting that is neither cost nor revenue', async () => {
+  const db = await database([...TOTALS,
+    total('PR00000011', '100000', '25.00', { BELTP: '' }), total('PR00000012', '900000', '4.00', { BELTP: '9', GJAHR: '2024' }),
+    total('PR00000013', '100000', '321.00')]);
+  await db.run(INSERT.into('jod.raw.PRPS').entries({ load_id, source: 'synthetic', MANDT: M, PSPNR: '00000013', PSPHI: '00000001', PBUKR: '',
+    OBJNR: 'PR00000013', POSID: 'AA01.13', POST1: 'Made-up element with no company' }));
+  const { expected } = await buildProjectCosts(db, load_id, { year: '2025', costGroups: GROUPS });
+  const [build] = await rows(db, 'ProjectCostBuilds');
+  assert.deepEqual([build.unplaced_elements, build.unmatched_rows], [1, 1]);
+  const other = await rows(db, 'ProjectCostOtherPostings');
+  assert.deepEqual(other.map((row) => [row.company_code, row.postings, Number(row.amount)]), [['C1', 2, 29]]);
+  const totals = await rows(db, 'ProjectCostTotals');
+  assert.deepEqual(totals.filter((t) => t.wbs === '00000013'), []);
+  assert.deepEqual(money(totals.find((t) => t.project === '00000001' && t.wbs === ''), 'revenue', 'cost'), [1200.1, 795.28]);
+  assert.equal((await stageProjectCosts(db, load_id, expected)).status, 'checked', 'the outside totals leave the same out');
 });
 
 test('each cost element has its name and its group, and one in two groups is listed in both once', async () => {

@@ -6,7 +6,8 @@
 @impl    : './project-costs-service.ts'
 service ProjectCostsService {
   // EUR, exact decimal text with two places. Margin is revenue less actual cost; its percentage is empty when revenue
-  // is zero or less. Commitment is the fiscal year's only and is in no margin.
+  // is zero or less. Commitment is what is dated up to the fiscal year (its years add up, later years are not read),
+  // orders and requisitions apart, and is in no margin.
   type Figures {
     revenue             : String;  // to the end of the fiscal year, as the three below
     cost                : String;
@@ -16,9 +17,19 @@ service ProjectCostsService {
     cost_year           : String;
     margin_year         : String;
     margin_percent_year : String;
-    requisition_year    : String;
-    purchase_order_year : String;
-    commitment_year     : String;  // requisitions and purchase orders
+    requisition         : String;
+    purchase_order      : String;
+  }
+  type OtherPostings {
+    company_code : String(4);
+    postings     : Integer;
+    amount       : String;         // as SAP stores it, without a turned sign
+  }
+  // What the build could put in no figure.
+  type LeftOut {
+    unmatched_rows    : Integer;   // project totals whose WBS element is not in the load
+    unplaced_elements : Integer;   // WBS elements with no company
+    other_postings    : many OtherPostings; // neither cost nor revenue, of the companies asked for
   }
   type ProjectRow : Figures {
     company_code   : String(4);
@@ -37,6 +48,7 @@ service ProjectCostsService {
     published_at   : Timestamp;
     fiscal_year    : String(4);
     groups_state   : String(16);   // READY, NOT_SET, NOT_FOUND or AMBIGUOUS
+    left_out       : LeftOut;
     companies      : many String(4);
     totals         : many CompanyTotal;
     total_projects : Integer;      // that the search finds
@@ -63,13 +75,15 @@ service ProjectCostsService {
     published_at     : Timestamp;
     fiscal_year      : String(4);
     groups_state     : String(16);
+    left_out         : LeftOut;
     company_code     : String(4);
     project          : String(8);
     project_number   : String(30);
     project_name     : String(40);
-    total            : Figures;       // of the whole project
+    // This company's part of the project: a project with elements in two companies has one part in each.
+    total            : Figures;
     wbs              : many WbsRow;
-    cost_groups      : many GroupRow; // actual cost and commitment, of the chosen element or the whole project
+    cost_groups      : many GroupRow; // actual cost and commitment, of the chosen element or all of the company's
     revenue_elements : many ElementRow;
   }
 

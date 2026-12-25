@@ -27,7 +27,7 @@ await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic'
 await put('T001', [{ BUKRS: 'C1', WAERS: 'EUR', KTOPL: 'P1' }, { BUKRS: 'C2', WAERS: 'GBP', KTOPL: 'P1' }]);
 await put('PROJ', [['00000001', 'AA1200340000', 'Made-up harbour'], ['00000002', 'AA1200050000', 'Made-up bridge'], ['00000003', 'SHORT1', 'Made-up depot']]
   .map(([PSPNR, PSPID, POST1]) => ({ PSPNR, PSPID, POST1, VBUKR: 'C1' })));
-await put('PRPS', [wbs('00000011', '00000001', 'C1'), wbs('00000012', '00000001', 'C1'), wbs('00000021', '00000002', 'C1'), wbs('00000031', '00000003', 'C2')]);
+await put('PRPS', [wbs('00000011', '00000001', 'C1'), wbs('00000012', '00000001', 'C1'), wbs('00000021', '00000002', 'C1'), wbs('00000031', '00000003', 'C2'), wbs('00000013', '00000001', '')]);
 await put('RPSCO', [
   total('PR00000011', '500000', '-900.00', { BELTP: '2' }), total('PR00000011', '500000', '-100.00', { BELTP: '2', GJAHR: '2024' }),
   total('PR00000011', '100000', '300.00'), total('PR00000011', '100000', '50.00', { GJAHR: '2024' }),
@@ -36,6 +36,8 @@ await put('RPSCO', [
   total('PR00000012', '100000', '999.00', { WRTTP: '22', GJAHR: '2024' }),
   total('PR00000021', '100000', '80.00'), // cost and no revenue
   total('PR00000031', '100000', '7.00'), total('PR00000031', '500000', '-5.00', { BELTP: '2' }),
+  total('PR00000011', '100000', '3.00', { BELTP: '' }), total('PR00000031', '100000', '2.00', { BELTP: '' }), // neither cost nor revenue
+  total('PR00000099', '100000', '1.00'), // no such element
 ]);
 await put('CSKU', [{ SPRAS: 'E', KTOPL: 'P1', KSTAR: '0000100000', KTEXT: 'Made-up wages' }]);
 await put('SETHEADER', [set('ALL_GROUPS'), set('LABOUR'), set('MATERIAL')]);
@@ -68,12 +70,21 @@ test('each project has revenue, cost and margin to the end of the year, and the 
   const harbour = body.rows[1];
   assert.deepEqual(amounts(harbour), ['1000.00', '525.00', '475.00', '47.5']);
   assert.deepEqual([harbour.revenue_year, harbour.cost_year, harbour.margin_year, harbour.margin_percent_year], ['900.00', '475.00', '425.00', '47.2']);
-  // The earlier year's commitment is not added.
-  assert.deepEqual([harbour.requisition_year, harbour.purchase_order_year, harbour.commitment_year], ['10.00', '40.00', '50.00']);
+  // Commitment adds up the years (40 of 2025 and 999 of 2024), requisitions apart, and no sum of the two is given.
+  assert.deepEqual([harbour.requisition, harbour.purchase_order, harbour.commitment_year], ['10.00', '1039.00', undefined]);
   assert.deepEqual(amounts(body.rows[0]), ['0.00', '80.00', '-80.00', null], 'no percentage without revenue');
   assert.deepEqual(amounts(body.rows[2]), ['5.00', '7.00', '-2.00', '-40.0']);
   assert.deepEqual(body.totals.map((row) => [row.company_code, row.projects, row.revenue, row.cost]),
     [['C1', 2, '1000.00', '605.00'], ['C2', 1, '5.00', '7.00']]);
+});
+
+test('what is in no figure is said: amounts only for the companies asked for', async () => {
+  const both = await list('both');
+  assert.deepEqual([both.left_out.unmatched_rows, both.left_out.unplaced_elements], [1, 1]);
+  assert.deepEqual(both.left_out.other_postings.map((row) => [row.company_code, row.postings, row.amount]), [['C1', 1, '3.00'], ['C2', 1, '2.00']]);
+  for (const body of [await list('one'), await one('both')]) {
+    assert.deepEqual(body.left_out.other_postings.map((row) => row.company_code), ['C1']);
+  }
 });
 
 test('a person sees only the companies they hold, and nothing says what another holds', async () => {
@@ -104,11 +115,11 @@ test('the list is searched, ordered and paged', async () => {
 test('a project shows its elements and its cost by group and cost element, revenue apart', async () => {
   const body = await one('one');
   assert.deepEqual([body.state, body.project_number, ...amounts(body.total)], ['READY', 'AA12.0034', '1000.00', '525.00', '475.00', '47.5']);
-  assert.deepEqual(body.wbs.map((row) => [row.wbs_number, row.revenue, row.cost, row.commitment_year]),
-    [['E-11', '1000.00', '350.00', '0.00'], ['E-12', '0.00', '175.00', '50.00']]);
-  assert.deepEqual(body.cost_groups.map((group) => [group.group_code, group.group_name, group.cost, group.commitment_year,
+  assert.deepEqual(body.wbs.map((row) => [row.wbs_number, row.revenue, row.cost, row.requisition, row.purchase_order]),
+    [['E-11', '1000.00', '350.00', '0.00', '0.00'], ['E-12', '0.00', '175.00', '10.00', '1039.00']]);
+  assert.deepEqual(body.cost_groups.map((group) => [group.group_code, group.group_name, group.cost, group.purchase_order,
     group.elements.map((row) => `${row.cost_element} ${row.name} ${row.cost}`)]), [
-    ['LABOUR', 'Made-up labour', '350.00', '50.00', ['100000 Made-up wages 350.00']],
+    ['LABOUR', 'Made-up labour', '350.00', '1039.00', ['100000 Made-up wages 350.00']],
     ['MATERIAL', 'Made-up material', '150.00', '0.00', ['200000 null 150.00']],
     ['', null, '25.00', '0.00', ['900000 null 25.00']],
   ]);
@@ -147,6 +158,13 @@ test('the order lines of an element show its part of each line, and only the com
   await db.run(INSERT.into('jod.core.AllocationLines').entries(
     share('C1', '4500000001', '00010', '01', '00000012', '75.00'), share('C1', '4500000001', '00010', '02', '00000011', '25.00'),
     share('C1', '4500000001', '00020', '01', '00000012', '40.00'), share('C2', '4500000002', '00010', '01', '00000012', '9.00')));
+  // Built rows are not enough: the allocation of this load has to have passed its checks.
+  const version = (number, status) => db.run(INSERT.into('jod.mart.Versions')
+    .entries({ measure: 'allocation', version: number, load_id, status, problem: '', staged_at: new Date().toISOString() }));
+  assert.equal((await lines('one')).body.state, 'NOT_AVAILABLE', 'no version');
+  await version(1, 'failed');
+  assert.equal((await lines('one')).body.state, 'NOT_AVAILABLE', 'a failed version');
+  await db.run(UPDATE('jod.mart.Versions').set({ status: 'checked' }).where({ measure: 'allocation', load_id }));
   const order = (EBELN, BUKRS) => ({ EBELN, BUKRS, LIFNR: '0000100001', BSTYP: 'F', BSART: 'NB', WAERS: 'EUR', BEDAT: '20250310', WKURS: '1', FRGRL: '' });
   await put('EKKO', [order('4500000001', 'C1'), order('4500000002', 'C2')]);
   const item = (EBELN, EBELP, NETWR) => ({ EBELN, EBELP, NETWR, NETPR: NETWR, PEINH: 1, MENGE: 1, LOEKZ: '', RETPO: '', ELIKZ: '', EREKZ: '', REPOS: 'X', WEPOS: 'X', VRTKZ: '' });

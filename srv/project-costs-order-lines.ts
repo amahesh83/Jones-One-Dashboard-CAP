@@ -38,8 +38,10 @@ export interface OrderLinesAsked {
 export async function orderLines(db: any, asked: OrderLinesAsked): Promise<Record<string, unknown>> {
   const { SELECT } = (cds as any).ql;
   const { load_id, wbs, held } = asked;
-  const [allocated] = await db.run(SELECT.from('jod.core.AllocationCoverage').where({ load_id }).limit(1));
-  if (!allocated) return { state: 'NOT_AVAILABLE' };
+  // Allocation rows exist as soon as they are built; only a version that passed its checks says they are right.
+  const [checked] = await db.run(SELECT.from('jod.mart.Versions').columns('version')
+    .where({ measure: 'allocation', load_id, status: 'checked' }).limit(1));
+  if (!checked) return { state: 'NOT_AVAILABLE' };
 
   const columns = ['company_code', 'document_key', 'line_key', 'account_line', 'currency', 'amount'];
   const here = new Map<string, any[]>();

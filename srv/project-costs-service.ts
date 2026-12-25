@@ -12,7 +12,7 @@ import { checkVersion, liveVersion } from './summary.ts';
 
 const core = (name: string): string => `jod.core.ProjectCost${name}`;
 const ZERO = parseDecimal('0');
-const STORED = ['revenue', 'cost', 'revenue_year', 'cost_year', 'requisition_year', 'purchase_order_year'] as const;
+const STORED = ['revenue', 'cost', 'revenue_year', 'cost_year', 'requisition', 'purchase_order'] as const;
 type Amounts = Record<typeof STORED[number], Decimal>;
 
 const noAmounts = (): Amounts => Object.fromEntries(STORED.map((name) => [name, ZERO])) as Amounts;
@@ -36,9 +36,8 @@ function figures(amounts: Amounts): Record<string, string | null> {
   return {
     revenue: money(amounts.revenue), cost: money(amounts.cost), margin: money(margin), margin_percent: marginPercent(margin, amounts.revenue),
     revenue_year: money(amounts.revenue_year), cost_year: money(amounts.cost_year), margin_year: money(margin_year),
-    margin_percent_year: marginPercent(margin_year, amounts.revenue_year), requisition_year: money(amounts.requisition_year),
-    purchase_order_year: money(amounts.purchase_order_year),
-    commitment_year: money(addDecimal(amounts.requisition_year, amounts.purchase_order_year)),
+    margin_percent_year: marginPercent(margin_year, amounts.revenue_year), requisition: money(amounts.requisition),
+    purchase_order: money(amounts.purchase_order),
   };
 }
 
@@ -53,8 +52,12 @@ async function open(db: any, held: string[], expected: unknown) {
   checkVersion(live, expected);
   const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'project-costs' }));
   const [build] = await db.run(SELECT.from(core('Builds')).where({ load_id: live.load_id }));
+  const other: any[] = await db.run(SELECT.from(core('OtherPostings'))
+    .where({ load_id: live.load_id, company_code: { in: live.published } }).orderBy('company_code'));
+  const left_out = { unmatched_rows: build.unmatched_rows as number, unplaced_elements: build.unplaced_elements as number,
+    other_postings: other.map((row) => ({ company_code: row.company_code, postings: row.postings, amount: money(parseDecimal(String(row.amount))) })) };
   return { live, head: { state: 'READY', version: live.version, published_at: active.changed_at,
-    fiscal_year: build.fiscal_year as string, groups_state: build.groups_state as string } };
+    fiscal_year: build.fiscal_year as string, groups_state: build.groups_state as string, left_out } };
 }
 
 const SIZES = [50, 100, 200];
@@ -108,13 +111,13 @@ function lineAmounts(line: any, year: string): Amounts {
   const committed = commitmentCounts(line.fiscal_year, year);
   return {
     revenue: of('revenue'), cost: of('cost'), revenue_year: inYear ? of('revenue') : ZERO, cost_year: inYear ? of('cost') : ZERO,
-    requisition_year: committed ? of('requisition') : ZERO, purchase_order_year: committed ? of('purchase_order') : ZERO,
+    requisition: committed ? of('requisition') : ZERO, purchase_order: committed ? of('purchase_order') : ZERO,
   };
 }
 
 const nonZero = (amounts: Amounts, names: ReadonlyArray<typeof STORED[number]>): boolean =>
   names.some((name) => compareDecimal(amounts[name], ZERO) !== 0);
-const COST_SIDE = ['cost', 'cost_year', 'requisition_year', 'purchase_order_year'] as const;
+const COST_SIDE = ['cost', 'cost_year', 'requisition', 'purchase_order'] as const;
 const REVENUE_SIDE = ['revenue', 'revenue_year'] as const;
 const only = (amounts: Amounts, names: ReadonlyArray<typeof STORED[number]>): Amounts =>
   ({ ...noAmounts(), ...Object.fromEntries(names.map((name) => [name, amounts[name]])) });

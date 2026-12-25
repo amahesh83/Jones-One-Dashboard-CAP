@@ -15,10 +15,10 @@ const AMOUNT = Array.from({ length: 17 }, (_, i) => `COALESCE(r.WLP${String(i).p
 const ZERO = parseDecimal('0');
 
 /**
- * The fiscal years whose commitment counts. A commitment is a position, not a flow, and how SAP carries it from one
- * fiscal year to the next is not yet proved, so only the load year's is taken. This is the one place that says so.
+ * The fiscal years whose commitment counts: SAP's commitment of a project is the sum of its years, so every year up to
+ * the load year is taken. Later years are not loaded. This is the one place that says so.
  */
-export const commitmentCounts = (fiscalYear: string, loadYear: string): boolean => fiscalYear === loadYear;
+export const commitmentCounts = (fiscalYear: string, loadYear: string): boolean => fiscalYear <= loadYear;
 
 // An amount as the database answers it: decimal text on HANA, a number on SQLite. SAP's amounts have two places.
 const amountOf = (value: unknown): Decimal => (value === null || value === undefined ? ZERO
@@ -34,8 +34,8 @@ function loadLit(load_id: string): string {
 interface Figures { revenue: Decimal; cost: Decimal; requisition: Decimal; purchase_order: Decimal }
 const nothing = (): Figures => ({ revenue: ZERO, cost: ZERO, requisition: ZERO, purchase_order: ZERO });
 
-interface Total { revenue: Decimal; cost: Decimal; revenue_year: Decimal; cost_year: Decimal; requisition_year: Decimal; purchase_order_year: Decimal }
-const noTotal = (): Total => ({ revenue: ZERO, cost: ZERO, revenue_year: ZERO, cost_year: ZERO, requisition_year: ZERO, purchase_order_year: ZERO });
+interface Total { revenue: Decimal; cost: Decimal; revenue_year: Decimal; cost_year: Decimal; requisition: Decimal; purchase_order: Decimal }
+const noTotal = (): Total => ({ revenue: ZERO, cost: ZERO, revenue_year: ZERO, cost_year: ZERO, requisition: ZERO, purchase_order: ZERO });
 
 function addFigures(total: Total, line: Figures, fiscalYear: string, year: string): void {
   total.revenue = addDecimal(total.revenue, line.revenue);
@@ -45,8 +45,8 @@ function addFigures(total: Total, line: Figures, fiscalYear: string, year: strin
     total.cost_year = addDecimal(total.cost_year, line.cost);
   }
   if (commitmentCounts(fiscalYear, year)) {
-    total.requisition_year = addDecimal(total.requisition_year, line.requisition);
-    total.purchase_order_year = addDecimal(total.purchase_order_year, line.purchase_order);
+    total.requisition = addDecimal(total.requisition, line.requisition);
+    total.purchase_order = addDecimal(total.purchase_order, line.purchase_order);
   }
 }
 
@@ -62,7 +62,9 @@ function sqlParts(load_id: string, client: string, year: string) {
   // A project is in the report when it has an actual or commitment row in the load year.
   const active = `SELECT q.PSPHI FROM jod_raw_PRPS q WHERE ${mine('q')} AND q.OBJNR IN ` +
     `(SELECT s.OBJNR FROM jod_raw_RPSCO s WHERE ${ledger('s')} AND s.GJAHR = ${lit(year)})`;
-  return { mine, ledger, active };
+  // An element with no company belongs to no company's figures.
+  const placed = (alias: string): string => `COALESCE(${alias}.PBUKR, '') <> ''`;
+  return { mine, ledger, active, placed };
 }
 
 // The control totals: one for each company, fiscal year and figure.
@@ -84,11 +86,11 @@ const controlRows = (sums: Map<string, Sums>): ControlTotal[] =>
  * year is checked as it was loaded, so which commitment counts plays no part here.
  */
 async function outsideTotals(db: any, load_id: string, client: string, year: string): Promise<ControlTotal[]> {
-  const { mine, ledger, active } = sqlParts(load_id, client, year);
+  const { mine, ledger, active, placed } = sqlParts(load_id, client, year);
   const rows = await selectQuoted(db,
     `SELECT p.PBUKR AS "company", r.GJAHR AS "gjahr", r.WRTTP AS "wrttp", r.BELTP AS "beltp", SUM(${AMOUNT}) AS "amount" FROM jod_raw_RPSCO r ` +
     `INNER JOIN jod_raw_PRPS p ON p.load_id = r.load_id AND p.MANDT = r.MANDT AND p.OBJNR = r.OBJNR ` +
-    `WHERE ${ledger('r')} AND r.GJAHR <= ${lit(year)} AND p.PSPHI IN (${active}) AND ${mine('p')} ` +
+    `WHERE ${ledger('r')} AND r.GJAHR <= ${lit(year)} AND p.PSPHI IN (${active}) AND ${mine('p')} AND ${placed('p')} ` +
     'GROUP BY p.PBUKR, r.GJAHR, r.WRTTP, r.BELTP', ['company', 'gjahr', 'wrttp', 'beltp', 'amount']);
   const sums = new Map<string, Sums>();
   for (const row of rows) {
@@ -134,7 +136,11 @@ export async function buildProjectCosts(
     `p.POSID AS "wbs_id", p.POST1 AS "wbs_name" FROM jod_raw_PRPS p WHERE ${mine('p')} AND p.PSPHI IN (${active})`,
   ['wbs', 'project', 'company', 'objnr', 'wbs_id', 'wbs_name']);
   const byCompany = new Map<string, any[]>();
-  for (const row of activeRows) addTo(byCompany, String(row.company), row);
+  let unplaced_elements = 0;
+  for (const row of activeRows) {
+    if (String(row.company ?? '') === '') unplaced_elements += 1;
+    else addTo(byCompany, String(row.company), row);
+  }
   const projects = new Map<string, any>((await read('PROJ')).map((row) => [String(row.PSPNR), row]));
 
   const groups = costGroups({
@@ -148,13 +154,20 @@ export async function buildProjectCosts(
   // One company at a time, so that the rows held in memory stay few.
   for (const [company_code, elements] of byCompany) {
     const rows = await selectQuoted(db,
-      `SELECT r.OBJNR AS "objnr", r.ACPOS AS "acpos", r.GJAHR AS "gjahr", r.WRTTP AS "wrttp", r.BELTP AS "beltp", SUM(${AMOUNT}) AS "amount" ` +
+      `SELECT r.OBJNR AS "objnr", r.ACPOS AS "acpos", r.GJAHR AS "gjahr", r.WRTTP AS "wrttp", r.BELTP AS "beltp", SUM(${AMOUNT}) AS "amount", ` +
+      'COUNT(*) AS "n" ' +
       `FROM jod_raw_RPSCO r WHERE ${ledger('r')} AND r.GJAHR <= ${lit(year)} AND r.OBJNR IN ` +
       `(SELECT p.OBJNR FROM jod_raw_PRPS p WHERE ${mine('p')} AND p.PBUKR = ${lit(company_code)} AND p.PSPHI IN (${active})) ` +
-      'GROUP BY r.OBJNR, r.ACPOS, r.GJAHR, r.WRTTP, r.BELTP', ['objnr', 'acpos', 'gjahr', 'wrttp', 'beltp', 'amount']);
+      'GROUP BY r.OBJNR, r.ACPOS, r.GJAHR, r.WRTTP, r.BELTP', ['objnr', 'acpos', 'gjahr', 'wrttp', 'beltp', 'amount', 'n']);
     const wbsOf = new Map<string, any>(elements.map((element) => [String(element.objnr), element]));
     const lines = new Map<string, Figures & { wbs: any; cost_element: string; fiscal_year: string }>();
+    const other = { postings: 0, amount: ZERO };
     for (const row of rows) {
+      if (row.wrttp === '04' && !['1', '2'].includes(String(row.beltp))) {
+        other.postings += Number(row.n);
+        other.amount = addDecimal(other.amount, amountOf(row.amount));
+        continue;
+      }
       const wbs = wbsOf.get(String(row.objnr))!;
       const cost_element = shortAccount(row.acpos);
       const key = JSON.stringify([wbs.wbs, cost_element, row.gjahr]);
@@ -164,7 +177,10 @@ export async function buildProjectCosts(
       if (row.wrttp === '21') line.requisition = addDecimal(line.requisition, amount);
       else if (row.wrttp === '22') line.purchase_order = addDecimal(line.purchase_order, amount);
       else if (String(row.beltp) === '2') line.revenue = subtractDecimal(line.revenue, amount);
-      else if (String(row.beltp) === '1') line.cost = addDecimal(line.cost, amount);
+      else line.cost = addDecimal(line.cost, amount);
+    }
+    if (other.postings) {
+      await insert(db, 'ProjectCostOtherPostings', [{ load_id, company_code, postings: other.postings, amount: exact(other.amount) }]);
     }
 
     const totals = new Map<string, Total & { project: string; wbs: any | null }>();
@@ -197,6 +213,7 @@ export async function buildProjectCosts(
 
   const [unmatched] = await selectQuoted(db, `SELECT COUNT(*) AS "n" FROM jod_raw_RPSCO r WHERE ${ledger('r')} AND r.GJAHR <= ${lit(year)} ` +
     `AND r.OBJNR NOT IN (SELECT p.OBJNR FROM jod_raw_PRPS p WHERE ${mine('p')})`, ['n']);
-  await insert(db, 'ProjectCostBuilds', [{ load_id, fiscal_year: year, groups_state: groups.state, unmatched_rows: Number(unmatched.n) }]);
+  await insert(db, 'ProjectCostBuilds', [{ load_id, fiscal_year: year, groups_state: groups.state,
+    unmatched_rows: Number(unmatched.n), unplaced_elements }]);
   return { expected: await outsideTotals(db, load_id, client, year) };
 }

@@ -68,6 +68,8 @@ entity DpcChains {
   retention_held : Decimal(28, 6) not null;
   paid : Decimal(28, 6) not null;
   still_to_pay : Decimal(28, 6) not null;
+  eur_original_currency : String(5); // EUR: the currency converted from, the chain's own
+  eur_date : Date; // and the day of its rate, the period end
 }
 
 entity DpcChainKeys {
@@ -76,4 +78,41 @@ entity DpcChainKeys {
   key currency : String(5);
   key chain_id : String(10);
   key row_key : String(128);
+}
+
+// Group currency EUR (decision 37): each chain once for each rate type, at the rate of the period end. An amount that
+// is null has no rate.
+entity DpcChainsEur {
+  key load_id : String(36);
+  key company_code : String(4);
+  key currency : String(5); // the chain's document currency
+  key chain_id : String(10);
+  key rate_type : String(4);
+  certified_period : Decimal(28, 6);
+  certified_running_total : Decimal(28, 6);
+  awaiting_release : Decimal(28, 6);
+  released : Decimal(28, 6);
+  payable : Decimal(28, 6);
+  retention_held : Decimal(28, 6);
+  paid : Decimal(28, 6);
+  still_to_pay : Decimal(28, 6);
+  missing_reason : String(20);
+  eur_date : Date not null;
+}
+
+// The EUR chains of a company added up, over all document currencies.
+entity DpcGroupsEur {
+  key load_id : String(36);
+  key company_code : String(4);
+  key rate_type : String(4);
+  certified_period : Decimal(28, 6);
+  certified_running_total : Decimal(28, 6);
+  awaiting_release : Decimal(28, 6);
+  released : Decimal(28, 6);
+  payable : Decimal(28, 6);
+  retention_held : Decimal(28, 6);
+  paid : Decimal(28, 6);
+  still_to_pay : Decimal(28, 6);
+  line_count : Integer not null;
+  lines_without_rate : Integer not null;
 }

@@ -1,4 +1,5 @@
 using { jod.mart } from '../db/mart';
+using { EurFigures } from './eur-types';
 
 @path    : 'down-payment-chains'
 @requires: 'DASH_Viewer'
@@ -9,12 +10,44 @@ service DpcService {
   @readonly entity Chains as projection on mart.DpcChains;
   @readonly entity GroupKeys as projection on mart.DpcGroupKeys;
   @readonly entity ChainKeys as projection on mart.DpcChainKeys;
+  // The groups and chains in group currency EUR, at the administrator's rate type (srv/eur-read.ts).
+  @readonly entity GroupsEur as projection on mart.DpcGroupsEur;
+  @readonly entity ChainsEur as projection on mart.DpcChainsEur;
+
+  // The eight figures of a company, or of all chosen companies (company_code empty), in EUR.
+  type ChainFigures {
+    company_code : String(4);
+    state : String(10);
+    lines : Integer;
+    lines_without_rate : Integer;
+    certified_period : String;
+    certified_running_total : String;
+    awaiting_release : String;
+    released : String;
+    payable : String;
+    retention_held : String;
+    paid : String;
+    still_to_pay : String;
+  }
+
+  type EurTotals {
+    version : Integer;
+    not_published : many String;
+    figures : many ChainFigures;
+    eur : EurFigures; // of the certified amounts of the period: what was not converted and the rates used
+  }
+
+  function totalsEur(companies : String, expected_rate_type : String) returns EurTotals;
 
   function exportCoverage(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
   function exportGroups(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
   function exportChains(companies : String, format : String, expected_version : Integer)
+    returns @Core.MediaType: 'application/octet-stream' LargeBinary;
+  function exportGroupsEur(companies : String, format : String, expected_version : Integer, expected_rate_type : String)
+    returns @Core.MediaType: 'application/octet-stream' LargeBinary;
+  function exportChainsEur(companies : String, format : String, expected_version : Integer, expected_rate_type : String)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }
 
@@ -92,4 +125,58 @@ annotate DpcService.Chains with @(
   retention_held @jod.currency: 'currency';
   paid @jod.currency: 'currency';
   still_to_pay @jod.currency: 'currency';
+};
+
+annotate DpcService.GroupsEur with @(
+  jod.export.measure   : 'down-payment-chains',
+  jod.export.view      : 'Down-payment chain totals by company in EUR',
+  jod.export.definition: 'Chain figures converted from document currency to EUR at the rate of the period end and added up by company. Chains without a rate are counted and left out of the amounts.',
+  jod.export.date_rule : 'period end',
+  jod.export.file      : 'down-payment-chain-groups-eur',
+  jod.export.order     : ['company_code'],
+  jod.export.columns   : ['company_code', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay',
+    'currency', 'line_count', 'lines_without_rate', 'eur_status', 'rate_type']
+) {
+  version @jod.number: true;
+  company_name @jod.name: true;
+  certified_period @jod.currency: 'currency';
+  certified_running_total @jod.currency: 'currency';
+  awaiting_release @jod.currency: 'currency';
+  released @jod.currency: 'currency';
+  payable @jod.currency: 'currency';
+  retention_held @jod.currency: 'currency';
+  paid @jod.currency: 'currency';
+  still_to_pay @jod.currency: 'currency';
+  line_count @jod.number: true;
+  lines_without_rate @jod.number: true;
+};
+
+annotate DpcService.ChainsEur with @(
+  jod.export.measure   : 'down-payment-chains',
+  jod.export.view      : 'Down-payment chain details in EUR',
+  jod.export.definition: 'Chain figures converted from document currency to EUR at the rate of the period end. A chain without a rate has no EUR amount.',
+  jod.export.date_rule : 'period end',
+  jod.export.file      : 'down-payment-chains-eur',
+  jod.export.order     : ['company_code', 'chain_id', 'original_currency'],
+  jod.export.columns   : ['company_code', 'chain_id', 'original_currency', 'purchase_order', 'purchase_order_item',
+    'vendor_code', 'vendor_name', 'flags', 'certified_period', 'certified_running_total', 'awaiting_release', 'released', 'payable', 'retention_held', 'paid', 'still_to_pay',
+    'currency', 'eur_status', 'original_amount', 'rate_type', 'eur_date',
+    'rate', 'rate_valid_from', 'rate_type_used', 'rate_direction', 'rate_factor_from', 'rate_factor_to']
+) {
+  version @jod.number: true;
+  company_name @jod.name: true;
+  vendor_name @jod.name: true;
+  certified_period @jod.currency: 'currency';
+  certified_running_total @jod.currency: 'currency';
+  awaiting_release @jod.currency: 'currency';
+  released @jod.currency: 'currency';
+  payable @jod.currency: 'currency';
+  retention_held @jod.currency: 'currency';
+  paid @jod.currency: 'currency';
+  still_to_pay @jod.currency: 'currency';
+  amount_eur @jod.currency: 'currency';
+  original_amount @jod.currency: 'original_currency';
+  rate @jod.number: true;
+  rate_factor_from @jod.number: true;
+  rate_factor_to @jod.number: true;
 };

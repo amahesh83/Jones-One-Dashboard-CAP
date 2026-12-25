@@ -6,6 +6,7 @@ import { sapBlank, tcurxCompleteForLoad } from './source-values.ts';
 import { parseRawAmount, rawCurrencyPlaces } from './problem-values.ts';
 import { RunProblem, type ProblemRecord } from './run-problems.ts';
 import { contribution, type MeasureException } from './measure-exceptions.ts';
+import { chainsInEur } from './eur-dpc.ts';
 
 type Counts = { company_code: string; chain_rows: number; document_rows: number; segment_rows: number };
 type Inputs = { windows: DpcWindow; source_counts: Counts[]; fi_controls?: Record<string, string | undefined>[] };
@@ -241,13 +242,16 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
   });
   const chainRows = result.chains.map((row) => ({ load_id, company_code: row.company, currency: row.currency, chain_id: row.chain,
     purchase_order: row.purchase_order, purchase_order_item: row.purchase_order_item, vendor_code: row.vendor,
-    flags: json(row.flags, 4000, 'flags'), ...Object.fromEntries(AMOUNTS.map((field) => [field, row[field]])) }));
+    flags: json(row.flags, 4000, 'flags'), ...Object.fromEntries(AMOUNTS.map((field) => [field, row[field]])),
+    eur_original_currency: row.currency, eur_date: inputs.windows.period.through }));
   const groupKeyRows = result.groups.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
     load_id, company_code: row.company, currency: row.currency, row_key,
   })));
   const chainKeyRows = result.chains.flatMap((row) => row.contributing_row_keys.map((row_key) => ({
     load_id, company_code: row.company, currency: row.currency, chain_id: row.chain, row_key,
   })));
+  // Group currency EUR (decision 37): every figure at the rate of the period end.
+  const eur = await chainsInEur(db, load_id, chainRows as any[], inputs.windows.period.through);
   const KEY_BATCH = 500;
   await db.tx(async (tx: any) => {
     const insertKeys = async (target: string, rows: any[]) => {
@@ -260,6 +264,10 @@ export async function buildDpc(db: any, load_id: string, inputs: Inputs): Promis
     if (chainRows.length) await tx.run(INSERT.into('jod.core.DpcChains').entries(chainRows));
     await insertKeys('jod.core.DpcGroupKeys', groupKeyRows);
     await insertKeys('jod.core.DpcChainKeys', chainKeyRows);
+    await insertKeys('jod.core.DpcChainsEur', eur.chains);
+    await insertKeys('jod.core.DpcGroupsEur', eur.groups);
+    await insertKeys('jod.core.EurRatesUsed', eur.used);
+    await insertKeys('jod.core.EurGaps', eur.gaps);
   });
   return { ...result, exceptions: allExceptions };
 }

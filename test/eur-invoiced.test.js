@@ -303,6 +303,25 @@ test('fiscal periods in EUR add up to Invoiced, in one row for all companies, an
   assert.equal((await set('EURX')).status, 204);
 });
 
+test('a line of unknown origin has its own fiscal period row and is in no EUR total, as in Invoiced', async () => {
+  const at = await publishFiscal();
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'fiscal-periods', version: at }));
+  const other = { load_id, company_code: 'S002' };
+  await db.run(UPDATE('jod.core.InvoiceLines').set({ origin: 'OTHER' }).where(other));
+  await db.run(UPDATE('jod.core.FiscalPeriodTotalsEur').set({ origin: 'OTHER' }).where(other));
+  for (const rate_type of ['EURX', 'M']) {
+    assert.equal((await set(rate_type)).status, 204);
+    const answer = (await trend('bob', at)).body;
+    const { eur, totals } = (await inEur('bob', 'headline')).body;
+    assert.ok(answer.rows.some((row) => row.origin === 'OTHER'), 'the row stays');
+    assert.deepEqual([answer.eur.total, answer.eur.state, answer.eur.lines, answer.eur.lines_without_rate],
+      [eur.total, eur.state, eur.lines, eur.lines_without_rate]);
+    assert.deepEqual([answer.eur.not_converted, answer.eur.used_types], [eur.not_converted, eur.used_types]);
+    assert.deepEqual(cells(answer.eur.companies, 'company_code'), cells(totals, 'company_code'));
+  }
+  assert.equal((await set('EURX')).status, 204);
+});
+
 test('fiscal periods in EUR are not shown from a load without rates, nor where the stored periods do not add up', async () => {
   const bare = await publishFiscal({ rates: false });
   const gone = await trend('bob', bare);

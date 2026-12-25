@@ -1,6 +1,7 @@
 import cds from '@sap/cds';
 import { asText, eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
 import { checkRateType, eurAsked, eurState, rateType } from './eur-read.ts';
+import { known, ORIGINS } from './invoiced-eur.ts';
 import { exportRows } from './export.ts';
 import { recordQuery } from './audit.ts';
 import { chosenCompanies, refuse } from './scope.ts';
@@ -118,16 +119,18 @@ async function trendEur(db: any, live: any, expected_rate_type: unknown) {
   }));
   const { note } = await eurFigures(db, {
     view: 'jod.core.InvoiceLines', stored: true, measure: 'invoiced', load_id: live.load_id, rate_type,
-    where: { load_id: live.load_id, company_code: { in: live.published } },
+    where: { load_id: live.load_id, company_code: { in: live.published } }, counted: { origin: { in: ORIGINS } },
   });
+  // As in Invoiced, a line of unknown origin keeps its own row and is never in a total, nor in what is said beside it.
+  const counted = found.filter(known);
   const rows = [...eurGroups(found, (row) => `${row.fiscal_year} ${row.fiscal_period} ${row.origin}`).values()]
     .map((group) => ({
       fiscal_year: group[0].fiscal_year, fiscal_period: group[0].fiscal_period, basis: 'EUR', currency: 'EUR',
       origin: group[0].origin, ...eurCell(group),
     }));
-  const companies = [...eurGroups([...found].sort((a, b) => a.company_code.localeCompare(b.company_code)),
+  const companies = [...eurGroups([...counted].sort((a, b) => a.company_code.localeCompare(b.company_code)),
     (row) => row.company_code)].map(([company_code, group]) => ({ company_code, ...eurCell(group) }));
-  const eur = { ...note, date_rule: 'translation date', ...eurCell(found), companies };
+  const eur = { ...note, date_rule: 'translation date', ...eurCell(counted), companies };
   return { version: live.version, not_published: live.missing, no_activity: live.noActivity, rows, eur };
 }
 

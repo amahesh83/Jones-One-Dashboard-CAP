@@ -10,8 +10,8 @@ import { chosenDays, money } from './summary.ts';
 const VIEW = 'jod.mart.InvoiceLinesEur';
 const DATE_RULE = 'translation date';
 // As in company currency, a line of unknown origin is never in a total: it is counted in `notes`.
-const ORIGINS = ['PO', 'NON_PO'];
-const known = (row: EurRow) => ORIGINS.includes(String(row.origin));
+export const ORIGINS = ['PO', 'NON_PO'];
+export const known = (row: EurRow) => ORIGINS.includes(String(row.origin));
 const EUR_ROW = { basis: 'EUR', currency: 'EUR' };
 const nothing = (rate_type: string) => ({
   rate_type, used_types: [], from_eur: [], oldest_rate: null, posting_date_lines: 0, not_converted: [],

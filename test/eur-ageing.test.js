@@ -254,7 +254,7 @@ test('a document in a third currency is converted from that currency, at the rat
   }
 });
 
-test('a published company with nothing to convert shows 0.00 in EUR, also asked for alone', async () => {
+test('a published company with nothing to convert shows zero in both currency views, also asked for alone', async () => {
   await publish({ finished: 'S003' });
   for (const companies of ['all', 'S003']) {
     const { status, body } = await call('bob', `commitment-ageing/summary(companies='${companies}',currency_view='EUR')`);
@@ -266,5 +266,11 @@ test('a published company with nothing to convert shows 0.00 in EUR, also asked 
     if (companies === 'S003') {
       assert.deepEqual([body.currency_totals.map((row) => row.total), body.eur.total, body.eur.state], [['0.00'], '0.00', 'ready']);
     }
+    // In company currency the same company shows zero in its own currency.
+    const own = (await call('bob', `commitment-ageing/summary(companies='${companies}')`)).body;
+    assert.equal(own.readiness, 'ready', companies);
+    assert.deepEqual(own.totals.filter((row) => row.company_code === 'S003')
+      .map((row) => [row.basis, row.currency, Number(row.total), row.lines]), [['LOCAL', 'EUR', 0, 0]], companies);
+    assert.ok(own.currency_totals.some((row) => row.basis === 'LOCAL' && row.currency === 'EUR'), companies);
   }
 });

@@ -73,9 +73,13 @@ The rules are in [group-currency.md](group-currency.md). How Invoiced applies th
 - Each stored line keeps its EUR amount for EURX, M and P, the amount converted with its currency, and the date of the
   rate. A rate type without a rate leaves its amount empty, never zero.
 - The rate date is SAP's translation date (`BKPF-WWERT`). A supplier invoice has none of its own: it is that of the
-  accounting document with `AWTYP` `RMRP` and `AWKEY` = invoice number and year, in the same company. This form of
-  `AWKEY` is still to be checked with a count on a load. Without a date the posting date is used and the line says
-  `posting` in `eur_date_source`.
+  accounting document with `AWTYP` `RMRP` and `AWKEY` = invoice number and year, in the same company (verified on
+  DEV). A few invoices have no such accounting document: like any line without a translation date they are converted
+  at the posting date, say `posting` in `eur_date_source` and are counted in the label. None is left out.
 - A load without rates gives no EUR amount: the reader is told that EUR is available after the next load.
+- `summary`, `headline` and `monthly` answer in EUR when `currency_view` is `EUR`, with basis `EUR` and an `eur` block:
+  the figure over the chosen companies, each company's (and in `monthly` each month's) state, what could not be
+  converted by original currency, and the rates really used. A figure with no converted line has no amount; one with
+  some lines missing is `incomplete` and is not a total.
 - `LinesEur` and its export hold the rows of the administrator's rate type only. A check that fails at staging holds
   back EUR for that rate type; company and document currency are still published.

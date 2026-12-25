@@ -1,6 +1,8 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { eurAsked } from './eur-read.ts';
 import { exportRows } from './export.ts';
+import { invoicedEurSummary } from './invoiced-eur.ts';
 import { chosenCompanies, refuse } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
 import { calculateSupplierClasses } from './measures/supplier-classes.ts';
@@ -52,7 +54,8 @@ export default class InvoicedService extends (cds as any).ApplicationService {
     (this as any).on('summary', async (req: any) => {
       const db = (cds as any).db;
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
-      const answer = await summarise(db, companies, req.data.date_from, req.data.date_to);
+      const answer = eurAsked(req.data.currency_view) ? await invoicedEurSummary(db, companies, req.data)
+        : await summarise(db, companies, req.data.date_from, req.data.date_to);
       await recordQuery(db, req.user.id, 'InvoicedService.summary', JSON.stringify(req.data));
       return answer;
     });

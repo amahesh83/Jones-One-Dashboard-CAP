@@ -23,3 +23,10 @@ export async function eurState(db: any, measure: string, version: number, rate_t
   if (status.state === 'failed') refuse(424, 'EUR is held back: a check failed', 'EurHeldBack');
   return status.state;
 }
+
+/** Whether EUR was asked for: `currency_view` is `EUR` or left empty. */
+export function eurAsked(currency_view: unknown): boolean {
+  if (currency_view === undefined || currency_view === null || currency_view === '') return false;
+  if (currency_view !== 'EUR') refuse(400, 'currency_view is EUR or left out');
+  return true;
+}

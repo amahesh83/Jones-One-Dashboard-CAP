@@ -1,4 +1,5 @@
 using { jod.mart } from '../db/mart';
+using { EurFigures } from './eur-types';
 
 // Every read is limited to the caller's companies (srv/scope.ts) and to the live version.
 // Nothing published is `424 SourceNotPublished`, never an empty or zero answer.
@@ -17,6 +18,9 @@ service InvoicedService {
     origin       : String(6); // PO or NON_PO
     total        : String;    // exact decimal text in the currency's own places
     lines        : Integer;
+    // In EUR only (srv/eur-types.cds).
+    state        : String(10);
+    lines_without_rate : Integer;
   }
 
   // The first and last dated record a company holds in the live version (AUD-47).
@@ -36,6 +40,7 @@ service InvoicedService {
     // When none of the chosen companies is held, the 424 names them instead: error['@jod.no_activity'].
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many Total;
+    eur           : EurFigures; // in EUR only
   }
 
   type HeadlineTotal {
@@ -44,6 +49,8 @@ service InvoicedService {
     currency     : String(3);
     total        : String;    // exact decimal text in the currency's own places
     lines        : Integer;
+    state        : String(10); // in EUR only
+    lines_without_rate : Integer;
   }
 
   type HeadlineNote {
@@ -64,6 +71,7 @@ service InvoicedService {
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many HeadlineTotal;
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
+    eur           : EurFigures; // in EUR only
   }
 
   // Calendar months by posting date. A row's Invoiced rows are those of its company posted from `date_from` to
@@ -78,6 +86,8 @@ service InvoicedService {
     currency     : String(3);
     total        : String;    // exact decimal text in the currency's own places
     lines        : Integer;
+    state        : String(10); // in EUR only
+    lines_without_rate : Integer;
   }
 
   type MonthNote {
@@ -99,6 +109,7 @@ service InvoicedService {
     no_activity   : many String;
     months        : many MonthTotal; // a month with no rows for a company and currency is absent, not zero
     notes         : many MonthNote;
+    eur           : EurFigures; // in EUR only
   }
 
   type SupplierBucket {
@@ -121,11 +132,20 @@ service InvoicedService {
     groups        : many SupplierGroup;
   }
 
-  function summary(companies : String, date_from : Date, date_to : Date) returns Summary;
+  // `currency_view` EUR gives group currency EUR at the administrator's rate type; left out, company and document
+  // currency as before. `expected_rate_type` is the type on screen: another one is 409.
+  function summary(
+    companies : String, date_from : Date, date_to : Date, currency_view : String, expected_rate_type : String
+  ) returns Summary;
   // One row per company, basis and currency: PO and non-PO summed on the server in exact decimals.
-  function headline(companies : String, date_from : Date, date_to : Date) returns Headline;
+  function headline(
+    companies : String, date_from : Date, date_to : Date, currency_view : String, expected_rate_type : String
+  ) returns Headline;
   // One row per calendar month, company, basis and currency; currencies are never added together.
-  function monthly(companies : String, date_from : Date, date_to : Date, expected_version : Integer) returns Monthly;
+  function monthly(
+    companies : String, date_from : Date, date_to : Date, expected_version : Integer, currency_view : String,
+    expected_rate_type : String
+  ) returns Monthly;
   function supplierSpend(
     companies : String, date_from : Date, date_to : Date, expected_version : Integer
   ) returns SupplierSpend;

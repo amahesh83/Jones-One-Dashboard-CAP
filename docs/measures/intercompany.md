@@ -119,8 +119,6 @@ One record for each supplier or customer number. Evidence, in order:
   same amount. A company with books in EUR can therefore show a slightly different EUR amount here than in
   Invoiced, for an invoice in another currency. The amounts are worked out when the load is built, with the
   rates used, the lines without a rate and the checks E1 to E5.
-- A line with nothing in the document amount and nothing in the company amount is 0.00 EUR and needs no rate.
-  The company amount is only used for this test.
 - For its group currency amount a paid line is dated by its payment document. When that document is not in
   the load, the line has no date and says so; it has no EUR amount unless it is already in EUR, and it is
   counted with the lines without a rate.

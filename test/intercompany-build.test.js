@@ -156,6 +156,25 @@ test('staging checks the EUR amounts from the document amounts, and a missing ra
   assert.deepEqual(states.map((row) => [row.rate_type, row.state]).sort(), [['EURX', 'incomplete'], ['M', 'incomplete'], ['P', 'incomplete']]);
 });
 
+test('a euro line that does not show its own amount holds EUR back at staging', async () => {
+  const db = await database();
+  const euro = (BELNR, amount) => ({ load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR, GJAHR: '2025',
+    BUZEI: '001', BSCHL: '31', SHKZG: 'H', WRBTR: amount, DMBTR: amount, WAERS: 'EUR', LIFNR: 'ICSS01' });
+  await db.run(INSERT.into('jod.raw.BKPF').entries(['1900000005', '1900000006'].map((BELNR) => ({ load_id, source: 'synthetic',
+    MANDT: M, BUKRS: 'BB01', BELNR, GJAHR: '2025', BLART: 'KR', BUDAT: '20250115', WAERS: 'EUR', AWTYP: 'BKPF', WWERT: '20250115' }))));
+  await db.run(INSERT.into('jod.raw.BSIK').entries([euro('1900000005', '10.00'), euro('1900000006', '20.00')]));
+  await buildIntercompany(db, load_id);
+  // The two change by as much up as down, so every sum still holds and only the check line by line can see it.
+  for (const [document_number, eur_m] of [['1900000005', '11.00'], ['1900000006', '19.00']]) {
+    await db.run(cds.ql.UPDATE('jod.core.IntercompanyLines').set({ eur_m }).where({ load_id, document_number }));
+  }
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+  const staged = await stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, currency: line.currency_code }))));
+  assert.equal(staged.status, 'checked');
+  const [state] = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'intercompany', version: staged.version, rate_type: 'M' }));
+  assert.deepEqual([state.state, state.reason], ['failed', 'check E1']);
+});
+
 test('the group partner list is read by the build: a number is kept without a company, or taken out with its amount told', async () => {
   const of = (db, entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
   // An outside supplier that carries a group company's trading partner.

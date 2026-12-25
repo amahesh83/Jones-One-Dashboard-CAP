@@ -82,6 +82,10 @@ export const NO_RATE_NEEDED = 'no_rate_needed';
 // Exactly zero as stored. An empty or unreadable amount is not zero.
 const isZero = (amount: unknown) => /^-?0+(\.0*)?$/.test(String(amount ?? ''));
 
+/** A line of exactly zero in another currency than EUR: no rate is looked for, so it needs no date either. */
+export const needsNoRate = (source: Money, other?: string | null): boolean =>
+  source.currency !== EUR && isZero(source.amount) && (other === undefined || isZero(other));
+
 const add = (total: string, amount: string) => plain(addDecimal(parseDecimal(total), parseDecimal(amount)));
 const plain = (value: Decimal) => toFixedDecimal(value, value.scale);
 
@@ -121,7 +125,7 @@ export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: s
         eur_eurx: null, eur_m: null, eur_p: null, eur_eurx_reason: null, eur_m_reason: null, eur_p_reason: null,
       };
       // A line of exactly zero in another currency than EUR is 0.00 EUR: no rate is looked for, used or missed.
-      if (source.currency !== EUR && isZero(source.amount) && (other === undefined || isZero(other))) {
+      if (needsNoRate(source, other)) {
         return {
           eur_eurx: '0.00', eur_m: '0.00', eur_p: '0.00',
           eur_eurx_reason: NO_RATE_NEEDED, eur_m_reason: NO_RATE_NEEDED, eur_p_reason: NO_RATE_NEEDED,

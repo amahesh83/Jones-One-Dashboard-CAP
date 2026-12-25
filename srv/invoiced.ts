@@ -1,4 +1,5 @@
 import { eurAsked } from './eur-read.ts';
+import { currencyTotals } from './currency-totals.ts';
 import { invoicedEurHeadline, invoicedEurMonthly, monthDays } from './invoiced-eur.ts';
 import cds from '@sap/cds';
 import { sapBlank, sapDate } from './source-values.ts';
@@ -434,7 +435,7 @@ export function headlineTotals(totals: HeadlineSourceTotal[]): HeadlineResult {
 export async function summariseHeadline(db: any, companies: string[], date_from?: string, date_to?: string) {
   const summary = await summarise(db, companies, date_from, date_to);
   const { totals, notes } = headlineTotals(summary.totals);
-  return { ...summary, totals, notes };
+  return { ...summary, totals, notes, currency_totals: currencyTotals(totals) };
 }
 
 // The headline's totals again, one set per calendar month of the posting date, summed from the published rows. Each
@@ -456,7 +457,7 @@ export async function summariseMonthly(db: any, companies: string[], date_from?:
     months.push(...collapsed.totals.map((total) => ({ month, ...dates, ...total })));
     notes.push(...collapsed.notes.map((note) => ({ month, ...note })));
   }
-  return { ...summary, months, notes };
+  return { ...summary, months, month_totals: currencyTotals(months), notes };
 }
 
 // The Invoiced service implementation lives in srv/invoiced-service.ts; register the headline

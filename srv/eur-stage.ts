@@ -15,6 +15,12 @@ export interface StoredLines {
   table: string;
   /** Its amount columns in company and document currency. */
   local: string; document: string;
+  /** The column of the document currency, when it is not `currency_document`. */
+  documentCurrency?: string;
+  /** Only these rows, for a table that holds a line more than once. */
+  only?: Record<string, string>;
+  /** Checks of what the measure stores beside those lines. */
+  also?: (lines: CheckedLine[]) => Promise<EurFailure[]>;
 }
 
 // A database sum as plain decimal text. HANA answers with text; SQLite, in tests, with a number that may have drifted
@@ -42,14 +48,14 @@ async function checkedStates(db: any, at: StoredLines) {
   const { SELECT } = (cds as any).ql;
   const rates = await loadRates(db, at.load_id);
   if (!rates) return; // no status row: the reader is told that EUR comes with the next load
-  const where = { load_id: at.load_id };
+  const where = { load_id: at.load_id, ...at.only };
   const stored = await db.run(SELECT.from(at.table).where(where)
     .columns('company_code', at.local, 'currency_local', ...RATE_TYPES.map((type) => COLUMN[type])));
   const lines: CheckedLine[] = stored.map((row: any) => ({
     company_code: row.company_code, local: text(row[at.local]), currency_local: row.currency_local,
     eur_eurx: valueOf(row.eur_eurx), eur_m: valueOf(row.eur_m), eur_p: valueOf(row.eur_p),
   }));
-  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ ...where, measure: at.measure }));
+  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ load_id: at.load_id, measure: at.measure }));
 
   const sums = RATE_TYPES.flatMap((type) => [
     { func: 'sum', args: [{ ref: [COLUMN[type]] }], as: `sum_${type}`, cast: money },
@@ -67,7 +73,7 @@ async function checkedStates(db: any, at: StoredLines) {
 
   // E4: the source amounts, added up by a query of their own that does not ask `eurSource`.
   const sources: Array<[string, string, object]> = SOURCE_RULE === 'sap'
-    ? [['currency_local', at.local, { currency_local: EUR }], ['currency_document', at.document, { currency_local: { '!=': EUR } }]]
+    ? [['currency_local', at.local, { currency_local: EUR }], [at.documentCurrency ?? 'currency_document', at.document, { currency_local: { '!=': EUR } }]]
     : [['currency_local', at.local, {}]];
   const recalculate: SourceSum[] = [];
   for (const [currency, amount, filter] of sources) {
@@ -94,6 +100,7 @@ async function checkedStates(db: any, at: StoredLines) {
     ...checkRecalculation(recalculate, rates),
     ...RATE_TYPES.flatMap((type) => checkTotal(type, text(all?.[`sum_${type}`]),
       new Map(companies.map((row: any) => [row.company_code, text(row[`sum_${type}`])])))),
+    ...await at.also?.(lines) ?? [],
   ];
   if (failed.length) {
     // Which check, rate type and company; no amounts.

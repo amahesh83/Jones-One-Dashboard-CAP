@@ -49,6 +49,8 @@ Server only (decision 37; `docs/measures/group-currency.md`); no screen shows it
 - `totalsEur` gives one figure for each published company and one over the chosen companies. A published company with
   nothing open is 0.00.
 - The items are stored for the checks E1 to E5 as amounts only, with no document, vendor or item number.
+- Before publication the items are also compared with the report's own age groups, by number and amount in both currency
+  views, so that an item lost on the way to EUR holds EUR back.
 - Special G/L items stay outside, as above, and have no EUR figure. There is no export, as for the other currencies.
 
 ## What is now implemented from real RAW

@@ -22,14 +22,10 @@ async function totalsInEur(db: any, companies: string[], expected: unknown) {
     return { ...cell, total: cell.lines ? cell.total : '0.00' };
   };
   const figure = (company_code: string, chosen: typeof rows) => ({ company_code, ...cellOf(chosen) });
-  const totals = [
-    ...[...live.published].sort().map((company_code) => figure(company_code, byCompany.get(company_code) ?? [])),
-    figure('', rows),
-  ];
-  const eur = {
-    ...note, date_rule: 'rate at key date', ...cellOf(rows),
-    companies: [...byCompany].map(([company_code, group]) => ({ company_code, ...eurCell(group) })),
-  };
+  const companyFigures = [...live.published].sort()
+    .map((company_code) => figure(company_code, byCompany.get(company_code) ?? []));
+  const totals = [...companyFigures, figure('', rows)];
+  const eur = { ...note, date_rule: 'rate at key date', ...cellOf(rows), companies: companyFigures };
   return { version: live.version, not_published: live.missing, totals, eur };
 }
 

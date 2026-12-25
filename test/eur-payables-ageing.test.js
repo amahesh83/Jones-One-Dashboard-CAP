@@ -13,7 +13,7 @@ const { db, call, stop } = await startServer({
   alice: viewer, bob: viewer, root: { roles: ['DASH_Viewer', 'DASH_Admin'] },
 });
 after(stop);
-const { SELECT, INSERT, UPDATE } = cds.ql;
+const { SELECT, INSERT, UPDATE, DELETE } = cds.ql;
 await grant(db, 'alice', 'S001');
 await grant(db, 'bob', 'S001', 'S002', 'S004', 'S005', 'S006');
 
@@ -126,6 +126,7 @@ test('the totals hold a company that adds up to zero and one with nothing but ze
   assert.deepEqual(cells(body.totals), [['S001', 'ready', '100.00', 2, 0], ['S002', 'ready', '150.00', 2, 0],
     ['S004', 'ready', '0.00', 2, 0], ['S005', 'ready', '0.00', 0, 0], ['', 'ready', '250.00', 6, 0]]);
   const { eur } = body;
+  assert.deepEqual(cells(eur.companies), cells(body.totals.slice(0, -1)), 'a company with nothing open is 0.00 there too');
   assert.deepEqual([eur.rate_type, eur.date_rule, eur.state, eur.total, eur.lines_without_rate, eur.oldest_rate, eur.not_converted],
     ['EURX', 'rate at key date', 'ready', '250.00', 0, '2025-06-01', []]);
 });
@@ -157,6 +158,19 @@ test('a group that is not the sum of its items holds EUR back, and the other cur
   const { version } = await publish({ damage: (load_id) => db.run(UPDATE('jod.core.PayablesAgeGroupsEur')
     .set({ amount: '151.00' }).where({ load_id, company_code: 'S002', rate_type: 'EURX' })) });
   assert.deepEqual(await states(version), ['EURX failed', 'M incomplete', 'P ready']);
+  const answer = await totals('bob');
+  assert.deepEqual([answer.status, answer.body.error.code], [424, 'EurHeldBack']);
+  assert.equal((await documentGroups('bob')).length, 8);
+});
+
+test('an item lost on the way to EUR holds EUR back, although the EUR groups agree with the EUR lines', async () => {
+  // The first item of S001 is dropped, and the EUR group is that of what is left: only the report's groups show it.
+  const { version } = await publish({ damage: async (load_id) => {
+    await db.run(DELETE.from('jod.core.PayablesAgeEurLines').where({ load_id, company_code: 'S001', amount_local: 90 }));
+    await db.run(UPDATE('jod.core.PayablesAgeGroupsEur').set({ amount: '10.00', line_count: 1 })
+      .where({ load_id, company_code: 'S001' }));
+  } });
+  assert.deepEqual(await states(version), ['EURX failed', 'M failed', 'P failed']);
   const answer = await totals('bob');
   assert.deepEqual([answer.status, answer.body.error.code], [424, 'EurHeldBack']);
   assert.equal((await documentGroups('bob')).length, 8);

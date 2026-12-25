@@ -98,7 +98,35 @@ async function groupFailures(db: any, load_id: string): Promise<EurFailure[]> {
   return failed;
 }
 
+// The lines against the report's own age groups in both currency views, by number and by amount, so that an item lost
+// on the way to the EUR lines is seen.
+async function reportFailures(db: any, load_id: string): Promise<EurFailure[]> {
+  const { SELECT } = (cds as any).ql;
+  const report = await db.run(SELECT.from('jod.core.PayablesAgeGroups').where({ load_id }));
+  const wrong = new Set<string>();
+  for (const [basis, currency, amount] of [
+    ['DOCUMENT', 'currency_document', 'amount_document'], ['LOCAL', 'currency_local', 'amount_local'],
+  ]) {
+    const sums = await db.run(SELECT.from('jod.core.PayablesAgeEurLines').where({ load_id })
+      .columns(...KEYS, { ref: [currency], as: 'currency' },
+        { func: 'count', args: [{ val: 1 }], as: 'lines' }, { func: 'sum', args: [{ ref: [amount] }], as: 'total', cast: money })
+      .groupBy(...KEYS, currency));
+    const keyOf = (row: any) => JSON.stringify([row.company_code, row.bucket, row.currency]);
+    const lines = new Map<string, any>(sums.map((row: any) => [keyOf(row), row]));
+    for (const group of report.filter((row: any) => row.basis === basis)) {
+      const sum = lines.get(keyOf(group));
+      lines.delete(keyOf(group));
+      if (Number(sum?.lines ?? 0) !== Number(group.line_count) ||
+        !sameAmount(text(sum?.total), String(group.total_text))) wrong.add(group.company_code);
+    }
+    for (const sum of lines.values()) wrong.add(sum.company_code);
+  }
+  return RATE_TYPES.flatMap((rate_type) => [...wrong].map((company_code) => ({ check: 'E3' as const, rate_type, company_code })));
+}
+
 /** The EUR status of a staged version. EUR never holds back the document and company currency figures. */
 export const stagePayablesAgeingEur = (db: any, version: number, load_id: string): Promise<void> =>
   stageEurLines(db, { measure: MEASURE, version, load_id, table: 'jod.core.PayablesAgeEurLines', local: 'amount_local',
-    document: 'amount_document', also: () => groupFailures(db, load_id) });
+    document: 'amount_document', also: async () => [
+      ...await groupFailures(db, load_id), ...await reportFailures(db, load_id),
+    ] });

@@ -70,6 +70,7 @@ test('People in Group EUR shows the server amounts with their states, and nothin
   await choose(report, 'Group EUR');
   await expect(page).toHaveURL(/currency=EUR/);
   await expect(report.getByText('EUR, rate type EURX, order date', { exact: true })).toBeVisible();
+  await expect(report.getByText('in group currency EUR; business classification', { exact: false }).first()).toBeVisible();
 
   await report.getByRole('tab', { name: 'Rows' }).click();
   const table = report.getByRole('table', { name: /People groups/ });

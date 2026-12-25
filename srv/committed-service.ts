@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { currencyTotals, eurTotals } from './currency-totals.ts';
 import { eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
 import { checkRateType, eurAsked, eurState, rateType } from './eur-read.ts';
 import { exportRows } from './export.ts';
@@ -36,7 +37,7 @@ async function chosen(db: any, companies: string[], date_from?: string, date_to?
 async function summariseCommitted(db: any, companies: string[], date_from?: string, date_to?: string) {
   const { SELECT } = (cds as any).ql;
   const { live, answer, where, outside, partial } = await chosen(db, companies, date_from, date_to);
-  if (outside) return { ...answer, readiness: 'wrong-period', totals: [] };
+  if (outside) return { ...answer, readiness: 'wrong-period', totals: [], currency_totals: [] };
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
   const totals = [];
@@ -57,7 +58,8 @@ async function summariseCommitted(db: any, companies: string[], date_from?: stri
       });
     }
   }
-  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
+  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals,
+    currency_totals: currencyTotals(totals) };
 }
 
 // The same figures in group currency EUR (decision 37), by company and, with `monthOf`, by month.
@@ -85,7 +87,7 @@ async function selectEur(db: any, companies: string[], data: any, monthOf?: stri
 async function summariseCommittedEur(db: any, companies: string[], data: any) {
   const { answer, eur } = await selectEur(db, companies, data);
   const totals = eur.companies.map((row) => ({ basis: 'EUR', currency: 'EUR', ...row }));
-  return { ...answer, totals, eur };
+  return { ...answer, totals, currency_totals: eurTotals(eur), eur };
 }
 
 async function monthlyCommittedEur(db: any, companies: string[], data: any) {

@@ -1,7 +1,9 @@
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
+import { currencyTotals } from './currency-totals.ts';
 import { eurAsked } from './eur-read.ts';
 import { exportRows } from './export.ts';
+import { headlineTotals } from './invoiced.ts';
 import { invoicedEurSummary, invoicedEurSupplierSpend } from './invoiced-eur.ts';
 import { chosenCompanies, refuse } from './scope.ts';
 import { scopeReads } from './scoped-service.ts';
@@ -53,6 +55,12 @@ async function supplierSpend(db: any, user: any, data: Record<string, unknown>) 
   return { version: live.version, not_published: live.missing, no_activity: live.noActivity, groups };
 }
 
+// The summary with one sum for each basis and currency over the chosen companies, counted as the headline counts.
+async function summariseByCurrency(db: any, companies: string[], data: any) {
+  const summary = await summarise(db, companies, data.date_from, data.date_to);
+  return { ...summary, currency_totals: currencyTotals(headlineTotals(summary.totals as any).totals) };
+}
+
 export default class InvoicedService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     scopeReads(this, 'invoiced', 'Lines');
@@ -60,7 +68,7 @@ export default class InvoicedService extends (cds as any).ApplicationService {
       const db = (cds as any).db;
       const companies = await chosenCompanies(db, req.user.id, req.data.companies);
       const answer = eurAsked(req.data.currency_view) ? await invoicedEurSummary(db, companies, req.data)
-        : await summarise(db, companies, req.data.date_from, req.data.date_to);
+        : await summariseByCurrency(db, companies, req.data);
       await recordQuery(db, req.user.id, 'InvoicedService.summary', JSON.stringify(req.data));
       return answer;
     });

@@ -34,3 +34,22 @@ view PayablesAgeCoverage as select from core.PayablesAgeCoverage as coverage
       coverage.eligible_rows,
       coverage.zero_open_rows
 };
+
+// The age groups in EUR. A reader is held to the administrator's rate type (srv/scoped-service.ts).
+@jod.measure: 'payables-ageing'
+view PayablesAgeGroupsEur as select from core.PayablesAgeGroupsEur as ageing
+  inner join Versions as batch on batch.load_id = ageing.load_id and batch.measure = 'payables-ageing' and batch.status = 'checked'
+{
+  key batch.version,
+  key ageing.company_code,
+  key ageing.bucket,
+  key ageing.rate_type,
+      ageing.age_basis,
+      ageing.as_of,
+      ageing.amount as amount_eur,
+      'EUR' as currency : String(3),
+      ageing.line_count,
+      ageing.lines_without_rate,
+      case when ageing.lines_without_rate = 0 then 'ready' when ageing.amount is null then 'none' else 'incomplete' end
+        as eur_status : String(12)
+};

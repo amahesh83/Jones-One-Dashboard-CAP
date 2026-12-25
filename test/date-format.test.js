@@ -53,6 +53,10 @@ test('every date and moment inside a sentence is written the same way, and nothi
     assert.equal(datedText(value), value);
   }
   for (const value of [null, undefined, 7]) assert.equal(datedText(value), value);
+  // AUD-52: a month on its own is written as a month; a month inside other words is left alone.
+  assert.equal(datedText('2026-01'), 'Jan 2026');
+  assert.equal(datedText('2026-12'), 'Dec 2026');
+  for (const value of ['2026-13', '2026-00', 'run 2026-01', '2026-01-x']) assert.equal(datedText(value), value);
 });
 
 // AUD-53: the server sends some lists written as text.

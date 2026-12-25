@@ -24,6 +24,7 @@ import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
+import { HomeNextPage } from './home-next/index.jsx';
 import { NeedsYouPage, fetchNeedsYou } from './needs.jsx';
 import { CompanyPicker, FilterBar, nextScopeView, scopeDraftFromView } from './scope.jsx';
 import { canonicalCompanyCodes } from './contracts.js';
@@ -551,10 +552,10 @@ function App({ pages }) {
   const showScope = !isNotFound
     && !['reports', 'admin', 'downloads', 'favourites'].includes(route.name)
     && !selectedPage?.scopeFree && !selectedUpcoming;
-  const inlineFilterRoutes = ['home', 'compare', 'report', 'area', 'needs'];
+  const inlineFilterRoutes = ['home', 'home-next', 'compare', 'report', 'area', 'needs'];
   const showInlineFilter = showScope && inlineFilterRoutes.includes(route.name);
   const reportEntry = selectedPage?.kind === 'report' ? entryFor(selectedPage.id) : null;
-  const filterMeta = route.name === 'home' || route.name === 'compare'
+  const filterMeta = route.name === 'home' || route.name === 'home-next' || route.name === 'compare'
     ? {
       context: 'home',
       dateSemantics: 'home',
@@ -1254,7 +1255,7 @@ function App({ pages }) {
     // Home, area and Needs you render the scoped view themselves, so
     // applying a scope there stays on the route instead of jumping to the
     // first report.
-    if (!selectedPage && reportPages[0] && !['home', 'compare', 'area', 'needs', 'reports', 'settings', 'downloads', 'favourites'].includes(route.name)) navigateById(reportPages[0].id);
+    if (!selectedPage && reportPages[0] && !['home', 'home-next', 'compare', 'area', 'needs', 'reports', 'settings', 'downloads', 'favourites'].includes(route.name)) navigateById(reportPages[0].id);
     // Only the top-bar popover returns focus to the scope button; the modal
     // filter dialog returns focus to its own opener in FilterBar.
     if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
@@ -1404,7 +1405,7 @@ function App({ pages }) {
       'Company and dates',
       ['scope', 'company', 'companies', 'dates', 'filter'],
       () => {
-        if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
+        if (['home', 'home-next', 'compare'].includes(route.name)) setFilterOpenSignal((value) => value + 1);
         else openScopePopover();
         setPaletteOpen(false);
       },
@@ -1429,6 +1430,7 @@ function App({ pages }) {
       meta={filterMeta}
       openSignal={filterOpenSignal}
       previousCompanies={previousCompanies()}
+      choices={route.name === 'home-next'}
     />
   ) : null;
 
@@ -1570,7 +1572,7 @@ function App({ pages }) {
           </div>
           <div className="topbar-actions actions end">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
-              {route.name !== 'home' && route.name !== 'compare' && (
+              {!['home', 'home-next', 'compare'].includes(route.name) && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
                   aria-controls="scope-popover" onClick={() => (scopeOpen ? closeScopePopover() : openScopePopover())}>
                   <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<Icon name="down" />
@@ -1642,7 +1644,7 @@ function App({ pages }) {
             <div className="scope-restore-notice" role="alert" data-scope-restore-error="true">
               <span>{scopeRestoreNotice}</span>
               <button type="button" className="button" onClick={() => {
-                if (route.name === 'home' || route.name === 'compare') setFilterOpenSignal((value) => value + 1);
+                if (['home', 'home-next', 'compare'].includes(route.name)) setFilterOpenSignal((value) => value + 1);
                 else openScopePopover();
               }}>Change scope</button>
             </div>
@@ -1657,6 +1659,21 @@ function App({ pages }) {
             <span className="scope-prompt-icon" aria-hidden="true">⌖</span><span><strong>Set a company and date range</strong><small>Choose what each report will show. No scope is selected by default.</small></span>
             <span className="prompt-action">Choose scope →</span>
           </button>}
+
+          {route.name === 'home-next' && <HomeNextPage view={view} companies={companies} companiesError={error}
+            filterBar={filterBar}
+            onRetryCompanies={loadCompanies}
+            onShowAll={() => applyScope({ companies: 'all', from: '', to: '', currency: 'company' })}
+            onOpenScope={openFilterDialog}
+            onNavigate={navigateFromHome}
+            // Opening a company, or going back, removes the control that was used: focus moves to the page.
+            onChooseCompanies={(codes) => {
+              applyScope({ companies: codes, from: view?.from ?? '', to: view?.to ?? '', currency: 'company' });
+              requestAnimationFrame(() => mainContentRef.current?.focus());
+            }}
+            amountMode={amountMode}
+            chartMode={chartMode}
+            numberPreferences={numberPreferences} />}
 
           {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
             filterBar={filterBar}

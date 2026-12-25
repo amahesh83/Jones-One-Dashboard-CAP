@@ -244,8 +244,8 @@ export function CoverageDialog({
             <tr>
               <th scope="col">Company</th>
               {sources.map(([label]) => <th scope="col" key={label}>{label}</th>)}
-              <th scope="col">PO counts</th>
-              <th scope="col">Fiscal periods</th>
+              {poCompanies && <th scope="col">PO counts</th>}
+              {fiscal && <th scope="col">Fiscal periods</th>}
             </tr>
           </thead>
           <tbody>
@@ -274,8 +274,8 @@ export function CoverageDialog({
                       </td>
                     );
                   })}
-                  <td><span className={`jo-tag ${poStatus === 'Published' ? 'good' : 'warn'}`}>{poStatus}</span></td>
-                  <td><span className="jo-tag">{fiscalStatus}</span></td>
+                  {poCompanies && <td><span className={`jo-tag ${poStatus === 'Published' ? 'good' : 'warn'}`}>{poStatus}</span></td>}
+                  {fiscal && <td><span className="jo-tag">{fiscalStatus}</span></td>}
                 </tr>
               );
             })}

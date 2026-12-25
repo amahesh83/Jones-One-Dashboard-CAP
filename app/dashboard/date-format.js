@@ -21,7 +21,14 @@ export function dated(value) {
 
 // The same, for every date or moment inside a sentence. A date that is part of a longer word is left alone.
 const IN_TEXT = /(?<![\w-])\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?(?![\w-])/g;
-export const datedText = (text) => (typeof text === 'string' ? text.replace(IN_TEXT, (found) => dated(found)) : text);
+// A month on its own, as the Paid and monthly reads send it, is written "Jan 2026" (AUD-52).
+const MONTH = /^(\d{4})-(0[1-9]|1[0-2])$/;
+export function datedText(text) {
+  if (typeof text !== 'string') return text;
+  const month = MONTH.exec(text);
+  if (month) return `${MONTHS[Number(month[2]) - 1]} ${month[1]}`;
+  return text.replace(IN_TEXT, (found) => dated(found));
+}
 
 // What a search over loaded rows looks through: a value as it is stored and as the screen writes it.
 export function searchable(value) {

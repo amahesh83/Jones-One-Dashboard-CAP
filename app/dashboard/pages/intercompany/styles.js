@@ -14,4 +14,6 @@ export default `
 .intercompany-all th, .intercompany-all td { font-weight: 700; border-top: 2px solid var(--line-strong); }
 .intercompany-none { color: var(--muted); }
 .intercompany-count { display: block; }
+.intercompany-export { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.intercompany-export p { margin: 0; }
 `;

@@ -31,7 +31,7 @@ export function useAction(name, body, key) {
 
 // Reads the overview again and goes back to it: what a view under it needs when a newer version was published.
 export const Refresh = createContext(null);
-const isStale = (error) => error.status === 409 || error.code === 'VersionChanged';
+export const isStale = (error) => error.status === 409 || error.code === 'VersionChanged';
 
 export function Answer({ result, children }) {
   const refresh = useContext(Refresh);

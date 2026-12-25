@@ -2,20 +2,23 @@
 // open is held only in this component's memory. Every amount shown is one the service added up; the page adds and
 // converts nothing. In group EUR the same views show the service's EUR figures.
 import { useContext, useEffect, useRef, useState } from 'react';
+import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, eurTableStyles, usedTypes } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { eurRateTypeChanged } from '../../eur-view.js';
+import { isExportBusy } from '../../export-limits.js';
+import { useExportRun } from '../../export-run.jsx';
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { usePinned } from '../../use-pinned.js';
 import { Eur, EurText, EurValue } from './eur.jsx';
 import Items from './items.jsx';
-import { Answer, Money, Refresh, useAction } from './shared.jsx';
+import { Answer, Money, Refresh, SERVICE, isStale, useAction } from './shared.jsx';
 import styles from './styles.js';
-import { HELD_BACK, NO_ACCESS, bookTables, directionWords, eurTotalRows, figureOfBlock, figureOfPair, holds, matchWords,
-  lineCount, outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
+import { HELD_BACK, NO_ACCESS, bookTables, directionWords, eurTotalRows, exportErrorWords, figureOfBlock, figureOfPair,
+  holds, matchWords, lineCount, outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
 
 /** A figure of a pair: an amount, nothing, or that the other book is not the person's to see. */
 function Figure({ row, figure, value, label, onFigure }) {
@@ -94,7 +97,39 @@ function LeftOut({ answer }) {
   );
 }
 
-function Overview({ answer, onOpen }) {
+// The pair table as a file: the server makes it for the companies on screen, in the currency shown.
+function PairExport({ companies, version, currency, onRefresh }) {
+  const exporting = useExportRun();
+  const [failure, setFailure] = useState(null);
+  async function download(format) {
+    setFailure(null);
+    const { currency_view = '', expected_rate_type = '' } = currency;
+    try {
+      const response = await request(`${SERVICE}exportPairs(companies=${text(companies)},format='${format}',`
+        + `expected_version=${version},currency_view='${currency_view}',expected_rate_type='${expected_rate_type}')`);
+      await save(response, `jod_intercompany-pairs${currency_view ? '-eur' : ''}_v${version}.${format}`);
+    } catch (error) {
+      if (isExportBusy(error)) throw error;
+      setFailure(error);
+    }
+  }
+  const button = (format, label) => (
+    <button type="button" className="btn ghost sm" disabled={exporting.running(format)}
+      onClick={() => exporting.run(format, () => download(format))}>{label}</button>
+  );
+  return (
+    <div className="intercompany-export" role="group" aria-label="Export the pairs">
+      {button('csv', 'Export pairs CSV')}
+      {button('xlsx', 'Export pairs Excel')}
+      <span className="intercompany-note">Every pair below, with each company's country.</span>
+      {exporting.status}
+      {failure && <p role="alert" className="intercompany-warning">{exportErrorWords(failure)}
+        {isStale(failure) && <>{' '}<button type="button" className="linkish" onClick={onRefresh}>Refresh</button></>}</p>}
+    </div>
+  );
+}
+
+function Overview({ answer, onOpen, files }) {
   const eur = useContext(Eur);
   const [compared, rest] = splitPairs(answer.pairs);
   const counts = pairCounts(answer.pairs);
@@ -134,6 +169,7 @@ function Overview({ answer, onOpen }) {
           {eur ? ' Whether a pair agrees is decided in the currency the invoices were booked in.' : ''} {counts.agree} of
           {' '}{counts.both} seen in both books agree; {counts.one} seen in one book only. A company pair to be confirmed
           is shown apart.</p>
+        {answer.pairs.length > 0 && files}
         {compared.length ? <PairTable label="Pairs compared" rows={compared} onOpen={onOpen} />
           : <p>No pair with an invoice to compare.</p>}
         {rest.length > 0 && <>
@@ -256,7 +292,9 @@ function Report({ companies, groupEur, onGroupEurChange, preferences }) {
             : <Eur.Provider value={eur}>
               {pair ? <Refresh.Provider value={refresh}>
                 <PairView pair={pair} version={version} currency={currency} onBack={() => setPair(null)} />
-              </Refresh.Provider> : <Overview answer={answer} onOpen={setPair} />}
+              </Refresh.Provider> : <Overview answer={answer} onOpen={setPair}
+                files={<PairExport key={currency.currency_view ?? ''} companies={companies} version={version} currency={currency}
+                  onRefresh={refresh} />} />}
             </Eur.Provider>)}</Answer>}
     </>
   );
@@ -265,7 +303,7 @@ function Report({ companies, groupEur, onGroupEurChange, preferences }) {
 const NOTES = notesFor('intercompany');
 const DEFINITION = [
   { label: 'Whose books', text: 'A company pair shows what each company booked. You see the book of each company you hold.' },
-  { label: 'Not shown', text: "Whether a price is arm's length, why two books differ, or that cash left the bank. Export is not available yet." },
+  { label: 'Not shown', text: "Whether a price is arm's length, why two books differ, or that cash left the bank." },
 ];
 
 const CURRENCIES = {

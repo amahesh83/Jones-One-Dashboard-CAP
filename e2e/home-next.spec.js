@@ -84,7 +84,7 @@ test('one company shows its own amounts, and an amount opens the report for the 
   expect(calls.invoiced[0]).toContain("companies='T001'");
   await figure(page, 'paid').getByRole('button', { name: 'About Paid' }).click();
   const about = page.getByRole('dialog', { name: 'Paid' });
-  await expect(about).toContainText('Vendor cash payments');
+  await expect(about).toContainText('Supplier cash payments');
   await expect(about).toContainText('Event month');
   await expect(about).toContainText('42');
   await about.getByRole('button', { name: 'Close' }).click();

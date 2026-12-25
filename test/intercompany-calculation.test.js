@@ -72,6 +72,22 @@ test('input that cannot be right stops the calculation', () => {
   assert.throws(one({}, { items: [item('5100000001'), item('5100000001')] }), /listed twice/);
 });
 
+test('a paid line is dated by its payment document, and says so when that document is not there', () => {
+  const dates = (payment) => calculateIntercompany(input({
+    headers: [header('5100000001', '2025-01-10'), ...payment], items: [item('5100000001', { clearing_document: 'C1' })],
+    ledger: lines('5100000001', '400000'), paid: [paid('5100000001', '1500000001')],
+  })).lines.filter((line) => line.figure === 'PAID').map((line) => [line.posting_date, line.rate_date]);
+  assert.deepEqual(dates([header('1500000001', '2025-03-01', { type: 'KZ', rate_date: '2025-02-27' })]), [['2025-03-01', '2025-02-27']]);
+  assert.deepEqual(dates([]), [['', '']]); // never the date of the invoice
+  // Posted in February, counted by Paid in March: still the payment.
+  assert.deepEqual(dates([header('1500000001', '2025-02-20', { type: 'KZ' })]), [['2025-02-20', '2025-02-20']]);
+  // The same number in several years: the month chooses, else the latest one posted before it.
+  const years = [header('1500000001', '2024-03-05', { year: '2024', type: 'KZ' }), header('1500000001', '2025-02-20', { type: 'KZ' }),
+    header('1500000001', '2026-01-05', { year: '2026', type: 'KZ' })];
+  assert.deepEqual(dates(years), [['2025-02-20', '2025-02-20']]);
+  assert.deepEqual(dates([...years, header('1500000001', '2025-03-07', { year: '2027', type: 'KZ' })]), [['2025-03-07', '2025-03-07']]);
+});
+
 test('a Paid line with no item stops the calculation', () => {
   assert.throws(() => calculateIntercompany(input({
     headers: [header('5100000001', '2025-01-10')], items: [item('5100000001')], paid: [paid('1500000001')],

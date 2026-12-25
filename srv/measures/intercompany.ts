@@ -129,6 +129,17 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
   const companies = new Map(input.companies.map((row) => [row.company, row]));
   const partners = new Map(input.partners.map((row) => [partnerKey(row.side, row.number), row]));
   const headers = new Map(input.headers.map((row) => [documentKey(row), row]));
+  // A payment, or its reversal, is found by company and number; the month only chooses between years.
+  const payments = new Map<string, Header[]>();
+  for (const row of input.headers) addTo(payments, `${row.company}/${row.document}`, row);
+  const paymentOf = (company: string, document: string, month: string): Header | undefined => {
+    const found = payments.get(`${company}/${document}`) ?? [];
+    if (found.length < 2) return found[0];
+    const posted = (row: Header) => row.posting_date.slice(0, 7);
+    // Paid can count a payment in a later month than its posting: then the latest one not after that month.
+    return found.find((row) => posted(row) === month) ??
+      found.filter((row) => posted(row) < month).sort((a, b) => (a.posting_date < b.posting_date ? 1 : -1))[0];
+  };
   const ledger = new Map<string, LedgerLine[]>();
   for (const row of input.ledger) addTo(ledger, documentKey(row), row);
   const orderAccounts = new Map<string, Set<string>>();
@@ -244,12 +255,12 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     if (item.debit_credit !== 'S' && item.debit_credit !== 'H') throw new Error('Intercompany debit/credit indicator must be S or H');
 
     const add = (figure: Figure, amount: string, local_amount: string, month: string, event_document: string,
-      nature: LineNature): number => lines.push({
+      nature: LineNature, dated: Pick<Header, 'posting_date' | 'rate_date'> = header): number => lines.push({
       company: item.company, document: item.document, year: item.year, item: item.item, partner_company: partner.company,
       partner_number: number, side: item.side, state: partner.state, figure, ...nature,
       type: header.type, route: nature.nature === 'MIGRATION' ? 'MIGRATION' : bookingRoute(header.awtyp, header.type),
       currency: item.currency, amount, local_currency: company.currency, local_amount, month, event_document,
-      posting_date: header.posting_date, rate_date: header.rate_date, order: item.order, reference: header.reference,
+      posting_date: dated.posting_date, rate_date: dated.rate_date, order: item.order, reference: header.reference,
       cross_company_number: header.cross_company_number, header_text: header.header_text,
       clearing_document: item.clearing_document,
     }) - 1;
@@ -261,8 +272,12 @@ export function calculateIntercompany(input: IntercompanyInput): IntercompanyRes
     if (paid) {
       const nature = paymentNatureOf(item);
       for (const event of paid) {
+        // Paid lines are dated by the payment document, or by its reversal; its translation date gives the EUR rate.
+        // A payment that is not in the load gives no date: never the date of the invoice.
+        const payment = event.event_document === item.document ? header
+          : paymentOf(item.company, event.event_document, event.month) ?? { posting_date: '', rate_date: '' };
         add('PAID', toFixedDecimal(parseDecimal(event.amount), places(event.currency)),
-          toFixedDecimal(parseDecimal(event.local_amount), places(company.currency)), event.month, event.event_document, nature);
+          toFixedDecimal(parseDecimal(event.local_amount), places(company.currency)), event.month, event.event_document, nature, payment);
       }
     } else if (item.special_gl) {
       own('SPECIAL_GL', natureOf(item, header));

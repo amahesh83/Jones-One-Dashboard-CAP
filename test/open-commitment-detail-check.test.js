@@ -1,96 +1,18 @@
 // Conditions P1 to P7 of docs/drill-down-pilot-contract.md, with every completeness, swapped-line and pairing case of
-// its section 8. The published rows are written by hand, so that each case can damage exactly one thing.
-// Synthetic data only.
+// its section 8, on the hand-written pair of detail-fixture.js. P8 and the kept proof are tested in
+// open-commitment-line-proof.test.js. Synthetic data only.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import cds from '@sap/cds';
-import { detailCheckReport } from '../load/detail-check-report.ts';
-import { failedCondition } from '../srv/open-commitment-detail-check.ts';
+import { failedCondition, proveLines } from '../srv/open-commitment-detail-check.ts';
+import { BUSINESS_DATE, db, LOCAL, published as fixture } from './detail-fixture.js';
 
-const { SELECT, INSERT, UPDATE, DELETE } = cds.ql;
-const model = await cds.load('db');
-const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
-db.model = cds.compile.for.nodejs(model);
-
-const BUSINESS_DATE = '2025-12-31';
-const LOCAL = 'GBP';
-// Order, company, currency, order date, days to the business date, band, open amount. The local amount is twice it.
-// C is a return. A and B are worth the same in two bands, C and D cancel out, E differs from A only in currency, and
-// G only in company.
-const ORDERS = [
-  ['A', 'S001', 'USD', '2025-12-20', 11, '0-30', 100],
-  ['B', 'S001', 'USD', '2025-11-01', 60, '31-60', 100],
-  ['C', 'S001', 'USD', '2025-12-20', 11, '0-30', -40],
-  ['D', 'S001', 'USD', '2025-12-25', 6, '0-30', 40],
-  ['E', 'S001', 'EUR', '2025-12-20', 11, '0-30', 100],
-  ['F', 'S001', 'USD', '2025-12-20', 11, '0-30', 70],
-  ['G', 'S002', 'USD', '2025-12-20', 11, '0-30', 100],
-].map(([document_key, company_code, currency, document_date, age_days, bucket, open]) =>
-  ({ document_key, company_code, currency, document_date, age_days, bucket, open }));
-
-const summed = (rows, key) => {
-  const groups = new Map();
-  for (const row of rows) {
-    const id = JSON.stringify(key(row));
-    const group = groups.get(id) ?? { ...key(row), lines: 0, total: 0 };
-    group.lines += 1;
-    group.total += row.amount;
-    groups.set(id, group);
-  }
-  return [...groups.values()];
-};
-
-let version = 0;
-
-/** A new load holding the given orders, published as one version of each measure. */
-async function published(orders = ORDERS) {
-  const load_id = randomUUID();
-  version += 1;
-  const own = version;
-  const raw = { load_id, source: 'synthetic', MANDT: '300' };
-  const companies = [...new Set(orders.map((order) => order.company_code))];
-  await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: '300', loaded_at: new Date().toISOString() }));
-  await db.run(INSERT.into('jod.raw.T001').entries(companies.map((BUKRS) => ({ ...raw, BUKRS, WAERS: LOCAL, BUTXT: `Synthetic ${BUKRS}` }))));
-  await db.run(INSERT.into('jod.raw.EKKO').entries(orders.map((order) => ({ ...raw, EBELN: order.document_key,
-    BUKRS: order.company_code, BSTYP: 'F', WAERS: order.currency, BEDAT: order.document_date.replaceAll('-', '') }))));
-  await db.run(INSERT.into('jod.raw.EKPO').entries(orders.map((order) => ({ ...raw, EBELN: order.document_key,
-    EBELP: '00010', RETPO: order.open < 0 ? 'X' : '' }))));
-  await db.run(INSERT.into('jod.core.CommitmentAgeingLines').entries(orders.map((order) => ({ load_id,
-    company_code: order.company_code, document_key: order.document_key, line_key: '00010', category: 'PO',
-    currency_document: order.currency, currency_local: LOCAL, document_date: order.document_date,
-    age_days: order.age_days, bucket: order.bucket, open_document: String(order.open), open_local: String(order.open * 2) }))));
-
-  const rows = orders.flatMap((order) => [
-    { ...order, basis: 'DOCUMENT', amount: order.open },
-    { ...order, basis: 'LOCAL', currency: LOCAL, amount: order.open * 2 },
-  ]);
-  const key = ({ company_code, basis, currency }) => ({ load_id, company_code, basis, currency, category: 'PO' });
-  await db.run(INSERT.into('jod.core.CommitmentAgeingGroups').entries(summed(rows, (row) => ({ ...key(row), bucket: row.bucket }))
-    .map(({ total, ...group }) => ({ ...group, open_commitment: String(total) }))));
-  // S001 also has a yen group of exactly zero with no line: the real zero.
-  await db.run(INSERT.into('jod.core.OpenCommitmentGroups').entries([...summed(rows, key),
-    { load_id, company_code: 'S001', basis: 'DOCUMENT', currency: 'JPY', category: 'PO', lines: 0, total: 0 }]
-    .map(({ total, lines, ...group }) => ({ ...group, open_commitment: String(total), line_count: lines }))));
-  await db.run(INSERT.into('jod.core.CommitmentAgeingCoverage').entries(companies.map((company_code) => ({ load_id,
-    company_code, business_date: BUSINESS_DATE, time_zone: 'Europe/London', metric_revision: 'commitment-ageing-v1',
-    max_lookback_days: 730, categories: '["PO"]', included_states: '["ACTIVE"]',
-    included_lines: orders.filter((order) => order.company_code === company_code).length,
-    lines_outside_window: 0, lines_truncated: false }))));
-  await db.run(INSERT.into('jod.mart.Versions').entries(['open-commitment', 'commitment-ageing'].map((measure) => ({
-    measure, version: own, load_id, status: 'checked', problem: '', staged_at: new Date().toISOString() }))));
-
-  const clicked = { company_code: 'S001', basis: 'DOCUMENT', currency: 'USD', category: 'PO',
-    open: { version: own, load_id }, ageing: { version: own, load_id } };
-  return {
-    load_id,
-    clicked,
-    check: (over = {}) => failedCondition(db, { ...clicked, ...over }),
-    line: (document_key, set) => db.run(UPDATE('jod.core.CommitmentAgeingLines').set(set).where({ load_id, document_key })),
-    lineOf: async (document_key) => (await db.run(SELECT.from('jod.core.CommitmentAgeingLines').where({ load_id, document_key })))[0],
-    change: (entity, set, where = {}) => db.run(UPDATE(entity).set(set).where({ load_id, ...where })),
-    drop: (entity, where) => db.run(DELETE.from(entity).where({ load_id, ...where })),
-  };
+// Every condition for one clicked group: P1 to P5 as a request checks them, then P6 to P8 from the proof.
+async function published(orders) {
+  const load = await fixture(orders);
+  return { ...load, check: async (over = {}) => {
+    const group = { ...load.clicked, ...over };
+    return (await failedCondition(db, group)) ?? (await proveLines(db, group)).failed;
+  } };
 }
 
 /** Each of the two lines takes the other's values of the named fields. */
@@ -257,7 +179,10 @@ test('P6: each age at the edge of a band passes in its own band, and nothing old
     currency: 'USD', document_date, age_days, bucket, open: 100 });
   for (const [age, band] of [[0, '0-30'], [30, '0-30'], [31, '31-60'], [60, '31-60'], [61, '61-90'], [90, '61-90'],
     [91, '91+'], [730, '91+']]) {
-    assert.equal(await (await published([order(age, band)])).check(), null, `age ${age}`);
+    const load = await published([order(age, band)]);
+    // The proof walks the orders of the load's year, so the load is of the order's year.
+    await load.change('jod.load.LoadHeader', { year: order(age, band).document_date.slice(0, 4) });
+    assert.equal(await load.check(), null, `age ${age}`);
   }
   for (const [name, line] of [
     ['one day older than the window', order(731, '91+')],
@@ -289,12 +214,6 @@ test('P7: a missing company currency, or a row of another source or client, neve
   }
 });
 
-test('two different amounts swapped inside one band are not seen here: the page finds them row by row', async () => {
-  const load = await published();
-  await swap(load, 'A', 'F', ['open_document', 'open_local']);
-  assert.equal(await load.check(), null);
-});
-
 test('a company with more than 5,000 lines passes with all of them, and not with one short', async () => {
   const many = Array.from({ length: 5001 }, (_, i) => ({ document_key: String(1_000_000 + i), company_code: 'S001',
     currency: 'USD', document_date: '2025-12-20', age_days: 11, bucket: '0-30', open: 1 }));
@@ -302,26 +221,4 @@ test('a company with more than 5,000 lines passes with all of them, and not with
   assert.equal(await load.check(), null);
   await load.drop('jod.core.CommitmentAgeingLines', { document_key: '1005000' });
   assert.equal(await load.check(), 'P3');
-});
-
-test('the DEV report gives pass or fail, line counts and times for each company, and no amount or number', async () => {
-  const load = await published();
-  await load.line('A', { bucket: '31-60' });
-  for (const measure of ['open-commitment', 'commitment-ageing']) {
-    await db.run(cds.ql.UPSERT.into('jod.mart.Active').entries({ measure, version: load.clicked.open.version,
-      changed_at: new Date().toISOString() }));
-  }
-  const printed = [];
-  // Any other statement than a read would be refused here.
-  const reads = { run: (query) => {
-    assert.ok(query.SELECT, 'the report only reads');
-    return db.run(query);
-  } };
-  assert.equal(await detailCheckReport(reads, (line) => printed.push(line)), true);
-  const [head, first, second] = printed.map((line) => line.replace(/(?<=slowest |all )\d+/g, 'n'));
-  assert.equal(head, `Open Commitment version ${load.clicked.open.version}, Commitment Ageing version ${load.clicked.open.version}`);
-  // The two groups that hold the damaged line fail its band sums; the euro and the zero yen group reach P6 and see it there.
-  assert.equal(first, 'S001  fail P4 P6 (4 of 4 checks)  lines stored 6, published 6  ms per check: slowest n, all n');
-  assert.equal(second, 'S002  pass (2 checks)  lines stored 1, published 1  ms per check: slowest n, all n');
-  assert.equal(printed.length, 3);
 });

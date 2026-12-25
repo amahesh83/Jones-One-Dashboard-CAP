@@ -26,7 +26,7 @@ async function mockInformation(page, overrides = {}) {
 async function openInformation(page) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  await page.getByRole('button', { name: 'Help and definitions' }).click();
+  await page.getByRole('button', { name: 'Information and definitions' }).click();
   return page.getByRole('region', { name: 'Information reference' });
 }
 
@@ -78,7 +78,7 @@ test('Information is global, uses only the three service responses, and preserve
   await expect(dialog.getByRole('button', { name: /Choose report scope/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: /Information/ })).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await page.getByRole('link', { name: 'All reports' }).click();
+  await page.getByRole('link', { name: 'Reports' }).click();
   // Wait for the navigation itself to settle: the hashchange handler closes
   // the palette, so reopening it before the Reports library renders races
   // that pending handler and the dialog is torn down mid-fill/click.

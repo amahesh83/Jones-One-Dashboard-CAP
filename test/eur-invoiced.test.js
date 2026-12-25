@@ -8,6 +8,7 @@ import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildFiscalPeriods, calendarMonthPeriods } from '../srv/core-fiscal.ts';
 import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
 import { publishInvoiced, stageInvoiced } from '../srv/publish.ts';
+import { eurFigures } from '../srv/eur-figures.ts';
 import { CONTROLS, grant, startServer } from './server.js';
 
 const viewer = { roles: ['DASH_Viewer'] };
@@ -491,4 +492,33 @@ test('a purchase order invoice is a migration entry by its accounting document, 
   assert.deepEqual((await total('bob', 'headline')).body.totals.map((row) => row.company_code), ['S001', 'S001']);
   assert.deepEqual(await entries(total('bob', 'headline')), [['S001', 'DOCUMENT', 1], ['S001', 'LOCAL', 1]]);
   assert.deepEqual(await entries(inEur('bob', 'headline')), [['S001', 'EUR', 1]]);
+});
+
+test('a line that needs no rate counts under no rate used and no rate date', async () => {
+  assert.equal((await set('EURX')).status, 204);
+  // JPY quoted from EUR, and only the line of S002, posted on the 5th, is in JPY: its rate and its date show in the
+  // notes as long as it has an amount.
+  const at = await publish({
+    prepare: async (load_id) => {
+      await db.run(DELETE.from('jod.raw.TCURR').where({ load_id, KURST: 'EURX', FCURR: 'JPY' }));
+      await db.run(INSERT.into('jod.raw.TCURR').entries({
+        load_id, source: 'synthetic', MANDT: '300', KURST: 'EURX', FCURR: 'EUR', TCURR: 'JPY', GDATU: gdatu('20260101'),
+        UKURS: '160', FFACT: 1, TFACT: 1,
+      }));
+      await db.run(INSERT.into('jod.raw.TCURV').entries({ load_id, source: 'synthetic', MANDT: '300', KURST: 'EURX', XINVR: 'X' }));
+    },
+  });
+  const [{ load_id }] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced', version: at }));
+  const notes = async () => {
+    const { eur } = (await inEur('bob', 'headline')).body;
+    const { note } = await eurFigures(db, { view: 'jod.core.InvoiceLines', stored: true, measure: 'invoiced', load_id,
+      rate_type: 'EURX', where: { load_id, company_code: 'S002' } });
+    return [[eur.from_eur, eur.posting_date_lines], [note.from_eur, note.oldest_rate, note.posting_date_lines]];
+  };
+  assert.deepEqual(await notes(), [[['JPY'], 3], [['JPY'], '2026-01-01', 1]]);
+  // The line as a build stores a line of zero. The rate of its currency and date stays stored.
+  const zero = Object.fromEntries(['eur_eurx', 'eur_m', 'eur_p'].flatMap((column) => [[column, '0.00'],
+    [`${column}_reason`, 'no_rate_needed']]));
+  await db.run(UPDATE('jod.core.InvoiceLines').set(zero).where({ load_id, company_code: 'S002' }));
+  assert.deepEqual(await notes(), [[[], 2], [[], null, 0]]);
 });

@@ -165,6 +165,12 @@ test('a company with nothing left shows 0.00 EUR, as it shows zero in its own cu
   assert.deepEqual(cells(totals), [['S003', 'ready', '10.00', 2, 3, 0], ['S004', 'ready', '0.00', 1, 2, 0]]);
   assert.deepEqual((await groups('bob')).map((row) => [row.company_code, Number(row.amount_eur), row.eur_status]),
     [['S003', 10, 'ready'], ['S004', 0, 'ready']]);
+  // Its zero lines say that they needed no rate, are not missing one, and name none.
+  const zero = (await lines('bob')).filter((row) => row.company_code === 'S004');
+  assert.ok(zero.length > 0);
+  for (const row of zero) {
+    assert.deepEqual([Number(row.amount_eur), row.eur_status, row.missing_reason, row.rate], [0, 'no_rate_needed', null, null]);
+  }
 });
 
 test('a share that no longer adds up to its line holds EUR back, and company currency is still published', async () => {

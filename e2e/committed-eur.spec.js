@@ -1,0 +1,137 @@
+// Committed in group currency EUR (decision 37). The answers are made up and shaped as srv/committed-service.cds gives
+// them: the server alone converts and adds.
+import { expect, test } from '@playwright/test';
+import axe from 'axe-core';
+
+const COMPANY = { version: 3, readiness: 'ready', covered_from: '2025-01-01', covered_to: '2025-12-31', totals: [], not_published: [] };
+
+function eurAnswer({ rateType = 'EURX', incomplete = false } = {}) {
+  const cell = (state, total, lines, missing = 0) => ({ state, total, lines, lines_without_rate: missing });
+  return {
+    ...COMPANY,
+    eur: {
+      rate_type: rateType, date_rule: 'order date', posting_date_lines: 0, oldest_rate: '2025-01-02', used_types: [], from_eur: [],
+      ...(incomplete ? cell('incomplete', '1234.50', 3, 1) : cell('ready', '4321.00', 3)),
+      companies: [
+        { company_code: 'S001', ...cell('ready', '1234.50', 2) },
+        { company_code: 'S002', ...(incomplete ? cell('none', null, 1, 1) : cell('ready', '3086.50', 1)) },
+      ],
+      not_converted: incomplete ? [
+        { company_code: 'S002', currency: 'NOK', amount: '900.00', lines: 1, reason: 'no_rate' },
+        { company_code: '', currency: 'NOK', amount: '900.00', lines: 1, reason: 'no_rate' },
+      ] : [],
+    },
+  };
+}
+
+const LINES = [
+  { version: 3, company_code: 'S001', document_date: '2025-03-02', document_key: 'PO-TEST-1', line_key: '00010', category: 'order', rate_type: 'EURX', amount_eur: '1234.50', currency: 'EUR', eur_status: 'converted', original_amount: '9200.00', original_currency: 'DKK', eur_date: '2025-03-02' },
+  { version: 3, company_code: 'S002', document_date: '2025-03-01', document_key: 'PO-TEST-2', line_key: '00010', category: 'order', rate_type: 'EURX', amount_eur: null, currency: 'EUR', eur_status: 'missing_rate', original_amount: '900.00', original_currency: 'NOK', eur_date: '2025-03-01' },
+];
+
+// The first rows of Committed in company currency, and the EUR answers.
+async function serve(page, { eur = () => ({ json: eurAnswer() }), lines = () => ({ json: { value: LINES, '@odata.count': '2' } }), seen = [] } = {}) {
+  await page.route('**/odata/v4/committed/Lines?**', (route) => route.fulfill({
+    json: { value: [{ version: 3, company_code: 'S001', document_date: '2025-03-02', document_key: 'PO-TEST-1', line_key: '00010', category: 'order', amount_document: '9200.00', currency_document: 'DKK', amount_local: '9200.00', currency_local: 'DKK' }] },
+  }));
+  await page.route('**/odata/v4/committed/summary**', (route) => {
+    seen.push(decodeURIComponent(route.request().url()));
+    return route.fulfill(eur());
+  });
+  await page.route('**/odata/v4/committed/LinesEur**', (route) => {
+    seen.push(decodeURIComponent(route.request().url()));
+    return route.fulfill(lines());
+  });
+}
+
+async function openAll(page) {
+  await page.goto('/#/report/committed');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByRole('radio', { name: 'All companies' }).check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+}
+
+const report = (page) => page.getByRole('region', { name: 'Committed report' });
+const choose = (page, name) => page.getByRole('group', { name: 'Currency' }).getByRole('button', { name }).click();
+
+test('Group EUR shows the server’s figures with their rate, and the choice is in the address and stays', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const seen = [];
+  await serve(page, { seen });
+  await openAll(page);
+  await choose(page, 'Group EUR');
+
+  await expect(page).toHaveURL(/#\/report\/committed\?currency=EUR$/);
+  await expect(page.getByRole('region', { name: 'Report filters' })).toContainText('Group EUR');
+  await expect(page.getByText('EUR, rate type EURX, order date', { exact: true })).toBeVisible();
+  await expect(page.getByText('Simple sum of the companies. Trade between group companies is not removed.')).toBeVisible();
+  await expect(page.getByText('Committed, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  const companies = page.getByRole('region', { name: 'Committed in EUR by company' });
+  await expect(companies.getByRole('row', { name: /S002/ })).toContainText(/3,086\.50/);
+  const rows = page.getByRole('region', { name: 'Committed rows' }).first();
+  await expect(rows.getByRole('row', { name: /PO-TEST-1/ })).toContainText(/EUR\s?1,234\.50.*9,200\.00.*DKK.*EURX/);
+  // A line without a rate has no EUR amount: not zero, and not the original amount under a EUR heading.
+  await expect(rows.getByRole('row', { name: /PO-TEST-2/ })).toContainText('No EUR rate');
+  expect(seen.find((url) => url.includes('LinesEur'))).toContain('expected_rate_type=EURX');
+  await expect(page.getByRole('columnheader', { name: /Document amount/ })).toHaveCount(0);
+  await page.addScriptTag({ content: axe.source });
+  const violations = await page.evaluate(async () => (await window.axe.run(document.querySelector('.committed-report'))).violations
+    .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(', ')}`));
+  expect(violations).toEqual([]);
+
+  // Another page of the app has no EUR yet and says so; coming back, the choice is still there.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/paid'; });
+  await expect(page.getByRole('note').filter({ hasText: 'Group EUR is not on this page yet' })).toBeVisible();
+  await expect(page).not.toHaveURL(/currency=EUR/);
+  await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });
+  await expect(page).toHaveURL(/currency=EUR/);
+  await choose(page, 'Company currency');
+  await expect(page).not.toHaveURL(/currency=EUR/);
+  await expect(page.getByRole('columnheader', { name: /Document amount/ })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a total with a missing rate is marked incomplete and names what is not converted', async ({ page }) => {
+  await serve(page, { eur: () => ({ json: eurAnswer({ incomplete: true }) }) });
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  const figure = page.getByText('Committed, group currency EUR').locator('..');
+  await expect(figure).toContainText('Incomplete');
+  await expect(figure).toContainText(/Not converted: NOK\s?900\.00 \(1 line\), no EURX rate/);
+  const row = page.getByRole('region', { name: 'Committed in EUR by company' }).getByRole('row', { name: /S002/ });
+  await expect(row).toContainText('No EUR rate');
+});
+
+for (const [code, words] of [['EurNotAvailable', 'EUR is available after the next load'], ['EurHeldBack', 'EUR is held back: a check failed']]) {
+  test(`${code}: Group EUR cannot be chosen, and an address that asks for it shows the reason and no figure`, async ({ page }) => {
+    await serve(page, { eur: () => ({ status: 424, json: { error: { code, message: words } } }) });
+    await openAll(page);
+    const button = page.getByRole('group', { name: 'Currency' }).getByRole('button', { name: 'Group EUR' });
+    await expect(button).toBeDisabled();
+    await expect(page.locator('.eur-reason')).toHaveText(words);
+    await page.evaluate(() => { globalThis.location.hash = '#/report/committed?currency=EUR'; });
+    await expect(report(page)).toContainText('No figure is shown in Group EUR');
+    await expect(page.getByRole('columnheader', { name: /amount/ })).toHaveCount(0);
+    await expect(page.getByText('PO-TEST-1')).toHaveCount(0);
+    await choose(page, 'Company currency');
+    await expect(page.getByRole('columnheader', { name: /Document amount/ })).toBeVisible();
+  });
+}
+
+test('when the rate type has been changed the report is read again and says so', async ({ page }) => {
+  let rateType = 'EURX';
+  await serve(page, {
+    eur: () => ({ json: eurAnswer({ rateType }) }),
+    lines: () => {
+      if (rateType === 'M') return { json: { value: LINES.map((row) => ({ ...row, rate_type: 'M' })), '@odata.count': '2' } };
+      rateType = 'M';
+      return { status: 409, json: { error: { code: 'RateTypeChanged', message: 'The EUR rate type was changed to M. Figures were refreshed.' } } };
+    },
+  });
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(page.getByRole('status').filter({ hasText: 'The EUR rate type was changed to M' })).toBeVisible();
+  await expect(page.getByText('EUR, rate type M, order date', { exact: true })).toBeVisible();
+});

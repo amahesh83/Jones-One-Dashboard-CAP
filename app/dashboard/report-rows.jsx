@@ -38,7 +38,7 @@
 //   rowKey, sortSpec ({ allowed, tieBreakers, defaultField, defaultDirection,
 //     fieldTypes, labels }), sort/onSortChange (controlled) or defaultSort,
 //     filterFields, filters/onApplyFilters/onClearFilters, paged, blocked,
-//     blockedMessage, emptyMessage, loadingMessage, errorMessage, onRefresh,
+//     blockedMessage, emptyMessage, loadingMessage, errorMessage, onRefresh, onError (told of a failed read),
 //     onOpenRow, drillLabel, drillAriaLabel, drillIdentifier, onShowAllRows,
 //     pageSizes, defaultPageSize, loadedSearch, searchPlaceholder.
 //   Keyboard/focus: headers expose aria-sort; drill buttons open the row and
@@ -186,6 +186,7 @@ export function ReportRows({
   loadingMessage = 'Loading rows…',
   errorMessage = 'Rows could not be loaded',
   onRefresh,
+  onError,
   onOpenRow,
   onShowAllRows,
   pageSizes = PAGE_SIZES,
@@ -265,6 +266,8 @@ export function ReportRows({
   // The page's request function is new on every render; what it depends on is in the keys below.
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   const blockedKey = blocked ? `blocked:${blockedMessage ?? ''}` : null;
   const url = blocked || source ? null : buildRowsQuery({
@@ -330,6 +333,7 @@ export function ReportRows({
       } catch (error) {
         if (error?.name === 'AbortError' || controller.signal.aborted || seq !== seqRef.current) return;
         setState({ key: stateKey, status: 'error', rows: [], total: null, more: false, error });
+        onErrorRef.current?.(error);
       }
     };
     load();

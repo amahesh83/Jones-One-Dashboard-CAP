@@ -14,6 +14,9 @@ import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { noStop } from '../../sentence.js';
 import { usePinned } from '../../use-pinned.js';
+import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
+import { EurCompanies, EurFigure, eurColumns, eurReason, useEurSummary } from './eur.jsx';
 
 // Committed inside ReportFrame: a bounded metadata read establishes the live
 // version, the company/currency filter options and the document-date scope;
@@ -23,7 +26,8 @@ import { usePinned } from '../../use-pinned.js';
 // Lines rows are re-queried on the server with a company_code predicate while
 // the summary scope stays put. Committed has no headline total of its own:
 // signed document and local amounts stay on each row in their own currency,
-// and nothing is summed in the browser.
+// and nothing is summed in the browser. In Group EUR the server gives the
+// total, the company figures and each line's EUR amount (./eur.jsx).
 const SERVICE = 'odata/v4/committed/';
 const COMMITTED_NOTES = notesFor('committed');
 const PROBE_ROWS = 200;
@@ -49,6 +53,17 @@ const LINES_SORT = {
   fieldTypes: { document_date: 'date', amount_document: 'amount', amount_local: 'amount' },
   labels: Object.fromEntries(LINES_COLUMNS.map(({ key, label }) => [key, label])),
 };
+const EUR_SORT = {
+  allowed: ['company_code', 'document_date', 'document_key', 'line_key', 'category', 'amount_eur', 'original_amount',
+    'original_currency', 'rate_type', 'eur_date'],
+  tieBreakers: ORDER,
+  defaultField: 'document_date',
+  defaultDirection: 'desc',
+  fieldTypes: { document_date: 'date', eur_date: 'date', amount_eur: 'amount', original_amount: 'amount' },
+  labels: Object.fromEntries(eurColumns().map(({ key, label }) => [key, label])),
+};
+const EUR_VALUATION = 'Signed PO and scheduling agreement line values, each converted to EUR by the server at its order date, '
+  + 'with returns negated. A line without a rate has no EUR amount and is not counted as zero.';
 const LINES_FILTER_HINT = 'Company and currency filters match the Lines entity fields '
   + 'company_code, currency_document and currency_local. Document and local amounts '
   + 'stay separate in their own currencies.';
@@ -126,19 +141,21 @@ function rowsFilterFields(probe, view, slice) {
   ];
 }
 
-function Exports({ view, period, version, generationRef, onError }) {
+function Exports({ view, period, version, rateType, generationRef, onError }) {
   const exporting = useExportRun();
   async function download(format) {
     const startedGeneration = generationRef.current;
     try {
-      const response = await request(`${SERVICE}exportLines(companies=${text(view.companies)},date_from='${period.from}',date_to='${period.to}',format='${format}',expected_version=${version})`);
+      // In EUR the file is the EUR lines, held to the rate type on screen.
+      const eurType = rateType ? `,expected_rate_type=${text(rateType)}` : '';
+      const response = await request(`${SERVICE}${rateType ? 'exportLinesEur' : 'exportLines'}(companies=${text(view.companies)},date_from='${period.from}',date_to='${period.to}',format='${format}',expected_version=${version}${eurType})`);
       if (generationRef.current !== startedGeneration) return;
       const blob = await response.blob();
       if (generationRef.current !== startedGeneration) return;
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `jod_committed_v${version}.${format}`;
+      link.download = `jod_committed_${rateType ? 'eur_' : ''}v${version}.${format}`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (failure) {
@@ -153,7 +170,7 @@ function Exports({ view, period, version, generationRef, onError }) {
   </div>;
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPreferences, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('committed');
   const origin = useDataOrigin('committed');
   const [probe, setProbe] = useState(null);
@@ -169,13 +186,24 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   } : null));
   const [rowFilters, setRowFilters] = useState({});
   const [rowsSort, setRowsSort] = useState(() => normalizeSort(null, LINES_SORT));
+  const [eurSort, setEurSort] = useState(() => normalizeSort(null, EUR_SORT));
+  const [rateChanged, setRateChanged] = useState(false);
   const generationRef = useRef(0);
   const period = documentDateScope(view);
   const effectiveSlice = slice && slice.companies === view.companies
     && scopedRouteCompany(slice.company_code, view.companies) === slice.company_code
     ? slice
     : null;
-  const filterFields = rowsFilterFields(probe, view, effectiveSlice);
+  const eurSummary = useEurSummary(view, period, reload);
+  const eur = groupEur ? eurSummary.data?.eur : null;
+  // What the page is drawn from: the EUR summary, or the first rows in company currency. No version, no rows.
+  const data = !groupEur ? probe : eurSummary.data ? {
+    version: eur.lines ? eurSummary.data.version : null,
+    companies: (eur.companies ?? []).map((row) => row.company_code),
+  } : null;
+  const allFields = rowsFilterFields(data, view, effectiveSlice);
+  // EUR rows are not filtered by the two currency fields, which they do not have.
+  const filterFields = groupEur ? allFields.slice(0, 1) : allFields;
 
   useEffect(() => {
     const nextTab = routeTabFromValue(routeTab);
@@ -209,6 +237,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const controller = new AbortController();
     setProbe(null);
     setError(null);
+    // In Group EUR nothing in company currency is read or shown.
+    if (groupEur) return () => controller.abort();
     if (period?.invalid) {
       setError(Object.assign(new Error('Choose a complete, forward-moving dashboard date range for PO document dates.'), { code: 'InvalidDateRange' }));
       return () => controller.abort();
@@ -222,11 +252,18 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       }
     });
     return () => controller.abort();
-  }, [view, reload]);
+  }, [view, reload, groupEur]);
+  useEffect(() => { setRowFilters({}); setRateChanged(false); }, [groupEur]);
   useEffect(() => () => { generationRef.current += 1; }, []);
 
   function handleError(failure, generation = generationRef.current) {
     if (generation !== generationRef.current) return;
+    // Another rate type by now: everything is read again, so that two types are never on one page.
+    if (failure?.code === 'RateTypeChanged') {
+      reloadReport();
+      setRateChanged(true);
+      return;
+    }
     if (isVersionConflict(failure)) generationRef.current += 1;
     setError(failure);
     if (isVersionConflict(failure)) setProbe(null);
@@ -234,6 +271,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   function reloadReport() {
     generationRef.current += 1;
+    setRateChanged(false);
     setSlice(null);
     setRowFilters({});
     setError(null);
@@ -243,7 +281,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }
 
   function applyCompanySlice(companyCode) {
-    if (probe?.version === null || probe?.version === undefined) return;
+    if (data?.version === null || data?.version === undefined) return;
     const allowed = scopedRouteCompany(companyCode, view.companies);
     if (!allowed) return;
     const next = {
@@ -268,17 +306,23 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     : period ? `${datedText(period.from)} to ${datedText(period.to)} inclusive`
       : 'All available PO document dates (no dashboard date range selected)';
   const companyOptions = view.companies === 'all'
-    ? (probe?.companies ?? [])
+    ? (data?.companies ?? [])
     : view.companies.split(',');
-  const failurePanel = error
-    ? panelStateForFailure(error, {
+  const eurError = groupEur ? eurSummary.error : null;
+  const eurRefused = eurError?.code === 'EurNotAvailable' || eurError?.code === 'EurHeldBack';
+  const shownError = error ?? (eurRefused ? null : eurError);
+  const failurePanel = shownError
+    ? panelStateForFailure(shownError, {
       subject: 'Committed rows',
       versionMessage: 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld.',
-      fallback: `Committed rows could not be loaded or exported: ${noStop(error.message)}.`,
+      fallback: `Committed rows could not be loaded or exported: ${noStop(shownError.message)}.`,
       retryLabel: 'Refresh report',
     })
     : null;
-  const status = failurePanel ? (
+  const status = eurRefused ? (
+    <ReportStatePanel state="unsupported" title={eurReason(eurError)}
+      reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
+  ) : failurePanel ? (
     <ReportStatePanel
       state={failurePanel.state}
       title={failurePanel.title}
@@ -287,14 +331,23 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       retryLabel={failurePanel.retryLabel}
       skeleton="panel"
     />
-  ) : !probe ? <ReportStatePanel state="loading" skeleton="table" /> : null;
+  ) : !data ? <ReportStatePanel state="loading" skeleton="table" /> : null;
   const scopeBar = (
     <section className="committed-intro" aria-label="Applied scope">
       <p className="committed-synthetic">{originText(origin, 'Synthetic calculation · Finance approval pending · not reconciled to SAP', 'Finance approval pending · not reconciled to SAP')}</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>Applied document-date scope: <strong>{appliedDates}</strong></p>
       <p>PO document-date basis only: both boundary dates are inclusive on the PO document date. No posting date, creation date or other date adjustment is substituted.</p>
-      {probe && <p className="committed-version">{probe.version === null ? 'Data version unavailable for this empty scope.' : `Data version ${probe.version}`}</p>}
+      {data && <p className="committed-version">{data.version === null ? 'Data version unavailable for this empty scope.' : `Data version ${data.version}`}</p>}
+      <div className="committed-currency">
+        <EurSwitch value={groupEur ? 'eur' : 'company'} available={Boolean(eurSummary.data)}
+          reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+          onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+        {eur && <EurLabelLine reportId="committed" rateType={eur.rate_type} postingDateLines={eur.posting_date_lines}
+          usedTypes={(eur.used_types ?? []).map((used) => ({ rateType: used.rate_type, currencies: used.currencies }))} />}
+        {eur && companyOptions.length > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}
+        {groupEur && rateChanged && eur && <p role="status">{eurRateTypeChanged(eur.rate_type)}</p>}
+      </div>
     </section>
   );
   const basePredicates = [];
@@ -312,28 +365,32 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     />
   );
   const renderRows = (paged) => {
-    if (!probe || probe.version === null) return null;
+    if (!data || data.version === null) return null;
     return (
       <ReportRows
         ariaLabel="Committed rows"
         heading={paged ? 'Rows' : ''}
         tableLabel="Committed rows table"
         tableClassName="plain-table committed-table"
-        columns={LINES_COLUMNS}
+        key={groupEur ? 'eur' : 'company'}
+        columns={groupEur ? eurColumns(numberPreferences) : LINES_COLUMNS}
+        numberPreferences={numberPreferences}
         rowKey={(row) => `${row.company_code}|${row.document_date}|${row.document_key}|${row.line_key}`}
         service={SERVICE}
-        entity="Lines"
-        params={[['companies', view.companies], ['expected_version', probe.version]]}
+        entity={groupEur ? 'LinesEur' : 'Lines'}
+        params={[['companies', view.companies], ['expected_version', data.version],
+          ...(groupEur ? [['expected_rate_type', eur.rate_type]] : [])]}
+        onError={(failure) => { if (failure.code === 'RateTypeChanged') handleError(failure); }}
         basePredicates={basePredicates}
         filterFields={filterFields}
         filters={rowFilters}
         onApplyFilters={applyFilters}
         onClearFilters={() => setRowFilters({})}
-        filterHint={LINES_FILTER_HINT}
+        filterHint={groupEur ? 'The company filter matches company_code of the EUR lines.' : LINES_FILTER_HINT}
         showFilters={paged}
-        sortSpec={LINES_SORT}
-        sort={rowsSort}
-        onSortChange={setRowsSort}
+        sortSpec={groupEur ? EUR_SORT : LINES_SORT}
+        sort={groupEur ? eurSort : rowsSort}
+        onSortChange={groupEur ? setEurSort : setRowsSort}
         paged={paged}
         blocked={Boolean(period?.invalid)}
         blockedMessage="Choose a complete, forward-moving dashboard date range for PO document dates."
@@ -348,8 +405,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const overview = (
     <>
       {status}
-      {probe && (probe.version === null ? noRowsStatus : <>
-        <p className="committed-table-hint">Preview of the first page of rows from the server; the Rows tab shows every page. Eligible signed lines include returns (negative) and scheduling agreements; document and company local currency columns are shown separately and never added together.</p>
+      {data && (data.version === null ? noRowsStatus : <>
+        {eur && <EurCompanies eur={eur} preferences={numberPreferences} />}
+        <p className="committed-table-hint">{groupEur
+          ? 'Preview of the first page of EUR lines from the server; the Rows tab shows every page. Returns are negative, and the original amount stands beside each EUR amount.'
+          : 'Preview of the first page of rows from the server; the Rows tab shows every page. Eligible signed lines include returns (negative) and scheduling agreements; document and company local currency columns are shown separately and never added together.'}</p>
         {renderRows(false)}
       </>)}
     </>
@@ -357,23 +417,24 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const rowsPanel = (
     <>
       {status}
-      {probe && (probe.version === null ? noRowsStatus : renderRows(true))}
+      {data && (data.version === null ? noRowsStatus : renderRows(true))}
     </>
   );
   const exportsPanel = (
     <>
       {status}
-      {probe && !period && <p className="committed-export-note">Select a complete dashboard date range to enable CSV and Excel exports; exports require both PO document-date boundaries.</p>}
-      {probe && probe.version !== null && period && !period.invalid && <>
+      {data && !period && <p className="committed-export-note">Select a complete dashboard date range to enable CSV and Excel exports; exports require both PO document-date boundaries.</p>}
+      {data && data.version !== null && period && !period.invalid && <>
         <p className="committed-table-hint">Exports cover the full company and document-date scope above. Rows filters, sort and slice do not change the export. {EXPORT_LIMIT_TEXT}</p>
-        <Exports view={view} period={period} version={probe.version} generationRef={generationRef} onError={handleError} />
+        <Exports view={view} period={period} version={data.version} rateType={eur?.rate_type}
+          generationRef={generationRef} onError={handleError} />
       </>}
-      {probe && period && !period.invalid && probe.version === null && <p role="status" className="committed-status">Exports are available when a row version is returned for this scope.</p>}
+      {data && period && !period.invalid && data.version === null && <p role="status" className="committed-status">Exports are available when a row version is returned for this scope.</p>}
     </>
   );
 
   return <div className="committed-report">
-    <style>{styles}</style>
+    <style>{styles}{eurPartStyles}</style>
     <ReportFrame
       ariaLabel="Committed report"
       reportTitle="Committed"
@@ -384,13 +445,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       eyebrow="Procurement / report"
       definition={COMMITTED_NOTES.definition}
       question="What did we commit to buying?"
-      calculation={calculationLines(COMMITTED_NOTES)}
+      calculation={groupEur
+        ? calculationLines(COMMITTED_NOTES).map((line, index) => (index === 0 ? { ...line, text: EUR_VALUATION } : line))
+        : calculationLines(COMMITTED_NOTES)}
       scopeBar={scopeBar}
       headline={(
         <span className="txt">
-          <span className="cap">Committed</span>
-          <span className="big">—</span>
-          <span className="cap">No combined total is shown here; signed document and local amounts stay on each row in their own currency.</span>
+          <span className="cap">{groupEur ? 'Committed, group currency EUR' : 'Committed'}</span>
+          <span className="big">{eur ? <EurFigure eur={eur} cell={eur} preferences={numberPreferences} /> : '—'}</span>
+          {!groupEur && <span className="cap">No combined total is shown here; signed document and local amounts stay on each row in their own currency.</span>}
         </span>
       )}
       tab={tab}
@@ -398,7 +461,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       slice={effectiveSlice}
       onSliceChange={onSliceChange}
       sliceLabel={effectiveSlice?.label}
-      filterBar={probe && probe.version !== null && !effectiveSlice && companyOptions.length > 0 ? (
+      filterBar={data && data.version !== null && !effectiveSlice && companyOptions.length > 0 ? (
         <span className="committed-company-chips" role="group" aria-label="Filter rows by company">
           {companyOptions.map((code) => (
             <button key={code} type="button" className="chip" aria-label={`Filter rows by company ${code}`}
@@ -407,13 +470,15 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           {view.companies === 'all' && <span className="committed-slice-note">Company chips come from the loaded rows.</span>}
         </span>
       ) : effectiveSlice ? (
-        <span className="committed-slice-note">Rows are filtered on the server by company. Document and local amounts remain separate on each row.</span>
+        <span className="committed-slice-note">{groupEur
+          ? 'Rows are filtered on the server by company. The figure above stays over all chosen companies.'
+          : 'Rows are filtered on the server by company. Document and local amounts remain separate on each row.'}</span>
       ) : null}
       overview={overview}
       rows={rowsPanel}
       exports={exportsPanel}
-      footNote={probe && probe.version !== null
-        ? <>Source: published purchase orders · Coverage: PO document dates · {appliedDates} · Version {probe.version} · Read only · subject to reconciliation</>
+      footNote={data && data.version !== null
+        ? <>Source: published purchase orders · Coverage: PO document dates · {appliedDates} · Version {data.version} · Read only · subject to reconciliation</>
         : <>Source: published purchase orders · Coverage: PO document dates · {appliedDates} · Read only · subject to reconciliation</>}
     />
   </div>;

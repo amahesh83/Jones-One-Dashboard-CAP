@@ -5,13 +5,23 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.ts';
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
+import { stagePaid } from '../srv/paid-publish.ts';
 
 const model = await cds.load('db');
 const { SELECT, INSERT } = cds.ql;
 const load_id = 'made-up-load';
 const M = '300';
 
-async function database(paidBuilt = true) {
+// What the made-up source says Paid should come to. A total other than the lines' own makes the check refuse it.
+const control = (basis, currency, lines, total, more = {}) =>
+  ({ company_code: 'BB01', period: '2025-03', basis, currency, lines, total, ...more });
+const checkPaid = (db, total = '100', payment = '100') => stagePaid(db, load_id,
+  [control('DOCUMENT', 'GBP', 2, total), control('LOCAL', 'EUR', 2, '120')],
+  [control('DOCUMENT', 'GBP', 1, payment, { entry_class: 'VENDOR_PAYMENT' }), control('LOCAL', 'EUR', 1, '120', { entry_class: 'VENDOR_PAYMENT' }),
+    control('DOCUMENT', 'GBP', 1, '100', { entry_class: 'UNCLASSIFIED' }), control('LOCAL', 'EUR', 1, '120', { entry_class: 'UNCLASSIFIED' })]);
+
+// `paid`: 'checked' as a good run leaves it, 'stored' with its lines alone, or '' when Paid was not built.
+async function database(paid = 'checked') {
   const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
   const raw = (table, ...rows) => db.run(INSERT.into(`jod.raw.${table}`)
     .entries(rows.map((row) => ({ load_id, source: 'synthetic', ...(table === 'TCURX' ? {} : { MANDT: M }), ...row }))));
@@ -45,18 +55,19 @@ async function database(paidBuilt = true) {
     item('BB01', '1900000003', '31', 'H', '7.00', '8.00', { LIFNR: 'OTHER1' }));
   await raw('BSID', item('SS01', '1800000001', '01', 'S', '100.00', '120.00', { KUNNR: 'ICBB01' }));
   await raw('TCURR', { KURST: 'EURX', FCURR: 'GBP', TCURR: 'EUR', GDATU: String(99999999 - 20250101), UKURS: 1.2, FFACT: 1, TFACT: 1 });
-  if (paidBuilt) {
-    const paid = (basis, currency, amount, more = {}) => ({
+  if (paid) {
+    const lineOf = (basis, currency, amount, more = {}) => ({
       load_id, company_code: 'BB01', basis, currency, month: '2025-03', entry_class: 'VENDOR_PAYMENT', source_year: '2025',
       payment_key: '2000000001', line_key: '001', event_key: '2000000001', amount, ...more,
     });
     // The Paid measure also lists the cleared invoice, as not classified: that is no payment.
     const cleared = { entry_class: 'UNCLASSIFIED', payment_key: '1900000001' };
     await db.run(INSERT.into('jod.core.PaidLines').entries([
-      paid('DOCUMENT', 'GBP', '100.00'), paid('LOCAL', 'EUR', '120.00'),
-      paid('DOCUMENT', 'GBP', '100.00', cleared), paid('LOCAL', 'EUR', '120.00', cleared),
+      lineOf('DOCUMENT', 'GBP', '100.00'), lineOf('LOCAL', 'EUR', '120.00'),
+      lineOf('DOCUMENT', 'GBP', '100.00', cleared), lineOf('LOCAL', 'EUR', '120.00', cleared),
     ]));
   }
+  if (paid === 'checked') assert.equal((await checkPaid(db)).status, 'checked');
   return db;
 }
 
@@ -123,7 +134,25 @@ test('every supplier and customer line reaches the calculation with its number, 
   ]);
 });
 test('without the Paid measure nothing is built', async () => {
-  const db = await database(false);
-  await assert.rejects(buildIntercompany(db, load_id), /needs the Paid measure/);
+  const db = await database('');
+  await assert.rejects(buildIntercompany(db, load_id), /needs a checked Paid figure/);
   assert.equal((await db.run(SELECT.from('jod.core.IntercompanyLines'))).length, 0);
+});
+
+test('a Paid figure its check refused is not built on, although its lines stay stored', async () => {
+  const refused = async (db, reason) => {
+    assert.equal((await db.run(SELECT.from('jod.core.PaidLines'))).length, 4);
+    await assert.rejects(buildIntercompany(db, load_id), reason);
+    for (const entity of ['jod.core.IntercompanyLines', 'jod.core.IntercompanyBuilds']) {
+      assert.equal((await db.run(SELECT.from(entity))).length, 0, entity);
+    }
+  };
+  // The source totals differ: a version is kept, marked failed.
+  const totals = await database('stored');
+  assert.equal((await checkPaid(totals, '999')).status, 'failed');
+  await refused(totals, /refused by its check/);
+  // The entry classes differ: the check stops before it keeps a version.
+  const classes = await database('stored');
+  await assert.rejects(checkPaid(classes, '100', '999'), /Paid class/);
+  await refused(classes, /needs a checked Paid figure/);
 });

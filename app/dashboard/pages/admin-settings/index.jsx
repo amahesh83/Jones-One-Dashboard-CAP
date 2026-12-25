@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styles from './styles.js';
 import rulesStyles from './rules/rules-styles.js';
 import AccountList from './AccountList.jsx';
+import PartnerList from './PartnerList.jsx';
 import Catalogue from './rules/Catalogue.jsx';
 import {
   display, editorIdFor, isSettingNotEditable, mergeSettings, QUARANTINE_NOTICE,
@@ -258,6 +259,7 @@ function Page() {
         )}
       </section>
       <AccountList />
+      <PartnerList />
     </>
   );
 }

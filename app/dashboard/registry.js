@@ -555,7 +555,7 @@ export const entries = [
     snapshot: false,
     grain: 'Registered settings rows: name, group, label, help, value JSON text, default_value, is_default, changed_by and changed_at; grouped by group.',
     pagingSort: 'No company/date scope, search, sort or paging; explicit Refresh settings and Retry; one editor per setting; no export.',
-    coverage: 'Sources: settings/list(), settings/set, settings/reset (SettingsService; unit admin-settings, run-problems). Controls: DASH_Admin on service and client gate; CSRF required on set/reset via actionWithCsrf; failed validation keeps the draft and shows the service error; successful set/reset refreshes returned values; changes audited server-side. Intercompany account list: intercompany-accounts/list() and upload (whole CSV, confirmed first, audited). Gaps: settings catalogue is global (dashboard scope does not apply); no per-setting history screen; no exports; no Group EUR.',
+    coverage: 'Sources: settings/list(), settings/set, settings/reset (SettingsService; unit admin-settings, run-problems). Controls: DASH_Admin on service and client gate; CSRF required on set/reset via actionWithCsrf; failed validation keeps the draft and shows the service error; successful set/reset refreshes returned values; changes audited server-side. Intercompany account list: intercompany-accounts/list() and upload (whole CSV, confirmed first, audited). Group partner list: intercompany-partner-list/list() and upload, the same way. Gaps: settings catalogue is global (dashboard scope does not apply); no per-setting history screen; no exports; no Group EUR.',
     drill: { overview: false, chart: false, rowDetail: false },
     exportFormats: [],
   },

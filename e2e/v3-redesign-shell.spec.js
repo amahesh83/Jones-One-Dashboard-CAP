@@ -36,7 +36,7 @@ test('Shell: rail group order, one blue active row, transparent child controls a
   const text = (await rail.innerText()).toLowerCase();
   const ordered = ['workspace', 'home', 'compare companies', 'action centre', 'my favourites',
     'business areas', 'procurement', 'finance & payables', 'projects & margins', 'suppliers', 'group finance',
-    'tools', 'all reports'];
+    'tools', 'reports'];
   let position = -1;
   for (const label of ordered) {
     const next = text.indexOf(label, position + 1);

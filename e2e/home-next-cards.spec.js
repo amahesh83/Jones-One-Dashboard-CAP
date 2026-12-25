@@ -12,8 +12,10 @@ const origins = (code, po, nonPo) => [
   { company_code: code, basis: 'LOCAL', currency: 'DKK', origin: 'NON_PO', total: '1.00', lines: nonPo },
 ];
 
-async function serve(page, { missing = [], check = 'ok' } = {}) {
-  await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: companies } }));
+async function serve(page, { missing = [], check = 'ok', longName = false } = {}) {
+  const listed = longName ? companies.map((company) => (company.code === 'T002'
+    ? { ...company, name: 'Test Company Two With A Much Longer Legal Name Limited' } : company)) : companies;
+  await page.route('**/odata/v4/companies/myCompanies()', (route) => route.fulfill({ json: { value: listed } }));
   for (const path of ['invoiced/headline', 'paid/summary', 'committed/summary', 'open-commitment/summary']) {
     await page.route(`**/odata/v4/${path}**`, (route) => route.fulfill({
       json: { ...base, not_published: path === 'paid/summary' ? missing : [], totals: [] },
@@ -74,7 +76,7 @@ test('a starred report is listed, and without one the page says how to add it', 
 });
 
 test('on a phone the cards stack and nothing scrolls sideways', async ({ page }) => {
-  await serve(page);
+  await serve(page, { longName: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -82,4 +84,34 @@ test('on a phone the cards stack and nothing scrolls sideways', async ({ page })
   // One line for each way, not side by side.
   const rows = card(page).locator('.hn-rows > div');
   expect((await rows.nth(1).boundingBox()).y).toBeGreaterThan((await rows.nth(0).boundingBox()).y + 10);
+  // A long company name wraps beside its share, which stays on the right.
+  const highest = card(page).getByRole('listitem').first();
+  const name = await highest.getByRole('link').boundingBox();
+  const share = await highest.locator('b').boundingBox();
+  expect(share.x).toBeGreaterThanOrEqual(name.x + name.width);
 });
+
+// AUD-61: no text on a screen may be smaller than 12 px.
+const smallText = (page) => page.evaluate(() => [...document.querySelectorAll('.home-next, .home-next *, [role="dialog"] *')]
+  .filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())
+    && node.getClientRects().length && Number.parseFloat(window.getComputedStyle(node).fontSize) < 12)
+  .map((node) => `${node.tagName}.${node.className} ${window.getComputedStyle(node).fontSize}: ${node.textContent.trim().slice(0, 40)}`));
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  test(`no text is smaller than 12 px at ${width} wide`, async ({ page }) => {
+    await serve(page);
+    await page.route('**/odata/v4/invoiced/monthly**', (route) => route.fulfill({
+      json: { ...base, months: [{ month: '2025-01', company_code: 'T001', basis: 'LOCAL', currency: 'DKK', total: '12.00', lines: 2 }] },
+    }));
+    await page.setViewportSize({ width, height });
+    await open(page);
+    expect(await smallText(page)).toEqual([]);
+    await page.goto('/#/home-next');
+    await page.getByRole('button', { name: 'Test Company One' }).first().click();
+    await expect(page.getByRole('region', { name: 'Month by month' })).toContainText('January 2025');
+    expect(await smallText(page)).toEqual([]);
+    await page.getByRole('button', { name: 'See the monthly amounts' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(await smallText(page)).toEqual([]);
+  });
+}

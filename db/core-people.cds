@@ -36,6 +36,14 @@ entity PeopleCreatorNames {
       creator_name : String(80) not null;
 }
 
+// The e-mail address of each listed creator, read from SAP's user master by user ID. Apart from the names, so that no
+// report shows it by accident; no screen reads it yet.
+entity PeopleCreatorEmails {
+  key load_id    : String(36);
+  key creator_id : String(12);
+      email      : String(241) not null;
+}
+
 entity PeopleCoverage {
   key load_id                 : String(36);
   key company_code            : String(4);

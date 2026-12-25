@@ -94,7 +94,7 @@ test('lists each area with its available reports and collapsed coming-later list
 
   // Coming-later destinations stay collapsed until opened, per area.
   const suppliers = library.getByRole('article', { name: 'Suppliers', exact: true });
-  const vendors = suppliers.getByRole('button', { name: /Vendors 360.*Upcoming/ });
+  const vendors = suppliers.getByRole('button', { name: /Suppliers 360.*Upcoming/ });
   await expect(vendors).toBeHidden();
   await openComingLater(suppliers);
   await expect(vendors).toBeVisible();

@@ -5,6 +5,7 @@ import { useEffect, useId, useRef } from 'react';
 import { isUnpublishedError, isVersionError, summaryReadinessText } from './compare-model.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { datedText } from './date-format.js';
+import { noStop } from './sentence.js';
 
 export const ICON_PATHS = {
   orders: 'M5 3h14v19l-4-2-3 2-3-2-4 2zM9 8h6M9 12h6M9 16h3',
@@ -175,7 +176,7 @@ export function PanelState({ label, state, onRefresh }) {
     }
     return (
       <p role="alert" className="jo-state jo-error">
-        {label} could not be loaded: {error.message}.{' '}
+        {label} could not be loaded: {noStop(error.message)}.{' '}
         {onRefresh && <button type="button" className="jo-linkish" onClick={onRefresh}>Refresh</button>}
       </p>
     );

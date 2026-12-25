@@ -150,8 +150,8 @@ totals by class and never a creator ID.
 ## Creator names
 
 A People build that lists creators also reads their display names from SAP (`V_USR_NAME` through the virtual table
-`SRC_V_USR_NAME`): the user ID and the name, for the creator IDs of that load and no one else, client 300. Nothing else
-about a person is read (no e-mail, telephone, address or HR data). The names are kept in `jod.core.PeopleCreatorNames`,
+`SRC_V_USR_NAME`): the user ID and the name, for the creator IDs of that load and no one else, client 300. The build also reads one e-mail
+address for each of them (see below). Nothing else about a person is read (no telephone, postal address or HR data). The names are kept in `jod.core.PeopleCreatorNames`,
 outside RAW, and joined to `People/Creators` when it is read.
 
 A name is served only while `people.show_creator` is on **and** to a role that may see names (`names_roles`, the same
@@ -159,6 +159,14 @@ permission as company names): for any other role the column is left out, and a r
 it is refused. Logs carry counts only. If the names cannot be read (for example the SAP user of the connection lacks the
 authorisation for `V_USR_NAME`), People is still published with creators listed by ID, and the log says why. Turning the
 setting on after a build lists no one: creators and names appear with the next build.
+
+## Creator e-mail addresses
+
+The same build reads one e-mail address for each listed creator: `USR21` (`SRC_USR21`) gives the person and address
+numbers of the user ID, and `ADR6` (`SRC_ADR6`) their addresses, client 300. The address SAP marks as standard is
+taken, else the first. It is kept in `jod.core.PeopleCreatorEmails`, outside RAW. No service or screen serves it yet.
+While `people.show_creator` is off no creator is listed, so nothing is read. Logs carry counts only; if a table cannot
+be read, People is published without addresses and the load is not affected.
 
 ## Parity and reconciliation
 

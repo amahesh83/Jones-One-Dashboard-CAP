@@ -16,6 +16,11 @@ const unpublished = (route, quiet = []) => route.fulfill({
 });
 
 async function open(page, quiet, periods) {
+  // Other specs publish a newer version on the shared test server, so no read carrying the stand-in version may
+  // reach it: the server would refuse it as stale. The answer takes the version the request asks for.
+  await page.route(/\/odata\/v4\/invoiced\/supplierSpend\(/, (route) => route.fulfill({ json: {
+    version: Number(/expected_version=(\d+)/.exec(decodeURIComponent(route.request().url()))[1]), groups: [], not_published: [],
+  } }));
   await page.route(/\/odata\/v4\/invoiced\/summary/, (route) => route.fulfill({ json: {
     version: 1, covered_from: '2025-01-02', covered_to: '2025-12-31', not_published: ['S002'], no_activity: quiet, readiness: 'ready',
     totals: [{ company_code: 'S001', basis: 'LOCAL', currency: 'JPY', origin: 'PO', total: '800', lines: 2 }],

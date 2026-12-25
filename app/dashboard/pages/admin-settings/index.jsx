@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styles from './styles.js';
 import rulesStyles from './rules/rules-styles.js';
+import AccountList from './AccountList.jsx';
 import Catalogue from './rules/Catalogue.jsx';
 import {
   display, editorIdFor, isSettingNotEditable, mergeSettings, QUARANTINE_NOTICE,
@@ -256,6 +257,7 @@ function Page() {
           <Catalogue rows={mergedRows} onSet={setSetting} onReset={resetSetting} />
         )}
       </section>
+      <AccountList />
     </>
   );
 }

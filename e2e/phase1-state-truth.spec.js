@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { sayOriginPublished, stopRoutes } from './origin-published.js';
+
+test.afterEach(stopRoutes);
 
 // Phase 1 state-truth regressions. All fixtures are synthetic; no SAP or real
 // business data is used. Each assertion targets the old misleading state:
@@ -68,6 +71,7 @@ async function installHomeRoutes(page, options = {}) {
   let invoiceCalls = 0;
   await page.route('**/odata/v4/companies/myAccess()', (route) => json(route, { roles: ['DASH_Viewer'] }));
   await page.route('**/odata/v4/companies/myCompanies()', (route) => json(route, { value: companies }));
+  if (!options.incompleteUnpublished) await sayOriginPublished(page);
   await page.route('**/odata/v4/incomplete-origin/Coverage**', (route) => options.incompleteUnpublished
     ? json(route, { error: { code: 'SourceNotPublished', message: 'Synthetic not published' } }, 424)
     : json(route, {

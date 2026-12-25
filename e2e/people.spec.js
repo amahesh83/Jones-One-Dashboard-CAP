@@ -263,6 +263,13 @@ test('Coverage sorts and pages on the server with pinned later requests and a tr
   expect(initial[0].query.get('$select')).not.toMatch(/name|creator/i);
   await expect(coverageTable.getByRole('columnheader', { name: 'Documents', exact: true })).toHaveAttribute('aria-sort', 'descending');
   const coverageSort = panel.getByRole('region', { name: 'People coverage table' }).locator('..').getByLabel('Sort by');
+  // AUD-81: People's own list looks like the other fields.
+  const look = await coverageSort.evaluate((select) => {
+    const { borderTopLeftRadius, fontSize } = globalThis.getComputedStyle(select);
+    const label = globalThis.getComputedStyle(select.labels[0]).fontSize;
+    return { height: select.getBoundingClientRect().height, radius: borderTopLeftRadius, size: fontSize, label };
+  });
+  expect(look).toEqual({ height: 34, radius: '8px', size: '13px', label: '12px' });
   await expect(coverageSort).toHaveValue('documents:desc');
 
   const sorted = page.waitForResponse((response) => response.url().includes('/odata/v4/people/Coverage?')

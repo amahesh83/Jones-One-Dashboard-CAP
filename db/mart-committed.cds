@@ -22,3 +22,76 @@ view CommittedLines as select from core.CommittedLines as line
       line.amount_local,
       line.currency_local
 };
+
+// The same lines in group currency EUR, one row for each rate type. A reader is held to the administrator's type
+// (srv/scoped-service.ts, srv/export.ts).
+@jod.measure: 'committed'
+view CommittedLinesEur as
+  select from core.CommittedLines as line
+  inner join Versions as batch on batch.load_id = line.load_id and batch.measure = 'committed' and batch.status = 'checked'
+  inner join Loads as load on load.load_id = line.load_id
+  inner join T001 as company on company.load_id = line.load_id and company.MANDT = load.client and company.BUKRS = line.company_code
+{
+  key batch.version,
+  key line.company_code,
+  key line.document_key,
+  key line.line_key,
+  key line.category,
+  key 'EURX' as rate_type : String(4),
+      line.document_date,
+      company.BUTXT as company_name,
+      line.eur_eurx as amount_eur,
+      'EUR' as currency : String(3),
+      case when line.eur_eurx is null then 'missing_rate' else 'converted' end as eur_status : String(12),
+      line.eur_eurx_reason as missing_reason,
+      line.eur_original as original_amount,
+      line.eur_original_currency as original_currency,
+      line.eur_date,
+      line.eur_date_source
+}
+  union all
+  select from core.CommittedLines as line
+  inner join Versions as batch on batch.load_id = line.load_id and batch.measure = 'committed' and batch.status = 'checked'
+  inner join Loads as load on load.load_id = line.load_id
+  inner join T001 as company on company.load_id = line.load_id and company.MANDT = load.client and company.BUKRS = line.company_code
+{
+  key batch.version,
+  key line.company_code,
+  key line.document_key,
+  key line.line_key,
+  key line.category,
+  key 'M' as rate_type : String(4),
+      line.document_date,
+      company.BUTXT as company_name,
+      line.eur_m as amount_eur,
+      'EUR' as currency : String(3),
+      case when line.eur_m is null then 'missing_rate' else 'converted' end as eur_status : String(12),
+      line.eur_m_reason as missing_reason,
+      line.eur_original as original_amount,
+      line.eur_original_currency as original_currency,
+      line.eur_date,
+      line.eur_date_source
+}
+  union all
+  select from core.CommittedLines as line
+  inner join Versions as batch on batch.load_id = line.load_id and batch.measure = 'committed' and batch.status = 'checked'
+  inner join Loads as load on load.load_id = line.load_id
+  inner join T001 as company on company.load_id = line.load_id and company.MANDT = load.client and company.BUKRS = line.company_code
+{
+  key batch.version,
+  key line.company_code,
+  key line.document_key,
+  key line.line_key,
+  key line.category,
+  key 'P' as rate_type : String(4),
+      line.document_date,
+      company.BUTXT as company_name,
+      line.eur_p as amount_eur,
+      'EUR' as currency : String(3),
+      case when line.eur_p is null then 'missing_rate' else 'converted' end as eur_status : String(12),
+      line.eur_p_reason as missing_reason,
+      line.eur_original as original_amount,
+      line.eur_original_currency as original_currency,
+      line.eur_date,
+      line.eur_date_source
+};

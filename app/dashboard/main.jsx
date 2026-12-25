@@ -21,6 +21,9 @@ import {
   readShellNumberPreferences, scopeFromAccessPayload, shellScopeKey,
 } from './shell-preferences.js';
 import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
+import {
+  EUR_PAGES, addressWithEur, eurInAddress, markEntry, readEurChoice, seenEntry, writeEurChoice,
+} from './eur-choice.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
 import { HomePage } from './home.jsx';
@@ -430,6 +433,7 @@ function App({ pages }) {
     return parsed.name === 'skip' ? { name: 'home' } : parsed;
   });
   const [upcomingBack, setUpcomingBack] = useState('reports');
+  const [groupEur, setGroupEur] = useState(() => readEurChoice(browserSessionStorage(), window.location.hash));
   const [scopeRun, setScopeRun] = useState(0);
   const [sessionExpired, setSessionExpired] = useState(null);
   const [scopeRestoreNotice, setScopeRestoreNotice] = useState(null);
@@ -535,6 +539,7 @@ function App({ pages }) {
       && (gateLoading || access.error || adminPageAllowed(foundPage.id, roles)))
     || (route.name === 'information' && foundPage.id === 'information')
   ) ? foundPage : undefined;
+  const eurPage = route.name === 'report' && EUR_PAGES.includes(selectedPage?.id);
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
   const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
@@ -889,12 +894,23 @@ function App({ pages }) {
     setNumberPreferences(normalizeNumberPreferences(next));
   }, []);
 
+  // The Group EUR choice is kept for this tab and written into the address of a page that shows EUR.
+  useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
+  useEffect(() => { markEntry(window.history); }, []);
+  useEffect(() => {
+    if (route.name !== 'report') return;
+    const next = addressWithEur(window.location.hash, groupEur && eurPage);
+    if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
+  }, [route, groupEur, eurPage]);
+
   useEffect(() => {
     const onHashChange = () => {
       const parsed = parseHash(window.location.hash);
       if (parsed.name === 'skip') return;
       const canonical = canonicalAdminHash(parsed);
       if (canonical) window.history.replaceState(null, '', canonical);
+      if (eurInAddress(window.location.hash) && !seenEntry(window.history)) setGroupEur(true);
+      markEntry(window.history);
       setRoute(parsed);
       setPaletteOpen(false);
       setProfileOpen(false);
@@ -1428,6 +1444,7 @@ function App({ pages }) {
   const PageComponent = selectedPage?.Page;
   const filterBar = showInlineFilter ? (
     <FilterBar
+      groupEur={{ chosen: groupEur, supported: eurPage }}
       companies={companies}
       error={error}
       view={view}
@@ -1771,7 +1788,7 @@ function App({ pages }) {
                 routeTab={route.name === 'report' ? route.tab ?? null : null}
                 routeSlice={route.name === 'report' ? route.slice ?? null : null}
                 onRouteState={route.name === 'report' ? updateReportRoute : undefined}
-                numberPreferences={numberPreferences} />
+                numberPreferences={numberPreferences} groupEur={groupEur} onGroupEurChange={setGroupEur} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
           </div>}

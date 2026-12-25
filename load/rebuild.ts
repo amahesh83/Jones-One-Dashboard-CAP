@@ -22,7 +22,7 @@ export const CORE_TABLES: Record<string, string[]> = {
     'IntercompanyExcluded', 'IntercompanyPartners', 'IntercompanyBuilds'],
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope',
     'IncompleteOriginGroupsEur'],
-  'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage'],
+  'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage', 'PayablesAgeEurLines', 'PayablesAgeGroupsEur'],
   'people': ['PeopleGroups', 'PeopleEurLines', 'PeopleGroupsEur', 'PeopleCreatorGroupsEur', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
 };
 /** Tables shared by several measures, whose rows carry the measure name (cleared by measure, not by table). */

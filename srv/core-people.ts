@@ -4,9 +4,10 @@ import { sapBlank, sapDate, tcurxCompleteForLoad } from './source-values.ts';
 import { dataNotes, type ProblemRecord } from './run-problems.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
+import { insertPeopleEur, NO_PEOPLE_EUR, peopleEur, type PeopleOrder } from './people-eur.ts';
 import {
   PEOPLE_REASON_LIMIT, PEOPLE_RULESET, missingSourceFields, sumExactAmounts,
-  creatorSplit, type CreatorGroup, type CreatorRow, type CreatorList, type IdentityMap,
+  creatorClassifier, creatorSplit, type CreatorGroup, type CreatorRow, type CreatorList, type IdentityMap,
 } from './measures/people.ts';
 
 export type PeopleInput = {
@@ -352,7 +353,10 @@ export async function buildPeopleFromLoad(
   const creatorReady = hasCreatorFields && hasCreatorValue;
   const sortedCompanies = [...companies].sort();
 
-  const write = async (publication: PeoplePublication, creatorGroups: PeopleCreatorGroup[] = []) => {
+  const write = async (
+    publication: PeoplePublication, creatorGroups: PeopleCreatorGroup[] = [],
+    eur: Awaited<ReturnType<typeof peopleEur>> = NO_PEOPLE_EUR,
+  ) => {
     await db.tx(async (tx: any) => {
       const [currentLoad] = await tx.run(SELECT.from('jod.raw.Loads').where({ load_id }));
       const [existingCoverage] = await tx.run(SELECT.from('jod.core.PeopleCoverage').where({ load_id }));
@@ -375,6 +379,7 @@ export async function buildPeopleFromLoad(
       ));
       const notes = dataNotes(load_id, 'people', 'blank_po_currency', 'LIST', excluded);
       if (notes.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(notes));
+      await insertPeopleEur(tx, eur);
     });
   };
 
@@ -442,6 +447,26 @@ export async function buildPeopleFromLoad(
   const creatorGroups = await creatorGroupsFor(db, rows, {
     identities, creatorList, companies, start, end, listUnclassified,
   }, split.state);
-  await write(publication, creatorGroups);
+  // Group currency EUR (decision 37), for the same orders and classes as the totals.
+  let eur: Awaited<ReturnType<typeof peopleEur>> = NO_PEOPLE_EUR;
+  if (split.state === 'available') {
+    const classOf = creatorClassifier(identities, creatorList);
+    const items = groupByHeader(itemRows);
+    const orders: PeopleOrder[] = headers.map((header) => {
+      const creator_id = String(header.ERNAM ?? '').trim();
+      return { company_code: String(header.BUKRS), document: String(header.EBELN ?? '').trim(),
+        classification: classOf(creator_id), creator_id };
+    });
+    const valued = orders.flatMap((order, at) => (items.get(order.document) ?? [])
+      // The lines of the totals: deleted ones are left out (A24b).
+      .filter((item) => String(item.LOEKZ ?? '').trim() === '')
+      .map((item) => ({ ...order, line: String(item.EBELP ?? ''), date: sapDate(headers[at].BEDAT)!,
+        currency_code: String(item.WAERS ?? '').trim() || String(headers[at].WAERS).trim(),
+        amount: String(item.NETWR ?? '0') })));
+    const lines = (await externalAmounts(db, load_id, valued))
+      .map(({ currency_code, ...line }) => ({ ...line, currency: currency_code }));
+    eur = await peopleEur(db, load_id, start.slice(0, 4), orders, lines, creatorGroups.length > 0);
+  }
+  await write(publication, creatorGroups, eur);
   return { ...publication, excluded };
 }

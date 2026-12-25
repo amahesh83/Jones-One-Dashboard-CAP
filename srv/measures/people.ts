@@ -284,6 +284,13 @@ function classificationFor(creator: string, identities: IdentityMap, list: Creat
   return UNCLASSIFIED;
 }
 
+/** The class `creatorSplit` gives each creator with these lists, for work that needs it line by line. */
+export function creatorClassifier(identities: IdentityMap, creatorList: CreatorList): (creator: string) => string {
+  const list = validateCreatorList(creatorList);
+  if (!list.technical.size && !identities.technicalUsers.size) return () => UNCLASSIFIED;
+  return (creator) => classificationFor(creator, identities, list);
+}
+
 // The only fields an aggregate of creator classes holds. A creator ID has no field, and each dimension must come from
 // its own list. Nothing is searched for by its text, so a user called like a company, a currency or "PO" is counted
 // like anyone else.

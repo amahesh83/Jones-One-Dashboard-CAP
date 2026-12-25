@@ -219,3 +219,17 @@ test('a chain of nothing but zeros needs no rate: 0.00 EUR, complete, and the ch
   assert.deepEqual(built.chains.map((row) => [row.rate_type, row.certified_running_total, row.missing_reason]),
     [['EURX', '233.30', null], ['M', null, 'no_rate'], ['P', null, 'no_rate']]);
 });
+
+test('a company whose chain adds up to nothing shows 0.00 EUR, not no figure', async () => {
+  await publish({
+    second: true,
+    raw: (load_id) => db.run(UPDATE('jod.raw.SAPPCE_TDPC21').set({ AMT_DOCCUR_NET: '0.00', AMT_DOCCUR_GROSS: '0.00' })
+      .where({ load_id, MANDT: '300', BUKRS: 'S004' })),
+  });
+  const { body } = await call('alice', "down-payment-chains/totalsEur(companies='all')");
+  assert.deepEqual(body.figures.filter((row) => row.company_code === 'S004')
+    .map((row) => [row.state, row.lines, ...FIGURES.map((field) => row[field])]), [['ready', 1, ...FIGURES.map(() => '0.00')]]);
+  const groups = (await call('alice', "down-payment-chains/GroupsEur?companies=all&$orderby=company_code")).body.value;
+  assert.deepEqual(groups.map((row) => [row.company_code, row.eur_status, Number(row.certified_period) === 0]),
+    [['S003', 'ready', false], ['S004', 'ready', true]]);
+});

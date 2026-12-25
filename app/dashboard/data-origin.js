@@ -61,6 +61,37 @@ export async function isPublished(measure) {
   }
 }
 
+// AUD-72: the published data behind each report in the menu. A report not named here reads the measure of its
+// own name.
+const REPORT_MEASURES = {
+  'po-overview': ['po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle'],
+  'down-payment-summary': ['down-payment-chains'],
+  'dpc-chain-list': ['down-payment-chains'],
+  'supplier-classes': ['invoiced'],
+  'supplier-po-counts': ['po-counts'],
+  'fiscal-trend': ['fiscal-periods'],
+  'invoiced-by-company': ['invoiced'],
+};
+
+// True only when the list names every measure of the report and none has a published version.
+export function reportUnpublished(rows, report) {
+  return (REPORT_MEASURES[report] ?? [report])
+    .every((measure) => rows.some((row) => row?.measure === measure && row.live_version === null));
+}
+
+export function useReportUnpublished(report) {
+  const [rows, setRows] = useState([]);
+  useEffect(() => {
+    let active = true;
+    readMeasures()
+      .then((result) => { if (active) setRows(result?.value ?? []); })
+      // Without the list the menu says nothing about publication; the report states it.
+      .catch(() => {});
+    return () => { active = false; };
+  }, [report]);
+  return reportUnpublished(rows, report);
+}
+
 export function useDataOrigin(...measures) {
   const [rows, setRows] = useState([]);
   const wanted = measures.length > 0;

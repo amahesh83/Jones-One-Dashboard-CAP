@@ -18,7 +18,7 @@
 //          must be "This setting is not currently applied to reports." Server-layer
 //          enforcement (#429) and its direct API set/reset regression tests land on the
 //          platform lane; this file does not mutate setting state through the API.
-//   Not wired yet: currency.eur_rate_type (decision 37). Read-only until the first EUR view reads it.
+//   currency.eur_rate_type (decision 37): read on every EUR request (test/eur-invoiced.test.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REGISTRY, settingDef } from '../srv/admin-settings-registry.ts';

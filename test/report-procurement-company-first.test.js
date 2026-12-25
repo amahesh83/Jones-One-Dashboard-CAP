@@ -200,7 +200,7 @@ test('page-specific Company First content contracts are present in source', () =
     assert.ok(committed.includes(text), `Committed: ${text}`);
   }
   const open = readPage('open-commitment');
-  for (const text of ['current published position', 'not a dated as-of', 'Line-level open commitment detail is not published', 'basisField: \'basis\'']) {
+  for (const text of ['current published position', 'not a dated as-of', 'View items beside a PO group lists its order lines', 'basisField: \'basis\'']) {
     assert.ok(open.includes(text), `Open Commitment: ${text}`);
   }
   const ageing = readPage('commitment-ageing');

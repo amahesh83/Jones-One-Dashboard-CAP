@@ -55,7 +55,11 @@ export async function loadRates(db: any, load_id: string): Promise<RateRows | nu
   return { rates, factors, types: await rows('TCURV', {}) };
 }
 
-export interface EurLine { company_code: string; source: Money; rateDate: string }
+export interface EurLine {
+  company_code: string; source: Money; rateDate: string;
+  /** Other amounts of the same line, in the same currency: it has no rate when one of them is too long in EUR. */
+  alongside?: readonly string[];
+}
 export interface EurRateUsed {
   load_id: string; measure: string; rate_type: RateType; currency: string; rate_date: string; used_type: string;
   direction: string; valid_from: string; rate: string; factor_from: string; factor_to: string; old: boolean;
@@ -92,14 +96,15 @@ export function eurBuild(rates: RateBook | RateRows, load_id: string, measure: s
   const used = new Map<string, EurRateUsed>();
   const gaps = new Map<string, EurGap>();
   return {
-    line({ company_code, source, rateDate }: EurLine): EurColumns & EurReasons {
+    line({ company_code, source, rateDate, alongside = [] }: EurLine): EurColumns & EurReasons {
       const columns: EurColumns & EurReasons = {
         eur_eurx: null, eur_m: null, eur_p: null, eur_eurx_reason: null, eur_m_reason: null, eur_p_reason: null,
       };
       for (const rate_type of RATE_TYPES) {
         const answer = book.find(rate_type, source.currency, rateDate);
         const converted = toEur(parseDecimal(source.amount), answer);
-        const value = converted === null || fits(converted) ? converted : null;
+        const value = converted === null || (fits(converted)
+          && alongside.every((amount) => fits(toEur(parseDecimal(amount), answer)!))) ? converted : null;
         columns[COLUMN[rate_type]] = value;
         if (answer.state === 'found' && value !== null) {
           used.set(`${rate_type}\0${source.currency}\0${rateDate}`, {

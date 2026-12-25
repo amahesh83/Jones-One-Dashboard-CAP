@@ -29,11 +29,25 @@ async function inCompanyCurrency(db: any, live: Live) {
     .map(({ total, held, ...row }: any) => ({
       ...row, total: formatAmount(String(total), row.currency, decimals), lines: Number(held),
     })));
+  const totals = await sums(['company_code', 'basis', 'currency']);
+  const currency_totals = await sums(['basis', 'currency']);
+  // A published company with no line in the age bands has nothing open in them: zero, in its own currency.
+  const held = new Set(totals.map((row: any) => row.company_code));
+  const empty = live.published.filter((company) => !held.has(company));
+  if (empty.length) {
+    const own = await db.run(SELECT.from('jod.raw.T001').columns('BUKRS', 'WAERS')
+      .where({ load_id: live.load_id, BUKRS: { in: empty } }));
+    for (const { BUKRS, WAERS } of own) {
+      const zero = { basis: 'LOCAL', currency: WAERS, total: formatAmount('0', WAERS, decimals), lines: 0 };
+      totals.push({ company_code: BUKRS, ...zero });
+      if (!currency_totals.some((row: any) => row.basis === zero.basis && row.currency === WAERS)) currency_totals.push({ ...zero });
+    }
+  }
   return {
     bands: await sums(['company_code', 'basis', 'currency', 'bucket']),
-    totals: await sums(['company_code', 'basis', 'currency']),
+    totals: sorted(totals),
     band_totals: await sums(['basis', 'currency', 'bucket']),
-    currency_totals: await sums(['basis', 'currency']),
+    currency_totals: sorted(currency_totals),
   };
 }
 

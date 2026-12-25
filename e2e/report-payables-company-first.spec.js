@@ -188,19 +188,19 @@ test('Paid states the partial month limit, withholds Net Paid and formats event 
   await applyScope(page, { from: '2026-01-15', to: '2026-02-20' });
   const panel = page.getByRole('region', { name: 'Paid report' });
   await expect(page.getByRole('heading', { name: 'Paid', level: 1 })).toBeVisible();
-  await expect(panel.getByText('Applied month scope: 2026-01 through 2026-02')).toBeVisible();
+  await expect(panel.getByText('Applied month scope: Jan 2026 through Feb 2026')).toBeVisible();
   await expect(panel.locator('.paid-partial-month')).toContainText('partial month cannot be represented');
   await expect(panel.locator('.paid-figure')).toContainText('Net Paid withheld');
   await expect(panel.locator('.paid-figure')).toContainText('Invoice minus payment is never used to infer a liability.');
 
-  await expect(panel.getByRole('row', { name: /^S001 2026-02 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 Amount: BHD \(110\.00\); currency BHD; company S001; basis DOCUMENT; effective 2026-02; status Published; exact source -110\.000000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /^S001 2026-01 NON_CASH_21 DOCUMENT BHD 2026 1500000002 002 5100000002 Amount: BHD 0\.00; currency BHD; company S001; basis DOCUMENT; effective 2026-01; status Published zero; exact source 0\.000000/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /^S001 2026-01 VENDOR_PAYMENT LOCAL JPY 2026 1500000003 003 5100000003 Amount: JPY 1,100\.00; currency JPY; company S001; basis LOCAL; effective 2026-01; status Published; exact source 1100\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 Feb 2026 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001 Amount: BHD \(110\.00\); currency BHD; company S001; basis DOCUMENT; effective Feb 2026; status Published; exact source -110\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 Jan 2026 NON_CASH_21 DOCUMENT BHD 2026 1500000002 002 5100000002 Amount: BHD 0\.00; currency BHD; company S001; basis DOCUMENT; effective Jan 2026; status Published zero; exact source 0\.000000/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /^S001 Jan 2026 VENDOR_PAYMENT LOCAL JPY 2026 1500000003 003 5100000003 Amount: JPY 1,100\.00; currency JPY; company S001; basis LOCAL; effective Jan 2026; status Published; exact source 1100\.000000/ })).toBeVisible();
 
   await panel.getByRole('tab', { name: 'Rows' }).click();
   const rowsRegion = panel.getByRole('region', { name: 'Rows' });
   await expect(rowsRegion.getByRole('columnheader', { name: 'Month' })).toHaveAttribute('aria-sort', 'descending');
-  const rowButton = rowsRegion.getByRole('row', { name: /^S001 2026-02 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001/ })
+  const rowButton = rowsRegion.getByRole('row', { name: /^S001 Feb 2026 VENDOR_PAYMENT DOCUMENT BHD 2026 1500000001 001 5100000001/ })
     .getByRole('button', { name: 'View details for payment 1500000001 line 001', exact: true });
   await rowButton.click();
   const drawer = page.getByRole('dialog', { name: 'Paid line details' });

@@ -5,6 +5,7 @@
 // decimal strings from the service and is formatted through the shared
 // number-format module; nothing is summed, converted, ranked across currencies
 // or parsed through Number. Node tests import this file directly.
+import { datedText } from './date-format.js';
 import {
   NUMBER_FORMAT_DEFAULTS,
   formatNumber,
@@ -160,8 +161,20 @@ export function collectAreaCurrencies(results) {
   return [...currencies].sort();
 }
 
-export function currencyCountLabel(currencies) {
+// AUD-78: an area's tables hold document-currency rows as well, so the count says which it is. The filter bar
+// counts company currencies only.
+export function areaShowsDocumentCurrency(results) {
+  return Object.values(results || {}).some((result) => {
+    if (result?.status !== 'ready') return false;
+    const payload = result.payload || {};
+    return [payload.data?.totals, payload.data?.groups, payload.rows]
+      .some((rows) => Array.isArray(rows) && rows.some((row) => row?.basis === 'DOCUMENT'));
+  });
+}
+
+export function currencyCountLabel(currencies, { document = false } = {}) {
   const list = Array.isArray(currencies) ? currencies.filter(Boolean) : [];
+  if (document && list.length > 1) return `${list.length} company and document currencies kept separate`;
   if (list.length > 1) return `Company currencies · ${list.length} currencies kept separate`;
   if (list.length === 1) return `Company currency · ${list[0]}`;
   return 'Company currency';
@@ -257,7 +270,7 @@ function summaryCell(result, companyCode, iso, label) {
     };
   }
   const meta = payload.meta ?? {};
-  const coverage = meta.coveredFrom && meta.coveredTo ? `${meta.coveredFrom} to ${meta.coveredTo}` : undefined;
+  const coverage = meta.coveredFrom && meta.coveredTo ? `${datedText(meta.coveredFrom)} to ${datedText(meta.coveredTo)}` : undefined;
   return {
     state: 'ready',
     value: String(row.total),

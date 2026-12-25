@@ -65,3 +65,29 @@ versus zero, failed load keeping the last good version.
 
 - How the owner's 2025 workbook treats credit memos and reversals (reconciliation, not definition).
 - Invoicing party (`RBKP-LIFNR`) versus PO vendor (`EKKO-LIFNR`) for supplier views.
+
+## Migration entries
+
+Old items taken over from the former system are booked as document type `ZZ`. They are part of Invoiced (owner's
+decision, 24 December 2026), so that Invoiced agrees with SAP's plain total. `summary`, `headline` and `monthly` give
+`migration_entries`: for each company that has such lines in the chosen dates, their number and amount by currency
+(basis `DOCUMENT` or `LOCAL`; `EUR` in EUR, with the lines that have no rate). Each line keeps its `document_type`
+(`BKPF-BLART`), filled when Invoiced is built; a line of an invoice without an accounting document has none.
+
+## Group currency EUR
+
+The rules are in [group-currency.md](group-currency.md). How Invoiced applies them:
+
+- Each stored line keeps its EUR amount for EURX, M and P, the amount converted with its currency, and the date of the
+  rate. A rate type without a rate leaves its amount empty, never zero.
+- The rate date is SAP's translation date (`BKPF-WWERT`). A supplier invoice has none of its own: it is that of the
+  accounting document with `AWTYP` `RMRP` and `AWKEY` = invoice number and year, in the same company (verified on
+  DEV). A few invoices have no such accounting document: like any line without a translation date they are converted
+  at the posting date, say `posting` in `eur_date_source` and are counted in the label. None is left out.
+- A load without rates gives no EUR amount: the reader is told that EUR is available after the next load.
+- `summary`, `headline` and `monthly` answer in EUR when `currency_view` is `EUR`, with basis `EUR` and an `eur` block:
+  the figure over the chosen companies, each company's (and in `monthly` each month's) state, what could not be
+  converted by original currency, and the rates really used. A figure with no converted line has no amount; one with
+  some lines missing is `incomplete` and is not a total.
+- `LinesEur` and its export hold the rows of the administrator's rate type only. A check that fails at staging holds
+  back EUR for that rate type; company and document currency are still published.

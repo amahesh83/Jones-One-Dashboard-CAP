@@ -17,6 +17,7 @@
 //   exports refuse a source that cannot be shown to hold only this measure's rows (srv/measure-source.ts).
 // Invoiced does this through stageInvoiced, publishInvoiced and rollbackInvoiced at the end of this file.
 import cds from '@sap/cds';
+import { stageEurLines } from './eur-stage.ts';
 import { controlTotals, sameAmount, type ControlTotal, type InvoiceRow } from './invoiced.ts';
 import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { COMMITTED_FIELDS, PERIOD_FIELDS, reconcileRow, type ControlAdjustment, type ControlFields, type PeriodMode } from './measures/reconcile.ts';
@@ -274,14 +275,11 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
   // Markers on both sides would let an all-listed batch with no independent source totals look checked.
   if (!expected.length && exceptions.length) throw new Error('No Invoiced control totals from the source: the listed rows cannot certify an empty population');
   const adjusted = withMarkers(adjustExpected(expected, exceptions, 'total'), exceptions, 'total');
-  return stageMeasure(db, 'invoiced', load_id, adjusted, async (load) => {
+  const staged = await stageMeasure(db, 'invoiced', load_id, adjusted, async (load) => {
     const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
-    const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => {
-      const row = { ...line };
-      delete row.load_id;
-      delete row.supplier_key;
-      return row as unknown as InvoiceRow;
-    });
+    // The control totals are of the invoice rows alone: not the load, the supplier or the EUR side of a line.
+    const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => Object.fromEntries(Object.entries(line)
+      .filter(([name]) => !['load_id', 'supplier_key', 'document_type'].includes(name) && !name.startsWith('eur_'))) as unknown as InvoiceRow);
     const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
     const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
     // The same raw CURRDEC and completeness the build read: a null stays null (never Number(null) = 0),
@@ -294,6 +292,9 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
     });
     return withMarkers(totals, exceptions, 'total');
   });
+  await stageEurLines(db, { measure: 'invoiced', version: staged.version, load_id, table: 'jod.core.InvoiceLines',
+    local: 'net_local', document: 'net_document' });
+  return staged;
 }
 export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);
 export const rollbackInvoiced = (db: any): Promise<number> => rollbackMeasure(db, 'invoiced');
@@ -311,7 +312,7 @@ export interface ListedStageOptions {
 export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[], listed: ListedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const markers = (listed.markers ?? []) as ControlTotal[];
-  return stageMeasure(db, 'committed', load_id, [...expected, ...markers], async () => {
+  const staged = await stageMeasure(db, 'committed', load_id, [...expected, ...markers], async () => {
     const rows = await db.run(SELECT.from('jod.core.CommittedLines').where({ load_id }));
     const coverage = await db.run(SELECT.from('jod.core.CommittedCoverage').where({ load_id }));
     const totals = new Map<string, any>();
@@ -336,4 +337,7 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
     }
     return [...totals.values()];
   }, { adjustments: listed.adjustments, mode: 'month', fields: COMMITTED_FIELDS, empty_explained: listed.empty_explained });
+  await stageEurLines(db, { measure: 'committed', version: staged.version, load_id, table: 'jod.core.CommittedLines',
+    local: 'amount_local', document: 'amount_document' });
+  return staged;
 }

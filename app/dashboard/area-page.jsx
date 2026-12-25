@@ -26,7 +26,7 @@ import { upcoming } from './upcoming.jsx';
 import { CompanyFirstSurface, CompanyHierarchy } from './company-first/index.js';
 import {
   allocationCoverageRows, allocationSummaryRows, areaPartialNotice,
-  collectAreaCurrencies, createAreaFormat, currencyCountLabel, parseCompanyCodes,
+  areaShowsDocumentCurrency, collectAreaCurrencies, createAreaFormat, currencyCountLabel, parseCompanyCodes,
   procurementCompanyRows, procurementTableState, reportedCompanyCount,
 } from './area-company-first.js';
 import styles from './area-page-styles.js';
@@ -718,7 +718,7 @@ function footnoteText(meta, asOfLabel = 'Loaded', source = null) {
   const parts = [
     source,
     meta.version === null || meta.version === undefined ? 'No data version returned' : `Data version ${meta.version}`,
-    meta.coveredFrom && meta.coveredTo ? `Coverage ${meta.coveredFrom} to ${meta.coveredTo}` : null,
+    meta.coveredFrom && meta.coveredTo ? `Coverage ${datedText(meta.coveredFrom)} to ${datedText(meta.coveredTo)}` : null,
     meta.asOf ? `${asOfLabel} ${meta.asOf}` : null,
     meta.readiness === 'partial' ? 'Partial coverage for the selected dates' : null,
     meta.notPublished?.length ? `Not published for: ${meta.notPublished.join(', ')}` : null,
@@ -2631,11 +2631,11 @@ function ScopeBand({ area, view, hasScope, results }) {
       <span><strong>Scope:</strong> {hasScope ? companies : 'None selected'}</span>
       <span><strong>Dashboard dates:</strong> {dates}</span>
       <span className="area-applied-meta">
-        <strong>Company currency:</strong> {currencyCountLabel(currencies)}
+        <strong>Currencies:</strong> {currencyCountLabel(currencies, { document: areaShowsDocumentCurrency(results) })}
         {' · '}<strong>Reporting:</strong> {reporting} · {AREA_REPORTING_MEASURE[area.id] ?? 'area sources'}
       </span>
       <span className="area-scope-meta"><strong>Date basis:</strong> {area.dateBasis}</span>
-      <span className="area-scope-eur"><strong>Group EUR unavailable</strong> · Company currency only; no approved conversion contract.</span>
+      <span className="area-scope-eur"><strong>Group EUR unavailable</strong> · No approved conversion contract.</span>
     </div>
   );
 }

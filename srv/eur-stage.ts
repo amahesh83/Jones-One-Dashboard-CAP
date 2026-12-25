@@ -1,0 +1,109 @@
+// The EUR checks of a measure whose lines are stored, run when its version is staged, and the status they give
+// (decisions 37 and 38; checks E1 to E5 in srv/eur.ts). A failed check holds back EUR for that rate type only: it never
+// stops the document and company currency figures from being published.
+import cds from '@sap/cds';
+import {
+  checkEuroCompanies, checkGaps, checkGroups, checkRecalculation, checkTotal, eurStatus, loadRates, SOURCE_RULE,
+  COLUMN, type CheckedLine, type EurFailure, type SourceSum,
+} from './eur.ts';
+import { EUR, RATE_TYPES } from './group-currency.ts';
+import { money } from './summary.ts';
+
+export interface StoredLines {
+  measure: string; version: number; load_id: string;
+  /** The CORE table, with the columns of `eurLine`, `currency_local` and `currency_document`. */
+  table: string;
+  /** Its amount columns in company and document currency. */
+  local: string; document: string;
+  /** For a measure built from another measure's lines: whose gap records count the lines without a rate. */
+  gapsOf?: string;
+  /** Checks of what the measure stores beside those lines. */
+  also?: (lines: CheckedLine[]) => Promise<EurFailure[]>;
+}
+
+// A database sum as plain decimal text. HANA answers with text; SQLite, in tests, with a number that may have drifted
+// in a place the columns do not hold.
+const text = (value: unknown): string => (value === null || value === undefined ? '0'
+  : typeof value === 'number' ? value.toFixed(6) : String(value));
+const valueOf = (value: unknown): string | null => (value === null || value === undefined ? null : text(value));
+
+export async function stageEurLines(db: any, at: StoredLines): Promise<void> {
+  const { INSERT } = (cds as any).ql;
+  const status = (rows: object[]) => db.run(INSERT.into('jod.mart.EurStatus')
+    .entries(rows.map((row) => ({ measure: at.measure, version: at.version, ...row }))));
+  let states;
+  try {
+    states = await checkedStates(db, at);
+  } catch (error) {
+    // EUR never holds back company currency: the version is published, and no EUR figure is shown from it.
+    (cds as any).log('publish').warn(`EUR checks could not run for ${at.measure}: ${String((error as Error).message).slice(0, 300)}`);
+    states = RATE_TYPES.map((rate_type) => ({ rate_type, state: 'failed', reason: 'the checks could not run' }));
+  }
+  if (states) await status(states);
+}
+
+async function checkedStates(db: any, at: StoredLines) {
+  const { SELECT } = (cds as any).ql;
+  const rates = await loadRates(db, at.load_id);
+  if (!rates) return; // no status row: the reader is told that EUR comes with the next load
+  const where = { load_id: at.load_id };
+  const stored = await db.run(SELECT.from(at.table).where(where)
+    .columns('company_code', at.local, 'currency_local', ...RATE_TYPES.map((type) => COLUMN[type])));
+  const lines: CheckedLine[] = stored.map((row: any) => ({
+    company_code: row.company_code, local: text(row[at.local]), currency_local: row.currency_local,
+    eur_eurx: valueOf(row.eur_eurx), eur_m: valueOf(row.eur_m), eur_p: valueOf(row.eur_p),
+  }));
+  const gaps = await db.run(SELECT.from('jod.core.EurGaps').where({ ...where, measure: at.gapsOf ?? at.measure }));
+
+  const sums = RATE_TYPES.flatMap((type) => [
+    { func: 'sum', args: [{ ref: [COLUMN[type]] }], as: `sum_${type}`, cast: money },
+    { func: 'count', args: [{ ref: [COLUMN[type]] }], as: `count_${type}` },
+  ]);
+  const counted = { func: 'count', args: [{ val: 1 }], as: 'lines' };
+
+  // E3: what the database adds up, which is what a screen reads, against the lines added up one by one.
+  const companies = await db.run(SELECT.from(at.table).where(where)
+    .columns('company_code', counted, ...sums).groupBy('company_code'));
+  const groups = companies.flatMap((row: any) => RATE_TYPES.map((rate_type) => ({
+    key: row.company_code, company_code: row.company_code, rate_type, amount: text(row[`sum_${rate_type}`]),
+    missing: Number(row.lines) - Number(row[`count_${rate_type}`]),
+  })));
+
+  // E4: the source amounts, added up by a query of their own that does not ask `eurSource`.
+  const sources: Array<[string, string, object]> = SOURCE_RULE === 'sap'
+    ? [['currency_local', at.local, { currency_local: EUR }], ['currency_document', at.document, { currency_local: { '!=': EUR } }]]
+    : [['currency_local', at.local, {}]];
+  const recalculate: SourceSum[] = [];
+  for (const [currency, amount, filter] of sources) {
+    const found = await db.run(SELECT.from(at.table).where({ ...where, ...filter })
+      .columns('company_code', { ref: [currency], as: 'currency' }, 'eur_date', counted,
+        { func: 'sum', args: [{ ref: [amount] }], as: 'source', cast: money }, ...sums)
+      .groupBy('company_code', currency, 'eur_date'));
+    for (const row of found) {
+      recalculate.push({
+        company_code: row.company_code, currency: row.currency, rateDate: String(row.eur_date), source: text(row.source),
+        lines: Number(row.lines),
+        eur: Object.fromEntries(RATE_TYPES.map((type) => [type,
+          { amount: text(row[`sum_${type}`]), lines: Number(row[`count_${type}`]) }])) as SourceSum['eur'],
+      });
+    }
+  }
+
+  // E5: one sum over everything against the sum of the companies.
+  const [all] = await db.run(SELECT.from(at.table).where(where).columns(...sums));
+  const failed: EurFailure[] = [
+    ...checkEuroCompanies(lines),
+    ...checkGaps(lines, gaps),
+    ...checkGroups(lines, (line) => line.company_code, groups),
+    ...checkRecalculation(recalculate, rates),
+    ...RATE_TYPES.flatMap((type) => checkTotal(type, text(all?.[`sum_${type}`]),
+      new Map(companies.map((row: any) => [row.company_code, text(row[`sum_${type}`])])))),
+    ...await at.also?.(lines) ?? [],
+  ];
+  if (failed.length) {
+    // Which check, rate type and company; no amounts.
+    (cds as any).log('publish').warn(`EUR checks failed for ${at.measure}: ${failed
+      .map((entry) => `${entry.check} ${entry.rate_type} ${entry.company_code}`.trim()).join('; ').slice(0, 900)}`);
+  }
+  return eurStatus(gaps, failed);
+}

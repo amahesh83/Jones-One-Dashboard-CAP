@@ -1,3 +1,5 @@
+import { eurAsked } from './eur-read.ts';
+import { invoicedEurHeadline, invoicedEurMonthly, monthDays } from './invoiced-eur.ts';
 import cds from '@sap/cds';
 import { sapBlank, sapDate } from './source-values.ts';
 import { RunProblem } from './run-problems.ts';
@@ -449,13 +451,7 @@ export async function summariseMonthly(db: any, companies: string[], date_from?:
   const months = [];
   const notes = [];
   for (const month of [...byMonth.keys()].sort()) {
-    const [year, number] = month.split('-').map(Number);
-    const first = `${month}-01`;
-    const last = new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
-    const dates = {
-      date_from: date_from && date_from > first ? date_from : first,
-      date_to: date_to && date_to < last ? date_to : last,
-    };
+    const dates = monthDays(month, date_from, date_to);
     const collapsed = headlineTotals(byMonth.get(month)!);
     months.push(...collapsed.totals.map((total) => ({ month, ...dates, ...total })));
     notes.push(...collapsed.notes.map((note) => ({ month, ...note })));
@@ -469,14 +465,16 @@ export async function summariseMonthly(db: any, companies: string[], date_from?:
   service.on('headline', async (req: any) => {
     const db = (cds as any).db;
     const companies = await chosenCompanies(db, req.user.id, req.data.companies);
-    const answer = await summariseHeadline(db, companies, req.data.date_from, req.data.date_to);
+    const answer = eurAsked(req.data.currency_view) ? await invoicedEurHeadline(db, companies, req.data)
+      : await summariseHeadline(db, companies, req.data.date_from, req.data.date_to);
     await recordQuery(db, req.user.id, 'InvoicedService.headline', JSON.stringify(req.data));
     return answer;
   });
   service.on('monthly', async (req: any) => {
     const db = (cds as any).db;
     const companies = await chosenCompanies(db, req.user.id, req.data.companies);
-    const answer = await summariseMonthly(db, companies, req.data.date_from, req.data.date_to);
+    const answer = eurAsked(req.data.currency_view) ? await invoicedEurMonthly(db, companies, req.data)
+      : await summariseMonthly(db, companies, req.data.date_from, req.data.date_to);
     checkVersion(answer as any, req.data.expected_version);
     await recordQuery(db, req.user.id, 'InvoicedService.monthly', JSON.stringify(req.data));
     return answer;

@@ -1,8 +1,7 @@
 // The rules for the intercompany account list: what a file of it may hold, replacing the list, and the version a
 // report names. A change and its audit row are written in the caller's transaction, so they stand or fall together.
-import { createHash } from 'node:crypto';
 import cds from '@sap/cds';
-import { recordAdminChange } from './audit.ts';
+import { listVersionOf, replaceWhole } from './intercompany-list-store.ts';
 import { refuse } from './scope.ts';
 
 const HEADER = ['chart', 'account', 'nature', 'direction', 'state'];
@@ -25,11 +24,7 @@ const keyOf = (row: { chart: string; account: string }): string => `${row.chart}
 const byKey = (left: ListEntry, right: ListEntry): number => (keyOf(left) < keyOf(right) ? -1 : keyOf(left) > keyOf(right) ? 1 : 0);
 const content = (row: ListEntry): string => [row.chart, row.account, row.nature, row.direction, row.state].join(',');
 
-/** The same entries always give the same version, whatever their order; an empty list has none. */
-export function listVersion(rows: ListEntry[]): string {
-  if (!rows.length) return '';
-  return createHash('sha256').update([...rows].sort(byKey).map(content).join('\n')).digest('hex').slice(0, 16);
-}
+export const listVersion = (rows: ListEntry[]): string => listVersionOf(rows, keyOf, content);
 
 // Every line must be right, or nothing changes. The message names the line, never what it holds.
 export function parseList(csv: string): ListEntry[] {
@@ -69,31 +64,9 @@ export async function accountList(db: any): Promise<(ListEntry & { changed_by: s
   return rows.map((row: any) => ({ ...row, direction: row.direction ?? '' })).sort(byKey);
 }
 
-/** Replaces the whole list. An entry that did not change keeps who last changed it and when. */
 export async function replaceList(db: any, actor: string, csv: string) {
-  const next = parseList(csv);
-  const { INSERT, DELETE } = (cds as any).ql;
-  const before = await accountList(db);
-  const old = new Map(before.map((row) => [keyOf(row), row]));
-  const now = new Date().toISOString();
-  let added = 0;
-  let changed = 0;
-  const entries = next.map((row) => {
-    const was = old.get(keyOf(row));
-    if (was && content(was) === content(row)) return { ...row, changed_by: was.changed_by, changed_at: was.changed_at };
-    if (was) changed += 1;
-    else added += 1;
-    return { ...row, changed_by: actor, changed_at: now };
+  return replaceWhole(db, actor, {
+    table: TABLE, audit: 'intercompany-account-list', counted: 'accounts', next: parseList(csv),
+    before: await accountList(db), keyOf, content, version: listVersion,
   });
-  const kept = new Set(next.map(keyOf));
-  const removed = before.filter((row) => !kept.has(keyOf(row))).length;
-  const version = listVersion(next);
-  if (!added && !changed && !removed) return { added, changed, removed, version };
-  await db.run(DELETE.from(TABLE));
-  await db.run(INSERT.into(TABLE).entries(entries));
-  await recordAdminChange(db, actor, 'intercompany-account-list', {
-    before: { accounts: before.length, version: listVersion(before) },
-    after: { accounts: next.length, version, added, changed, removed },
-  });
-  return { added, changed, removed, version };
 }

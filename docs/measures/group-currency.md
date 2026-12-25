@@ -38,6 +38,7 @@ rule 8).
 | 1 | **Source amount.** A company with books in EUR uses its company currency amount; nothing is converted. Every other company uses the document currency amount. One shared function answers this for every report. To be confirmed by Finance |
 | 2 | Down-payment chains and intercompany convert the document currency amount for every company |
 | 3 | `C` = EUR: the amount is already EUR. No rate is used or shown; it is not a rate of 1 |
+| 3a | **Zero amount.** A line in another currency than EUR whose document amount and company amount are both exactly zero is 0.00 EUR: no rate is looked for or used, it is not missing, and its status is `no_rate_needed`. If one of the two is not zero (such as an exchange difference) the line needs a rate. Where a report holds one of the two amounts only, that one is tested. The test is per line, before rounding and adding up; an empty amount is not zero |
 | 4 | **Type used, `U`.** If the newest `TCURF` row of `T`, `C` to EUR, valid on `D`, names another type in `ABWCT`, and `D` is on or after `ABWGA`, then `U` is that type; otherwise `U` = `T`. An empty `ABWGA` means the alternative applies from the date of its `TCURF` row; one that cannot be read as a date means the rate is missing, with that reason. `ABWGA` is expected to be stored inverted like `GDATU` (to be checked). Followed once. `T` is not tried again when `U` has no rate |
 | 5 | The newest `TCURR` row of `U`, `C` to EUR, valid on or before `D` and at most 366 days old |
 | 6 | Only if step 5 finds nothing and `TCURV-XINVR` is set for `U`: the newest row of `U`, EUR to `C`, under the same age limit |
@@ -117,9 +118,9 @@ For each report and each rate type, before EUR is shown:
 | Check | Rule |
 |---|---|
 | E1 | Companies with books in EUR: EUR equals company currency line by line. For intercompany and down-payment chains, EUR documents equal their document amount |
-| E2 | Every line has an EUR amount or is counted as a gap; the numbers match |
+| E2 | Every line has an EUR amount or is counted as a gap; the numbers match. A line that needs no rate shows 0.00 and is not a gap |
 | E3 | Every group equals the sum of its lines exactly |
-| E4 | A separate SQL query sums the source amounts per company, currency and rate date, finds the rate by rules 4 to 8 and converts the sum. The difference from the stored sum is at most 0.005 EUR for each line. It does not call the code it checks |
+| E4 | A separate SQL query sums the source amounts per company, currency and rate date, finds the rate by rules 4 to 8 and converts the sum. The difference from the stored sum is at most 0.005 EUR for each line. It does not call the code it checks. It counts the zero lines itself, from both amounts, leaves them out of the rate search and compares their number with the stored lines that need no rate |
 | E5 | The total over all companies equals the sum of the company totals |
 | E6 | Open commitment and commitment ageing agree for the lines both cover; so do Committed, order status and allocation |
 

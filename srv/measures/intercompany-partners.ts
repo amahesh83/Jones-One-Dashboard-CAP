@@ -30,7 +30,8 @@ export interface NumberFacts {
   linked_supplier?: string | null; // customers only
 }
 
-export interface FinanceEntry { side: Side; number: string; company: string; state: PartnerState }
+// An entry of the group partner list. `company` is '' when it is not known; OUTSIDE says the number is no group company.
+export interface FinanceEntry { side: Side; number: string; company: string; state: PartnerState | 'OUTSIDE' }
 
 export interface Partner {
   side: Side;
@@ -41,7 +42,8 @@ export interface Partner {
 }
 
 export type PartnerPointCode = 'NOT_CONFIRMED' | 'TRADING_PARTNER_ONLY' | 'MISSED_BY_CLASS' |
-  'TRADING_PARTNER_CONFLICT' | 'FLAG_NOT_SET' | 'UNKNOWN_FLAG_VALUE' | 'UNKNOWN_IC_NUMBER' | 'UNKNOWN_FINANCE_COMPANY';
+  'TRADING_PARTNER_CONFLICT' | 'FLAG_NOT_SET' | 'UNKNOWN_FLAG_VALUE' | 'UNKNOWN_IC_NUMBER' | 'UNKNOWN_FINANCE_COMPANY' |
+  'OUTSIDE_BY_LIST' | 'OUTSIDE_CONFLICT';
 
 export interface PartnerPoint { code: PartnerPointCode; side: Side; number: string }
 
@@ -64,7 +66,9 @@ export function sapNumber(value: string): string {
   return /^\d{1,10}$/.test(trimmed) ? trimmed.padStart(10, '0') : trimmed;
 }
 
-export function recognisePartners(input: PartnerInput): { partners: Partner[]; points: PartnerPoint[] } {
+/** `outside`: the numbers the list takes out of the report although their trading partner would put them in. */
+export function recognisePartners(input: PartnerInput):
+{ partners: Partner[]; points: PartnerPoint[]; outside: { side: Side; number: string }[] } {
   const signs = input.signs ?? DEFAULT_SIGNS;
   const uses = (sign: Sign) => signs.use.includes(sign);
   const groups = { SUPPLIER: upper(signs.account_groups), CUSTOMER: upper(signs.customer_account_groups) };
@@ -101,6 +105,7 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
 
   const found = new Map<string, Partner>();
   const points: PartnerPoint[] = [];
+  const outside: { side: Side; number: string }[] = [];
   // Suppliers first: a customer's linked supplier can be its second sign.
   for (const [key, row] of [...facts].sort(([left], [right]) => byText(right.split('/')[0], left.split('/')[0]) || byText(left, right))) {
     const number = sapNumber(row.number);
@@ -135,10 +140,17 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
     let confirmedByFinance = false;
     let suggested = false;
     const entry = finance.get(key);
-    if (entry) {
-      const company = codes.get(text(entry.company).toUpperCase());
-      if (!company) point('UNKNOWN_FINANCE_COMPANY');
-      else if (entry.state === 'CONFIRMED') {
+    const takenOut = entry?.state === 'OUTSIDE';
+    // Any other entry makes the number a group company, whether or not it says which.
+    const listed = takenOut ? undefined : entry;
+    let unidentified = false;
+    if (listed) {
+      const company = codes.get(text(listed.company).toUpperCase());
+      if (!company) {
+        unidentified = true;
+        if (text(listed.company)) point('UNKNOWN_FINANCE_COMPANY');
+        evidence.push('LIST_NOT_IDENTIFIED');
+      } else if (listed.state === 'CONFIRMED') {
         confirmedByFinance = true;
         add('FINANCE_CONFIRMED', company, false);
       } else {
@@ -160,7 +172,16 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
 
     // A line's trading partner alone makes no group company and names none; it only confirms or contradicts the
     // company other evidence names.
-    if (!byIc && !unknownCode && !byPartner && !confirmedByFinance && !suggested && !flagged && !grouped) continue;
+    // OUTSIDE wins over a trading partner alone; with a sign of its own the number stays, as a conflict.
+    const otherSign = Boolean(byIc) || unknownCode || flagged || grouped;
+    if (takenOut && !otherSign) {
+      if (byPartner) {
+        outside.push({ side: row.side, number });
+        point('OUTSIDE_BY_LIST');
+      }
+      continue;
+    }
+    if (!byIc && !unknownCode && !byPartner && !listed && !flagged && !grouped) continue;
     const otherNamed = named.size > 0;
     for (const company of lineCompanies) {
       evidence.push(`LINE_TRADING_PARTNER:${company}`);
@@ -173,8 +194,14 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
 
     // A trading partner names a company, but alone never confirms it.
     const secondSign = flagged || grouped || linkedSupplier;
-    const state: PartnerState = named.size <= 1 && (byIc || confirmedByFinance || (byPartner && secondSign))
-      ? 'CONFIRMED' : 'TO_BE_CONFIRMED';
+    // Confirmed as a group company of no known code: only when the list says so and names none.
+    const confirmedUnnamed = unidentified && listed!.state === 'CONFIRMED' && !text(listed!.company) && named.size === 0;
+    if (takenOut) {
+      evidence.push('LIST_OUTSIDE');
+      point('OUTSIDE_CONFLICT');
+    }
+    const state: PartnerState = !takenOut && named.size <= 1 &&
+      (byIc || confirmedByFinance || confirmedUnnamed || (byPartner && secondSign)) ? 'CONFIRMED' : 'TO_BE_CONFIRMED';
     found.set(key, { side: row.side, number, company: named.size === 1 ? [...named][0] : '', state, evidence });
 
     if (state !== 'CONFIRMED') point('NOT_CONFIRMED');
@@ -185,5 +212,5 @@ export function recognisePartners(input: PartnerInput): { partners: Partner[]; p
     if (flagRead && (byIc || byPartner) && !flagged) point('FLAG_NOT_SET');
   }
   const partners = [...found].sort(([left], [right]) => byText(left, right)).map(([, partner]) => partner);
-  return { partners, points };
+  return { partners, points, outside };
 }

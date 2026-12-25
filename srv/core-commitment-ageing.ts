@@ -1,5 +1,6 @@
 import cds from '@sap/cds';
 import { ledgerNotes, type LedgerExclusion } from './po-ledger.ts';
+import { commitmentAgeingEur } from './commitment-ageing-eur.ts';
 import { openLedgerInput } from './core-open-commitment.ts';
 import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblems } from './po-reconciliation.ts';
 import { addDecimal, compareDecimal, parseDecimal } from './measures/decimal.ts';
@@ -159,6 +160,7 @@ async function writeCommitmentAgeing(
       .map((key) => key.split('\0').join('/'));
     if (differing.length) throw new Error(`Commitment ageing differs from the source's open commitment for: ${differing.join(', ')}`);
   }
+  const eur = await commitmentAgeingEur(db, load_id, result.coverage[0]?.business_date ?? options.business_date, result.lines);
   await db.tx(async (tx: any) => {
     if (ledgerExcluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'commitment-ageing', ledgerExcluded)));
     if (result.coverage.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingCoverage').entries(
@@ -166,7 +168,11 @@ async function writeCommitmentAgeing(
     if (result.groups.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingGroups').entries(
       result.groups.map((row) => ({ load_id, ...row }))));
     if (result.lines.length) await tx.run(INSERT.into('jod.core.CommitmentAgeingLines').entries(
-      result.lines.map((row) => ({ load_id, ...row }))));
+      result.lines.map((row, at) => ({ load_id, ...row, ...eur.lines[at] }))));
+    for (const [entity, entries] of [['jod.core.CommitmentAgeingGroupsEur', eur.groups],
+      ['jod.core.EurRatesUsed', eur.used], ['jod.core.EurGaps', eur.gaps]] as const) {
+      if (entries.length) await tx.run(INSERT.into(entity).entries(entries));
+    }
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
     const data = ledgerDataNotes(load_id, 'commitment-ageing', ledgerExcluded, orphanRecords);
     if (data.length) await tx.run(INSERT.into('jod.core.DataNotes').entries(data));

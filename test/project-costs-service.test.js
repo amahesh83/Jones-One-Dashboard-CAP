@@ -5,6 +5,7 @@ import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { parseDecimal } from '../srv/measures/decimal.ts';
 import { buildProjectCosts } from '../srv/project-costs-build.ts';
+import { portion } from '../srv/project-costs-order-lines.ts';
 import { publishProjectCosts, stageProjectCosts } from '../srv/project-costs-publish.ts';
 import { marginPercent, projectNumber } from '../srv/project-costs-service.ts';
 import { grant, startServer } from './server.js';
@@ -13,7 +14,7 @@ const viewer = { roles: ['DASH_Viewer'] };
 const { db, call, stop } = await startServer({ both: viewer, one: viewer, outsider: viewer, nobody: viewer });
 after(stop);
 const { SELECT, INSERT, UPDATE } = cds.ql;
-const load_id = 'made-up-load';
+const load_id = '00000000-0000-4000-8000-000000000001'; // the order ledger takes only a real load key
 const M = '300';
 
 const put = (table, rows) => db.run(INSERT.into(`jod.raw.${table}`).entries(rows.map((row) => ({ load_id, source: 'synthetic', MANDT: M, ...row }))));
@@ -133,6 +134,51 @@ test('stored totals that no longer agree with the lines show nothing', async () 
   const body = await one('one');
   assert.equal(body.state, 'WAITING');
   assert.equal(body.total ?? null, null);
+});
+
+const lines = async (user, data = {}) => act(user, 'orderLines', { company: 'C1', project: '00000001', wbs: '00000012', ...data });
+
+test('the order lines of an element show its part of each line, and only the companies held', async () => {
+  assert.equal((await lines('one')).body.state, 'NOT_AVAILABLE', 'no allocation was built for this load');
+  const share = (company_code, document_key, line_key, account_line, wbs_element, amount) => ({ load_id, company_code, document_key,
+    line_key, basis: 'DOCUMENT', account_line, category: 'PO', currency: 'EUR', cost_center: '', wbs_element, gl_account: '', amount });
+  await db.run(INSERT.into('jod.core.AllocationCoverage').entries({ load_id, company_code: 'C1', source_line_count: 3, account_row_count: 4 }));
+  // A line of 100 split 75 and 25 over two elements, one of this element alone, and one of another company.
+  await db.run(INSERT.into('jod.core.AllocationLines').entries(
+    share('C1', '4500000001', '00010', '01', '00000012', '75.00'), share('C1', '4500000001', '00010', '02', '00000011', '25.00'),
+    share('C1', '4500000001', '00020', '01', '00000012', '40.00'), share('C2', '4500000002', '00010', '01', '00000012', '9.00')));
+  const order = (EBELN, BUKRS) => ({ EBELN, BUKRS, LIFNR: '0000100001', BSTYP: 'F', BSART: 'NB', WAERS: 'EUR', BEDAT: '20250310', WKURS: '1', FRGRL: '' });
+  await put('EKKO', [order('4500000001', 'C1'), order('4500000002', 'C2')]);
+  const item = (EBELN, EBELP, NETWR) => ({ EBELN, EBELP, NETWR, NETPR: NETWR, PEINH: 1, MENGE: 1, LOEKZ: '', RETPO: '', ELIKZ: '', EREKZ: '', REPOS: 'X', WEPOS: 'X', VRTKZ: '' });
+  await put('EKPO', [item('4500000001', '00010', '100.00'), item('4500000001', '00020', '40.00'), item('4500000002', '00010', '9.00')]);
+  await put('LFA1', [{ LIFNR: '0000100001', NAME1: 'Made-up supplier' }]);
+  // The order ledger needs the currency tables of a load.
+  await put('TCURF', [{ KURST: 'M', FCURR: 'GBP', TCURR: 'EUR', GDATU: '79999999', FFACT: 1, TFACT: 1 }]);
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: 'synthetic', CURRKEY: 'EUR', CURRDEC: 2 }));
+  const event = (VGABE, BELNR, WRBTR, MENGE) => ({ EBELN: '4500000001', EBELP: '00010', ZEKKN: '01', VGABE, GJAHR: '2025', BELNR, BUZEI: '000001',
+    BUDAT: '20250401', SHKZG: 'S', WAERS: 'EUR', WRBTR, DMBTR: WRBTR, HSWAE: 'EUR', BPMNG: MENGE, MENGE });
+  await put('EKBE', [event('1', '5000000001', '80.00', 0.8), event('2', '5100000001', '60.00', 0.6)]); // received is valued by quantity
+
+  const body = (await lines('one')).body;
+  assert.deepEqual([body.state, body.fiscal_year, body.total_lines, body.hidden_lines, body.next_marker], ['READY', '2025', 2, 1, '']);
+  assert.deepEqual(body.rows.map((row) => [row.document_number, row.item, row.net, row.received, row.invoiced, row.open, row.shared]), [
+    ['4500000001', '00010', '75.00', '60.00', '45.00', '30.00', true],
+    ['4500000001', '00020', '40.00', '0.00', '0.00', '40.00', false],
+  ]);
+  assert.equal(body.rows[0].supplier_code, '0000100001');
+  assert.equal(body.rows[0].supplier_name ?? null, null, 'names only to the roles that may see them');
+  assert.ok(!/4500000002|"C2"/.test(JSON.stringify(body)));
+  const all = (await lines('both')).body;
+  assert.deepEqual([all.total_lines, all.hidden_lines, all.rows.at(-1).company_code], [3, 0, 'C2']);
+  // The element has to be this project's, and the project's company one the person holds.
+  assert.equal((await lines('one', { wbs: '00000021' })).status, 404);
+  assert.equal((await lines('one', { company: 'C2', project: '00000003', wbs: '00000031' })).status, 403);
+  assert.equal((await lines('one', { marker: 'nothing' })).status, 400);
+});
+
+test('a part of an amount is exact, halves away from zero', () => {
+  const of = (value, part, whole) => { const found = portion(parseDecimal(value), parseDecimal(part), parseDecimal(whole), 2); return Number(found.coefficient); };
+  assert.deepEqual([of('100', '1', '3'), of('0.01', '1', '2'), of('-0.01', '1', '2'), of('80.00', '75.00', '100.00'), of('10', '-1', '-4')], [3333, 1, -1, 6000, 250]);
 });
 
 test('the margin percentage has one decimal, halves away from zero, and project numbers take the SAP form', () => {

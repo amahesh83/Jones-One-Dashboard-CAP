@@ -79,11 +79,14 @@ test('an administrator chooses EURX, M or P, and it is sent as the service store
 test('the choice can still be made when the report states cannot be read', async ({ page }) => {
   await page.route(/\/odata\/v4\/companies\/myAccess\(\)/, (route) => route.fulfill({ json: { roles: ['DASH_Viewer', 'DASH_Admin'] } }));
   await page.route(/\/odata\/v4\/settings\/list\(\)$/, (route) => route.fulfill({ json: { value: [row('"EURX"')] } }));
-  await page.route(/\/odata\/v4\/rules\/catalogue\(\)$/, (route) => route.fulfill({ json: { value: [] } }));
+  await page.route(/\/odata\/v4\/rules\/catalogue\(\)$/, (route) => route.fulfill({ json: { value: [{
+    id: NAME, class: 'E', editable: true, consumer_status: 'verified', help: row('"EURX"').help,
+    default_value: '"EURX"', current_value: '"EURX"', is_default: true, effective_timing: 'From the next EUR request.',
+  }] } }));
   await page.route(/\/odata\/v4\/settings\/eurStatus\(\)$/, (route) => route.fulfill({ status: 500, json: { error: { message: 'Synthetic failure' } } }));
   await page.goto('/#/admin/admin-settings');
   const card = page.locator(`.admin-setting-card[data-setting-name="${NAME}"]`);
-  await expect(card.getByRole('alert')).toContainText('Ready reports and missing rates could not be read: Synthetic failure.');
+  await expect(card.getByRole('alert')).toContainText('Ready reports and missing rates could not be read: The service is temporarily unavailable.');
   await card.getByRole('radio', { name: 'M', exact: true }).check();
   await expect(card.getByRole('button', { name: 'Save change — Rate type for group currency EUR' })).toBeEnabled();
 });

@@ -68,7 +68,7 @@ export default function EurRateStatus({ chosen }) {
   const missing = data.missing ?? [];
   return (
     <div className="admin-eur-status">
-      <style>{eurTableStyles}</style>
+      <style>{eurTableStyles}{'.admin-eur-status .why { min-width: 16em; }'}</style>
       <div className="eur-table-wrap" role="region" aria-label="Reports by rate type" tabIndex={0}>
         <table className="plain-table eur-table">
           <thead>
@@ -102,7 +102,7 @@ export default function EurRateStatus({ chosen }) {
             <table className="plain-table eur-table">
               <thead>
                 <tr>
-                  <th scope="col">Rate type</th><th scope="col">Currency</th><th scope="col">Why</th>
+                  <th scope="col">Rate type</th><th scope="col">Currency</th><th scope="col" className="why">Why</th>
                   <th scope="col">First month</th><th scope="col">Last month</th><th scope="col">Reports</th>
                   <th scope="col">Companies</th><th scope="col" className="amount">Lines</th>
                 </tr>
@@ -110,7 +110,7 @@ export default function EurRateStatus({ chosen }) {
               <tbody>
                 {missing.map((gap) => (
                   <tr key={`${gap.rate_type}|${gap.currency}|${gap.reason}`}>
-                    <th scope="row">{gap.rate_type}</th><td>{gap.currency}</td><td>{reasonText(gap)}</td>
+                    <th scope="row">{gap.rate_type}</th><td>{gap.currency}</td><td className="why">{reasonText(gap)}</td>
                     <td>{gap.first_month}</td><td>{gap.last_month}</td>
                     <td>{(gap.reports ?? []).map(report).join(', ')}</td>
                     <td>{(gap.companies ?? []).join(', ')}</td><td className="amount">{gap.lines}</td>

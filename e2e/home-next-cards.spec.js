@@ -90,3 +90,28 @@ test('on a phone the cards stack and nothing scrolls sideways', async ({ page })
   const share = await highest.locator('b').boundingBox();
   expect(share.x).toBeGreaterThanOrEqual(name.x + name.width);
 });
+
+// AUD-61: no text on a screen may be smaller than 12 px.
+const smallText = (page) => page.evaluate(() => [...document.querySelectorAll('.home-next, .home-next *, [role="dialog"] *')]
+  .filter((node) => [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent.trim())
+    && node.getClientRects().length && Number.parseFloat(window.getComputedStyle(node).fontSize) < 12)
+  .map((node) => `${node.tagName}.${node.className} ${window.getComputedStyle(node).fontSize}: ${node.textContent.trim().slice(0, 40)}`));
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  test(`no text is smaller than 12 px at ${width} wide`, async ({ page }) => {
+    await serve(page);
+    await page.route('**/odata/v4/invoiced/monthly**', (route) => route.fulfill({
+      json: { ...base, months: [{ month: '2025-01', company_code: 'T001', basis: 'LOCAL', currency: 'DKK', total: '12.00', lines: 2 }] },
+    }));
+    await page.setViewportSize({ width, height });
+    await open(page);
+    expect(await smallText(page)).toEqual([]);
+    await page.goto('/#/home-next');
+    await page.getByRole('button', { name: 'Test Company One' }).first().click();
+    await expect(page.getByRole('region', { name: 'Month by month' })).toContainText('January 2025');
+    expect(await smallText(page)).toEqual([]);
+    await page.getByRole('button', { name: 'See the monthly amounts' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    expect(await smallText(page)).toEqual([]);
+  });
+}

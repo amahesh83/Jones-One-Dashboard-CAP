@@ -15,7 +15,7 @@ const { SELECT, INSERT } = cds.ql;
 const lines = (load_id) => db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
 // What a stored line holds beside the invoice row: its load, its supplier and its EUR side.
 const storedOnly = (row) => {
-  for (const name of Object.keys(row)) if (name === 'load_id' || name === 'supplier_key' || name.startsWith('eur_')) delete row[name];
+  for (const name of Object.keys(row)) if (['load_id', 'supplier_key', 'document_type'].includes(name) || name.startsWith('eur_')) delete row[name];
 };
 const notes = async (load_id) => (await db.run(SELECT.from('jod.core.InvoiceNotes').where({ load_id })))
   .map((n) => `${n.company_code} ${n.kind} ${n.items} ${n.reason}`).sort();

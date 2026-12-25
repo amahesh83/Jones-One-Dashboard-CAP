@@ -284,24 +284,27 @@ export async function buildInvoiced(db: any, load_id: string): Promise<InvoicedB
   // accounting document SAP made from it (BKPF with AWTYP RMRP and AWKEY = invoice number and year).
   const rates = await loadRates(db, load_id);
   const eur = rates && eurBuild(rates, load_id, 'invoiced');
-  const fromInvoice = new Map<string, string>();
-  for (const header of rates ? bkpf.filter((r) => r.AWTYP === 'RMRP') : []) {
+  const fromInvoice = new Map<string, { WWERT: string; BLART: string }>();
+  for (const header of bkpf.filter((r) => r.AWTYP === 'RMRP')) {
     const key = `${header.BUKRS}\0${header.AWKEY}`;
     const before = fromInvoice.get(key);
-    // Two documents that disagree give no date: the posting date is used, and counted.
-    fromInvoice.set(key, before === undefined || before === header.WWERT ? String(header.WWERT ?? '') : '');
+    // Two documents that disagree give no date (the posting date is used, and counted) and no document type.
+    const agreed = (name: 'WWERT' | 'BLART') =>
+      (!before || before[name] === String(header[name] ?? '') ? String(header[name] ?? '') : '');
+    fromInvoice.set(key, { WWERT: agreed('WWERT'), BLART: agreed('BLART') });
   }
-  const wwertOf = ({ company_code, document_key }: { company_code: string; document_key: string }) => {
+  const accountingOf = ({ company_code, document_key }: { company_code: string; document_key: string }) => {
     const [kind, year, number] = document_key.split('-');
-    return kind === 'FI' ? documents.get(`${company_code}-${year}-${number}`)?.WWERT
+    return kind === 'FI' ? documents.get(`${company_code}-${year}-${number}`)
       : fromInvoice.get(`${company_code}\0${number}${year}`);
   };
   const storedRows = rows.map((row) => ({
     ...row, supplier_key: supplierByLine.get(sourceKey(row)) ?? null,
+    document_type: String(accountingOf(row)?.BLART ?? '').trim() || null,
     ...(eur ? eurLine(eur, row.company_code, {
       local: row.net_local, currency_local: row.currency_local, document: row.net_document,
       currency_document: row.currency_document,
-    }, translationDate(wwertOf(row), row.posting_date)) : {}),
+    }, translationDate(accountingOf(row)?.WWERT, row.posting_date)) : {}),
   }));
   const notes = [
     ...[...exclusions, ...skipped.values()].map((n) => ({ ...n, kind: 'excluded' })),

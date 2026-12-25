@@ -67,7 +67,7 @@ test('all five area tiles and the All reports library expose each report once in
   await expect(page.locator('#main-content')).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
   await page.evaluate(() => { globalThis.location.hash = '#/reports'; });
-  await expect(page.getByRole('heading', { name: 'All reports', level: 1 }).or(page.getByRole('heading', { name: 'Reports', level: 1 }))).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reports', level: 1 })).toBeVisible();
   const text = (await page.locator('#main-content').innerText()).replace(/\u00a0/g, ' ');
   for (const area of ['Procurement', 'Finance & Payables', 'Projects & Margins', 'Suppliers', 'Group finance']) {
     expect(text, `library area tile ${area}`).toContain(area);
@@ -80,11 +80,11 @@ test('all five area tiles and the All reports library expose each report once in
   // Search in the library finds by question and title and opens the report.
   const findReport = page.getByRole('button', { name: /Find a report|Search/i })
     .or(page.getByRole('textbox', { name: /search|find a report/i })).first();
-  await expect(findReport, 'All reports library search control').toBeVisible();
+  await expect(findReport, 'Reports library search control').toBeVisible();
   await expect(findReport).toBeEnabled();
   await findReport.click();
   const librarySearch = page.getByRole('dialog').getByRole('textbox').or(page.getByRole('searchbox')).first();
-  await expect(librarySearch, 'All reports library search input').toBeVisible();
+  await expect(librarySearch, 'Reports library search input').toBeVisible();
   await expect(librarySearch).toBeEnabled();
   await librarySearch.fill('Which invoices came through without a PO?');
   await expect(page.getByRole('dialog').getByRole('button', { name: /Invoiced/ })

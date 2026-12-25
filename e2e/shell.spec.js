@@ -225,7 +225,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await page.getByLabel('Menu position').selectOption('top');
   await expect(page.locator('.app-shell')).toHaveClass(/menu-top/);
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Reports' })).toBeVisible();
   await page.getByLabel('Header size').selectOption('compact');
   await expect(page.locator('.app-shell')).toHaveClass(/compact-header/);
 
@@ -234,7 +234,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await expect(page.locator('.sidebar')).toHaveClass(/menu-open/);
-  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'All reports' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Reports' })).toBeVisible();
 });
 
 test('downloads modal opens from the toolbar and profile, returns focus on Escape, lists and clears downloads', async ({ page }) => {
@@ -369,8 +369,8 @@ test('hash routes support Back, the area toggle, recent reports and not-found', 
   await expect(page.getByRole('heading', { name: 'Finance & Payables', exact: true })).toBeVisible();
 
   // The rail's explicit All reports link opens the grouped Reports library.
-  await expect(page.getByRole('link', { name: 'All reports' })).toHaveAttribute('href', '#/reports');
-  await page.getByRole('link', { name: 'All reports' }).click();
+  await expect(page.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '#/reports');
+  await page.getByRole('link', { name: 'Reports' }).click();
   await expect(page).toHaveURL(/#\/reports$/);
   await expect(page.getByRole('heading', { name: 'Reports', exact: true, level: 1 })).toBeVisible();
 
@@ -673,7 +673,7 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
     for (const name of ['Home', 'Action centre']) {
       await expect(primaryNav.getByRole('button', { name, exact: true })).toBeVisible();
     }
-    await expect(primaryNav.getByRole('link', { name: 'All reports' })).toBeVisible();
+    await expect(primaryNav.getByRole('link', { name: 'Reports' })).toBeVisible();
     expect(await violations(primaryNav), `primary nav at ${width}px`).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.locator('.sidebar')).not.toHaveClass(/menu-open/);
@@ -684,9 +684,9 @@ test('shell chrome, open palette and upcoming page pass axe in both themes and f
   // The upcoming page passes axe in the light theme.
   await searchButton.click();
   const upcomingPalette = page.getByRole('dialog', { name: 'Search pages and actions' });
-  await upcomingPalette.getByLabel('Search pages and actions').fill('Vendors 360');
-  await upcomingPalette.getByRole('button', { name: /Vendors 360.*Upcoming/ }).click();
-  await expect(page.getByRole('heading', { name: 'Vendors 360' })).toBeVisible();
+  await upcomingPalette.getByLabel('Search pages and actions').fill('Suppliers 360');
+  await upcomingPalette.getByRole('button', { name: /Suppliers 360.*Upcoming/ }).click();
+  await expect(page.getByRole('heading', { name: 'Suppliers 360' })).toBeVisible();
   const upcoming = page.locator('.upcoming-page');
   expect(await violations(upcoming)).toEqual([]);
 
@@ -819,7 +819,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   // "Screen ready" (screen exists); data availability is shown in each report.
   const legend = page.getByRole('group', { name: 'Report status legend' });
   await expect(legend).toBeVisible();
-  for (const label of ['Screen ready', 'Held report', 'Upcoming report']) {
+  for (const label of ['Screen ready', 'Held report', 'Upcoming report', 'Not published yet']) {
     await expect(legend.getByText(label, { exact: true })).toBeVisible();
   }
   await expect(legend.getByText('Data status is shown in the report.', { exact: true })).toBeVisible();
@@ -834,7 +834,7 @@ test('rail report dots distinguish available, held and upcoming with accessible 
     };
   }));
   const byKey = Object.fromEntries(dotStyles.map((style) => [style.key, style]));
-  expect(Object.keys(byKey).sort()).toEqual(['available', 'held', 'upcoming']);
+  expect(Object.keys(byKey).sort()).toEqual(['available', 'held', 'unpublished', 'upcoming']);
   // Available is a filled blue circle, Held a filled square in a different colour, and
   // Upcoming a hollow dashed ring: distinguishable without relying on colour alone.
   expect(byKey.available.background).not.toBe(byKey.held.background);
@@ -843,6 +843,9 @@ test('rail report dots distinguish available, held and upcoming with accessible 
   expect(byKey.held.borderStyle).toBe('none');
   expect(byKey.upcoming.background).toBe('rgba(0, 0, 0, 0)');
   expect(byKey.upcoming.borderStyle).toBe('dashed');
+  // AUD-72: Not published yet is a hollow solid ring, unlike the filled and the dashed marks.
+  expect(byKey.unpublished.background).toBe('rgba(0, 0, 0, 0)');
+  expect(byKey.unpublished.borderStyle).toBe('solid');
 
   // Each report dot has an accessible name; the report button keeps its exact title name.
   await page.getByRole('button', { name: 'Expand Finance & Payables reports' }).click();

@@ -30,6 +30,16 @@ service InvoicedService {
     covered_to   : Date;
   }
 
+  // The migration entries among the lines of the totals (srv/migration-entries.ts): only companies that have any.
+  type MigrationEntry {
+    company_code       : String(4);
+    basis              : String(8); // DOCUMENT or LOCAL currency; EUR in EUR
+    currency           : String(3);
+    lines              : Integer;
+    total              : String;    // exact decimal text; in EUR absent when none has a rate
+    lines_without_rate : Integer;   // in EUR only
+  }
+
   type Summary {
     readiness     : String; // ready, partial, no-data or wrong-period
     version       : Integer;
@@ -41,6 +51,7 @@ service InvoicedService {
     no_activity   : many String; // of not_published: the load read them and found no invoices (not checked against SAP)
     totals        : many Total;
     eur           : EurFigures; // in EUR only
+    migration_entries : many MigrationEntry;
   }
 
   type HeadlineTotal {
@@ -72,6 +83,7 @@ service InvoicedService {
     totals        : many HeadlineTotal;
     notes         : many HeadlineNote; // unknown-origin rows left uncounted, never summed
     eur           : EurFigures; // in EUR only
+    migration_entries : many MigrationEntry;
   }
 
   // Calendar months by posting date. A row's Invoiced rows are those of its company posted from `date_from` to
@@ -110,6 +122,7 @@ service InvoicedService {
     months        : many MonthTotal; // a month with no rows for a company and currency is absent, not zero
     notes         : many MonthNote;
     eur           : EurFigures; // in EUR only
+    migration_entries : many MigrationEntry;
   }
 
   type SupplierBucket {

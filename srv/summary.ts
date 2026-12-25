@@ -1,5 +1,6 @@
 // The Invoiced card: totals of the live version, with a readiness state. "Not ready" is never zero.
 import cds from '@sap/cds';
+import { migrationEntries } from './migration-entries.ts';
 import { formatAmount } from './invoiced.ts';
 import { activeVersion } from './publish.ts';
 import { refuse } from './scope.ts';
@@ -114,7 +115,7 @@ export async function chosenDays(db: any, companies: string[], date_from?: strin
 export async function summarise(db: any, companies: string[], date_from?: string, date_to?: string, byMonth = false) {
   const { SELECT } = (cds as any).ql;
   const { live, answer, where, outside, partial } = await chosenDays(db, companies, date_from, date_to);
-  if (outside) return { ...answer, readiness: 'wrong-period', totals: [] };
+  if (outside) return { ...answer, readiness: 'wrong-period', totals: [], migration_entries: [] };
   const tcurx = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id: live.load_id }));
   const decimals = Object.fromEntries(tcurx.map((r: any) => [r.CURRKEY, Number(r.CURRDEC)]));
   const posted = (part: 'year' | 'month') => ({ func: part, args: [{ ref: ['posting_date'] }] });
@@ -139,5 +140,9 @@ export async function summarise(db: any, companies: string[], date_from?: string
       });
     }
   }
-  return { ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals };
+  const { version, ...chosen } = where;
+  return {
+    ...answer, readiness: partial ? 'partial' : totals.length ? 'ready' : 'no-data', totals,
+    migration_entries: await migrationEntries(db, { ...chosen, load_id: live.load_id }, decimals),
+  };
 }

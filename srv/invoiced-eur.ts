@@ -5,6 +5,7 @@ import { asText, eurCell, eurFigures, eurGroups, type EurRow } from './eur-figur
 import { checkRateType, eurState, rateType } from './eur-read.ts';
 import { COLUMN } from './eur.ts';
 import { classifySupplier, SUPPLIER_CLASSES } from './measures/supplier-classes.ts';
+import { migrationEntriesEur } from './migration-entries.ts';
 import { chosenDays, money } from './summary.ts';
 
 const VIEW = 'jod.mart.InvoiceLinesEur';
@@ -34,7 +35,10 @@ async function select(db: any, companies: string[], data: any, monthOf?: string)
       .map(([company_code, group]) => ({ company_code, ...eurCell(group) })),
   };
   const readiness = outside ? 'wrong-period' : partial ? 'partial' : rows.length ? 'ready' : 'no-data';
-  return { answer: { ...answer, readiness }, rows, counted, eur };
+  const { version, ...chosen } = where;
+  const migration_entries = outside ? []
+    : await migrationEntriesEur(db, { ...chosen, load_id: live.load_id }, rate_type);
+  return { answer: { ...answer, readiness, migration_entries }, rows, counted, eur };
 }
 
 export async function invoicedEurSummary(db: any, companies: string[], data: any) {

@@ -279,7 +279,7 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
     const stored = await db.run(SELECT.from('jod.core.InvoiceLines').where({ load_id }));
     // The control totals are of the invoice rows alone: not the load, the supplier or the EUR side of a line.
     const rows: InvoiceRow[] = stored.map((line: Record<string, unknown>) => Object.fromEntries(Object.entries(line)
-      .filter(([name]) => name !== 'load_id' && name !== 'supplier_key' && !name.startsWith('eur_'))) as unknown as InvoiceRow);
+      .filter(([name]) => !['load_id', 'supplier_key', 'document_type'].includes(name) && !name.startsWith('eur_'))) as unknown as InvoiceRow);
     const companies = await db.run(SELECT.from('jod.raw.T001').where({ load_id, MANDT: load.client }));
     const decimals = await db.run(SELECT.from('jod.raw.TCURX').where({ load_id }));
     // The same raw CURRDEC and completeness the build read: a null stays null (never Number(null) = 0),

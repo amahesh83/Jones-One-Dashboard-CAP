@@ -206,7 +206,7 @@ for (const theme of ['light', 'dark']) {
     const text = await page.getByRole('region', { name: 'Home' }).innerText();
     expect(text.search(/Financials/i)).toBeLessThan(text.search(/Business activity/i));
     expect(text).toMatch(/Invoiced/);
-    expect(text).toMatch(/Open balance/);
+    expect(text).toMatch(/Open commitment/);
 
     const cards = finance(page).locator('.jo-moneycard');
     await expect(cards).toHaveCount(3);
@@ -214,7 +214,7 @@ for (const theme of ['light', 'dark']) {
     await expect(invoicedCard).toContainText('JPY (125.25)');
     await expect(invoicedCard.locator('b')).toHaveAttribute('title', /Exact amounts? as returned: -125\.2500 JPY/);
     await expect(cards.filter({ hasText: 'Committed' })).toContainText('JPY 40.00K');
-    await expect(cards.filter({ hasText: 'Open balance' })).toContainText('JPY 123.45');
+    await expect(cards.filter({ hasText: 'Open commitment' })).toContainText('JPY 123.45');
 
     // Compact/exact agree, and exact details keep every returned row incl. Paid.
     await finance(page).getByRole('button', { name: 'Exact', exact: true }).click();
@@ -346,7 +346,7 @@ test('unpublished Paid, Committed and Open Commitment show Not published yet and
   const cards = finance(page).locator('.jo-moneycard');
   await expect(cards.filter({ hasText: 'Paid' })).toHaveCount(0);
   await expect(cards.filter({ hasText: 'Committed' })).toContainText('Not published yet');
-  await expect(cards.filter({ hasText: 'Open balance' })).toContainText('Not published yet');
+  await expect(cards.filter({ hasText: 'Open commitment' })).toContainText('Not published yet');
   await expect(cards.filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
   const details = await openExactDetails(page);
   for (const name of ['Paid exact totals', 'Committed exact totals', 'Open Commitment exact totals']) {
@@ -551,7 +551,7 @@ test('compact figures round once at exact boundaries without Number coercion', a
   const cards = finance(page).locator('.jo-moneycard');
   await expect(cards.filter({ hasText: 'Invoiced' }).locator('b')).toHaveText('BHD 9007199.25B');
   await expect(cards.filter({ hasText: 'Committed' }).locator('b')).toHaveText('BHD (1.01)');
-  await expect(cards.filter({ hasText: 'Open balance' }).locator('b')).toHaveText('BHD (125.25)');
+  await expect(cards.filter({ hasText: 'Open commitment' }).locator('b')).toHaveText('BHD (125.25)');
   await expect(cards.filter({ hasText: 'Invoiced' }).locator('b'))
     .toHaveAttribute('title', 'Exact amount as returned: 9007199254740993.125000 BHD');
   const details = await openExactDetails(page);

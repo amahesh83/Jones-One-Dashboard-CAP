@@ -254,7 +254,7 @@ function AppearanceSection({
           options={[{ value: 'line', label: 'Line' }, { value: 'bars', label: 'Bars' }]} />
       </div>
       <div className="settings-option-row">
-        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing. Applies immediately in Settings, All reports, My favourites and the Action centre.</small></span>
+        <span><strong>Spacing</strong><small>Choose relaxed or compact spacing. Applies immediately in Settings, Reports, My favourites and the Action centre.</small></span>
         <SegmentedControl label="Spacing" value={density} onChange={onDensity}
           options={[{ value: 'relaxed', label: 'Relaxed' }, { value: 'compact', label: 'Compact' }]} />
       </div>
@@ -263,7 +263,7 @@ function AppearanceSection({
           onChange={(event) => choose(onCompactHeader, event.target.value === 'compact')}>
           <option value="regular">Comfortable</option><option value="compact">Compact</option>
         </select></label>
-      <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it. The Top menu keeps every report reachable through All reports.</small></span>
+      <label><span><strong>Menu position</strong><small>Place navigation beside the page or above it. The Top menu keeps every report reachable through Reports.</small></span>
         <select aria-label="Menu position" value={menuPosition} onChange={(event) => choose(onMenuPosition, event.target.value)}>
           <option value="left">Side</option><option value="top">Top</option>
         </select></label>
@@ -332,7 +332,7 @@ function PinnedReportsCard({ pinnedIds, onUnpin }) {
   const items = pinnedIds.map((id) => entryFor(id)).filter((entry) => entry && entry.kind === 'report');
   return <section className="card settings-card" aria-labelledby="settings-pinned-heading">
     <h2 id="settings-pinned-heading">Pinned reports</h2>
-    <p className="settings-note">Star any report in All reports or My favourites to keep it here.</p>
+    <p className="settings-note">Star any report in Reports or My favourites to keep it here.</p>
     {items.length ? (
       <ul className="settings-pinned-list">
         {items.map((entry) => {
@@ -355,7 +355,7 @@ function PinnedReportsCard({ pinnedIds, onUnpin }) {
         })}
       </ul>
     ) : (
-      <p className="settings-status"><a className="settings-link" href="#/reports">Choose favourites</a> — use the star beside a report in All reports.</p>
+      <p className="settings-status"><a className="settings-link" href="#/reports">Choose favourites</a> — use the star beside a report in Reports.</p>
     )}
   </section>;
 }

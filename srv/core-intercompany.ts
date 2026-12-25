@@ -3,7 +3,8 @@
 import cds from '@sap/cds';
 import { addTo } from './group.ts';
 import type { RateBook } from './group-currency.ts';
-import { eurColumns } from './measures/intercompany-eur.ts';
+import { eurBuild } from './eur.ts';
+import { intercompanyEur } from './measures/intercompany-eur.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, type Decimal } from './measures/decimal.ts';
 import type { IntercompanyResult, Line } from './measures/intercompany.ts';
 import type { Partner, PartnerPoint } from './measures/intercompany-partners.ts';
@@ -90,6 +91,8 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
   });
   for (const row of result.unlinked) linkOf.set(row.line, { link_no: null as unknown as number, match_label: row.label });
   const partNumbers = new Map<number, number>();
+  // None where the load holds no rates: then EUR comes with the next load.
+  const eur = book && eurBuild(book, load_id, 'intercompany');
 
   const rows: Record<string, Record<string, unknown>[]> = {
     IntercompanyLines: result.lines.map((line, line_no) => ({
@@ -102,7 +105,7 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
       order_number: line.order, reference_text: line.reference, cross_company_number: line.cross_company_number,
       header_text: line.header_text, clearing_document: line.clearing_document,
       match_label: linkOf.get(line_no)?.match_label ?? null, link_no: linkOf.get(line_no)?.link_no ?? null,
-      ...(book ? eurColumns(line, book) : {}),
+      ...(eur ? intercompanyEur(eur, line) : {}),
     })),
     IntercompanyAccounts: result.accounts.map((part) => {
       const part_no = partNumbers.get(part.line) ?? 0;
@@ -145,5 +148,10 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
     for (const table of TABLES) {
       if (rows[table].length) await tx.run(INSERT.into(`jod.core.${table}`).entries(rows[table].map((row) => ({ load_id, ...row }))));
     }
+    // Shared by every measure with EUR, and cleared by measure on a rebuild.
+    const used = eur?.ratesUsed() ?? [];
+    const gaps = eur?.gaps() ?? [];
+    if (used.length) await tx.run(INSERT.into('jod.core.EurRatesUsed').entries(used));
+    if (gaps.length) await tx.run(INSERT.into('jod.core.EurGaps').entries(gaps));
   });
 }

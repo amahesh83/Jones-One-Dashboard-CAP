@@ -158,3 +158,21 @@ test('the export asks for the shown version and rate type, and a changed rate ty
   await expect(page.getByRole('status').filter({ hasText: /rate type.*M/i }).first()).toBeVisible();
   expect(asked[0]).toContain("companies='all',format='csv',expected_version=4,expected_rate_type='EURX'");
 });
+
+test('an export that finds a newer version withholds the EUR figures until the report is refreshed', async ({ page }) => {
+  await serve(page);
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(figure(page)).toContainText(/EUR\s?4,321\.00/);
+  await page.route('**/odata/v4/fiscal-periods/exportPeriodsEur**', (route) => route.fulfill({ status: 409,
+    json: { error: { code: 'VersionChanged', message: 'The data version changed' } } }));
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page)).toContainText('Previous figures are withheld.');
+  await expect(page.getByText('All fiscal periods, group currency EUR')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(currency(page).getByRole('button', { name: 'Company currency', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Refresh report' }).click();
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(figure(page)).toContainText(/EUR\s?4,321\.00/);
+});

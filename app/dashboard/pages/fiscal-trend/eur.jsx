@@ -74,7 +74,7 @@ function Periods({ rows, preferences }) {
   );
 }
 
-function Exports({ view, trend, onRateChanged }) {
+function Exports({ view, trend, onRateChanged, onVersionChanged }) {
   const exporting = useExportRun();
   const [failure, setFailure] = useState('');
   async function download(format) {
@@ -86,6 +86,7 @@ function Exports({ view, trend, onRateChanged }) {
     } catch (error) {
       if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') onRateChanged();
+      else if (error.code === 'VersionChanged') onVersionChanged();
       else setFailure(error.message);
     }
   }
@@ -108,13 +109,21 @@ export default function FiscalTrendEur({
   view, trend, reload, onReload, rateChanged, onRateChanged, year, preferences, onGroupEurChange, onExports, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
-  const { data } = trend;
+  // A version that changed under the page withholds the figures until the report is refreshed. It is remembered with
+  // the answer it was found on, so the next answer is shown again.
+  const [stale, setStale] = useState(null);
+  const versionChanged = Boolean(stale) && stale === trend.data;
+  const data = versionChanged ? null : trend.data;
+  const onVersionChanged = () => setStale(trend.data);
   const eur = data?.eur;
   const figured = Boolean(data) && (eur.companies?.length ?? 0) > 0;
   const periods = (data?.rows ?? []).filter((row) => !year || row.fiscal_year === year);
   const none = data?.no_activity ?? [];
 
-  const status = trend.error ? (eurRefused(trend.error) ? (
+  const status = versionChanged ? (
+    <ReportStatePanel state="error" reason="The fiscal-period version changed while this report was open. Previous figures are withheld."
+      onRetry={onReload} retryLabel="Refresh report" />
+  ) : trend.error ? (eurRefused(trend.error) ? (
     <ReportStatePanel state="unsupported" title={eurReason(trend.error)}
       reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
   ) : (
@@ -153,7 +162,10 @@ export default function FiscalTrendEur({
       paged
       emptyMessage={NO_ROWS}
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      onError={(failure) => {
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+        if (failure.code === 'VersionChanged') onVersionChanged();
+      }}
     />
   ) : null;
 
@@ -171,10 +183,10 @@ export default function FiscalTrendEur({
         scopeBar={(
           <div className="eur-scope">
             <p><strong>Posting dates:</strong> Not applied — fiscal period totals are not filtered by posting date.</p>
-            <EurSwitch value="eur" available={Boolean(data)} reason={trend.loading ? 'Checking whether EUR is available' : eurReason(trend.error)}
+            <EurSwitch value="eur" available={Boolean(trend.data)} reason={trend.loading ? 'Checking whether EUR is available' : eurReason(trend.error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
-            {!data && !trend.loading && (
+            {!trend.data && !trend.loading && (
               <button type="button" className="btn sm" onClick={() => onGroupEurChange(false)}>Show company currency</button>
             )}
             {eur && <EurLabelLine reportId="fiscal-trend" rateType={eur.rate_type} postingDateLines={eur.posting_date_lines} usedTypes={usedTypes(eur)} />}
@@ -214,7 +226,7 @@ export default function FiscalTrendEur({
         exports={(
           <>
             {status}
-            {figured && <Exports view={view} trend={data} onRateChanged={onRateChanged} />}
+            {figured && <Exports view={view} trend={data} onRateChanged={onRateChanged} onVersionChanged={onVersionChanged} />}
           </>
         )}
         footNote={data

@@ -25,7 +25,7 @@ const FISCAL_ORDER = ['company_code', 'fiscal_year', 'fiscal_period', 'basis', '
 const FISCAL_PAGE = 200;
 const ENTITY_PAGE = 200;
 
-async function read(url, signal) {
+export async function read(url, signal) {
   let response;
   try {
     response = await fetch(url, { signal });

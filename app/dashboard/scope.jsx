@@ -17,6 +17,7 @@ import {
 import { reportingSummaryLabel } from './company-first/model.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { datedText } from './date-format.js';
+import { EurSwitch } from './eur-parts.jsx';
 
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
@@ -424,6 +425,14 @@ export function CompanyPicker({
   );
 }
 
+// Short enough for one button: a few codes by name, more as a count.
+function companyChoiceLabel(view, companies) {
+  if (!view?.companies) return 'Not selected';
+  const codes = view.companies === 'all' ? null : companySummary(view).split(', ');
+  if (!codes) return Array.isArray(companies) ? `All ${companies.length} companies` : 'All companies';
+  return codes.length > 3 ? `${codes.length} companies` : codes.join(', ');
+}
+
 function companySummary(view) {
   if (!view?.companies) return 'Not selected';
   if (view.companies === 'all') return 'All companies I can access';
@@ -679,7 +688,7 @@ function FilterDialog({
 // render the approved Company First summary without adding another fetch.
 export function FilterBar({
   companies, error, view, draft: draftProp, onDraftChange, onApply, onRetry, meta, openSignal = 0,
-  reporting = null, coverage = null, onReviewCoverage, previousCompanies,
+  reporting = null, coverage = null, onReviewCoverage, previousCompanies, choices = false,
 }) {
   const controlled = draftProp !== undefined && draftProp !== null;
   const [dialogDraft, setDialogDraft] = useState(() => scopeDraftFromView(view));
@@ -755,6 +764,46 @@ export function FilterBar({
     requestAnimationFrame(() => openerRef.current?.focus());
   }
 
+  const dialog = dialogOpen && (
+    <FilterDialog
+      id={dialogId}
+      companies={companies}
+      error={error}
+      draft={draft}
+      draftTouched={dialogTouched}
+      onDraftChange={changeDraft}
+      onApply={handleApply}
+      onRetry={onRetry}
+      meta={meta}
+      onClose={closeDialog}
+      initialFocus={dialogFocus}
+    />
+  );
+
+  // The new Home's compact layout: the same state, dialog and checks, shown as three choices.
+  if (choices) {
+    return (
+      <div className="filter-choices" role="group" aria-label="Report filters">
+        <button ref={editRef} type="button" className="filter-choice"
+          aria-haspopup="dialog" aria-expanded={dialogOpen}
+          aria-controls={dialogOpen ? dialogId : undefined}
+          onClick={(event) => openDialog('company', event)}>
+          <span className="visually-hidden">Companies: </span>{companyChoiceLabel(view, companies)}
+        </button>
+        <button type="button" className="filter-choice"
+          aria-haspopup="dialog" aria-expanded={dialogOpen}
+          aria-controls={dialogOpen ? dialogId : undefined}
+          title={period.note}
+          onClick={(event) => openDialog('period', event)}>
+          <span className="visually-hidden">Period: </span>{view?.from && view?.to ? period.value : 'All dates'}
+        </button>
+        {/* The figures are in company currency; Group EUR is off until the server has it. */}
+        <EurSwitch value="company" />
+        {dialog}
+      </div>
+    );
+  }
+
   return (
     <section className="card filter-bar" aria-label="Report filters">
       <div className="filter-bar-head">
@@ -806,21 +855,7 @@ export function FilterBar({
         </p>
       )}
       {period.value.startsWith('Not applied') && <p className="filter-bar-note">{period.note}</p>}
-      {dialogOpen && (
-        <FilterDialog
-          id={dialogId}
-          companies={companies}
-          error={error}
-          draft={draft}
-          draftTouched={dialogTouched}
-          onDraftChange={changeDraft}
-          onApply={handleApply}
-          onRetry={onRetry}
-          meta={meta}
-          onClose={closeDialog}
-          initialFocus={dialogFocus}
-        />
-      )}
+      {dialog}
     </section>
   );
 }

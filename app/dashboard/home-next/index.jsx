@@ -1,0 +1,218 @@
+// The new Home, step N1, at #/home-next: heading, choices and the four figures. Not in the menu; #/home is unchanged.
+import { useState } from 'react';
+import { JoDialog } from '../compare-common.jsx';
+import { CoverageDialog } from '../compare-dialogs.jsx';
+import { formatMoneyResult } from '../compare-model.js';
+import { originText, useDataOrigin } from '../data-origin.js';
+import { DataDates } from '../data-dates.jsx';
+import { datedText } from '../date-format.js';
+import homeStyles from '../home-styles.js';
+import { notesFor } from '../report-notes.js';
+import { useMeasure } from './data.js';
+import { HOME_FIGURES, chosenCodes, figureView } from './model.js';
+import styles from './styles.js';
+
+const MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment'];
+const SHOWN_CURRENCIES = 3;
+
+function moneyText(row, preferences, display, currencyDisplay = 'iso-before') {
+  const result = formatMoneyResult(row.total, { currency: row.currency, preferences, display, currencyDisplay });
+  return result.ok ? result.text : '—';
+}
+
+// One currency: the short amount large and the exact one below, or the other way round when the user chose exact.
+function Amount({ row, label, exactFirst, preferences, onOpen }) {
+  const [large, small] = exactFirst ? ['exact', 'compact'] : ['compact', 'exact'];
+  return (
+    <button type="button" className="hn-amount" onClick={onOpen}>
+      <span className="visually-hidden">Open the {label} report: </span>
+      <span className="hn-big"><span className="hn-code">{row.currency}</span>{moneyText(row, preferences, large, 'plain')}</span>
+      <span className="hn-exact">{moneyText(row, preferences, small)}</span>
+    </button>
+  );
+}
+
+function CurrencyRows({ amounts, label, exactFirst, preferences, onOpen }) {
+  const [all, setAll] = useState(false);
+  const rows = all ? amounts : amounts.slice(0, SHOWN_CURRENCIES);
+  return (
+    <>
+      <dl className="hn-rows">
+        {rows.map((row) => (
+          <div key={row.currency} style={{ display: 'contents' }}>
+            <dt>{row.currency}</dt>
+            <dd>
+              <button type="button" className="hn-amount" onClick={onOpen}
+                title={moneyText(row, preferences, 'exact')}>
+                <span className="visually-hidden">Open the {label} report: {row.currency} </span>
+                {moneyText(row, preferences, exactFirst ? 'exact' : 'compact', 'plain')}
+              </button>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {amounts.length > SHOWN_CURRENCIES && (
+        <button type="button" className="hn-link" aria-expanded={all} onClick={() => setAll((value) => !value)}>
+          {all ? 'Fewer currencies' : `All ${amounts.length} currencies`}
+        </button>
+      )}
+    </>
+  );
+}
+
+function FigureBody({ figure, result, retry, ...amountProps }) {
+  const { kind } = result;
+  if (kind === 'loading') {
+    return <><span className="hn-wait" aria-hidden="true" /><span className="hn-wait small" aria-hidden="true" /></>;
+  }
+  if (kind === 'error' || kind === 'stale') {
+    return (
+      <>
+        <p className="hn-text" role="alert">{kind === 'stale' ? 'Data was updated.' : `${figure.label} could not be loaded`}</p>
+        <button type="button" className="hn-link" onClick={retry}>{kind === 'stale' ? 'Refresh' : 'Try again'}</button>
+      </>
+    );
+  }
+  if (kind === 'unpublished') return <p className="hn-word">Not published</p>;
+  if (kind === 'no-invoices') return <p className="hn-word">No invoices</p>;
+  if (kind === 'no-amounts') {
+    return (
+      <>
+        <p className="hn-word">No amounts in this period</p>
+        {figure.periodic && result.coveredFrom && result.coveredTo && (
+          <p className="hn-text">Published {datedText(result.coveredFrom)} to {datedText(result.coveredTo)}</p>
+        )}
+      </>
+    );
+  }
+  if (kind === 'several') {
+    const { currencies } = result;
+    // Group EUR is off, so the text does not send anyone there.
+    return (
+      <p className="hn-text">
+        {currencies === 1 ? '1 currency. No total for several companies yet' : `${currencies} currencies. Different currencies are not added`}
+      </p>
+    );
+  }
+  return result.amounts.length === 1
+    ? <Amount row={result.amounts[0]} {...amountProps} />
+    : <CurrencyRows amounts={result.amounts} {...amountProps} />;
+}
+
+function Figures({ view, companies, chosen, amountMode, numberPreferences, onNavigate, onOpenScope }) {
+  const invoiced = useMeasure(HOME_FIGURES[0], view);
+  const paid = useMeasure(HOME_FIGURES[1], view);
+  const committed = useMeasure(HOME_FIGURES[2], view);
+  const open = useMeasure(HOME_FIGURES[3], view);
+  const reads = { invoiced, paid, committed, open };
+  const [about, setAbout] = useState(null);
+  const [coverage, setCoverage] = useState(false);
+  const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
+  const figures = HOME_FIGURES.map((figure) => {
+    const [state, retry] = reads[figure.key];
+    return { figure, state, retry, result: figureView(state, chosen), when: figure.periodic ? period : figure.dates };
+  });
+  const aboutFigure = figures.find((entry) => entry.figure.key === about);
+  return (
+    <section className="hn-panel" aria-label="Main figures" style={{ padding: 0 }}>
+      {figures.some((entry) => entry.result.kind === 'loading') && <p role="status" className="visually-hidden">Loading</p>}
+      <ul className="hn-figures">
+        {figures.map(({ figure, result, retry, when }) => (
+          <li key={figure.key} className="hn-figure" data-figure={figure.key} data-state={result.kind}>
+            <div className="hn-figure-head">
+              <h2>{figure.label}</h2>
+              <button type="button" className="hn-info" aria-label={`About ${figure.label}`} onClick={() => setAbout(figure.key)}>
+                <span aria-hidden="true">ⓘ</span>
+              </button>
+            </div>
+            <FigureBody figure={figure} result={result} retry={retry} label={figure.label}
+              exactFirst={amountMode === 'exact'} preferences={numberPreferences} onOpen={() => onNavigate(figure.report)} />
+            <p className="hn-when">{when}</p>
+            {chosen.length > 1 && Number.isInteger(result.reporting) && (
+              <button type="button" className={`hn-link${result.reporting < result.total ? ' warn' : ''}`}
+                onClick={() => setCoverage(true)}>{result.reporting} of {result.total} companies</button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {aboutFigure && (
+        <JoDialog title={aboutFigure.figure.label} onClose={() => setAbout(null)}>
+          <p>{notesFor(aboutFigure.figure.report)?.definition}</p>
+          <dl className="hn-facts">
+            <dt>Date rule</dt><dd>{aboutFigure.figure.dates}</dd>
+            <dt>Period</dt><dd>{aboutFigure.when}</dd>
+            <dt>Version</dt><dd>{aboutFigure.result.version ?? '—'}</dd>
+            <dt>Companies published</dt>
+            <dd>{Number.isInteger(aboutFigure.result.reporting) ? `${aboutFigure.result.reporting} of ${aboutFigure.result.total}` : '—'}</dd>
+          </dl>
+        </JoDialog>
+      )}
+      {coverage && (
+        <CoverageDialog companies={companies.filter((company) => chosen.includes(company.code))}
+          states={Object.fromEntries(figures.map(({ figure, state }) => [figure.key, state]))}
+          onClose={() => setCoverage(false)} onOpenScope={onOpenScope} />
+      )}
+    </section>
+  );
+}
+
+export function HomeNextPage({
+  view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate,
+  amountMode, numberPreferences,
+}) {
+  const origin = useDataOrigin(...MEASURES);
+  const chosen = chosenCodes(view, companies);
+  const one = chosen.length === 1 ? companies.find((company) => company.code === chosen[0]) : null;
+  const denied = companiesError?.status === 403 || ['AccessDenied', 'Forbidden'].includes(companiesError?.code);
+  let body = null;
+  if (denied) {
+    body = (
+      <section className="hn-panel" role="alert" aria-label="Access denied">
+        <h2>Access denied</h2>
+        <p className="hn-text">You do not have permission to view this data. Ask an administrator if you need access.</p>
+      </section>
+    );
+  } else if (companiesError) {
+    // An ended session has its own panel in the shell.
+    body = companiesError.requiresSignIn ? null : (
+      <section className="hn-panel" role="alert">
+        <p className="hn-text">The company list could not be loaded</p>
+        <button type="button" className="hn-link" onClick={onRetryCompanies}>Try again</button>
+      </section>
+    );
+  } else if (!companies) {
+    body = <p role="status" className="hn-text">Loading</p>;
+  } else if (!chosen.length) {
+    body = (
+      <section className="hn-panel">
+        <h2>No company chosen</h2>
+        <p className="hn-text">Choose at least one company to see figures.</p>
+        <button type="button" className="hn-link" onClick={onShowAll}>Show all companies</button>
+      </section>
+    );
+  } else {
+    body = (
+      <Figures view={view} companies={companies} chosen={chosen} amountMode={amountMode}
+        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope} />
+    );
+  }
+  return (
+    <>
+      <style>{homeStyles}{styles}</style>
+      <section className="home home-next" aria-label="Home">
+        <header className="hn-head">
+          <div>
+            <h1>{one ? one.name || one.code : 'Home'}</h1>
+            <p>{one ? [one.code, one.currency].filter(Boolean).join(', ') : 'Company currency, no conversion'}</p>
+          </div>
+          {!denied && filterBar}
+        </header>
+        {body}
+        {!denied && chosen.length > 0 && <DataDates measures={MEASURES} companies={view.companies} />}
+        <footer className="hn-foot">
+          <span>Read only. {originText(origin, 'Synthetic data · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</span>
+        </footer>
+      </section>
+    </>
+  );
+}

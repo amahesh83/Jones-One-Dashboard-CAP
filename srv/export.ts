@@ -221,8 +221,10 @@ export function noStore(): void {
 
 // Access is read again once the file is built, just before it is recorded and sent: a company, the account or a
 // role taken away while the rows were being read refuses the whole export. It is never narrowed instead, as a
-// smaller file would pass for the one asked for. Access added in the meantime changes nothing.
-async function checkStillAllowed(db: any, user: any, companies: string[]): Promise<void> {
+// smaller file would pass for the one asked for. Access added in the meantime changes nothing. The drill-down, whose
+// actions check themselves, asks the same before it answers.
+export async function checkStillAllowed(db: any, user: any, companies: string[],
+  refusal = 'Your access changed while the export was being prepared; no file was made'): Promise<void> {
   const held = await heldCompanies(db, user.id);
   let lost = !companies.every((code) => held.includes(code));
   // In table mode the request's roles came from the access table when it arrived, so they are read again too.
@@ -231,7 +233,7 @@ async function checkStillAllowed(db: any, user: any, companies: string[]): Promi
     // rolesFor('admin') lists every role there is.
     lost ||= !now.length || rolesFor('admin').some((role) => user.is(role) && !now.includes(role));
   }
-  if (lost) refuse(403, 'Your access changed while the export was being prepared; no file was made');
+  if (lost) refuse(403, refusal);
 }
 
 /** A service's own reason to make no file. It is asked only once the caller's companies and version are settled. */

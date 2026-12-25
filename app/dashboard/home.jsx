@@ -565,7 +565,7 @@ export function HomePage({
       }),
     };
   }, [companies, panel.invoiced, panel.poCompanies]);
-  const gaps = useMemo(() => publicationGaps(states), [states]);
+  const gaps = useMemo(() => publicationGaps(states, companies.map((company) => company.code)), [states, companies]);
   const narrowSuggestion = useMemo(
     () => supplierNarrowSuggestion(panel.fiscal.data?.rows ?? [], view),
     [panel.fiscal.data, view],

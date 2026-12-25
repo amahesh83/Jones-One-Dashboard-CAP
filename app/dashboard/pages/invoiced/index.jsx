@@ -599,11 +599,12 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
     preferences,
   });
   // AUD-59: the chart and its table start with the first companies, the chosen one among them.
-  const companies = [...new Set(totals.map((item) => item.company_code))];
+  const companies = [...new Set(totals.map((item) => item.company_code))].sort();
   const listed = new Set(allShown ? companies : shortList(companies, (code) => code === slice?.company_code));
   const shownTotals = totals.filter((item) => listed.has(item.company_code));
   const groups = Map.groupBy(shownTotals, (item) => `${item.basis}|${item.currency}`);
   const unresolved = unresolvedOrigins(totals);
+  const unresolvedHidden = unresolved.some((item) => !listed.has(item.company_code));
 
   return (
     <section className="company-bars report-chart" aria-label="Invoiced by company">
@@ -665,7 +666,8 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
       {unresolved.length > 0 && (
         <p role="note" className="invoiced-unresolved-note">
           Unresolved origins: {unresolved.length} total group{unresolved.length === 1 ? '' : 's'} have an origin other than PO or No PO.
-          They are shown separately as Unresolved origin and are never added to PO or No PO.
+          They are kept apart as Unresolved origin and are never added to PO or No PO.
+          {unresolvedHidden && ' Some belong to companies not listed here; show all companies to see them.'}
         </p>
       )}
       <p className="company-bars-table-hint">On narrow screens, scroll the exact totals table horizontally to read every amount.</p>
@@ -691,7 +693,7 @@ function CompanyBars({ totals, slice, onSlice, dates, valueState = 'ready', part
           </tbody>
         </table>
       </div>
-      <ShortListToggle total={companies.length} expanded={allShown} onChange={setAllShown} />
+      <ShortListToggle total={companies.length} expanded={allShown} onChange={setAllShown} order="in order of company code" />
     </section>
   );
 }

@@ -82,6 +82,12 @@ with the existing largest-remainder rule. An order line has one EUR value in Com
 People. Down-payment chains convert awaiting release, payable, retention held and paid, and calculate the other
 columns from those in EUR, so that the columns add up. No screen subtracts EUR figures of different reports.
 
+**The rate on a line.** Every EUR line list and its export name the rate the line was converted at: `rate`, its
+valid-from date, the rate type really used (another one where SAP points the pair to it), the direction and the factors.
+They are empty for an amount that was EUR already and for a line without a rate.
+`rate` is written as SAP holds it: a rate below zero divides where one above zero multiplies. `opposite` in the
+direction means that the rate from EUR to the currency was used, not the one from the currency to EUR.
+
 **Missing rate.** Never zero, never 1, never another rate type picked by the app. A total with a missing line is
 marked incomplete, shows the converted part (never called "total") and names what was not converted, in its original
 currency and with the number of lines (to be confirmed by Finance). A missing rate does not stop publication of the

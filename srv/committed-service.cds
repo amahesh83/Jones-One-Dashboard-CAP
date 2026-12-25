@@ -119,8 +119,12 @@ annotate CommittedService.LinesEur with @(
   jod.export.date      : 'document_date',
   jod.export.order     : ['company_code', 'document_date', 'document_key', 'line_key'],
   jod.export.columns   : ['company_code', 'document_date', 'document_key', 'line_key', 'category', 'amount_eur',
-    'currency', 'eur_status', 'original_amount', 'original_currency', 'rate_type', 'eur_date']
+    'currency', 'eur_status', 'original_amount', 'original_currency', 'rate_type', 'eur_date',
+    'rate', 'rate_valid_from', 'rate_type_used', 'rate_direction', 'rate_factor_from', 'rate_factor_to']
 ) {
+  rate             @jod.number: true;
+  rate_factor_from @jod.number: true;
+  rate_factor_to   @jod.number: true;
   version @jod.number: true;
   company_name @jod.name: true;
   amount_eur      @jod.currency: 'currency';

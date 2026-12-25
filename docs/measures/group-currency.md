@@ -127,6 +127,13 @@ For each report and each rate type, before EUR is shown:
 A failed check holds back EUR for that report and rate type and says so. The document and company currency figures are
 still published, under their own existing checks.
 
+## Administration
+
+`settings/eurStatus()`, for administrators only, reads the live versions: for each rate type how many reports are
+ready, incomplete or held back, each report's state with the failed checks, and the missing rates by rate type, currency
+and reason, with their months, reports, companies and number of lines. A gap read by two reports (Invoiced and Fiscal
+periods) counts once. It holds no amounts. A report with no state was built without EUR and is in none of the counts.
+
 ## Open points
 
 All are built as recommended and are to be confirmed by Finance:

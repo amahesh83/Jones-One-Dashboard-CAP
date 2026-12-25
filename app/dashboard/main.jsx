@@ -38,6 +38,8 @@ import { initialsFrom } from './initials.js';
 import { signInAgain } from './sign-in.js';
 import { identityFrom } from './identity.js';
 import { datedText } from './date-format.js';
+import { isPublished } from './data-origin.js';
+import { subscribeExportFailures } from './export-watch.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
 // FavouritesPage lands with the reports library workstream (PR #333); this
@@ -246,10 +248,12 @@ const REPORT_STATUS_STYLES = `
 // saved scope that could not be restored. Both are inline so the shared
 // stylesheet stays untouched.
 const REQUEST_NOTICE_STYLES = `
-.session-expired-banner, .scope-restore-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--panel2, var(--panel)); color: var(--text, inherit); font-size: 12px; line-height: 1.5; }
+.session-expired-banner, .scope-restore-notice, .export-failed-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line, var(--border)); border-radius: 8px; background: var(--panel2, var(--panel)); color: var(--text, inherit); font-size: 12px; line-height: 1.5; }
 .session-expired-banner { border-color: color-mix(in srgb, var(--bad, #b42318) 45%, var(--line, var(--border))); }
 .session-expired-banner p { margin: 0; display: flex; flex-direction: column; flex: 1 1 220px; }
 .session-expired-banner p span { color: var(--muted, inherit); }
+.export-failed-banner { border-color: color-mix(in srgb, var(--bad, #b42318) 45%, var(--line, var(--border))); }
+.export-failed-banner p { margin: 0; flex: 1 1 220px; }
 .scope-restore-notice { border-color: color-mix(in srgb, var(--warning, #b35210) 45%, var(--line, var(--border))); }
 .scope-restore-notice span { flex: 1 1 220px; }
 /* AUD-73: Home holds the room its lists and charts will need. */
@@ -624,6 +628,10 @@ function App({ pages }) {
     setSessionExpired((previous) => previous ?? event);
   }), []);
 
+  // AUD-74: an export that failed after the reader left its report is said here.
+  const [exportFailure, setExportFailure] = useState(null);
+  useEffect(() => subscribeExportFailures(setExportFailure), []);
+
   // The one myAccess() fetch, owned by the shell. Stable across renders so
   // it can be the companies effect's dependency and Settings' retry callback
   // (onRetryAccess) without refetching on ordinary re-renders. A retry first
@@ -746,7 +754,9 @@ function App({ pages }) {
     setNeedsYou(null);
     const controller = new AbortController();
     let cancelled = false;
-    fetchNeedsYou(view, controller.signal)
+    // AUD-57: nothing is asked of the check while it has no published data.
+    isPublished('incomplete-origin')
+      .then((published) => (published && !cancelled ? fetchNeedsYou(view, controller.signal) : null))
       .then((result) => {
         if (cancelled) return;
         needsYouCacheRef.current.set(key, result);
@@ -1610,6 +1620,15 @@ function App({ pages }) {
               <button type="button" className="button button-primary" onClick={signInAgain}>
                 Reload and sign in
               </button>
+            </div>
+          )}
+          {exportFailure && (
+            <div className="export-failed-banner" role="alert">
+              <p>
+                <strong>{`${registered.find((page) => `#/report/${page.id}` === exportFailure.page)?.title ?? 'An'} export did not finish`}</strong>{' '}
+                <span>{exportFailure.message}</span>
+              </p>
+              <button type="button" className="button" onClick={() => setExportFailure(null)}>Dismiss</button>
             </div>
           )}
           {scopeRestoreNotice && (

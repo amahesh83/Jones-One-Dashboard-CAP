@@ -3,6 +3,7 @@ import RunPanel from './run-panel.jsx';
 import DiagnosticsPanel from './diagnostics-panel.jsx';
 import styles from './styles.js';
 import { dated } from '../../date-format.js';
+import { noStop } from '../../sentence.js';
 
 const FEEDS_URL = 'odata/v4/feeds/feeds()';
 const SEARCH_FIELDS = [
@@ -383,7 +384,7 @@ function Page() {
             </div>}
 
             {error && <p className="data-feeds-error" role="alert">
-              Feed catalogue could not be loaded: {error.message}.{' '}
+              Feed catalogue could not be loaded: {noStop(error.message)}.{' '}
               <button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Retry</button>
             </p>}
             {!feeds && !error && <p className="data-feeds-status" role="status">Loading feed catalogue…</p>}

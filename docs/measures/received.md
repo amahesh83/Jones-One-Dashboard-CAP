@@ -57,6 +57,17 @@ If the control relation is already post-exclusion (the listed receipts are alrea
 
 F7 keeps the STOPs: malformed values (currency, date, amount), blank amounts, ambiguous TCURF rates and orphans inside one year still refuse the build (R10). Blank PO or posting dates are still a STOP in Received and are deferred: DQ-7 becomes `blank_mandatory_date` in F7, not here.
 
+## Group currency EUR
+
+- Each receipt is converted at its own posting date (`eur_date_source` `receipt`).
+- A company with books in EUR keeps its books amount; for the others the document currency amount is converted. A
+  reversal (`SHKZG=H`) has the rate of its own date.
+- The date filter is the posting date, as in company currency, so EUR moves no line.
+- `LinesEur` and its export hold one row for each receipt at the administrator's rate type. A screen adds them by
+  company with `currency` in the grouping, and counts `eur_status` `missing_rate` lines.
+- A line without a rate has no EUR amount. A failed EUR check holds back EUR for that rate type only.
+- A load without rates gives no EUR figure.
+
 ## Parity
 
 Synthetic events and expected values are in `parity/received/`. They include document rounding before foreign conversion, indirect rates with non-unit factors, same-currency lines carrying an unused rate, zero BPMNG, and a credit rounded to zero. Expected event strings follow the reference collector's `unsigned_zero` normalization. The calculation is a pure event valuation; inclusion/category/date filtering and SAP field extraction belong to the later load/wiring step. Reference tests: `tests/test_po_line_publish.py` (goods receipt valuation, zero handling, and rate cases), `tests/test_money_publish_guard.py` (currency rounding).

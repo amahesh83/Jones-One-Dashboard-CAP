@@ -4,6 +4,7 @@ import { distinctNumbers, inBlocks, PO_BLOCK } from './raw-blocks.ts';
 import { calculateReceivedDocument, calculateReceivedEvent } from './measures/received.ts';
 import { addDecimal, parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { poLedger } from './po-ledger.ts';
+import { receivedEur } from './received-eur.ts';
 import { addTo } from './group.ts';
 import type { ReceivedReceiptRow } from './received-diagnosis.ts';
 import { receivedExceptionNotes, type ReceivedException } from './received-exceptions.ts';
@@ -96,6 +97,7 @@ export async function buildReceived(
   const companyCurrency = new Map(companies.map((row: any) => [row.BUKRS, row.WAERS]));
   const places = Object.fromEntries(currencies.map((row: any) => [row.CURRKEY, row.CURRDEC]));
   const tcurxComplete = await tcurxCompleteForLoad(db, load_id);
+  const eur = await receivedEur(db, load_id);
   const byPair = new Map<string, any[]>();
   for (const factor of factors) {
     const key = `${factor.KURST}\0${factor.FCURR}\0${factor.TCURR}`;
@@ -267,11 +269,15 @@ export async function buildReceived(
           currency_decimals: { [poCurrency as string]: documentPlaces as number, [localCurrency]: localPlaces },
           shkzg: event.SHKZG, ...(rate ?? {}),
         });
-        rows.push({ load_id, company_code: order.BUKRS, document_key: orderKey, line_key: lineKey,
+        const row = { load_id, company_code: order.BUKRS, document_key: orderKey, line_key: lineKey,
           year_key: yearKey, receipt_key: receiptKey, receipt_line: receiptLine,
-          account_assignment: accountAssignment, posting_date: postingDate, ...valued });
+          account_assignment: accountAssignment, posting_date: postingDate, ...valued };
+        rows.push({ ...row, ...eur.columns(row) });
       }
       if (rows.length) await tx.run(INSERT.into('jod.core.ReceivedEvents').entries(rows));
+    }
+    for (const [entity, stored] of [['jod.core.EurRatesUsed', eur.used()], ['jod.core.EurGaps', eur.gaps()]] as const) {
+      if (stored.length) await tx.run(INSERT.into(entity).entries(stored));
     }
     if (ambiguousRecords.length) throw stopped('ambiguous_rate', ambiguousRecords);
     // The listed receipts' counts and amounts, in the same transaction as the CORE rows: a STOP anywhere

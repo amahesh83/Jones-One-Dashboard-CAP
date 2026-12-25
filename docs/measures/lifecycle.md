@@ -47,6 +47,15 @@ fixed order. A driver that answers a Decimal at the column's nine places, string
 or padded codes therefore cannot read as a different row; a genuinely different count, amount, status or group
 still refuses.
 
+## Group currency EUR
+
+- PO-line delivery and invoice statuses only. Each order line is converted at its order date by the rule of Committed,
+  once, and counts in both of its statuses. A company with books in EUR keeps its books amount.
+- `StatusesEur` and its export give one row for each company, category, dimension and status, at the administrator's
+  rate type, with the lines that have no rate counted. A group with no rate at all has no amount.
+- Payment statuses have no EUR figure. Down payments are counts.
+- A failed EUR check holds back EUR for that rate type only. A load without rates gives no EUR figure.
+
 ## Parity
 
 `parity/lifecycle/` checks independent delivery and invoice statuses, their precedence, return sign and currency grouping, payment outcomes, reversals, non-cash settlement, down payments, PO/non-PO sharing, and explicit UNKNOWN vocabulary behavior against the reference at commit `0446c8235969bc92adc828580976dcfe87aaba07` (`datastore/lifecycle.py`, `tests/test_lifecycle.py`, `docs/metric-definitions.md` B8).

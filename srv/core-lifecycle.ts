@@ -8,8 +8,64 @@ import { ledgerAdjustments, ledgerDataNotes, ledgerMarkers, persistLedgerProblem
 import { tcurxCompleteForLoad } from './source-values.ts';
 import { rawCurrencyPlaces } from './problem-values.ts';
 import { inBlocks } from './raw-blocks.ts';
+import { COLUMN, eurBuild, eurLine, loadRates } from './eur.ts';
+import { RATE_TYPES } from './group-currency.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts';
 
 const LINE_BLOCK = 5000;
+
+const lineKey = (row: { company_code: string; document_key: string; line_key: string }): string =>
+  JSON.stringify([row.company_code, row.document_key, row.line_key]);
+
+// Group currency EUR (decision 37): each order line at its order date, by the rule of Committed. A line is converted
+// once and carried on both of its status rows; the groups are those rows added up.
+async function withEur(db: any, load_id: string, rows: OpenCommitmentRow[], lines: PoLineStatusLine[]) {
+  const rates = await loadRates(db, load_id);
+  if (!rates) return { lines, groups: [], used: [], gaps: [] };
+  const eur = eurBuild(rates, load_id, 'lifecycle');
+  const ledger = new Map(rows.map((row) => [lineKey(row), row]));
+  const converted = new Map<string, ReturnType<typeof eurLine> & { currency_local: string; net_local: string }>();
+  const groups = new Map<string, any>();
+  const stored = lines.map((line) => {
+    const id = lineKey(line);
+    let own = converted.get(id);
+    if (!own) {
+      const row = ledger.get(id)!;
+      const local = parseDecimal(row.net_local);
+      const signed = row.return_item === 'Y' ? { ...local, coefficient: -local.coefficient } : local;
+      const net_local = toFixedDecimal(signed, signed.scale);
+      own = {
+        currency_local: row.currency_local, net_local,
+        ...eurLine(eur, line.company_code, { local: net_local, currency_local: row.currency_local,
+          document: line.document_net, currency_document: line.currency }, { date: row.document_date, source: 'order' }),
+      };
+      converted.set(id, own);
+    }
+    for (const rate_type of RATE_TYPES) {
+      const of = [line.company_code, line.category, line.dimension, line.status, rate_type];
+      const key = JSON.stringify(of);
+      const group = groups.get(key) ?? { load_id, group_kind: 'PO_LINE', company_code: line.company_code,
+        category: line.category, dimension: line.dimension, status: line.status, rate_type, amount: null,
+        line_count: 0, lines_without_rate: 0 };
+      const value = own[COLUMN[rate_type]];
+      group.line_count += 1;
+      if (value === null) group.lines_without_rate += 1;
+      else group.amount = toFixedDecimal(addDecimal(parseDecimal(group.amount ?? '0'), parseDecimal(value)), 6);
+      groups.set(key, group);
+    }
+    return { ...line, ...own };
+  });
+  return { lines: stored, groups: [...groups.values()], used: eur.ratesUsed(), gaps: eur.gaps() };
+}
+
+async function insertEur(tx: any, eur: Awaited<ReturnType<typeof withEur>>): Promise<void> {
+  const { INSERT } = (cds as any).ql;
+  for (const [entity, entries] of [
+    ['jod.core.LifecycleStatusGroupsEur', eur.groups], ['jod.core.EurRatesUsed', eur.used], ['jod.core.EurGaps', eur.gaps],
+  ] as const) {
+    if (entries.length) await tx.run(INSERT.into(entity).entries(entries));
+  }
+}
 
 async function insertLines(tx: any, load_id: string, lines: PoLineStatusLine[]): Promise<void> {
   const { INSERT } = (cds as any).ql;
@@ -83,9 +139,11 @@ export async function buildLifecycle(
       line_count: group.invoice_count, document_net: group.document_net })),
   ];
   const lines = poLineStatusLines(poRows, result.po_line_statuses, poOptions.currency_decimals);
+  const eur = await withEur(db, load_id, poRows, lines);
   await db.tx(async (tx: any) => {
     if (statuses.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(statuses));
-    await insertLines(tx, load_id, lines);
+    await insertLines(tx, load_id, eur.lines);
+    await insertEur(tx, eur);
     if (result.down_payments.length) await tx.run(INSERT.into('jod.core.LifecycleDownPayments').entries(
       result.down_payments.map((group) => ({ load_id, ...group }))));
   });
@@ -172,9 +230,11 @@ export async function buildLifecycleFromLoad(
     category: group.category, dimension: group.dimension, status: group.status, currency: group.currency,
     line_count: group.line_count, document_net: group.document_net }));
   const lines = poLineStatusLines(rows, groups, base.currency_decimals);
+  const eur = await withEur(db, load_id, rows, lines);
   await db.tx(async (tx: any) => {
     if (entries.length) await tx.run(INSERT.into('jod.core.LifecycleStatusGroups').entries(entries));
-    await insertLines(tx, load_id, lines);
+    await insertLines(tx, load_id, eur.lines);
+    await insertEur(tx, eur);
     if (excluded.length) await tx.run(INSERT.into('jod.core.LedgerNotes').entries(ledgerNotes(load_id, 'lifecycle', excluded)));
     // The exception counts, written with the rows they describe (§12): cleared with them by a rebuild.
     const data = ledgerDataNotes(load_id, 'lifecycle', excluded, orphanRecords);

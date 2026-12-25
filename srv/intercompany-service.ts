@@ -6,6 +6,7 @@ import { recordQuery } from './audit.ts';
 import { checkStillAllowed, noStore } from './export.ts';
 import { addTo } from './group.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
+import { eurView, type EurView } from './intercompany-service-eur.ts';
 import { partnerList, partnerListVersion } from './intercompany-partner-list.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
@@ -27,13 +28,14 @@ async function textOf(db: any, load_id: string): Promise<Text> {
 }
 
 // The live version and what is read of it. A line belongs to the book of its company: others are never read.
-async function open(db: any, held: string[], expected: unknown) {
+async function open(db: any, held: string[], data: any) {
   const { SELECT } = (cds as any).ql;
   const live = await liveVersion(db, held, 'intercompany');
-  checkVersion(live, expected);
+  checkVersion(live, data.expected_version);
   const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'intercompany' }));
   const lines: any[] = await db.run(SELECT.from(core('Lines')).where({ load_id: live.load_id, company_code: { in: live.published } }));
-  return { live, published_at: active.changed_at, lines, text: await textOf(db, live.load_id) };
+  const text = await textOf(db, live.load_id);
+  return { live, published_at: active.changed_at, lines, text, eur: await eurView(db, data, live, text) };
 }
 
 const lineKey = (seller: string, buyer: string, currency: string, state: string) => [seller, buyer, currency, state].join('|');
@@ -63,15 +65,17 @@ function withUnstored(stored: any[], rows: Map<string, any[]>): any[] {
 }
 
 // One pair as the person may see it, and whether its stored row agrees with the lines.
-function pairRow(pair: any, lines: any[], held: Set<string>, text: Text): { row: Record<string, unknown>; ties: boolean } {
+function pairRow(pair: any, lines: any[], held: Set<string>, text: Text, eur: EurView | null = null): { row: Record<string, unknown>; ties: boolean } {
   const [seller, buyer] = [held.has(pair.seller), held.has(pair.buyer)];
   const both = seller && buyer;
   const own = (figure: string, nature?: string) => lines.filter((line) => line.figure === figure && (!nature || line.nature === nature));
   let ties = true;
+  const cells: { name: string; eur: ReturnType<EurView['part']> }[] = [];
   // A column no line adds to is empty in the store; so is it here.
   const column = (name: string, figure: string, nature: string | undefined, visible: boolean): string | null => {
     if (!visible) return null;
     const found = own(figure, nature);
+    if (eur && found.length) cells.push({ name, eur: eur.part(found) });
     const total = found.length ? sum(found, 'amount') : null;
     const stored = pair[name] === null || pair[name] === undefined ? null : parseDecimal(String(pair[name]));
     ties &&= stored === null || total === null ? stored === total : compareDecimal(stored, total) === 0;
@@ -97,7 +101,12 @@ function pairRow(pair: any, lines: any[], held: Set<string>, text: Text): { row:
       subtractDecimal(parseDecimal(String(pair.bought)), parseDecimal(String(pair.sold)))) === 0;
     row.difference = text(pair.difference, pair.currency_code);
   }
-  return { row, ties };
+  if (!eur) return { row, ties };
+  // The difference of the converted amounts is only a display: the result stays the one of the document currency.
+  const complete = (name: string) => cells.find((cell) => cell.name === name && cell.eur.state === 'ready')?.eur.total;
+  const [bought, sold] = [complete('bought'), complete('sold')];
+  const difference = row.difference !== null && bought && sold ? subtractDecimal(parseDecimal(bought), parseDecimal(sold)) : null;
+  return { row: { ...row, eur: cells, eur_difference: difference && exact(difference) }, ties };
 }
 
 // With one book alone, a pair is there only when that book has a line: its existence says nothing of the other's.
@@ -107,14 +116,29 @@ const shown = (pair: any, lines: any[], held: Set<string>): boolean =>
 const TWO_BOOKS = new Set(['DIFFERENT_MONTHS', 'DIFFERENT_NATURES']);
 
 // Lines grouped by the named values, each group with its sum and count.
-function grouped(lines: any[], keys: Record<string, string>, amount: string, currency: string, text: Text) {
+function grouped(lines: any[], keys: Record<string, string>, amount: string, currency: string, text: Text, eur: EurView | null = null) {
   const groups = new Map<string, any[]>();
   for (const line of lines) addTo(groups, Object.values(keys).map((key) => line[key] ?? '').join('|'), line);
   return [...groups.keys()].sort().map((group) => {
     const found = groups.get(group)!;
     const values = Object.fromEntries(Object.entries(keys).map(([name, key]) => [name, found[0][key] ?? '']));
-    return { ...values, amount: text(exact(sum(found, amount)), found[0][currency]), lines: found.length };
+    return { ...values, amount: text(exact(sum(found, amount)), found[0][currency]), lines: found.length,
+      ...(eur ? { eur: eur.part(found) } : {}) };
   });
+}
+
+// Totals in EUR over every currency: one for each state, figure and nature, and one for all natures.
+function eurTotals(lines: any[], eur: EurView) {
+  const by = (keys: string[], rest: Record<string, string>) => {
+    const groups = new Map<string, any[]>();
+    for (const line of lines) addTo(groups, keys.map((key) => line[key] ?? '').join('|'), line);
+    return [...groups.keys()].sort().map((group) => {
+      const [first] = groups.get(group)!;
+      return { state: first.state, figure: first.figure, nature: first.nature, reason: first.nature_reason ?? '', ...rest,
+        eur: eur.part(groups.get(group)!) };
+    });
+  };
+  return [...by(['state', 'figure', 'nature', 'nature_reason'], {}), ...by(['state', 'figure'], { nature: 'ALL', reason: '' })];
 }
 
 const counted = (names: string[]) => {
@@ -126,15 +150,15 @@ const invoices = (lines: any[]) => lines.filter((line) => line.figure === 'BOUGH
 const stored = (db: any, table: string, load_id: string) =>
   db.run((cds as any).ql.SELECT.from(core(table)).where({ load_id }));
 
-async function overview(db: any, held: string[], expected: unknown) {
-  const { live, published_at, lines, text } = await open(db, held, expected);
+async function overview(db: any, held: string[], data: any) {
+  const { live, published_at, lines, text, eur } = await open(db, held, data);
   const companies = new Set(live.published);
   const rows = byPair(lines);
   const of = (pair: any): any[] => rows.get(lineKey(pair.seller, pair.buyer, pair.currency_code, pair.state)) ?? [];
   const held_rows = (await stored(db, 'Pairs', live.load_id)).filter((pair: any) => companies.has(pair.seller) || companies.has(pair.buyer));
   const pairs = withUnstored(held_rows, rows)
     .filter((pair: any) => shown(pair, of(pair), companies))
-    .map((pair: any) => pairRow(pair, of(pair), companies, text));
+    .map((pair: any) => pairRow(pair, of(pair), companies, text, eur));
   const head = { version: live.version, published_at };
   if (pairs.some((pair: any) => !pair.ties)) return { state: 'WAITING', ...head };
   const byNumber = new Map(lines.map((line) => [line.line_no, line]));
@@ -142,14 +166,16 @@ async function overview(db: any, held: string[], expected: unknown) {
     .where({ measure: 'intercompany', version: live.version }));
   const holdsAll = reported.every((row) => companies.has(row.company_code));
   const [build] = await stored(db, 'Builds', live.load_id);
+  // What the partner list took out of the books the person holds.
+  const taken = (await stored(db, 'Excluded', live.load_id))
+    .filter((row: any) => row.reason === 'OUTSIDE_BY_LIST' && companies.has(row.company_code));
+  // For EUR they are read by their document amounts, as the lines are.
+  const takenLines = taken.map((row: any) => ({ ...row, currency_code: row.document_currency, amount: row.document_amount }));
   return {
     state: 'READY', ...head,
     account_list_changed: (build?.account_list_version ?? '') !== listVersion(await accountList(db)),
     partner_list_changed: (build?.partner_list_version ?? '') !== partnerListVersion(await partnerList(db)),
-    // What the partner list took out of the books the person holds: invoices, in company currency.
-    outside: grouped((await stored(db, 'Excluded', live.load_id))
-      .filter((row: any) => row.reason === 'OUTSIDE_BY_LIST' && companies.has(row.company_code)),
-    { currency: 'currency_code' }, 'amount', 'currency_code', text),
+    outside: grouped(taken, { currency: 'currency_code' }, 'amount', 'currency_code', text), // invoices, company currency
     account_groups_set: Boolean(build?.account_groups_set),
     companies: live.published,
     totals: [
@@ -168,11 +194,14 @@ async function overview(db: any, held: string[], expected: unknown) {
         const line = byNumber.get(point.line_no);
         return line !== undefined && (!TWO_BOOKS.has(point.code) || companies.has(line.partner_company));
       }).map((point: any) => point.code)),
+    ...(eur ? {
+      group_eur: eur.head([...lines, ...takenLines]), eur_totals: eurTotals(invoices(lines), eur), outside_eur: eur.part(takenLines),
+    } : {}),
   };
 }
 
-async function pair(db: any, held: string[], seller: string, buyer: string, expected: unknown) {
-  const { live, published_at, lines, text } = await open(db, held, expected);
+async function pair(db: any, held: string[], seller: string, buyer: string, data: any) {
+  const { live, published_at, lines, text, eur } = await open(db, held, data);
   const companies = new Set(live.published);
   const { SELECT } = (cds as any).ql;
   const rows = byPair(lines);
@@ -182,7 +211,7 @@ async function pair(db: any, held: string[], seller: string, buyer: string, expe
     .filter((row: any) => shown(row, of(row), companies));
   if (!found.length) refuse(404, 'No such pair');
   const own = found.flatMap(of);
-  const pairs = found.map((row: any) => pairRow(row, of(row), companies, text));
+  const pairs = found.map((row: any) => pairRow(row, of(row), companies, text, eur));
   const head = { version: live.version, published_at };
   if (pairs.some((row: any) => !row.ties)) return { state: 'WAITING', ...head };
   return {
@@ -190,16 +219,17 @@ async function pair(db: any, held: string[], seller: string, buyer: string, expe
     pairs: pairs.map((row: any) => row.row),
     blocks: grouped(invoices(own), {
       currency: 'currency_code', state: 'state', figure: 'figure', nature: 'nature', direction: 'nature_direction', reason: 'nature_reason',
-    }, 'amount', 'currency_code', text),
+    }, 'amount', 'currency_code', text, eur),
     held_back: grouped(own.filter((line: any) => ['ON_ACCOUNT', 'SPECIAL_GL'].includes(line.figure)),
-      { currency: 'currency_code', state: 'state', figure: 'figure' }, 'amount', 'currency_code', text),
+      { currency: 'currency_code', state: 'state', figure: 'figure' }, 'amount', 'currency_code', text, eur),
     // How partner documents were found tells whether the other book has them.
     matches: companies.has(seller) && companies.has(buyer) ? counted(invoices(own).map((line) => line.match_label).filter(Boolean)) : [],
+    ...(eur ? { group_eur: eur.head(own) } : {}),
   };
 }
 
 // One line as the person may see it.
-function lineRows(db: any, user: any, load_id: string, companies: Set<string>, text: Text) {
+function lineRows(db: any, user: any, load_id: string, companies: Set<string>, text: Text, eur: EurView | null) {
   const named = namesAllowed(user);
   const day = (value: string | null) => value || null;
   const amountOf = (value: unknown, currency: string) => text(value, currency);
@@ -229,6 +259,7 @@ function lineRows(db: any, user: any, load_id: string, companies: Set<string>, t
           kind: part.kind, account: part.account, amount: amountOf(part.amount, line.currency_code),
           local_amount: amountOf(part.local_amount, line.local_currency),
         })),
+        ...(eur ? eur.line(line) : {}),
       };
     });
   };
@@ -244,8 +275,8 @@ interface Clicked {
 }
 
 // The lines of one figure of a pair, tied to the pair's stored row. The figure's book must be one the person holds.
-async function figureOf(db: any, held: string[], at: Clicked, expected: unknown) {
-  const { live, published_at, lines, text } = await open(db, held, expected);
+async function figureOf(db: any, held: string[], at: Clicked, data: any) {
+  const { live, published_at, lines, text, eur } = await open(db, held, data);
   const companies = new Set(live.published);
   const rows = byPair(lines).get(lineKey(at.seller, at.buyer, at.currency, at.state)) ?? [];
   const { SELECT } = (cds as any).ql;
@@ -256,14 +287,14 @@ async function figureOf(db: any, held: string[], at: Clicked, expected: unknown)
   const figure = rows.filter((line) => line.figure === at.figure && (!at.nature || line.nature === at.nature) &&
     narrowed(at.reason, line.nature_reason) && narrowed(at.direction, line.nature_direction));
   if (!stored || !figure.length) refuse(404, NOT_THERE);
-  return { live, companies, lines, text, figure, ties: pairRow(stored, rows, companies, text).ties,
+  return { live, companies, lines, text, eur, figure, ties: pairRow(stored, rows, companies, text).ties,
     head: { version: live.version, published_at } };
 }
 
 const NOT_THERE = 'No such line in this figure';
 
 async function linesOf(db: any, user: any, held: string[], at: Clicked, data: any) {
-  const { live, companies, text, figure, ties, head } = await figureOf(db, held, at, data.expected_version);
+  const { live, companies, text, eur, figure, ties, head } = await figureOf(db, held, at, data);
   if (!ties) return { state: 'WAITING', ...head };
   const sorted = inOrder(figure);
   let from = 0;
@@ -275,13 +306,14 @@ async function linesOf(db: any, user: any, held: string[], at: Clicked, data: an
   return {
     state: 'READY', ...head,
     total: text(exact(sum(figure, 'amount')), at.currency), total_lines: figure.length,
-    rows: await lineRows(db, user, live.load_id, companies, text)(page),
+    rows: await lineRows(db, user, live.load_id, companies, text, eur)(page),
     next_marker: from + page.length < sorted.length ? String(page[page.length - 1].line_no) : '',
+    ...(eur ? { group_eur: eur.head(figure), eur: eur.part(figure) } : {}),
   };
 }
 
 async function documentOf(db: any, user: any, held: string[], at: Clicked, data: any) {
-  const { live, companies, lines, text, figure, ties, head } = await figureOf(db, held, at, data.expected_version);
+  const { live, companies, lines, text, eur, figure, ties, head } = await figureOf(db, held, at, data);
   const line = figure.find((found) => found.line_no === data.line_no);
   if (!line) refuse(404, NOT_THERE);
   if (!ties) return { state: 'WAITING', ...head };
@@ -290,13 +322,16 @@ async function documentOf(db: any, user: any, held: string[], at: Clicked, data:
   const own = lines.filter(same);
   const partner = companies.has(line.partner_company);
   const linked = new Set(own.map((row) => row.link_no).filter((link) => link !== null));
-  const rows = lineRows(db, user, live.load_id, companies, text);
+  const rows = lineRows(db, user, live.load_id, companies, text, eur);
+  const chain = lines.filter((other) => line.order_number && other.order_number === line.order_number && !same(other));
+  const theirs = partner ? lines.filter((other) => linked.has(other.link_no) && !same(other)) : [];
   return {
     state: 'READY', ...head,
     partner_book: partner,
     lines: await rows(inOrder(own)),
-    chain: await rows(inOrder(lines.filter((other) => line.order_number && other.order_number === line.order_number && !same(other)))),
-    partner_lines: partner ? await rows(inOrder(lines.filter((other) => linked.has(other.link_no) && !same(other)))) : [],
+    chain: await rows(inOrder(chain)),
+    partner_lines: await rows(inOrder(theirs)),
+    ...(eur ? { group_eur: eur.head([...own, ...chain, ...theirs]) } : {}),
   };
 }
 
@@ -306,6 +341,7 @@ const FIGURES = ['BOUGHT', 'SOLD', 'PAID', 'ON_ACCOUNT', 'SPECIAL_GL'];
 
 export default class IntercompanyService extends (cds as any).ApplicationService {
   init(): Promise<void> {
+    const viewed = (req: any): string[] => (req.data.currency_view ? ['currency_view'] : []);
     // One audit row before each answer: who asked for which companies and version, never an amount or a number.
     const answer = async (req: any, action: string, held: string[], read: () => Promise<unknown>, filters: string[] = []) => {
       noStore();
@@ -319,7 +355,7 @@ export default class IntercompanyService extends (cds as any).ApplicationService
     (this as any).on('overview', async (req: any) => {
       const db = (cds as any).db;
       const held = await chosenCompanies(db, req.user.id, req.data.companies);
-      return answer(req, 'overview', held, () => overview(db, held, req.data.expected_version));
+      return answer(req, 'overview', held, () => overview(db, held, req.data), viewed(req));
     });
     (this as any).on('pair', async (req: any) => {
       const db = (cds as any).db;
@@ -329,7 +365,7 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       // Neither of the two: nothing is said, not even whether the pair exists.
       const held = [seller, buyer].filter((code: string) => all.includes(code));
       if (!held.length) return req.reject(403, 'No access to either company');
-      return answer(req, 'pair', held, () => pair(db, held, seller, buyer, req.data.expected_version));
+      return answer(req, 'pair', held, () => pair(db, held, seller, buyer, req.data), viewed(req));
     });
     // The clicked figure of `lines` and `document`: who asks, then what.
     const figure = (action: string, read: typeof linesOf) => (this as any).on(action, async (req: any) => {
@@ -347,7 +383,7 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       if (!book.some((code: string) => held.includes(code))) return req.reject(403, 'You do not have access to this company');
       const at = { seller, buyer, currency, state, figure: name, nature: nature ?? '', reason, direction };
       const named = Object.entries({ currency, state, figure: name, nature, reason, direction }).filter(([, value]) => value).map(([key]) => key);
-      return answer(req, action, held, () => read(db, req.user, held, at, req.data), named);
+      return answer(req, action, held, () => read(db, req.user, held, at, req.data), [...named, ...viewed(req)]);
     });
     figure('lines', linesOf);
     figure('document', documentOf);

@@ -73,6 +73,17 @@ export function eurGroups(rows: readonly EurRow[], key: (row: EurRow) => string)
   return groups;
 }
 
+/** What a set of rates says: the other types really used, what came from a rate from EUR, and the oldest rate. */
+export function ratesNote(taken: any[], rate_type: RateType) {
+  const currencies = (rates: any[]) => [...new Set<string>(rates.map((rate) => rate.currency))].sort();
+  const others = [...new Set<string>(taken.map((rate: any) => rate.used_type))].filter((type) => type !== rate_type).sort();
+  return {
+    used_types: others.map((type) => ({ rate_type: type, currencies: currencies(taken.filter((rate: any) => rate.used_type === type)) })),
+    from_eur: currencies(taken.filter((rate: any) => rate.direction === 'opposite')),
+    oldest_rate: taken.map((rate: any) => String(rate.valid_from).slice(0, 10)).sort()[0] ?? null,
+  };
+}
+
 export async function eurFigures(db: any, at: EurSelection) {
   const { SELECT } = (cds as any).ql;
   const column = columnsOf(at);
@@ -127,8 +138,6 @@ export async function eurFigures(db: any, at: EurSelection) {
   const taken = (await db.run(SELECT.from('jod.core.EurRatesUsed')
     .where({ load_id: at.load_id, measure: at.measure, rate_type: at.rate_type })))
     .filter((rate: any) => wanted.has(`${rate.currency}\0${String(rate.rate_date).slice(0, 10)}`));
-  const currencies = (rates: any[]) => [...new Set<string>(rates.map((rate) => rate.currency))].sort();
-  const others = [...new Set<string>(taken.map((rate: any) => rate.used_type))].filter((type) => type !== at.rate_type).sort();
   const [posting] = await db.run(SELECT.from(at.view).where({ ...rated, eur_date_source: 'posting' })
     .columns(count({ val: 1 }, 'lines')));
 
@@ -136,9 +145,7 @@ export async function eurFigures(db: any, at: EurSelection) {
     rows,
     note: {
       rate_type: at.rate_type,
-      used_types: others.map((type) => ({ rate_type: type, currencies: currencies(taken.filter((rate: any) => rate.used_type === type)) })),
-      from_eur: currencies(taken.filter((rate: any) => rate.direction === 'opposite')),
-      oldest_rate: taken.map((rate: any) => String(rate.valid_from).slice(0, 10)).sort()[0] ?? null,
+      ...ratesNote(taken, at.rate_type),
       posting_date_lines: Number(posting.lines),
       not_converted,
     },

@@ -9,6 +9,8 @@ import { buildAllocationFromLoad } from '../srv/core-allocation.ts';
 import { publishAllocation, stageAllocation } from '../srv/allocation-publish.ts';
 import { buildFiscalPeriodsFromLoad } from '../srv/core-fiscal.ts';
 import { publishFiscalPeriods, stageFiscalPeriods } from '../srv/fiscal-publish.ts';
+import { buildIncompleteOriginFromLoad } from '../srv/core-incomplete-origin.ts';
+import { publishIncompleteOrigin, stageIncompleteOriginFromLoad } from '../srv/incomplete-origin-publish.ts';
 import { buildLifecycleFromLoad } from '../srv/core-lifecycle.ts';
 import { publishLifecycle, stageLifecycle } from '../srv/lifecycle-publish.ts';
 import { buildTimingFromLoad } from '../srv/core-timing.ts';
@@ -98,6 +100,16 @@ export const JOBS: Job[] = [
       if (!outside.length) throw new Error('No Invoiced totals from the source to check the fiscal periods against');
       await buildFiscalPeriodsFromLoad(db, load_id);
       return stageFiscalPeriods(db, load_id, outside);
+    },
+  },
+  {
+    // Incomplete invoice origin: the companies without invoices with, or without, a purchase order (a working rule, to be
+    // confirmed by Finance), from the Invoiced lines. It needs the checked Invoiced figure of the load.
+    measure: 'incomplete-origin',
+    publish: publishIncompleteOrigin,
+    async run(db, load_id) {
+      await buildIncompleteOriginFromLoad(db, load_id);
+      return stageIncompleteOriginFromLoad(db, load_id);
     },
   },
   {

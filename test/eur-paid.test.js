@@ -46,7 +46,7 @@ async function sources(load_id) {
 
 async function publish({ rates = RATES, translation, damage, zero } = {}) {
   const load_id = await loadSynthetic(db, 'paid');
-  if (translation) await db.run(UPDATE('jod.raw.BKPF').set({ WWERT: translation[1] }).where({ load_id, BELNR: translation[0] }));
+  for (const [BELNR, WWERT] of translation ?? []) await db.run(UPDATE('jod.raw.BKPF').set({ WWERT }).where({ load_id, BELNR }));
   for (const [KURST, FCURR, from, UKURS] of rates) {
     await db.run(INSERT.into('jod.raw.TCURR').entries({ load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR',
       GDATU: String(99_999_999 - Number(from)), UKURS, FFACT: 1, TFACT: 1 }));
@@ -110,10 +110,13 @@ test('a company with nothing to convert shows 0.00, and one without a rate is in
     [[['S001', 'EUR', '0.00', 0, 'ready'], ['S002', 'EUR', '0.00', 0, 'ready']], '0.00', 'ready']);
   assert.deepEqual(april.eur.companies.map((row) => row.company_code), ['S001', 'S002']);
   const march = (await ask('bob', ",date_from=2026-03-01,date_to=2026-03-31")).body;
+  // S001 has a down payment alone: no figure and no row, and the answer names it.
+  assert.deepEqual([march.down_payments_only, april.down_payments_only], [['S001'], []]);
   assert.deepEqual([shown(march), march.eur.total], [[['S002', 'EUR', '0.00', 0, 'ready']], '0.00']);
   const own = (await call('bob', "paid/summary(companies='all',date_from=2026-03-01,date_to=2026-03-31)")).body;
   assert.deepEqual(own.totals.map((row) => [row.company_code, row.basis, row.currency, Number(row.total), row.lines]),
     [['S002', 'LOCAL', 'BHD', 0, 0]]);
+  assert.deepEqual(own.down_payments_only, ['S001']);
 
   assert.equal((await set('M')).status, 204);
   const { body } = await ask('bob');
@@ -124,7 +127,7 @@ test('a company with nothing to convert shows 0.00, and one without a rate is in
 });
 
 test('the translation date of the document that paid gives the rate, and the month does not move', async () => {
-  const { version } = await publish({ translation: ['1500000001', '20260201'] });
+  const { version } = await publish({ translation: [['1500000001', '20260201']] });
   const { body } = await call('bob', `paid/monthly(companies='S001',currency_view='EUR',expected_version=${version})`);
   assert.deepEqual(body.months.map((row) => [row.month, row.total, row.lines, row.date_from]), [
     ['2026-01', '220.00', 1, '2026-01-01'], ['2026-02', '-220.00', 1, '2026-02-01'], ['2026-04', '0.00', 0, '2026-04-01'],
@@ -135,6 +138,19 @@ test('the translation date of the document that paid gives the rate, and the mon
   const file = await call('bob', `paid/exportLinesEur(companies='all',format='csv',expected_version=${version})`);
   assert.equal(file.status, 200, String(file.body));
   for (const line of [/rate_type,EURX/, /date_rule,translation date/]) assert.match(file.body, line);
+});
+
+// The reversal and the clearing document each have a translation date of their own, with another rate than the date
+// of their event and than the document they reverse or clear.
+test('a reversal and a settlement take the translation date of their own document', async () => {
+  await publish({ translation: [['1500000001', '20260201'], ['1500000007', '20260120'], ['1500000004', '20260201']] });
+  const rows = (await call('bob', "paid/LinesEur?companies=all&$filter=company_code eq 'S001'")).body.value;
+  assert.deepEqual(rows.filter((row) => ['VENDOR_PAYMENT', 'NON_CASH_21'].includes(row.entry_class))
+    .map((row) => [row.month, row.entry_class, Number(row.amount_eur), row.eur_date]).sort(), [
+    ['2026-01', 'NON_CASH_21', 22, '2026-02-01'], // cleared by a document translated on 1 February
+    ['2026-01', 'VENDOR_PAYMENT', 220, '2026-02-01'],
+    ['2026-02', 'VENDOR_PAYMENT', -275, '2026-01-20'], // the reversal's own date
+  ]);
 });
 
 test('a line missing on the company currency side holds EUR back for every rate type', async () => {

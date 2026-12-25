@@ -224,6 +224,8 @@ test('basisControl offers Company and Document only, never Group EUR', () => {
   assert.equal(none.value, null);
   assert.match(none.label, /Currency does not apply/);
   assert.equal(basisControl({ currencyModes: ['GROUP_EUR'] }).kind, 'none');
+  const stated = basisControl({ stated: { label: 'Two currencies', note: 'Which is which.' } });
+  assert.deepEqual([stated.kind, stated.label, stated.note, stated.options], ['tag', 'Two currencies', 'Which is which.', []]);
   assert.match(GROUP_EUR_NOTE, /never converted or combined/);
 });
 

@@ -158,7 +158,9 @@ test('Payables Ageing service exposes no write or export operations and no name 
 
   const metadata = await app.call('viewer', 'payables-ageing/$metadata');
   assert.equal(metadata.status, 200);
-  assert.doesNotMatch(metadata.body, /<(?:Action|Function)[\s>]/);
+  assert.doesNotMatch(metadata.body, /<Action[\s>]/);
+  // The one function reads: the payable in EUR over the chosen companies, which the server adds up (decisions 37 and 38).
+  assert.deepEqual([...metadata.body.matchAll(/<Function\s+Name="([^"]+)"/g)].map((found) => found[1]), ['totalsEur']);
   assert.doesNotMatch(metadata.body, /export/i);
   assert.doesNotMatch(metadata.body, /company_name/i);
   assert.doesNotMatch(metadata.body, /document_key|line_key|row_keys/i);
@@ -171,6 +173,9 @@ test('Payables Ageing service exposes no write or export operations and no name 
     ['POST', 'payables-ageing/Groups'],
     ['PATCH', "payables-ageing/Groups(version=1,company_code='S001',basis='DOCUMENT',currency='EUR',bucket='0-30')"],
     ['DELETE', "payables-ageing/Groups(version=1,company_code='S001',basis='DOCUMENT',currency='EUR',bucket='0-30')"],
+    ['POST', 'payables-ageing/GroupsEur'],
+    ['PATCH', "payables-ageing/GroupsEur(version=1,company_code='S001',bucket='0-30',rate_type='EURX')"],
+    ['DELETE', "payables-ageing/GroupsEur(version=1,company_code='S001',bucket='0-30',rate_type='EURX')"],
   ]) {
     const response = await app.call('viewer', path, {
       method, headers: { 'content-type': 'application/json' }, body: method === 'DELETE' ? undefined : '{}',

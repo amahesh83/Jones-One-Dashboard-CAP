@@ -185,3 +185,22 @@ test('it is built on a checked Invoiced figure only, and fails where its lines n
     .where({ load_id: altered, company_code: 'S001', basis: 'LOCAL' }));
   await assert.rejects(stageIncompleteOriginFromLoad(db, altered), /differs from the Invoiced lines/);
 });
+
+test('a synthetic version cannot replace a real one', async () => {
+  const live = await publish();
+  const load_id = await invoiced();
+  await buildIncompleteOriginFromLoad(db, load_id);
+  const next = await stageIncompleteOriginFromLoad(db, load_id);
+  assert.equal(next.status, 'checked');
+  // The live version's load is marked as one from SAP, and put back afterwards for the tests that share this database.
+  const [current] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'incomplete-origin', version: live }));
+  const mark = (source) => db.run(UPDATE('jod.raw.Loads').set({ source }).where({ load_id: current.load_id }));
+  await mark('sap');
+  try {
+    await assert.rejects(publishIncompleteOrigin(db, next.version), /^Error: A synthetic version cannot replace a real one$/);
+    const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'incomplete-origin' }));
+    assert.equal(active.version, live);
+  } finally {
+    await mark('synthetic');
+  }
+});

@@ -1,0 +1,143 @@
+// `projects` and `project` of the draft project report: who sees which company, amounts and margin as text, pages, the
+// project's elements and cost groups, and the audit row. All values are made up.
+import assert from 'node:assert/strict';
+import test, { after } from 'node:test';
+import cds from '@sap/cds';
+import { parseDecimal } from '../srv/measures/decimal.ts';
+import { buildProjectCosts } from '../srv/project-costs-build.ts';
+import { publishProjectCosts, stageProjectCosts } from '../srv/project-costs-publish.ts';
+import { marginPercent, projectNumber } from '../srv/project-costs-service.ts';
+import { grant, startServer } from './server.js';
+
+const viewer = { roles: ['DASH_Viewer'] };
+const { db, call, stop } = await startServer({ both: viewer, one: viewer, outsider: viewer, nobody: viewer });
+after(stop);
+const { SELECT, INSERT, UPDATE } = cds.ql;
+const load_id = 'made-up-load';
+const M = '300';
+
+const put = (table, rows) => db.run(INSERT.into(`jod.raw.${table}`).entries(rows.map((row) => ({ load_id, source: 'synthetic', MANDT: M, ...row }))));
+const total = (OBJNR, ACPOS, amount, extra = {}) => ({ OBJNR, ACPOS, WLP01: amount, LEDNR: '0001', WRTTP: '04', TRGKZ: '1', GJAHR: '2025',
+  VORGA: 'AAAA', VERSN: '000', ABKAT: '', GEBER: '', TWAER: 'EUR', PERBL: '000', BELTP: '1', ...extra });
+const wbs = (PSPNR, PSPHI, PBUKR) => ({ PSPNR, PSPHI, PBUKR, OBJNR: `PR${PSPNR}`, POSID: `E-${PSPNR.slice(-2)}`, POST1: `Made-up element ${PSPNR.slice(-2)}` });
+const set = (SETNAME, extra = {}) => ({ SETCLASS: '0102', SUBCLASS: 'MADEUP', SETNAME, ...extra });
+
+await db.run(INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: M, loaded_at: new Date().toISOString() }));
+await put('T001', [{ BUKRS: 'C1', WAERS: 'EUR', KTOPL: 'P1' }, { BUKRS: 'C2', WAERS: 'GBP', KTOPL: 'P1' }]);
+await put('PROJ', [['00000001', 'AA1200340000', 'Made-up harbour'], ['00000002', 'AA1200050000', 'Made-up bridge'], ['00000003', 'SHORT1', 'Made-up depot']]
+  .map(([PSPNR, PSPID, POST1]) => ({ PSPNR, PSPID, POST1, VBUKR: 'C1' })));
+await put('PRPS', [wbs('00000011', '00000001', 'C1'), wbs('00000012', '00000001', 'C1'), wbs('00000021', '00000002', 'C1'), wbs('00000031', '00000003', 'C2')]);
+await put('RPSCO', [
+  total('PR00000011', '500000', '-900.00', { BELTP: '2' }), total('PR00000011', '500000', '-100.00', { BELTP: '2', GJAHR: '2024' }),
+  total('PR00000011', '100000', '300.00'), total('PR00000011', '100000', '50.00', { GJAHR: '2024' }),
+  total('PR00000012', '200000', '150.00'), total('PR00000012', '900000', '25.00'),
+  total('PR00000012', '100000', '40.00', { WRTTP: '22' }), total('PR00000012', '100000', '10.00', { WRTTP: '21' }),
+  total('PR00000012', '100000', '999.00', { WRTTP: '22', GJAHR: '2024' }),
+  total('PR00000021', '100000', '80.00'), // cost and no revenue
+  total('PR00000031', '100000', '7.00'), total('PR00000031', '500000', '-5.00', { BELTP: '2' }),
+]);
+await put('CSKU', [{ SPRAS: 'E', KTOPL: 'P1', KSTAR: '0000100000', KTEXT: 'Made-up wages' }]);
+await put('SETHEADER', [set('ALL_GROUPS'), set('LABOUR'), set('MATERIAL')]);
+await put('SETHEADERT', [set('LABOUR', { LANGU: 'E', DESCRIPT: 'Made-up labour' }), set('MATERIAL', { LANGU: 'E', DESCRIPT: 'Made-up material' })]);
+await put('SETNODE', [['MATERIAL', '2', 2], ['LABOUR', '1', 1]].map(([name, LINEID, SEQNR]) =>
+  set('ALL_GROUPS', { LINEID, SEQNR, SUBSETCLS: '0102', SUBSETSCLS: 'MADEUP', SUBSETNAME: name })));
+await put('SETLEAF', [['LABOUR', '0000100000'], ['MATERIAL', '0000200000']].map(([name, VALFROM]) =>
+  set(name, { LINEID: '1', VALSIGN: 'I', VALOPTION: 'EQ', VALFROM, VALTO: VALFROM })));
+
+const { expected } = await buildProjectCosts(db, load_id, { year: '2025', costGroups: { set: 'ALL_GROUPS' } });
+const staged = await stageProjectCosts(db, load_id, expected);
+assert.equal(staged.problem, '');
+await publishProjectCosts(db, staged.version);
+await grant(db, 'both', 'C1', 'C2');
+await grant(db, 'one', 'C1');
+await grant(db, 'outsider', 'QQ01');
+
+const act = (user, action, data) => call(user, `project-costs/${action}`, {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
+});
+const list = async (user, data = {}) => (await act(user, 'projects', { companies: 'all', ...data })).body;
+const one = async (user, data) => (await act(user, 'project', { company: 'C1', project: '00000001', ...data })).body;
+const amounts = (row) => [row.revenue, row.cost, row.margin, row.margin_percent];
+
+test('each project has revenue, cost and margin to the end of the year, and the year beside them', async () => {
+  const body = await list('both');
+  assert.deepEqual([body.state, body.version, body.fiscal_year, body.groups_state, body.companies], ['READY', staged.version, '2025', 'READY', ['C1', 'C2']]);
+  assert.deepEqual(body.rows.map((row) => [row.company_code, row.project_number, row.project_name]), [
+    ['C1', 'AA12.0005', 'Made-up bridge'], ['C1', 'AA12.0034', 'Made-up harbour'], ['C2', 'SHORT1', 'Made-up depot']]);
+  const harbour = body.rows[1];
+  assert.deepEqual(amounts(harbour), ['1000.00', '525.00', '475.00', '47.5']);
+  assert.deepEqual([harbour.revenue_year, harbour.cost_year, harbour.margin_year, harbour.margin_percent_year], ['900.00', '475.00', '425.00', '47.2']);
+  // The earlier year's commitment is not added.
+  assert.deepEqual([harbour.requisition_year, harbour.purchase_order_year, harbour.commitment_year], ['10.00', '40.00', '50.00']);
+  assert.deepEqual(amounts(body.rows[0]), ['0.00', '80.00', '-80.00', null], 'no percentage without revenue');
+  assert.deepEqual(amounts(body.rows[2]), ['5.00', '7.00', '-2.00', '-40.0']);
+  assert.deepEqual(body.totals.map((row) => [row.company_code, row.projects, row.revenue, row.cost]),
+    [['C1', 2, '1000.00', '605.00'], ['C2', 1, '5.00', '7.00']]);
+});
+
+test('a person sees only the companies they hold, and nothing says what another holds', async () => {
+  const body = await list('one');
+  assert.deepEqual([body.companies, body.total_projects, body.totals.map((row) => row.company_code)], [['C1'], 2, ['C1']]);
+  assert.ok(!/C2|depot/.test(JSON.stringify(body)));
+  assert.equal((await act('one', 'projects', { companies: 'C2' })).status, 403);
+  assert.equal((await act('one', 'project', { company: 'C2', project: '00000003' })).status, 403);
+  // Another company's project asked for under one's own does not exist there.
+  assert.equal((await act('one', 'project', { company: 'C1', project: '00000003' })).status, 404);
+  assert.equal((await act('nobody', 'projects', { companies: 'all' })).status, 403);
+  assert.equal((await act('outsider', 'projects', { companies: 'all' })).status, 424);
+});
+
+test('the list is searched, ordered and paged', async () => {
+  const names = async (data) => (await list('both', data)).rows.map((row) => row.project_number);
+  assert.deepEqual(await names({ search: 'HARB' }), ['AA12.0034']);
+  assert.deepEqual(await names({ search: 'aa12.0005' }), ['AA12.0005']);
+  assert.deepEqual(await names({ order_by: 'COST' }), ['AA12.0034', 'AA12.0005', 'SHORT1']);
+  assert.deepEqual(await names({ order_by: 'MARGIN_LOW' }), ['AA12.0005', 'SHORT1', 'AA12.0034']);
+  const next = await list('both', { marker: 'C1|00000002', top: 50 });
+  assert.deepEqual([next.total_projects, next.rows.length, next.next_marker, next.totals[0].projects], [3, 2, '', 2]);
+  for (const data of [{ order_by: 'constructor' }, { top: 3 }, { search: 'x'.repeat(41) }, { marker: 'C9|1' }, { expected_version: staged.version + 1 }]) {
+    assert.ok([400, 409].includes((await act('both', 'projects', { companies: 'all', ...data })).status), JSON.stringify(data));
+  }
+});
+
+test('a project shows its elements and its cost by group and cost element, revenue apart', async () => {
+  const body = await one('one');
+  assert.deepEqual([body.state, body.project_number, ...amounts(body.total)], ['READY', 'AA12.0034', '1000.00', '525.00', '475.00', '47.5']);
+  assert.deepEqual(body.wbs.map((row) => [row.wbs_number, row.revenue, row.cost, row.commitment_year]),
+    [['E-11', '1000.00', '350.00', '0.00'], ['E-12', '0.00', '175.00', '50.00']]);
+  assert.deepEqual(body.cost_groups.map((group) => [group.group_code, group.group_name, group.cost, group.commitment_year,
+    group.elements.map((row) => `${row.cost_element} ${row.name} ${row.cost}`)]), [
+    ['LABOUR', 'Made-up labour', '350.00', '50.00', ['100000 Made-up wages 350.00']],
+    ['MATERIAL', 'Made-up material', '150.00', '0.00', ['200000 null 150.00']],
+    ['', null, '25.00', '0.00', ['900000 null 25.00']],
+  ]);
+  assert.deepEqual(body.revenue_elements.map((row) => [row.cost_element, row.revenue, row.revenue_year, row.cost]), [['500000', '1000.00', '900.00', '0.00']]);
+  // One element chosen: its cost only, while the project's figures stay.
+  const chosen = await one('one', { wbs: '00000012' });
+  assert.deepEqual([chosen.total.cost, chosen.cost_groups.map((group) => group.cost), chosen.revenue_elements], ['525.00', ['0.00', '150.00', '25.00'], []]);
+  assert.equal((await act('one', 'project', { company: 'C1', project: '00000001', wbs: '00000031' })).status, 404);
+});
+
+test('each answer leaves an audit row with no amount, number or name', async () => {
+  await db.run('DELETE FROM jod_audit_Events');
+  await list('one', { search: 'harbour' });
+  await one('one', { wbs: '00000012' });
+  const rows = await db.run(SELECT.from('jod.audit.Events').orderBy('at'));
+  assert.deepEqual(rows.map((row) => row.subject), ['ProjectCostsService.projects', 'ProjectCostsService.project']);
+  assert.deepEqual(rows.map((row) => JSON.parse(row.filter)), [
+    { companies: ['C1'], expected_version: null, filters: ['search'] }, { companies: ['C1'], expected_version: null, filters: ['wbs'] }]);
+});
+
+test('stored totals that no longer agree with the lines show nothing', async () => {
+  await db.run(UPDATE('jod.core.ProjectCostLines').set({ cost: '1.00' }).where({ load_id, cost_element: '900000' }));
+  const body = await one('one');
+  assert.equal(body.state, 'WAITING');
+  assert.equal(body.total ?? null, null);
+});
+
+test('the margin percentage has one decimal, halves away from zero, and project numbers take the SAP form', () => {
+  const percent = (margin, revenue) => marginPercent(parseDecimal(margin), parseDecimal(revenue));
+  assert.deepEqual([percent('1', '3'), percent('2', '3'), percent('0.5', '1000'), percent('-0.5', '1000'), percent('5', '0'), percent('5', '-10')],
+    ['33.3', '66.7', '0.1', '-0.1', null, null]);
+  assert.deepEqual(['AA1200340000', 'AA1200340001', 'SHORT1', null].map(projectNumber), ['AA12.0034', 'AA1200340001', 'SHORT1', null]);
+});

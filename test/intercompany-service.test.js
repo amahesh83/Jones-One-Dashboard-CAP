@@ -7,6 +7,7 @@ import { calculate } from '../parity/intercompany/calculate.js';
 import { readCase } from '../parity/intercompany/read.js';
 import { storeIntercompany } from '../srv/core-intercompany.ts';
 import { replaceList } from '../srv/intercompany-account-list.ts';
+import { migrationListVersion } from '../srv/intercompany-list-store.ts';
 import { replacePartnerList } from '../srv/intercompany-partner-list.ts';
 import { intercompanyTotals, publishIntercompany, stageIntercompany } from '../srv/intercompany-publish.ts';
 import { grant, startServer } from './server.js';
@@ -346,6 +347,22 @@ test('with one company EUR tells only its own book, and a changed rate type or a
   const changed = await act('both', 'overview', { companies: 'all', ...eur, expected_rate_type: 'M' });
   assert.deepEqual([changed.status, changed.body.error.code], [409, 'RateTypeChanged']);
   assert.equal((await act('both', 'pair', { seller: 'ZB01', buyer: 'ZA01', currency_view: 'USD' })).status, 400);
+});
+
+test('a changed list of migration document types is told, beside the version the report was built with', async () => {
+  const read = async () => {
+    const body = await overview('both');
+    return [body.migration_list_version, body.migration_list_changed];
+  };
+  // Stored before the version was recorded: it was built with the default.
+  assert.deepEqual(await read(), [null, false]);
+  await db.run(INSERT.into('jod.settings.Values').entries({
+    name: 'intercompany.migration_document_types', value: '["AB"]', changed_by: 'admin', changed_at: new Date().toISOString(),
+  }));
+  assert.deepEqual(await read(), [null, true]);
+  const list = migrationListVersion(['AB']);
+  await db.run(UPDATE('jod.core.IntercompanyBuilds').set({ migration_list_version: list }).where({ load_id }));
+  assert.deepEqual(await read(), [list, false]);
 });
 
 test('a changed account list is told, and a stored total that no longer agrees with its lines shows nothing', async () => {

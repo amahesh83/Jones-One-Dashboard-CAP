@@ -211,6 +211,10 @@ list version it used.
 - No partner document is looked for: they are left out of every matching rule ("Migration entry, not
   matched"), since an equal reference or amount can be chance here.
 
+The list is the admin setting `intercompany.migration_document_types` (`ZZ` to start with; each value two letters or
+digits; it may be empty). A change is audited and acts at the next build. The report keeps the version of the list it
+used and says when the setting has changed since. Payables Ageing keeps its own fixed list.
+
 ## Pair
 
 Seller, buyer, document currency and state. Only **goods and services** are compared: Bought in the

@@ -87,6 +87,22 @@ test('each line has its EUR amount at the translation date of its accounting doc
   assert.deepEqual(await states(version), ['EURX ready', 'M incomplete', 'P incomplete']);
 });
 
+test('each line names the rate it was converted at, and the date that rate is valid from', async () => {
+  const { body } = await lines('bob');
+  const rates = body.value.map((row) => [row.original_currency, row.eur_date, row.rate === null ? null : Number(row.rate),
+    row.rate_valid_from, row.rate_type_used]);
+  assert.deepEqual(rates, [
+    ['BHD', '2026-01-04', 2.6, '2026-01-03', 'EURX'], ['BHD', '2026-01-01', 2.4, '2026-01-01', 'EURX'],
+    ['BHD', '2026-01-02', 2.5, '2026-01-02', 'EURX'], ['BHD', '2026-01-03', 2.6, '2026-01-03', 'EURX'],
+    ['JPY', '2026-01-05', -160, '2026-01-01', 'EURX'],
+  ]);
+  assert.deepEqual([...new Set(body.value.map((row) => `${row.rate_direction} ${row.rate_factor_from} ${row.rate_factor_to}`))],
+    ['wanted 1 1']);
+  const file = await call('bob', `invoiced/exportLinesEur(companies='all',format='csv',expected_version=${version})`);
+  assert.equal(file.status, 200, String(file.body));
+  assert.match(file.body, /rate,rate_valid_from,rate_type_used,rate_direction,rate_factor_from,rate_factor_to/);
+});
+
 test('a reader sees their own companies, the set rate type and no other, and says which type a later page follows', async () => {
   assert.deepEqual([...new Set((await lines('alice')).body.value.map((row) => row.company_code))], ['S001']);
   assert.deepEqual((await lines('bob', "&$filter=rate_type eq 'P'")).body.value, []);
@@ -110,6 +126,8 @@ test('a change of the rate type shows at once, is audited, and a line without a 
     ['M', null, 'missing_rate'],
   ]);
   assert.equal(body.value.at(-1).missing_reason, 'no_rate');
+  assert.deepEqual([body.value.at(-1).rate, body.value.at(-1).rate_valid_from, body.value.at(-1).rate_type_used],
+    [null, null, null], 'no rate is named for a line that has none');
   const stale = await lines('bob', '&expected_rate_type=EURX');
   assert.deepEqual([stale.status, stale.body.error.code, stale.body.error.message],
     [409, 'RateTypeChanged', 'The EUR rate type was changed to M. Figures were refreshed.']);

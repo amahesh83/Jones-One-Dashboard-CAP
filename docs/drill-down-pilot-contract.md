@@ -98,6 +98,23 @@ It needs no table and no schema change. No order number or amount is kept in the
 | Wording beside the total | **PROPOSED:** "Receipts and invoices to the end of 2025. Order status as copied from SAP." |
 | Count label on the total | **PROPOSED:** "Order lines checked". The published count includes lines with nothing open, so it is never compared with the number of rows |
 
+### 3.1 In group currency EUR
+
+`explore`, `document` and `history` take `currency_view` and `expected_rate_type`, as `summary` does (decisions 37 and 38).
+With `currency_view` EUR:
+
+- The figure is a company and a category, whatever the currencies of its lines. `basis` and `currency` are not read.
+- `expected_rate_type` is the type on screen: another one is 409, and a request with a `marker` must send it. A marker
+  belongs to one rate type. A version without EUR, or with EUR held back, is 424.
+- P4 compares the age bands in EUR with the lines, and P5 the sum of the bands with the Open Commitment figure in EUR.
+  The line proof (P6 to P8) is the same: it is about the lines, not about a currency.
+- `parent_total`, `population_total` and `filtered_total` are sums of stored EUR amounts. A line without a rate has no
+  `open`, is in the pages all the same (sorted as zero), and is counted in `lines_without_rate` and
+  `filtered_without_rate`. A total of which no line has a rate is null.
+- Each row and line gives `open`, `ordered`, `received` and `invoiced` in EUR at the rate of the key date, with
+  `original_open`, `original_currency` and the rate used. A history record has `value_eur` at the same rate.
+- `open_min`, `open_max` and sorting by `open` work on the EUR amount.
+
 ## 4. Server requests
 
 Service path `open-commitment-detail`, `@requires: 'DASH_Viewer'`. Three unbound actions, called with POST so that searches and document numbers stay out of the address.

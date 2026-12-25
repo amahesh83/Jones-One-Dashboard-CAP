@@ -58,6 +58,7 @@ const EXPECTED_PAGES = {
   paid: { area: 'payables', kind: 'report' },
   'invoice-timing': { area: 'payables', kind: 'report' },
   'payables-ageing': { area: 'payables', kind: 'report' },
+  intercompany: { area: 'payables', kind: 'report' },
   'down-payment-summary': { area: 'projects', kind: 'report' },
   'dpc-chain-list': { area: 'projects', kind: 'report' },
   'project-costs': { area: 'projects', kind: 'report' },

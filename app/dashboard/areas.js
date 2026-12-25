@@ -30,6 +30,7 @@ export const REPORT_QUESTIONS = {
   'payables-ageing': 'How long have unpaid invoices been open?',
   'invoice-timing': 'Where are invoices taking longer to process?',
   paid: 'Which payments were released?',
+  intercompany: 'Do the companies of the group agree what they bought and sold?',
   'down-payment-summary': 'How much certified work is still unpaid?',
   'dpc-chain-list': 'Which contracts explain the balance?',
   'supplier-classes': 'Which supplier groups account for spend?',
@@ -87,7 +88,7 @@ export const AREAS = [
     question: 'Which invoices came through without a PO, and what is still unpaid?',
     dateBasis: 'Invoiced applies the dashboard date range to invoice posting date; Paid uses the event month; Fiscal Trend uses company fiscal periods; invoice ageing and invoice timing are as-of snapshots with their own returned dates.',
     order: 2,
-    reportIds: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid'],
+    reportIds: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid', 'intercompany'],
     reads: [
       { call: 'invoiced-summary', label: 'Invoiced summary' },
       { call: 'paid-summary', label: 'Paid summary' },

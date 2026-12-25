@@ -1,5 +1,6 @@
 // Invoiced totals in group currency EUR: the summary, the headline and the months, with the same companies, dates,
 // version and readiness as in company currency. EUR rows carry the basis `EUR`.
+import { eurTotals } from './currency-totals.ts';
 import cds from '@sap/cds';
 import { asText, eurCell, eurFigures, eurGroups, type EurRow } from './eur-figures.ts';
 import { checkRateType, eurState, rateType } from './eur-read.ts';
@@ -44,7 +45,7 @@ async function select(db: any, companies: string[], data: any, monthOf?: string)
 export async function invoicedEurSummary(db: any, companies: string[], data: any) {
   const { answer, rows, eur } = await select(db, companies, data);
   const totals = rows.map((row) => ({ company_code: row.company_code, ...EUR_ROW, origin: row.origin, ...eurCell([row]) }));
-  return { ...answer, totals, eur };
+  return { ...answer, totals, currency_totals: eurTotals(eur), eur };
 }
 
 export async function invoicedEurHeadline(db: any, companies: string[], data: any) {
@@ -53,7 +54,7 @@ export async function invoicedEurHeadline(db: any, companies: string[], data: an
     .map(([company_code, group]) => ({ company_code, ...EUR_ROW, ...eurCell(group) }));
   const notes = rows.filter((row) => !known(row))
     .map((row) => ({ company_code: row.company_code, ...EUR_ROW, origin: String(row.origin ?? ''), lines: row.lines }));
-  return { ...answer, totals, notes, eur };
+  return { ...answer, totals, notes, currency_totals: eurTotals(eur), eur };
 }
 
 export async function invoicedEurMonthly(db: any, companies: string[], data: any) {
@@ -70,7 +71,8 @@ export async function invoicedEurMonthly(db: any, companies: string[], data: any
   const notes = rows.filter((row) => !known(row)).map((row) => ({
     month: row.month, company_code: row.company_code, ...EUR_ROW, origin: String(row.origin ?? ''), lines: row.lines,
   }));
-  return { ...answer, months, notes, eur: { ...eur, months: whole } };
+  const month_totals = whole.map(({ month, total, lines }) => ({ month, ...EUR_ROW, total, lines }));
+  return { ...answer, months, month_totals, notes, eur: { ...eur, months: whole } };
 }
 
 /**

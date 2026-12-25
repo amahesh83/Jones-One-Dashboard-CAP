@@ -18,7 +18,9 @@ import { reportingSummaryLabel } from './company-first/model.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { datedText } from './date-format.js';
 import { EurSwitch } from './eur-parts.jsx';
+import { EUR_TOOLTIP } from './eur-view.js';
 
+const NOT_IN_EUR_YET = 'Group EUR is not on this page yet. Its figures are in company or document currency.';
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
 
@@ -692,7 +694,7 @@ function FilterDialog({
 // render the approved Company First summary without adding another fetch.
 export function FilterBar({
   companies, error, view, draft: draftProp, onDraftChange, onApply, onRetry, meta, openSignal = 0,
-  reporting = null, coverage = null, onReviewCoverage, previousCompanies, choices = false,
+  reporting = null, coverage = null, onReviewCoverage, previousCompanies, choices = false, groupEur = null,
 }) {
   const controlled = draftProp !== undefined && draftProp !== null;
   const [dialogDraft, setDialogDraft] = useState(() => scopeDraftFromView(view));
@@ -803,6 +805,7 @@ export function FilterBar({
         </button>
         {/* The figures are in company currency; Group EUR is off until the server has it. */}
         <EurSwitch value="company" />
+        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>}
         {dialog}
       </div>
     );
@@ -830,10 +833,10 @@ export function FilterBar({
           <button type="button" className="filter-segment filter-segment-button"
             aria-haspopup="dialog" aria-expanded={dialogOpen}
             aria-controls={dialogOpen ? dialogId : undefined}
-            title={currency.note}
+            title={groupEur?.chosen && groupEur.supported ? EUR_TOOLTIP : currency.note}
             onClick={(event) => openDialog('currency', event)}>
             <span className="filter-segment-label">Currency</span>
-            <span className="filter-segment-value">{currency.value}</span>
+            <span className="filter-segment-value">{groupEur?.chosen && groupEur.supported ? 'Group EUR' : currency.value}</span>
           </button>
           {reportingLabel && (
             <div className="filter-segment">
@@ -849,9 +852,11 @@ export function FilterBar({
           Edit filters
         </button>
       </div>
-      {meta?.context !== 'home' && (
-        <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract.</p>
-      )}
+      {/* A page that shows EUR has its own switch; one that does not says so while EUR is chosen. */}
+      {groupEur?.chosen && !groupEur.supported ? <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>
+        : !groupEur?.supported && meta?.context !== 'home' && (
+          <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract.</p>
+        )}
       {partial && (
         <p className="filter-bar-note filter-bar-warning" role="status">
           {coverageLabel}

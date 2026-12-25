@@ -38,7 +38,7 @@ import { initialsFrom } from './initials.js';
 import { signInAgain } from './sign-in.js';
 import { identityFrom } from './identity.js';
 import { datedText } from './date-format.js';
-import { isPublished } from './data-origin.js';
+import { isPublished, useReportUnpublished } from './data-origin.js';
 import { subscribeExportFailures } from './export-watch.js';
 
 const ReportsLibrary = LibraryModule.ReportsLibrary ?? LibraryModule.default;
@@ -237,6 +237,7 @@ const REPORT_STATUS_STYLES = `
 .report-row > .report-link { width: 100%; padding-right: 24px; }
 .report-row > .availability-dot { position: absolute; top: 50%; right: 7px; transform: translateY(-50%); pointer-events: none; }
 .availability-dot.dot-available { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 50%; background: #80b9fb; }
+.availability-dot.dot-unpublished { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px solid #80b9fb; border-radius: 50%; background: transparent; }
 .availability-dot.dot-held { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 0; border-radius: 2px; background: #ffd790; }
 .availability-dot.dot-upcoming { box-sizing: border-box; width: 8px; height: 8px; flex: 0 0 8px; border: 1.5px dashed #c5d4e9; border-radius: 50%; background: transparent; }
 .availability-legend { display: flex; flex-wrap: wrap; gap: 4px 9px; margin: 0 5px 8px; color: var(--nav-muted); font-size: 9px; line-height: 1.35; }
@@ -277,11 +278,13 @@ const REQUEST_NOTICE_STYLES = `
 function ReportStatusDot({ page }) {
   const readiness = pageReadiness(page);
   const status = readinessStatus(readiness);
+  // AUD-72: a screen with no published data does not carry the mark of one that has it.
+  const unpublished = useReportUnpublished(page.id) && readiness === 'ready';
   return (
     <span
-      className={`availability-dot dot-${status.key}`}
+      className={`availability-dot dot-${unpublished ? 'unpublished' : status.key}`}
       role="img"
-      aria-label={`${status.label}: ${page.title}`}
+      aria-label={`${unpublished ? 'Not published yet' : status.label}: ${page.title}`}
       data-readiness={readiness}
     />
   );
@@ -299,6 +302,10 @@ function AvailabilityLegend() {
           </span>
         );
       })}
+      <span className="availability-legend-item">
+        <span className="availability-dot dot-unpublished" aria-hidden="true" />
+        <span>Not published yet</span>
+      </span>
       <span className="availability-legend-note">Data status is shown in the report.</span>
     </div>
   );

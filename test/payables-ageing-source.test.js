@@ -602,3 +602,23 @@ test('the payables-ageing run-now job requires an explicit 0.9 basis and source 
   assert.deepEqual(groups.map((row) => [row.total_text, Number(row.line_count), row.as_of]),
     [['100.00', 1, AS_OF]]);
 });
+
+test('migration items stay in the payable, in a group of their own, and the source control still ties', async () => {
+  const db = await database();
+  const load_id = await seedLoad(db, {
+    headers: [{ BELNR: 'OLD1', BUDAT: '20250101', BLART: 'ZZ' }, { BELNR: 'INV1', BUDAT: '20250601' }],
+    open: [
+      { BELNR: 'OLD1', WRBTR: '40.00', DMBTR: '40.00' },
+      { BELNR: 'INV1', WRBTR: '100.00', DMBTR: '100.00' },
+    ],
+  });
+  const publication = await build(db, load_id);
+  assert.deepEqual(groupsOf(publication), [['S001', 'EUR', '0-30', '100.00', 1], ['S001', 'EUR', 'MIGRATED', '40.00', 1]]);
+  assert.deepEqual(groupsOf(publication, 'LOCAL'), groupsOf(publication));
+  const controls = ['DOCUMENT', 'LOCAL'].map((basis) => ({
+    company_code: 'S001', basis, currency: 'EUR', lines: 2, total: '140.00',
+  }));
+  const staged = await stagePayablesAgeingFromSource(db, load_id, controls);
+  assert.deepEqual([staged.status, staged.problem], ['checked', '']);
+  await db.disconnect();
+});

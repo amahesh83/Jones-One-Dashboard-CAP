@@ -224,7 +224,7 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(cards.getByRole('article', { name: 'Orders placed' })).toContainText('7 orders');
   await expect(cards.getByRole('article', { name: 'Orders placed' })).toContainText('21 lines');
   await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('—');
-  await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('Open-order counts are not published');
+  await expect(cards.getByRole('article', { name: 'Still open' })).toContainText('Open-order counts are not published. Their value is in the Open Commitment report.');
   await expect(cards.getByRole('article', { name: 'Overdue orders' })).toContainText('No published overdue-order count');
   await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('2 lines');
   await expect(cards.getByRole('article', { name: 'Over 90 days' })).toContainText('BHD 95.00');
@@ -321,6 +321,8 @@ test('Finance & Payables dashboard: origin panel, payment controls, PO trend, ag
   await expect(page.locator('.area-question')).toContainText('Which invoices came through without a PO');
   await chooseScope(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  // AUD-78: document-currency rows are on this page, so the count says it covers both.
+  await expect(page.locator('.area-scope-band')).toContainText(/Currencies: \d+ company and document currencies kept separate/);
 
   const origin = page.getByRole('region', { name: 'Invoice origin' });
   await expect(origin.getByRole('group', { name: 'Invoice origin proportion for S001 · Document · BHD' })).toBeVisible();
@@ -1253,3 +1255,21 @@ test('AUD-65: the invoice trend opens on a company with data, lists each amount 
   await expect(trend).not.toContainText('Exact values below');
   await expect(trend.getByRole('table')).toContainText('BHD 200.00');
 });
+
+for (const width of [1440, 768, 390]) {
+  test(`AUD-82: chart tracks have one length, the longest bar fills it and Total stands over its amounts, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await routes(page);
+    await openArea(page, 'group-finance');
+    const chart = page.getByRole('region', { name: 'Invoiced by company · Document', exact: true });
+    await expect(chart.locator('.area-bar-row')).toHaveCount(2);
+    const bars = await chart.locator('.area-bar-row').evaluateAll((rows) => rows.map((row) => ({
+      track: Math.round(row.querySelector('.area-bar-track').getBoundingClientRect().width),
+      fill: Math.round(row.querySelector('.area-bar-fill').getBoundingClientRect().width),
+    })));
+    expect(bars[1].track).toBe(bars[0].track);
+    expect(Math.max(...bars.map((bar) => bar.fill))).toBe(bars[0].track);
+    const title = page.locator('.area-table thead th', { hasText: /^Total$/ }).first();
+    await expect(title).toHaveCSS('text-align', 'right');
+  });
+}

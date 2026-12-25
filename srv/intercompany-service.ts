@@ -1,5 +1,6 @@
-// `overview` and `pair` of the intercompany report. Every amount of an answer is added up from the stored lines of the
-// companies the person holds, and a pair seen with both books must agree with its stored row, or nothing is shown.
+// `overview`, `pair`, `lines` and `document` of the intercompany report. Every amount of an answer is added up from the
+// stored lines of the companies the person holds, and each column of a pair they see must agree with its stored row,
+// or nothing is shown.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
 import { checkStillAllowed, noStore } from './export.ts';
@@ -7,7 +8,7 @@ import { addTo } from './group.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
-import { chosenCompanies, refuse } from './scope.ts';
+import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
 const core = (name: string): string => `jod.core.Intercompany${name}`;
@@ -30,10 +31,7 @@ async function open(db: any, held: string[], expected: unknown) {
   const live = await liveVersion(db, held, 'intercompany');
   checkVersion(live, expected);
   const [active] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'intercompany' }));
-  const lines: any[] = await db.run(SELECT.from(core('Lines'))
-    .columns('line_no', 'company_code', 'partner_company', 'side', 'state', 'figure', 'nature', 'nature_reason', 'nature_direction',
-      'currency_code', 'amount', 'local_currency', 'local_amount', 'match_label')
-    .where({ load_id: live.load_id, company_code: { in: live.published } }));
+  const lines: any[] = await db.run(SELECT.from(core('Lines')).where({ load_id: live.load_id, company_code: { in: live.published } }));
   return { live, published_at: active.changed_at, lines, text: await textOf(db, live.load_id) };
 }
 
@@ -187,23 +185,129 @@ async function pair(db: any, held: string[], seller: string, buyer: string, expe
     blocks: grouped(invoices(own), {
       currency: 'currency_code', state: 'state', figure: 'figure', nature: 'nature', direction: 'nature_direction', reason: 'nature_reason',
     }, 'amount', 'currency_code', text),
-    held_back: counted(own.filter((line: any) => ['ON_ACCOUNT', 'SPECIAL_GL'].includes(line.figure)).map((line: any) => line.figure)),
+    held_back: grouped(own.filter((line: any) => ['ON_ACCOUNT', 'SPECIAL_GL'].includes(line.figure)),
+      { currency: 'currency_code', state: 'state', figure: 'figure' }, 'amount', 'currency_code', text),
     // How partner documents were found tells whether the other book has them.
     matches: companies.has(seller) && companies.has(buyer) ? counted(invoices(own).map((line) => line.match_label).filter(Boolean)) : [],
   };
 }
 
+// One line as the person may see it.
+function lineRows(db: any, user: any, load_id: string, companies: Set<string>, text: Text) {
+  const named = namesAllowed(user);
+  const day = (value: string | null) => value || null;
+  const amountOf = (value: unknown, currency: string) => text(value, currency);
+  return async (lines: any[]) => {
+    const { SELECT } = (cds as any).ql;
+    const parts: any[] = lines.length ? await db.run(SELECT.from(core('Accounts'))
+      .where({ load_id, line_no: { in: lines.map((line) => line.line_no) } }).orderBy('line_no', 'part_no')) : [];
+    const accounts = new Map<number, any[]>();
+    for (const part of parts) addTo(accounts, part.line_no, part);
+    return lines.map((line) => {
+      const both = companies.has(line.partner_company);
+      return {
+        line_no: line.line_no, company_code: line.company_code, document_number: line.document_number,
+        fiscal_year: line.fiscal_year, item: line.item, posting_date: day(line.posting_date), month: line.month,
+        document_type: line.document_type, route: line.route, figure: line.figure, nature: line.nature,
+        nature_from: line.nature_from, nature_reason: line.nature_reason, nature_direction: line.nature_direction,
+        nature_proposed: Boolean(line.nature_proposed), currency: line.currency_code,
+        amount: amountOf(line.amount, line.currency_code), local_currency: line.local_currency,
+        local_amount: amountOf(line.local_amount, line.local_currency),
+        eur_date: line.eur_date, eur_date_source: line.eur_date_source,
+        order_number: line.order_number || null,
+        ...(named ? { reference_text: line.reference_text, header_text: line.header_text } : {}),
+        // Both can name the partner's document.
+        cross_company_number: both ? line.cross_company_number : null, match_label: both ? line.match_label : null,
+        clearing_document: line.clearing_document || null,
+        accounts: (accounts.get(line.line_no) ?? []).map((part) => ({
+          kind: part.kind, account: part.account, amount: amountOf(part.amount, line.currency_code),
+          local_amount: amountOf(part.local_amount, line.local_currency),
+        })),
+      };
+    });
+  };
+}
+
+const sortKey = (line: any): string =>
+  [line.posting_date, line.company_code, line.document_number, line.fiscal_year, line.item, String(line.line_no).padStart(9, '0')].join('|');
+const inOrder = (lines: any[]): any[] => [...lines].sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1));
+
+interface Clicked {
+  seller: string; buyer: string; currency: string; state: string; figure: string; nature: string;
+  reason: string | null; direction: string | null; // null: not narrowed
+}
+
+// The lines of one figure of a pair, tied to the pair's stored row. The figure's book must be one the person holds.
+async function figureOf(db: any, held: string[], at: Clicked, expected: unknown) {
+  const { live, published_at, lines, text } = await open(db, held, expected);
+  const companies = new Set(live.published);
+  const rows = byPair(lines).get(lineKey(at.seller, at.buyer, at.currency, at.state)) ?? [];
+  const { SELECT } = (cds as any).ql;
+  const [stored] = withUnstored(await db.run(SELECT.from(core('Pairs'))
+    .where({ load_id: live.load_id, seller: at.seller, buyer: at.buyer, currency_code: at.currency, state: at.state })),
+    new Map(rows.length ? [[lineKey(at.seller, at.buyer, at.currency, at.state), rows]] : []));
+  const narrowed = (value: string | null, held: unknown) => value === null || value === (held ?? '');
+  const figure = rows.filter((line) => line.figure === at.figure && (!at.nature || line.nature === at.nature) &&
+    narrowed(at.reason, line.nature_reason) && narrowed(at.direction, line.nature_direction));
+  if (!stored || !figure.length) refuse(404, NOT_THERE);
+  return { live, companies, lines, text, figure, ties: pairRow(stored, rows, companies, text).ties,
+    head: { version: live.version, published_at } };
+}
+
+const NOT_THERE = 'No such line in this figure';
+
+async function linesOf(db: any, user: any, held: string[], at: Clicked, data: any) {
+  const { live, companies, text, figure, ties, head } = await figureOf(db, held, at, data.expected_version);
+  if (!ties) return { state: 'WAITING', ...head };
+  const sorted = inOrder(figure);
+  let from = 0;
+  if (data.marker) {
+    from = sorted.findIndex((line) => String(line.line_no) === data.marker) + 1;
+    if (!from) refuse(400, 'No such page');
+  }
+  const page = sorted.slice(from, from + (data.top ?? SIZES[0]));
+  return {
+    state: 'READY', ...head,
+    total: text(exact(sum(figure, 'amount')), at.currency), total_lines: figure.length,
+    rows: await lineRows(db, user, live.load_id, companies, text)(page),
+    next_marker: from + page.length < sorted.length ? String(page[page.length - 1].line_no) : '',
+  };
+}
+
+async function documentOf(db: any, user: any, held: string[], at: Clicked, data: any) {
+  const { live, companies, lines, text, figure, ties, head } = await figureOf(db, held, at, data.expected_version);
+  const line = figure.find((found) => found.line_no === data.line_no);
+  if (!line) refuse(404, NOT_THERE);
+  if (!ties) return { state: 'WAITING', ...head };
+  const same = (other: any) => other.company_code === line.company_code && other.document_number === line.document_number &&
+    other.fiscal_year === line.fiscal_year;
+  const own = lines.filter(same);
+  const partner = companies.has(line.partner_company);
+  const linked = new Set(own.map((row) => row.link_no).filter((link) => link !== null));
+  const rows = lineRows(db, user, live.load_id, companies, text);
+  return {
+    state: 'READY', ...head,
+    partner_book: partner,
+    lines: await rows(inOrder(own)),
+    chain: await rows(inOrder(lines.filter((other) => line.order_number && other.order_number === line.order_number && !same(other)))),
+    partner_lines: partner ? await rows(inOrder(lines.filter((other) => linked.has(other.link_no) && !same(other)))) : [],
+  };
+}
+
 const COMPANY = /^[A-Za-z0-9]{1,4}$/;
+const SIZES = [25, 50, 100];
+const FIGURES = ['BOUGHT', 'SOLD', 'PAID', 'ON_ACCOUNT', 'SPECIAL_GL'];
 
 export default class IntercompanyService extends (cds as any).ApplicationService {
   init(): Promise<void> {
     // One audit row before each answer: who asked for which companies and version, never an amount or a number.
-    const answer = async (req: any, action: string, held: string[], read: () => Promise<unknown>) => {
+    const answer = async (req: any, action: string, held: string[], read: () => Promise<unknown>, filters: string[] = []) => {
       noStore();
       const found = await read();
       await checkStillAllowed((cds as any).db, req.user, held, 'Your access changed while this was being read');
       await recordQuery((cds as any).db, req.user.id, `IntercompanyService.${action}`,
-        JSON.stringify({ companies: held, expected_version: req.data.expected_version ?? null }));
+        JSON.stringify({ companies: held, expected_version: req.data.expected_version ?? null,
+          ...(filters.length ? { filters } : {}) }));
       return found;
     };
     (this as any).on('overview', async (req: any) => {
@@ -221,6 +325,26 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       if (!held.length) return req.reject(403, 'No access to either company');
       return answer(req, 'pair', held, () => pair(db, held, seller, buyer, req.data.expected_version));
     });
+    // The clicked figure of `lines` and `document`: who asks, then what.
+    const figure = (action: string, read: typeof linesOf) => (this as any).on(action, async (req: any) => {
+      const db = (cds as any).db;
+      const { seller, buyer, currency, state, figure: name, nature = null, reason = null, direction = null, top = null, marker = null } = req.data;
+      if (!COMPANY.test(seller ?? '') || !COMPANY.test(buyer ?? '')) return req.reject(400, 'Give the seller and the buyer');
+      if (!/^[A-Z]{3}$/.test(currency ?? '') || !['CONFIRMED', 'TO_BE_CONFIRMED'].includes(state) || !FIGURES.includes(name) ||
+        ![nature, reason, direction].every((value) => /^[A-Z_]{0,20}$/.test(value ?? '')) || !(top === null || SIZES.includes(top)) || !/^\d{0,9}$/.test(marker ?? '')) {
+        return req.reject(400, 'The request is not one this report can answer');
+      }
+      const all = await chosenCompanies(db, req.user.id, 'all');
+      const held = [seller, buyer].filter((code: string) => all.includes(code));
+      // A sale is in the seller's book, a purchase or a payment in the buyer's; the held back figures are in either.
+      const book = name === 'SOLD' ? [seller] : name === 'BOUGHT' || name === 'PAID' ? [buyer] : [seller, buyer];
+      if (!book.some((code: string) => held.includes(code))) return req.reject(403, 'You do not have access to this company');
+      const at = { seller, buyer, currency, state, figure: name, nature: nature ?? '', reason, direction };
+      const named = Object.entries({ currency, state, figure: name, nature, reason, direction }).filter(([, value]) => value).map(([key]) => key);
+      return answer(req, action, held, () => read(db, req.user, held, at, req.data), named);
+    });
+    figure('lines', linesOf);
+    figure('document', documentOf);
     return super.init();
   }
 }

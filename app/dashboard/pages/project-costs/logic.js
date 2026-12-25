@@ -21,6 +21,14 @@ export function leftOutNotes(left) {
   }
   return notes;
 }
+export const NOT_INCLUDED_NOTE = 'Contract value, costs to come and a projected margin are not included in this report.';
+export const activityNote = (year) => `Projects with activity in ${year}: those with a posting or commitment dated that year. `
+  + 'There is no total across companies.';
+
+/** The column headings of an element's amounts. A screen reader is given the same words with each amount. */
+export const costHeadings = (year) => ({ cost: `Actual cost, to end of ${year}`, cost_year: `Actual cost, ${year}`,
+  requisition: `Requisitions, dated up to ${year}`, purchase_order: `Purchase orders, dated up to ${year}` });
+export const LINE_HEADINGS = { net: 'Net', received: 'Received', invoiced: 'Invoiced', open: 'Open' };
 export const CURRENCY_NOTE = 'EUR as SAP stores it for each posting. The exchange rate setting of this app does not apply.';
 export const LINES_TITLE = (year) => `Order lines dated ${year} for this WBS element`;
 export const LINES_NOTE = 'These do not add up to the project’s figures: cost also comes from labour, invoices without an order '

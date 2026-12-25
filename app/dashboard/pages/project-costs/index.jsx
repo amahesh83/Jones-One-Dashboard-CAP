@@ -6,11 +6,12 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
-import { failureMessageFor, isUnpublishedFailure, isVersionChangedFailure } from '../../service-state.js';
+import { isUnpublishedFailure, isVersionChangedFailure } from '../../service-state.js';
 import { panelStateForFailure } from '../po-overview/procurement-cf.js';
 import {
-  COMMITMENT_NAME, CURRENCY_NOTE, DRAFT_NOTE, GROUP_NOTE, LINES_NOTE, LINES_TITLE, ORDERS, SERVICE, commitmentNote,
-  groupTitle, groupsNote, hiddenText, leftOutNotes, partNote, percentText, periodNames,
+  COMMITMENT_NAME, CURRENCY_NOTE, DRAFT_NOTE, GROUP_NOTE, LINE_HEADINGS, LINES_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, ORDERS,
+  SERVICE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes, partNote,
+  percentText, periodNames,
 } from './logic.js';
 import styles from './styles.js';
 
@@ -32,15 +33,16 @@ function useAction(action, payload) {
   return [state, useCallback(() => setRound((value) => value + 1), [])];
 }
 
-function Failure({ error, onRetry, subject }) {
+// A retry repeats the request. After a newer publication that would be refused again, so a refresh drops the old version.
+function Failure({ error, onRetry, onRefresh, subject }) {
   if (isUnpublishedFailure(error)) {
-    return <ReportStatePanel state="unpublished" message="Project figures have not been published for this selection." onRetry={onRetry} />;
+    return <ReportStatePanel state="unpublished" reason="Project figures have not been published for this selection." />;
   }
   if (isVersionChangedFailure(error)) {
-    return <ReportStatePanel state="stale" message="The data has changed since this view was loaded. Refresh to load the latest version." onRetry={onRetry} />;
+    return <ReportStatePanel state="error" title="Version changed" reason="The data has changed since this view was loaded."
+      retryLabel="Refresh" onRetry={onRefresh} />;
   }
-  const panel = panelStateForFailure(error, { subject });
-  return <ReportStatePanel {...panel} message={failureMessageFor(error, subject, `${subject} could not be loaded`)} onRetry={onRetry} />;
+  return <ReportStatePanel {...panelStateForFailure(error, { subject })} onRetry={onRetry} />;
 }
 
 function Money({ value, label, company }) {
@@ -104,10 +106,13 @@ function Commitment({ row, year, company, open, setOpen }) {
         <>
           <p className="project-costs-note">{commitmentNote(year)}</p>
           <Table label={`${COMMITMENT_NAME}, dated up to ${year}`}>
-            <thead><tr><th scope="col" className="amount">Requisitions, dated up to {year}</th><th scope="col" className="amount">Purchase orders, dated up to {year}</th></tr></thead>
+            <thead><tr>
+              <th scope="col" className="amount">{costHeadings(year).requisition}</th>
+              <th scope="col" className="amount">{costHeadings(year).purchase_order}</th>
+            </tr></thead>
             <tbody><tr>
-              <td className="amount"><Money value={row.requisition} company={company} label="Requisitions" /></td>
-              <td className="amount"><Money value={row.purchase_order} company={company} label="Purchase orders" /></td>
+              <td className="amount"><Money value={row.requisition} company={company} label={costHeadings(year).requisition} /></td>
+              <td className="amount"><Money value={row.purchase_order} company={company} label={costHeadings(year).purchase_order} /></td>
             </tr></tbody>
           </Table>
         </>
@@ -116,11 +121,11 @@ function Commitment({ row, year, company, open, setOpen }) {
   );
 }
 
-function OrderLines({ company, project, wbs, version }) {
+function OrderLines({ company, project, wbs, version, onRefresh }) {
   const [marker, setMarker] = useState('');
   const [state, retry] = useAction('orderLines', { company, project, wbs, expected_version: version, marker });
-  if (state.status === 'loading') return <ReportStatePanel state="loading" message="Loading order lines…" />;
-  if (state.status === 'error') return <Failure error={state.error} onRetry={retry} subject="Order lines" />;
+  if (state.status === 'loading') return <ReportStatePanel state="loading" />;
+  if (state.status === 'error') return <Failure error={state.error} onRetry={retry} onRefresh={onRefresh} subject="Order lines" />;
   const body = state.body;
   return (
     <section className="project-costs-section">
@@ -134,8 +139,8 @@ function OrderLines({ company, project, wbs, version }) {
             <Table label={LINES_TITLE(body.fiscal_year)}>
               <thead><tr>
                 <th scope="col">Order</th><th scope="col">Item</th><th scope="col">Company</th><th scope="col">Supplier</th><th scope="col">Currency</th>
-                <th scope="col" className="amount">Net</th><th scope="col" className="amount">Received</th>
-                <th scope="col" className="amount">Invoiced</th><th scope="col" className="amount">Open</th><th scope="col">Note</th>
+                {Object.values(LINE_HEADINGS).map((heading) => <th key={heading} scope="col" className="amount">{heading}</th>)}
+                <th scope="col">Note</th>
               </tr></thead>
               <tbody>{body.rows.map((row) => (
                 <tr key={`${row.document_number}-${row.item}`}>
@@ -144,10 +149,10 @@ function OrderLines({ company, project, wbs, version }) {
                   <td>{row.company_code}</td>
                   <td>{row.supplier_name ? `${row.supplier_name} (${row.supplier_code})` : row.supplier_code ?? '—'}</td>
                   <td>{row.currency}</td>
-                  {['net', 'received', 'invoiced', 'open'].map((key) => (
+                  {Object.entries(LINE_HEADINGS).map(([key, heading]) => (
                     <td key={key} className="amount">
                       {row[key] === null || row[key] === undefined ? '—'
-                        : <ReportNumber value={row[key]} role="amount" iso={row.currency} company={row.company_code} label={key} />}
+                        : <ReportNumber value={row[key]} role="amount" iso={row.currency} company={row.company_code} label={heading} />}
                     </td>
                   ))}
                   <td>{[row.shared ? 'This element’s part of the line' : '', row.deleted ? 'Deleted line' : ''].filter(Boolean).join('; ')}</td>
@@ -170,17 +175,23 @@ function OrderLines({ company, project, wbs, version }) {
 function ProjectDetail({ company, project, version, onBack }) {
   const [wbs, setWbs] = useState('');
   const [commitmentOpen, setCommitmentOpen] = useState(false);
-  const [state, retry] = useAction('project', { company, project, wbs, expected_version: version });
+  // The version the next read must match: the one on screen, and none after a refresh.
+  const [pinned, setPinned] = useState(version);
+  const [state, retry] = useAction('project', { company, project, wbs, expected_version: pinned ?? undefined });
+  const refresh = () => { setPinned(null); retry(); };
   const back = <button type="button" className="button" onClick={onBack}>Back to all projects</button>;
-  if (state.status === 'loading' && !state.body) return <>{back}<ReportStatePanel state="loading" message="Loading the project…" /></>;
-  if (state.status === 'error') return <>{back}<Failure error={state.error} onRetry={retry} subject="This project" /></>;
+  if (state.status === 'loading' && !state.body) return <>{back}<ReportStatePanel state="loading" /></>;
+  if (state.status === 'error') return <>{back}<Failure error={state.error} onRetry={retry} onRefresh={refresh} subject="This project" /></>;
   const body = state.body;
   if (body.state !== 'READY') {
-    return <>{back}<ReportStatePanel state="held" message="The stored figures of this project do not agree with each other, so nothing is shown." onRetry={retry} /></>;
+    return <>{back}<ReportStatePanel state="error" title="Figures held back" reason="The stored figures of this project do not agree with each other, so nothing is shown." onRetry={retry} /></>;
   }
   const year = body.fiscal_year;
   const chosen = body.wbs.find((row) => row.wbs === state.asked.wbs);
   const costLabel = `Cost by cost group and cost element${chosen ? `, ${chosen.wbs_number ?? chosen.wbs}` : ''}`;
+  const headings = costHeadings(year);
+  const choose = (next) => { setPinned(body.version); setWbs(next); };
+  const costCells = (row) => COST_COLUMNS.map((key) => <td key={key} className="amount"><Money value={row[key]} company={company} label={headings[key]} /></td>);
   return (
     <>
       {back}
@@ -202,7 +213,7 @@ function ProjectDetail({ company, project, version, onBack }) {
           <tbody>{body.wbs.map((row) => (
             <tr key={row.wbs}>
               <th scope="row">
-                <button type="button" className="project-costs-link" aria-pressed={row.wbs === wbs} onClick={() => setWbs(row.wbs === wbs ? '' : row.wbs)}>
+                <button type="button" className="project-costs-link" aria-pressed={row.wbs === wbs} onClick={() => choose(row.wbs === wbs ? '' : row.wbs)}>
                   {row.wbs_number ?? row.wbs}
                 </button>
               </th>
@@ -218,20 +229,17 @@ function ProjectDetail({ company, project, version, onBack }) {
         <Table label={costLabel}>
           <thead><tr>
             <th scope="col">Cost group and cost element</th>
-            <th scope="col" className="amount">Actual cost, to end of {year}</th>
-            <th scope="col" className="amount">Actual cost, {year}</th>
-            <th scope="col" className="amount">Requisitions, dated up to {year}</th>
-            <th scope="col" className="amount">Purchase orders, dated up to {year}</th>
+            {COST_COLUMNS.map((key) => <th key={key} scope="col" className="amount">{headings[key]}</th>)}
           </tr></thead>
           <tbody>{body.cost_groups.map((group) => [
             <tr key={`${group.group_code}|${group.group_name}`} className="group-row">
               <th scope="rowgroup">{groupTitle(group)}</th>
-              {COST_COLUMNS.map((key) => <td key={key} className="amount"><Money value={group[key]} company={company} label={key} /></td>)}
+              {costCells(group)}
             </tr>,
             ...group.elements.map((row) => (
               <tr key={`${group.group_code}|${row.cost_element}`} className="element-row">
                 <th scope="row">{row.cost_element} {row.name ?? ''}</th>
-                {COST_COLUMNS.map((key) => <td key={key} className="amount"><Money value={row[key]} company={company} label={key} /></td>)}
+                {costCells(row)}
               </tr>
             )),
           ])}</tbody>
@@ -245,21 +253,24 @@ function ProjectDetail({ company, project, version, onBack }) {
             <tbody>{body.revenue_elements.map((row) => (
               <tr key={row.cost_element}>
                 <th scope="row">{row.cost_element} {row.name ?? ''}</th>
-                <td className="amount"><Money value={row.revenue} company={company} label="Revenue" /></td>
-                <td className="amount"><Money value={row.revenue_year} company={company} label={`Revenue ${year}`} /></td>
+                <td className="amount"><Money value={row.revenue} company={company} label={`Revenue, to end of ${year}`} /></td>
+                <td className="amount"><Money value={row.revenue_year} company={company} label={`Revenue, ${year}`} /></td>
               </tr>
             ))}</tbody>
           </Table>
         </section>
       )}
-      {wbs && <OrderLines key={wbs} company={company} project={project} wbs={wbs} version={version} />}
+      {wbs && <OrderLines key={`${wbs}|${body.version}`} company={company} project={project} wbs={wbs} version={body.version} onRefresh={refresh} />}
     </>
   );
 }
 
 function ProjectList({ companies, asked, onAsked, onOpen }) {
   const [typed, setTyped] = useState(asked.search);
-  const [state, retry] = useAction('projects', { companies, search: asked.search, order_by: asked.order_by, marker: asked.marker });
+  // A later page is of the same publication as the first one, so it names that version with its marker.
+  const [state, retry] = useAction('projects', { companies, search: asked.search, order_by: asked.order_by, marker: asked.marker,
+    expected_version: asked.marker ? asked.version : undefined });
+  const refresh = () => { onAsked({ ...asked, marker: '', version: undefined }); retry(); };
   const form = (
     <form className="project-costs-controls" onSubmit={(event) => { event.preventDefault(); onAsked({ ...asked, search: typed.trim(), marker: '' }); }}>
       <label>Project number or name
@@ -273,15 +284,15 @@ function ProjectList({ companies, asked, onAsked, onOpen }) {
       </label>
     </form>
   );
-  if (state.status === 'loading') return <>{form}<ReportStatePanel state="loading" message="Loading projects…" /></>;
-  if (state.status === 'error') return <>{form}<Failure error={state.error} onRetry={retry} subject="Projects" /></>;
+  if (state.status === 'loading') return <>{form}<ReportStatePanel state="loading" /></>;
+  if (state.status === 'error') return <>{form}<Failure error={state.error} onRetry={retry} onRefresh={refresh} subject="Projects" /></>;
   const body = state.body;
   const year = body.fiscal_year;
   return (
     <>
       <section className="project-costs-section">
         <h2>By company</h2>
-        <p className="project-costs-note">All projects of each company that had a posting or commitment in {year}. There is no total across companies.</p>
+        <p className="project-costs-note">{activityNote(year)}</p>
         <LeftOut left={body.left_out} />
         <Table label="Totals by company">
           <PeriodHead year={year} leading={['Company', 'Projects']} />
@@ -313,7 +324,7 @@ function ProjectList({ companies, asked, onAsked, onOpen }) {
         <div className="project-costs-pager">
           <span>{body.total_projects} {body.total_projects === 1 ? 'project' : 'projects'}.</span>
           <button type="button" className="button" disabled={!asked.marker} onClick={() => onAsked({ ...asked, marker: '' })}>First page</button>
-          <button type="button" className="button" disabled={!body.next_marker} onClick={() => onAsked({ ...asked, marker: body.next_marker })}>Next page</button>
+          <button type="button" className="button" disabled={!body.next_marker} onClick={() => onAsked({ ...asked, marker: body.next_marker, version: body.version })}>Next page</button>
         </div>
       </section>
     </>
@@ -322,17 +333,23 @@ function ProjectList({ companies, asked, onAsked, onOpen }) {
 
 const NOTES = notesFor('project-costs');
 
-function Page({ view }) {
+// What is being looked at. It starts again when other companies are chosen.
+function Projects({ companies }) {
   const [asked, setAsked] = useState({ search: '', order_by: 'PROJECT', marker: '' });
   const [open, setOpen] = useState(null);
+  return open
+    ? <ProjectDetail {...open} onBack={() => setOpen(null)} />
+    : <ProjectList companies={companies} asked={asked} onAsked={setAsked} onOpen={setOpen} />;
+}
+
+function Page({ view }) {
   const content = (
     <>
       <p className="project-costs-draft" role="note">{DRAFT_NOTE} {GROUP_NOTE}</p>
+      <p className="project-costs-note">{NOT_INCLUDED_NOTE}</p>
       <p className="project-costs-note">{CURRENCY_NOTE} The date range of the dashboard does not apply.</p>
-      {!view && <ReportStatePanel state="empty" message="Choose your companies to see their projects." />}
-      {view && (open
-        ? <ProjectDetail {...open} onBack={() => setOpen(null)} />
-        : <ProjectList companies={view.companies} asked={asked} onAsked={setAsked} onOpen={setOpen} />)}
+      {!view && <ReportStatePanel state="empty" title="No companies chosen" reason="Choose your companies to see their projects." />}
+      {view && <Projects key={String(view.companies)} companies={view.companies} />}
     </>
   );
   return (

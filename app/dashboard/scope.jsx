@@ -21,6 +21,8 @@ import { EurSwitch } from './eur-parts.jsx';
 import { EUR_TOOLTIP } from './eur-view.js';
 
 const NOT_IN_EUR_YET = 'Group EUR is not on this page yet. Its figures are in company or document currency.';
+// Project figures are in one currency as SAP stores it, so neither the choice nor "not on this page yet" applies.
+const STORED_IN_EUR = 'These figures are in EUR as SAP stores them. The Group EUR choice does not change them.';
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
 
@@ -805,7 +807,7 @@ export function FilterBar({
         </button>
         {/* The figures are in company currency; Group EUR is off until the server has it. */}
         <EurSwitch value="company" />
-        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>}
+        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{meta?.pageId === 'project-costs' ? STORED_IN_EUR : NOT_IN_EUR_YET}</p>}
         {dialog}
       </div>
     );
@@ -853,7 +855,8 @@ export function FilterBar({
         </button>
       </div>
       {/* A page that shows EUR has its own switch; one that does not says so while EUR is chosen. */}
-      {groupEur?.chosen && !groupEur.supported ? <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>
+      {meta?.pageId === 'project-costs' ? groupEur?.chosen && <p className="filter-bar-note" role="note">{STORED_IN_EUR}</p>
+        : groupEur?.chosen && !groupEur.supported ? <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>
         : !groupEur?.supported && meta?.context !== 'home' && (
           <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract.</p>
         )}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  COMMITMENT_NAME, DRAFT_NOTE, GROUP_NOTE, LINES_TITLE, commitmentNote, groupTitle, groupsNote, hiddenText, leftOutNotes,
+  COMMITMENT_NAME, DRAFT_NOTE, GROUP_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes,
   partNote, percentText, periodNames,
 } from '../app/dashboard/pages/project-costs/logic.js';
 
@@ -16,6 +16,15 @@ test('the screen says it is a draft and not consolidated, and names both periods
   assert.equal(COMMITMENT_NAME, 'Project commitment');
   assert.equal(LINES_TITLE('2025'), 'Order lines dated 2025 for this WBS element');
   assert.match(page, /\{DRAFT_NOTE\} \{GROUP_NOTE\}/);
+});
+
+test('the screen says which projects are listed and which figures are not included, and heads and reads amounts alike', () => {
+  assert.match(activityNote('2025'), /^Projects with activity in 2025/);
+  assert.equal(NOT_INCLUDED_NOTE, 'Contract value, costs to come and a projected margin are not included in this report.');
+  assert.match(page, /\{NOT_INCLUDED_NOTE\}/);
+  assert.deepEqual(Object.values(costHeadings('2025')), ['Actual cost, to end of 2025', 'Actual cost, 2025',
+    'Requisitions, dated up to 2025', 'Purchase orders, dated up to 2025']);
+  assert.doesNotMatch(page, /label=\{key\}/, 'no amount is read out with a field name');
 });
 
 test('a project without revenue says so instead of showing a percentage', () => {

@@ -106,7 +106,7 @@ test('PO counts name the applied company scope sent to reads and exports', async
 
   await expect(panel.getByText('Applied company scope: S001')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
-  await expect(panel.getByText(/Distinct purchase orders and their eligible lines by company/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/Distinct purchase orders and their eligible lines by company/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

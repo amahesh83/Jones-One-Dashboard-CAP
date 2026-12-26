@@ -11,8 +11,9 @@
 // - Every figure shown is a string or count returned by a service; nothing is summed, netted,
 //   converted or averaged in the browser. The only arithmetic is bar/segment width scaling from
 //   exact decimal magnitudes with BigInt (presentation only).
-// - Currency bases (DOCUMENT/LOCAL), currencies, companies, origins and periods stay separate.
-//   Group EUR stays unavailable (decision 10); no conversion is performed or implied.
+// - Currency bases (DOCUMENT/LOCAL), currencies, companies, origins and periods stay separate in company
+//   currency. With Group EUR selected (decision 37) every figure, total and state comes from the server's EUR
+//   contracts; the browser never converts, adds or averages.
 // - Every read keeps its own preview coverage, version, readiness and error state. A panel whose
 //   service is unavailable shows an honest dash with the reason; report links stay available.
 // - Amounts use the target's exact money strings; a missing value is `—`, never zero.
@@ -175,12 +176,6 @@ export const AREAS = [
       { call: 'allocation-coverage', label: 'Allocation coverage' },
     ],
     unavailable: [
-      {
-        id: 'consolidated-group-eur',
-        title: 'Consolidated Group EUR',
-        status: 'unavailable',
-        reason: 'Unavailable: there is no approved server-side conversion contract to combine company amounts into one EUR figure (decision 10: document and local currency only until reporting-rate evidence exists). No local-currency amount is shown under an EUR label.',
-      },
       {
         id: 'monthly-invoiced-average',
         title: 'Monthly average',

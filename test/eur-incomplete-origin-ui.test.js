@@ -75,11 +75,14 @@ test('the reader takes Coverage first, pins GroupsEur to its version, and keeps 
   assert.doesNotMatch(calls[1], /expected_rate_type/);
 });
 
-test('the Action centre and Finance & Payables area routes support the EUR address; other areas do not', () => {
+test('the Action centre, Compare and business-area routes support the EUR address; other areas do not', () => {
   assert.equal(supportsEur({ name: 'home-next' }), true);
   assert.equal(supportsEur({ name: 'needs' }), true);
-  assert.equal(supportsEur({ name: 'area', id: 'payables' }), true);
-  assert.equal(supportsEur({ name: 'area', id: 'procurement' }), false);
+  assert.equal(supportsEur({ name: 'compare' }), true);
+  for (const id of ['procurement', 'payables', 'projects', 'suppliers', 'group-finance']) {
+    assert.equal(supportsEur({ name: 'area', id }), true, id);
+  }
+  assert.equal(supportsEur({ name: 'area', id: 'unknown' }), false);
   assert.equal(supportsEur({ name: 'report' }, 'invoiced'), true);
   assert.equal(supportsEur({ name: 'report' }, 'po-counts'), true);
   assert.equal(supportsEur({ name: 'report' }, 'project-costs'), false);

@@ -217,7 +217,8 @@ test('Procurement dashboard: real figures, honest unavailable visuals, aged line
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.locator('.area-scope-band')).toContainText('S001');
   await expect(page.locator('.area-scope-band')).toContainText('Date basis');
-  await expect(page.locator('.area-scope-band')).toContainText('Group EUR unavailable');
+  await expect(page.locator('.area-scope-band')).not.toContainText('Group EUR unavailable');
+  await expect(page.locator('.area-scope-eur').getByRole('button', { name: 'Group EUR' })).toBeEnabled();
   await expect(page.locator('.area-page-note')).toContainText('Dashboard dates are not applied');
 
   const cards = page.getByRole('region', { name: 'Procurement indicators' });
@@ -743,7 +744,7 @@ test('Suppliers distinguishes no matching rows, a narrow date range and unpublis
     .getByRole('button', { name: 'S001 · V001: 4 POs. Open the Suppliers by PO count report.' })).toBeVisible();
 });
 
-test('Group finance shows currency chips, separated basis charts, fiscal trend, Group EUR unavailable and the Allocation report link', async ({ page }) => {
+test('Group finance shows currency chips, separated basis charts, fiscal trend, the Group EUR switch and the Allocation report link', async ({ page }) => {
   const record = await routes(page);
   await openArea(page, 'group-finance');
   await expect(page.getByRole('heading', { level: 1, name: 'Group finance' })).toBeVisible();
@@ -802,14 +803,10 @@ test('Group finance shows currency chips, separated basis charts, fiscal trend, 
   await expect(fiscalLinks).toContainText(/contract-approved monthly average/i);
   await expect(fiscalLinks).toContainText('never drawn as calendar months');
 
-  const eur = page.getByRole('group', { name: 'Consolidated Group EUR: Unavailable' });
-  await expect(eur.getByRole('heading', { name: 'Consolidated Group EUR' })).toBeVisible();
-  await expect(eur.getByText('Unavailable', { exact: true })).toBeVisible();
-  await expect(eur).toContainText('no approved server-side conversion contract');
-  await expect(eur).toContainText('decision 10');
-  await expect(eur).toContainText('No local-currency amount is shown under an EUR label');
-  await expect(eur.getByText('1,200.00')).toHaveCount(0);
-  await expect(eur.getByText(/EUR\s*-?\d/)).toHaveCount(0);
+  // Group EUR is now a real server-converted view on the area pages; the old unavailable panel is gone.
+  await expect(page.getByRole('group', { name: 'Consolidated Group EUR: Unavailable' })).toHaveCount(0);
+  await expect(page.locator('.area-scope-band')).not.toContainText('Group EUR unavailable');
+  await expect(page.locator('.area-scope-eur').getByRole('button', { name: 'Group EUR' })).toBeEnabled();
 
   await expect(page.getByRole('group', { name: 'Allocation: Upcoming' })).toHaveCount(0);
 

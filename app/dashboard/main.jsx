@@ -905,7 +905,6 @@ function App({ pages }) {
   useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
-    if (route.name === 'area' && route.id !== 'payables') return;
     if (!['report', 'home-next', 'needs', 'area', 'compare'].includes(route.name)) return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
@@ -1616,7 +1615,8 @@ function App({ pages }) {
                 {error && <p role="alert" className="inline-error">{error.message}
                   {!error.requiresSignIn && <> <button type="button" className="text" onClick={loadCompanies}>Retry</button></>}</p>}
                 {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
-                  draft={scopeDraft} onDraftChange={updateScopeDraft} meta={filterMeta} />
+                  draft={scopeDraft} onDraftChange={updateScopeDraft} meta={filterMeta}
+                  groupEur={{ chosen: groupEur, supported: eurPage, onChange: setGroupEur }} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}

@@ -7,10 +7,10 @@ export const EUR_PAGES = Object.freeze([
   'down-payment-summary', 'dpc-chain-list',
   'invoice-timing', 'po-counts', 'supplier-po-counts',
 ]);
-export const EUR_AREAS = Object.freeze(['payables']);
+export const EUR_AREAS = Object.freeze(['procurement', 'payables', 'projects', 'suppliers', 'group-finance']);
 
 // The routes that show Group EUR figures: registered reports in EUR_PAGES, Compare, the new Home, the
-// Action centre and the area page with the incomplete-origin panel (Finance & Payables).
+// Action centre and the business-area dashboards in EUR_AREAS.
 export const supportsEur = (route, pageId = null) =>
   route?.name === 'home-next'
   || route?.name === 'compare'

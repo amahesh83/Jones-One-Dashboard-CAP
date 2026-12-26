@@ -89,6 +89,37 @@ service ProjectCostsService {
     revenue_elements : many ElementRow;
   }
 
+  // One stored line of this report's build: a WBS element and cost element in the loaded fiscal year. These are the
+  // lines behind the year figures; individual SAP postings, months and periods are not kept.
+  type CostLine {
+    wbs            : String(8);
+    wbs_number     : String(24);
+    wbs_name       : String(40);
+    cost_element   : String(24);
+    name           : String(40);
+    group_code     : String(34);   // empty: in no group; SEVERAL: in more than one
+    group_name     : String(255);
+    fiscal_year    : String(4);
+    revenue        : String;
+    cost           : String;
+    requisition    : String;
+    purchase_order : String;
+  }
+  type CostLines {
+    state          : String(8); // READY, or WAITING when the stored lines and totals disagree
+    version        : Integer;
+    published_at   : Timestamp;
+    fiscal_year    : String(4);
+    company_code   : String(4);
+    project        : String(8);
+    project_number : String(30);
+    project_name   : String(40);
+    wbs            : String(8); // empty: every element of the project
+    total_lines    : Integer;
+    rows           : many CostLine;
+    next_marker    : String;    // empty on the last page
+  }
+
   // A purchase order line of the fiscal year booked on a WBS element: the part of it that is on that element, in the
   // order's currency. These do not add up to the project's figures, which also hold cost without an order.
   type OrderLine {
@@ -121,6 +152,7 @@ service ProjectCostsService {
   action projects(companies : String, expected_version : Integer, search : String, order_by : String, top : Integer,
     marker : String) returns Projects;
   action project(company : String, project : String, wbs : String, expected_version : Integer) returns Project;
+  action lines(company : String, project : String, wbs : String, expected_version : Integer, marker : String) returns CostLines;
   action orderLines(company : String, project : String, wbs : String, expected_version : Integer, marker : String) returns OrderLines;
 
   // The report as files, of every project of the companies asked for. The rows are not read as entities.

@@ -1,7 +1,7 @@
 // The parts every page with a group currency EUR view shares: the currency switch, the label with rate type and
 // date rule, and the states of an amount. The words are in eur-view.js. No screen uses them yet.
 import { useId } from 'react';
-import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, EUR_NO_LINE_RATE, eurLabel } from './eur-view.js';
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, EUR_NO_AMOUNTS, EUR_NO_LINE_RATE, eurLabel } from './eur-view.js';
 
 export const eurPartStyles = `
 .eur-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
@@ -16,6 +16,7 @@ export const eurPartStyles = `
 .eur-state { color: var(--status-text); font-size: 12px; font-weight: 600; }
 .eur-detail { color: var(--muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 .eur-state button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.eur-no-amounts-text { margin: 0; color: var(--status-text); font-size: 12px; font-weight: 600; }
 @media (pointer: coarse) { .eur-switch button { min-height: 44px; } }
 `;
 
@@ -45,6 +46,17 @@ export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT
 export function EurLabelLine(props) {
   const text = eurLabel(props);
   return text ? <p className="eur-label">{text}</p> : null;
+}
+
+// A report with no amounts: the Group EUR choice stays on and says there are no amounts. No rate, amount or
+// another currency is shown in its place.
+export function EurNoAmounts({ value = false, onChange = null }) {
+  return (
+    <div className="eur-choice">
+      <EurSwitch value={value ? 'eur' : 'company'} available onChange={(next) => onChange?.(next === 'eur')} />
+      {value && <p className="eur-no-amounts-text" role="note">{EUR_NO_AMOUNTS}</p>}
+    </div>
+  );
 }
 
 // `amount` is formatted EUR text from the caller and nothing else: no other currency is ever shown in its place.

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { json } from '../../api.js';
 import { eurGroupAmount } from '../../eur-figures.jsx';
 import { ReportStatePanel } from '../../report-status.jsx';
+import { isVersionChangedFailure } from '../../service-state.js';
 import { noStop } from '../../sentence.js';
 import { absolute, parseAmountUnits, percentWidth } from './bars.js';
 
@@ -23,7 +24,9 @@ function byCompany(rows) {
   return [...series];
 }
 
-export default function EurChart({ companies, version, rateType, preferences, onReload, onRateChanged, onPick }) {
+export default function EurChart({
+  companies, version, rateType, preferences, onReload, onRateChanged, onVersionChanged, onPick,
+}) {
   const [answer, setAnswer] = useState({ rows: null, error: null });
   useEffect(() => {
     const controller = new AbortController();
@@ -38,6 +41,7 @@ export default function EurChart({ companies, version, rateType, preferences, on
       .catch((error) => {
         if (controller.signal.aborted) return;
         if (error.code === 'RateTypeChanged') onRateChanged();
+        else if (isVersionChangedFailure(error)) onVersionChanged?.();
         else setAnswer({ rows: null, error });
       });
     return () => controller.abort();

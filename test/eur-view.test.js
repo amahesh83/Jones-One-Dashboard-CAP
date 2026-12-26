@@ -10,6 +10,8 @@ test('the label names the rate type and the date rule of the report', () => {
   assert.equal(eurLabel({ reportId: 'open-commitment', rateType: 'P' }), 'EUR, rate type P, rate at key date');
   assert.equal(eurDateText('received'), 'posting date');
   assert.equal(eurDateText('committed'), 'order date');
+  assert.equal(eurDateText('incomplete-origin'), 'translation date');
+  assert.equal(eurLabel({ reportId: 'incomplete-origin', rateType: 'EURX' }), 'EUR, rate type EURX, translation date');
   assert.equal(eurDateText('dpc-chain-list'), 'rate at period end');
 });
 

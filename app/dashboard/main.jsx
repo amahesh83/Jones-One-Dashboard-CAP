@@ -22,7 +22,7 @@ import {
 } from './shell-preferences.js';
 import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
 import {
-  EUR_PAGES, addressWithEur, eurInAddress, markEntry, readEurChoice, seenEntry, writeEurChoice,
+  addressWithEur, eurInAddress, markEntry, readEurChoice, seenEntry, supportsEur, writeEurChoice,
 } from './eur-choice.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
@@ -541,7 +541,7 @@ function App({ pages }) {
       && (gateLoading || access.error || adminPageAllowed(foundPage.id, roles)))
     || (route.name === 'information' && foundPage.id === 'information')
   ) ? foundPage : undefined;
-  const eurPage = route.name === 'home-next' || (route.name === 'report' && EUR_PAGES.includes(selectedPage?.id));
+  const eurPage = supportsEur(route, selectedPage?.id ?? null);
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
   const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
@@ -766,10 +766,11 @@ function App({ pages }) {
   // failure is not cached, so re-applying the scope retries it.
   useEffect(() => {
     if (!view?.companies) { setNeedsYou(null); return undefined; }
-    const key = view.companies;
+    const key = `${view.companies}|${groupEur ? 'eur' : 'company'}`;
+    const answered = view.companies;
     if (needsYouCacheRef.current.has(key)) {
       setNeedsYou(needsYouCacheRef.current.get(key));
-      setNeedsYouAnswered(key);
+      setNeedsYouAnswered(answered);
       return undefined;
     }
     setNeedsYou(null);
@@ -778,20 +779,21 @@ function App({ pages }) {
     let cancelled = false;
     // AUD-57: nothing is asked of the check while it has no published data.
     isPublished('incomplete-origin')
-      .then((published) => (published && !cancelled ? fetchNeedsYou(view, controller.signal) : null))
+      .then((published) => (published && !cancelled
+        ? fetchNeedsYou(view, controller.signal, { eur: groupEur }) : null))
       .then((result) => {
         if (cancelled) return;
         needsYouCacheRef.current.set(key, result);
         setNeedsYou(result);
-        setNeedsYouAnswered(key);
+        setNeedsYouAnswered(answered);
       })
       .catch(() => {
         if (cancelled) return;
         setNeedsYou(null);
-        setNeedsYouAnswered(key);
+        setNeedsYouAnswered(answered);
       });
     return () => { cancelled = true; controller.abort(); };
-  }, [view]);
+  }, [view, groupEur]);
 
   useEffect(() => {
     loadCompanies();
@@ -903,7 +905,8 @@ function App({ pages }) {
   useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
-    if (route.name !== 'report' && route.name !== 'home-next') return;
+    if (route.name === 'area' && route.id !== 'payables') return;
+    if (!['report', 'home-next', 'needs', 'area'].includes(route.name)) return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
   }, [route, groupEur, eurPage]);
@@ -1755,12 +1758,14 @@ function App({ pages }) {
             onNavigate={navigateById} onSearch={openSearchPalette}
             pinnedIds={pinnedIds} onTogglePin={togglePinned} />}
 
-          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} roles={roles} /></>}
+          {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} roles={roles}
+            groupEur={groupEur} onGroupEurChange={setGroupEur} numberPreferences={numberPreferences} /></>}
 
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
             numberPreferences={numberPreferences} companies={companies ?? undefined}
+            groupEur={groupEur} onGroupEurChange={setGroupEur}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}

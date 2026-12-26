@@ -1,7 +1,6 @@
 // The companies of the new Home, when several are chosen: a table, and cards on a phone. In company currency there is
 // no line for all companies and no share; in group currency EUR the companies are ranked by the server's amounts, and
 // the shares and the last line come from the server's totals.
-import { useState } from 'react';
 import { eurShortfall } from '../eur-figures.jsx';
 import { SHORT_LIST, ShortListToggle, shortList } from '../short-list.jsx';
 import { figureView, orderCompanies, orderCompaniesEur, shareOf } from './model.js';
@@ -60,9 +59,10 @@ function TotalCell({ figure, result, exactFirst, preferences }) {
   );
 }
 
-export function Companies({ figures, companies, exactFirst, preferences, onSelectCompany, eur = false }) {
-  const [sort, setSort] = useState('invoiced');
-  const [expanded, setExpanded] = useState(false);
+export function Companies({
+  figures, companies, exactFirst, preferences, onSelectCompany, eur = false,
+  sort, onSort, expanded, onExpanded, homeCompany = '',
+}) {
   const invoiced = figures.find(({ figure }) => figure.key === 'invoiced')?.result;
   const completeInvoiced = eur && invoiced?.kind === 'eur' && invoiced.eur.state === 'ready';
   const rows = companies.map((company) => {
@@ -72,7 +72,7 @@ export function Companies({ figures, companies, exactFirst, preferences, onSelec
       ? shareOf(cell.cell.total, invoiced.eur.total, preferences) : null;
     return { code: company.code, name: company.name || company.code, currency: company.currency, cells, share };
   });
-  const ordered = eur ? orderCompaniesEur(rows, sort) : orderCompanies(rows, sort);
+  const ordered = eur ? orderCompaniesEur(rows, sort, homeCompany) : orderCompanies(rows, sort, homeCompany);
   const shown = expanded ? ordered : shortList(ordered);
   const totalShare = completeInvoiced ? shareOf(invoiced.eur.total, invoiced.eur.total, preferences) : null;
   const more = !expanded && ordered.length > SHORT_LIST;
@@ -85,7 +85,7 @@ export function Companies({ figures, companies, exactFirst, preferences, onSelec
       <div className="hn-panel-head">
         <h2>Companies</h2>
         <label className="hn-sort">Sort
-          <select aria-label="Sort companies" value={sort} onChange={(event) => setSort(event.target.value)}>
+          <select aria-label="Sort companies" value={sort} onChange={(event) => onSort?.(event.target.value)}>
             {figures.map(({ figure }) => <option key={figure.key} value={figure.key}>{figure.label}</option>)}
             <option value="code">Company code</option>
           </select>
@@ -98,7 +98,7 @@ export function Companies({ figures, companies, exactFirst, preferences, onSelec
             {figures.flatMap(({ figure, result, retry, when }) => {
               const head = (
                 <th scope="col" key={figure.key} aria-sort={sort === figure.key ? 'descending' : undefined}>
-                  <button type="button" className="hn-column" onClick={() => setSort(figure.key)}>{figure.label}</button>
+                  <button type="button" className="hn-column" onClick={() => onSort?.(figure.key)}>{figure.label}</button>
                   <small>{when}</small>
                   {result.kind === 'eur-refused' && <small>{result.reason}</small>}
                   {(result.kind === 'error' || result.kind === 'stale') && (
@@ -120,7 +120,10 @@ export function Companies({ figures, companies, exactFirst, preferences, onSelec
               <th scope="row">
                 <button type="button" className="hn-company" onClick={() => open(row.code)}>
                   <b>{row.name}</b>
-                  <small>{[row.code, eur ? null : row.currency].filter(Boolean).join(' · ')}</small>
+                  <small>
+                    {[row.code, eur ? null : row.currency].filter(Boolean).join(' · ')}
+                    {row.code === homeCompany && <> <span className="hn-home-tag">Home company</span></>}
+                  </small>
                 </button>
               </th>
               {figures.flatMap(({ figure }) => {
@@ -165,7 +168,7 @@ export function Companies({ figures, companies, exactFirst, preferences, onSelec
           </tfoot>
         )}
       </table>
-      <ShortListToggle total={ordered.length} expanded={expanded} onChange={setExpanded} />
+      <ShortListToggle total={ordered.length} expanded={expanded} onChange={onExpanded} />
       <p className="hn-text">{eur
         ? `${more ? `8 of ${ordered.length} shown. The last line covers all ${ordered.length}. ` : ''}`
           + 'EUR amounts. An incomplete company is not ranked among the complete ones. Trade between group companies is not removed.'

@@ -77,11 +77,11 @@ function Pins({ pins, onNavigate }) {
   );
 }
 
-export function Cards({ mix, period, onRetryMix, pins, onNavigate, preferences }) {
+export function Cards({ mix, period, onRetryMix, pins, onNavigate, preferences, showMix = true, showPins = true }) {
   return (
     <div className="hn-cards">
-      <WithoutPo mix={mix} period={period} onRetry={onRetryMix} preferences={preferences} />
-      <Pins pins={pins} onNavigate={onNavigate} />
+      {showMix && <WithoutPo mix={mix} period={period} onRetry={onRetryMix} preferences={preferences} />}
+      {showPins && <Pins pins={pins} onNavigate={onNavigate} />}
     </div>
   );
 }

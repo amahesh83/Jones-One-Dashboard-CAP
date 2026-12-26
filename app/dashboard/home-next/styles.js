@@ -10,7 +10,7 @@ ${eurPartStyles}
 .filter-choices { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .filter-choice { min-height: 44px; max-width: 100%; padding: 0 13px; border: 1px solid var(--jo-line); border-radius: 11px; background: var(--jo-paper); color: var(--jo-ink); font: inherit; font-weight: 600; cursor: pointer; }
 .filter-choice:hover { border-color: var(--jo-blue); }
-.filter-choice:focus-visible, .hn-link:focus-visible, .hn-amount:focus-visible, .hn-info:focus-visible, .hn-column:focus-visible, .hn-company:focus-visible, .hn-sort select:focus-visible { outline: 2px solid var(--jo-blue); outline-offset: 2px; }
+.filter-choice:focus-visible, .hn-link:focus-visible, .hn-amount:focus-visible, .hn-info:focus-visible, .hn-column:focus-visible, .hn-company:focus-visible, .hn-sort select:focus-visible, .hn-customise-field select:focus-visible, .hn-check input:focus-visible { outline: 2px solid var(--jo-blue); outline-offset: 2px; }
 .hn-panel { border: 1px solid var(--jo-line); border-radius: 16px; background: var(--jo-paper); padding: 20px; }
 .hn-panel h2 { margin: 0 0 6px; font-size: 1.05rem; }
 .hn-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 0; margin: 0; list-style: none; }
@@ -61,6 +61,7 @@ ${eurPartStyles}
 .hn-company { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--jo-ink); font: inherit; text-align: left; cursor: pointer; }
 .hn-company b { display: block; color: var(--jo-blue); overflow-wrap: break-word; }
 .hn-company small { color: var(--jo-sub); font-weight: 400; }
+.hn-home-tag { display: inline-block; margin-left: 7px; padding: 0 7px; border-radius: 6px; background: var(--jo-shade); color: var(--jo-blue); font-size: .8rem; font-weight: 600; }
 .hn-muted { color: var(--jo-sub); font-size: .86rem; }
 .hn-table .hn-wait { margin-left: auto; }
 .hn-companies .hn-text { margin-top: 10px; }
@@ -116,7 +117,9 @@ ${eurPartStyles}
 .hn-month-table a { color: var(--jo-blue); }
 @media (pointer: coarse) { .hn-month-table a { display: inline-block; min-height: 44px; line-height: 44px; } }
 .hn-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.hn-row.single { grid-template-columns: minmax(0, 1fr); }
 .hn-row > .hn-panel { min-width: 0; }
+.hn-order-block { display: contents; }
 .hn-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; }
 .hn-attention ul, .hn-top, .hn-pins { margin: 8px 0; padding: 0; list-style: none; }
 .hn-attention li > :is(a, button), .hn-pins button { display: block; width: 100%; min-height: 44px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--jo-line); background: none; color: var(--jo-ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
@@ -137,6 +140,14 @@ ${eurPartStyles}
 .hn-key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 0; color: var(--jo-sub); }
 .hn-swatch { display: inline-block; width: 14px; height: 4px; margin-right: 6px; vertical-align: middle; border-radius: 2px; background: var(--jo-blue); }
 .hn-month-scroll { overflow-x: auto; }
+.hn-customise-group { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--jo-line); border-radius: 10px; display: grid; gap: 6px; }
+.hn-customise-group legend { padding: 0 4px; font-size: .9rem; font-weight: 600; }
+.hn-check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: .9rem; cursor: pointer; }
+.hn-check input { width: 18px; height: 18px; accent-color: var(--jo-blue); }
+.hn-customise-field { display: flex; flex-direction: column; gap: 4px; margin: 12px 0 6px; font-size: .9rem; font-weight: 600; }
+.hn-customise-field select { min-height: 40px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--jo-line); border-radius: 9px; background: var(--jo-paper); color: var(--jo-ink); font: inherit; font-weight: 400; }
+.hn-customise-display { margin: 12px 0 6px; }
+@media (pointer: coarse) { .hn-check { min-height: 44px; } .hn-customise-field select { min-height: 44px; } }
 @container (max-width: 900px) { .hn-row { grid-template-columns: minmax(0, 1fr); } }
 @container (max-width: 900px) {
   .hn-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }

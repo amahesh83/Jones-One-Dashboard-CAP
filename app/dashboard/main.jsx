@@ -1696,7 +1696,9 @@ function App({ pages }) {
               requestAnimationFrame(() => mainContentRef.current?.focus());
             }}
             amountMode={amountMode}
+            onAmountModeChange={setAmountMode}
             chartMode={chartMode}
+            onChartModeChange={setChartMode}
             numberPreferences={numberPreferences}
             needs={needsYouAnswered !== view?.companies ? 'pending'
               : needsYouPublished ? { count: needsYouPublished.count } : 'unavailable'}

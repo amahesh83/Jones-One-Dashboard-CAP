@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   DEFAULT_ORDER, HOME_LAYOUT_VERSION, PART_IDS, ROW_IDS, effectiveHomeCompany, homeLayoutKey, loadHomeLayout,
   moveRow, normalizeHidden, normalizeHomeCompany, normalizeHomeLayout, normalizeRowOrder, oldHomeOrderKey,
-  orderFromOldOrder, partShown, saveHomeLayout, setPartHidden,
+  orderFromOldOrder, partShown, saveHomeLayout, savedHomeCompany, setPartHidden,
 } from '../app/dashboard/home-next/layout.js';
 
 function memoryStorage({ values = {}, throwGet = false, throwSet = false } = {}) {
@@ -126,4 +126,24 @@ test('a home company the user may no longer see is treated as none', () => {
   assert.equal(effectiveHomeCompany('', companies), '');
   assert.equal(effectiveHomeCompany('T001', null), '');
   assert.equal(effectiveHomeCompany(null, companies), '');
+});
+
+test('the saved home company is offered only while it is in the accessible list', () => {
+  const companies = [{ code: 'T001' }, { code: 'T002' }];
+  const layout = JSON.stringify({ version: 1, order: ['trend'], homeCompany: 'T002' });
+  const stored = () => memoryStorage({ values: { [KEY]: layout } });
+  assert.equal(savedHomeCompany(stored(), HOST, companies), 'T002');
+  assert.equal(savedHomeCompany(stored(), HOST, [{ code: 'T001' }]), '', 'lost access treats it as none');
+  assert.equal(savedHomeCompany(stored(), HOST, []), '');
+  assert.equal(savedHomeCompany(stored(), HOST, null), '');
+  assert.equal(savedHomeCompany(memoryStorage(), HOST, companies), '', 'no saved layout');
+  assert.equal(savedHomeCompany(memoryStorage({ values: {
+    [KEY]: JSON.stringify({ version: 1, order: ['trend'], homeCompany: 'T999' }),
+  } }), HOST, companies), '', 'inaccessible saved company');
+  assert.equal(savedHomeCompany(memoryStorage({ values: { [KEY]: 'not json' } }), HOST, companies), '');
+  assert.equal(savedHomeCompany(null, HOST, companies), '', 'blocked storage');
+  // The old key alone carries no home company and reading never writes the new key.
+  const oldOnly = memoryStorage({ values: { [OLD_KEY]: JSON.stringify({ version: 1, order: ['financials'] }) } });
+  assert.equal(savedHomeCompany(oldOnly, HOST, companies), '');
+  assert.equal(oldOnly.map.has(KEY), false);
 });

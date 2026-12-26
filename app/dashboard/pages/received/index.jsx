@@ -3,7 +3,10 @@ import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral, sanitizeFilters } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
-import { ReportNumber } from '../../report-values.jsx';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
+import ReceivedEur, { eurTotalsUrl } from './eur.jsx';
+import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { panelStateForFailure, receivedEventKind } from '../po-overview/procurement-cf.js';
 // The Received page inside ReportFrame: the events table is the shared
 // ReportRows component on both Overview (first page) and Rows (full paged
@@ -342,8 +345,13 @@ function Headline({ ready, error }) {
   );
 }
 
-function Page({ view }) {
+function Page({ view, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('received');
+  const preferences = useReportNumberPreferences();
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurTotals = useEurRead(eurTotalsUrl(view), eurReload);
   const [probe, setProbe] = useState({ status: 'loading', version: null, error: null });
   const [actionError, setActionError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -361,6 +369,8 @@ function Page({ view }) {
     const controller = new AbortController();
     probeRequest.current = controller;
     setProbe({ status: 'loading', version: null, error: null });
+    // In Group EUR nothing in company or document currency is read or shown.
+    if (groupEur) return undefined;
     readVersion(view, controller.signal).then((version) => {
       if (controller.signal.aborted || probeRequest.current !== controller) return;
       setProbe({ status: 'ready', version, error: null });
@@ -372,7 +382,7 @@ function Page({ view }) {
       controller.abort();
       if (probeRequest.current === controller) probeRequest.current = null;
     };
-  }, [view, reload]);
+  }, [view, reload, groupEur]);
   useEffect(() => () => { generationRef.current += 1; }, []);
 
   const observeRow = useCallback((row) => {
@@ -565,9 +575,37 @@ function Page({ view }) {
       : 'Source: published receipts · version unknown · Read only · subject to reconciliation')
     : 'Source: published receipts · Read only · subject to reconciliation';
 
+  if (groupEur) {
+    // A document currency slice belongs to the other view; the company still applies.
+    const company = slice?.company_code ?? null;
+    return (
+      <div className="received-page">
+        <ReceivedEur
+          view={view}
+          totals={eurTotals}
+          reload={eurReload}
+          onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+          rateChanged={rateChanged}
+          onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+          slice={slice}
+          preferences={preferences}
+          onGroupEurChange={onGroupEurChange}
+          onRows={() => setTab('rows')}
+          onExports={() => setTab('exports')}
+          frame={{
+            ariaLabel: 'Received report', reportTitle: 'Received', pinned, onTogglePin: togglePinned,
+            backLabel: 'Procurement', backHref: '#/area/procurement', eyebrow: 'Procurement / report',
+            question: 'What was received and when?', tab, onTabChange: setTab,
+            slice: company ? slice : null, onSliceChange, sliceLabel: company ?? undefined,
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="received-page">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Received report"
         reportTitle="Received"
@@ -579,7 +617,14 @@ function Page({ view }) {
         definition={RECEIVED_NOTES.definition}
         question="What was received and when?"
         calculation={calculationLines(RECEIVED_NOTES)}
-        scopeBar={<AppliedScope view={view} version={dataReady ? probe.version : null} />}
+        scopeBar={(
+          <>
+            <AppliedScope view={view} version={dataReady ? probe.version : null} />
+            <EurSwitch value="company" available={Boolean(eurTotals.data)}
+              reason={eurTotals.loading ? 'Checking whether EUR is available' : eurReason(eurTotals.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+          </>
+        )}
         headline={<Headline ready={dataReady} error={error} />}
         tab={tab}
         onTabChange={setTab}

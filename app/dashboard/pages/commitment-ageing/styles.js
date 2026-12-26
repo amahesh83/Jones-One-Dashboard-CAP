@@ -1,5 +1,8 @@
 export default `
 .commitment-ageing { min-width: 0; }
+.commitment-ageing-figure .commitment-ageing-eur-value { font-size: 26px; font-weight: 700; line-height: 1.15; }
+.commitment-ageing-eur-value .eur-amount > span:first-child { font-size: 26px; }
+.commitment-ageing-eur-value .eur-detail { font-weight: 400; }
 .commitment-ageing-intro { max-width: 960px; margin: 0 0 20px; }
 .commitment-ageing-intro .eyebrow { margin: 0 0 6px; color: var(--text-muted-strong); }
 .commitment-ageing-intro p:not(.eyebrow) { margin: 7px 0; color: var(--text-muted-strong); font-size: 12px; line-height: 1.6; }

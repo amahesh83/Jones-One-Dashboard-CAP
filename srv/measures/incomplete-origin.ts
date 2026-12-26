@@ -5,6 +5,14 @@ export interface IncompleteOriginSettings {
   expected_origins: Origin[];
 }
 
+/**
+ * The working rule for a real load, TO BE CONFIRMED by Finance: every company is expected to have invoices both with
+ * and without a purchase order. This is the only place it is set; the calculation itself has no default.
+ */
+export const WORKING_ORIGIN_RULE: IncompleteOriginSettings = {
+  metric_revision: 'incomplete-origin-v1', expected_origins: ['PO', 'NON_PO'],
+};
+
 export interface IncompleteOriginOptions extends InvoiceOptions {
   settings: IncompleteOriginSettings;
   companies: string[];

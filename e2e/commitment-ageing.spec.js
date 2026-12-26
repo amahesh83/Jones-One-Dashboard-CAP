@@ -499,14 +499,14 @@ test('Commitment Ageing report shell: back link, star, definition, question, cov
   await expect(panel.getByRole('heading', { level: 2, name: 'Which commitments have been open the longest?' })).toBeVisible();
   await expect(panel.getByText(/a chart bar or filter re-queries Groups on the server/)).toBeVisible();
   await expect(panel.getByText('As-of snapshot · dashboard dates not applied')).toBeVisible();
-  await expect(panel.getByText('Group EUR is unavailable', { exact: false })).toBeVisible();
+  await expect(panel.getByText('Group EUR is converted by the server and has its own view', { exact: false })).toBeVisible();
 
   await panel.getByRole('button', { name: 'Definition' }).click();
   const definition = page.getByRole('dialog', { name: 'Commitment Ageing' });
   await expect(definition).toBeVisible();
   await expect(definition.getByText('company code, basis, currency, category, bucket')).toBeVisible();
   await expect(definition.getByText(/As-of snapshot · 10 Dec 2026/)).toBeVisible();
-  await expect(definition.getByText(/no approved server-side conversion contract exists/)).toBeVisible();
+  await expect(definition.getByText(/Group EUR is converted by the server and has its own view/)).toBeVisible();
   await definition.getByRole('button', { name: 'Close definition' }).click();
   await expect(definition).toHaveCount(0);
 

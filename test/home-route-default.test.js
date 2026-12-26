@@ -29,7 +29,7 @@ test('the old Home stays reachable at #/home-classic without being in the menu',
 
 test('the default Home uses the new Home filter choices and the EUR address', () => {
   assert.equal(supportsEur({ name: 'home' }), true);
-  assert.equal(supportsEur({ name: 'home-next' }), true);
+  assert.equal(supportsEur(parseHash('#/home-next')), true);
   assert.equal(supportsEur({ name: 'home-classic' }), false);
   assert.match(main, /choices=\{route\.name === 'home'\}/);
   assert.match(main, /\['report', 'home', 'needs', 'area', 'compare'\]\.includes\(route\.name\)/);

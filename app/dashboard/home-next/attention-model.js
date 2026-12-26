@@ -36,7 +36,7 @@ export const ATTENTION_LIMIT = 4;
 export function attentionView({ needs, figures, mix }) {
   const pending = needs === 'pending' || mix.state === 'loading' || figures.some((item) => item.kind === 'loading');
   const unavailable = needs === 'unavailable' || !['ready', 'partial', 'empty', 'loading'].includes(mix.state)
-    || figures.some((item) => item.kind === 'error' || item.kind === 'stale');
+    || figures.some((item) => ['error', 'stale', 'eur-refused'].includes(item.kind));
   const items = [];
   if (needs?.count > 0) items.push({ key: 'origin', count: needs.count });
   const missing = [...new Set(figures.flatMap((item) => item.missing ?? []))].sort();

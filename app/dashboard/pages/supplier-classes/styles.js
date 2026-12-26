@@ -65,4 +65,6 @@ export default `
 }
 @media (max-width: 1100px) { .supplier-classes-table-wrap { overflow-x: auto; overscroll-behavior-inline: contain; } }
 .supplier-classes-table-wrap.report-frame-table-scroll-x { contain: paint; position: relative; overflow-x: auto; overscroll-behavior-inline: contain; }
+.eur-panel { min-width: 0; margin-bottom: 12px; padding: 16px; }
+.eur-panel h2, .eur-panel h3 { margin: 0 0 8px; }
 `;

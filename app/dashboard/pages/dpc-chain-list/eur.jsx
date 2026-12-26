@@ -25,6 +25,11 @@ const VALUATION = 'The server converts each chain from its document currency to 
   + 'without a rate has no EUR amount and is not counted as zero.';
 const NO_CHAINS = 'No chains were returned for this company scope. Amounts are unknown, not zero.';
 const ORDER = ['company_code', 'chain_id', 'original_currency'];
+// Only the fields the list shows or reads: names are not shown here, so they are not asked for either.
+const SELECT = ['version', 'company_code', 'chain_id', 'original_currency', 'rate_type', 'purchase_order',
+  'purchase_order_item', 'vendor_code', ...CHAIN_MEASURES.map(([key]) => key), 'amount_eur', 'original_amount',
+  'eur_status', 'eur_date', 'rate', 'rate_valid_from', 'rate_type_used', 'rate_direction', 'rate_factor_from',
+  'rate_factor_to'];
 
 // The same read is how the company-currency page learns whether EUR can be chosen.
 export const eurTotalsUrl = (view) => `${SERVICE}totalsEur(companies=${text(view.companies)})`;
@@ -142,7 +147,8 @@ export default function ChainListEur({
       rowKey={(row) => ORDER.map((key) => row[key]).join('|')}
       service={SERVICE}
       entity="ChainsEur"
-      params={[['companies', view.companies], ['expected_version', data.version], ['expected_rate_type', eur.rate_type]]}
+      params={[['companies', view.companies], ['$select', SELECT.join(',')], ['expected_version', data.version],
+        ['expected_rate_type', eur.rate_type]]}
       filterFields={[]}
       showFilters={false}
       sortSpec={SORT}

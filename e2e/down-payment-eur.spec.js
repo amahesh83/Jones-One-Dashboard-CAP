@@ -181,7 +181,12 @@ test('the chain list shows each chain in EUR with its original amount, and a cha
   await expect(open).toContainText('No EUR rate');
   await expect(open).not.toContainText(/EUR\s?0\.00/);
   // The rows are pinned to the version and rate type of the totals; their parameters are not quoted.
-  expect(seen[0]).toContain('companies=all&expected_version=6&expected_rate_type=EURX&$orderby=still_to_pay desc');
+  // Names are not shown on this list, so the read does not ask for them.
+  expect(seen[0]).toContain('companies=all&$select=version,company_code,chain_id,original_currency');
+  expect(seen[0]).toContain('rate_type_used');
+  expect(seen[0]).not.toContain('vendor_name');
+  expect(seen[0]).not.toContain('company_name');
+  expect(seen[0]).toContain('expected_version=6&expected_rate_type=EURX&$orderby=still_to_pay desc');
   await expect(page.getByRole('region', { name: 'Applied scope' })).toHaveCount(0);
 
   await page.addScriptTag({ content: axe.source });

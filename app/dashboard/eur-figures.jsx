@@ -7,7 +7,8 @@ import { EurAmount } from './eur-parts.jsx';
 import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, eurIncompleteText, eurLineRateText } from './eur-view.js';
 
 export const eurTableStyles = `
-.eur-table-wrap { max-width: 100%; overflow-x: auto; }
+.eur-table-wrap { position: relative; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.eur-table-wrap:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
 .eur-table th, .eur-table td { text-align: left; vertical-align: top; }
 .eur-table .amount { text-align: right; }
 .eur-table .eur-amount { align-items: flex-end; }

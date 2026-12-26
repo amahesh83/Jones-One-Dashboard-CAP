@@ -50,15 +50,18 @@ export default `
   outline: 3px solid #5993fa;
   outline-offset: 3px;
 }
-.area-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.area-head h1 { font-size: clamp(1.75rem, 2.5vw, 2.15rem); line-height: 1.2; letter-spacing: -.045em; font-weight: 695; color: var(--ap-ink); }
+.area-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; min-width: 0; max-width: 100%; }
+.area-head > * { min-width: 0; max-width: 100%; }
+.area-head h1 { font-size: clamp(1.75rem, 2.5vw, 2.15rem); line-height: 1.2; letter-spacing: -.045em; font-weight: 695; color: var(--ap-ink); overflow-wrap: anywhere; }
 .area-question { margin-top: 6px; font-size: 1.02rem; line-height: 1.4; font-weight: 600; color: var(--ap-ink); }
 .area-sub { margin-top: 4px; font-size: .875rem; line-height: 1.5; color: var(--ap-sub); max-width: 78ch; }
 .area-scope-band {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px;
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
   padding: 9px 13px; border-radius: 10px; background: var(--ap-shade); color: var(--ap-blue);
   font-size: .83rem; line-height: 1.5;
 }
+.area-scope-band > * { min-width: 0; max-width: 100%; }
 .area-scope-band strong { font-weight: 650; }
 .area-scope-band .area-scope-meta { color: var(--ap-sub); }
 .area-scope-band .area-scope-eur { margin-left: auto; color: var(--ap-sub); font-size: .8rem; }
@@ -342,8 +345,11 @@ a.area-bar-row { text-decoration: none; }
 .area-page > .jo-cf.area-cf { background: transparent; min-width: 0; }
 .area-page .jo-cf.area-cf .cf-canvas {
   width: 100%; padding: 0; margin: 0; display: grid; gap: 18px; min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
+.area-page .jo-cf.area-cf .cf-canvas > * { min-width: 0; max-width: 100%; }
 .area-page .jo-cf.area-cf .cf-panel { min-width: 0; }
+.area-eur { min-width: 0; max-width: 100%; }
 .area-page .jo-cf.area-cf .cf-badge { white-space: normal; }
 .area-applied-meta { color: var(--ap-sub); }
 .area-partial-warning {

@@ -381,6 +381,9 @@ export default `
 .home-cf-month-list b { font-variant-numeric: tabular-nums lining-nums; text-align: right; overflow-wrap: anywhere; }
 .home-cf .jo-dialog .cf-link { color: var(--cf-accent, #235eeb); font-weight: 600; text-decoration: none; }
 .home-cf .jo-dialog .cf-link:hover { text-decoration: underline; }
+.home .old-home-notice { margin: 0 0 14px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--jo-blue) 28%, var(--jo-line)); border-radius: 10px; background: var(--jo-shade); color: var(--jo-ink); font-size: .875rem; line-height: 1.5; }
+.home .old-home-notice p { margin: 0; }
+.home .old-home-notice a { color: var(--jo-blue); font-weight: 650; }
 @container (max-width: 590px) {
   .home .home-cf .cf-plot { padding-left: 40px; }
   .home-cf-controls { gap: 8px; }

@@ -466,6 +466,17 @@ function scopedStateMap(data) {
   };
 }
 
+function OldHomeNotice() {
+  return (
+    <section className="old-home-notice" role="note" aria-label="Old Home notice">
+      <p>
+        <strong>This is the old Home.</strong> The current Home is at{' '}
+        <a href="#/home">#/home — open the current Home</a>.
+      </p>
+    </section>
+  );
+}
+
 export function HomePage({
   view, onNavigate, areas, needsYouCount, filterBar, onOpenScope, onSelectCompany, pinnedReports,
   amountMode, onAmountModeChange, chartMode: chartModeProp, onChartModeChange, numberPreferences,
@@ -849,6 +860,7 @@ export function HomePage({
       <>
         <style>{styles}</style>
         <section className="home" aria-label="Home">
+          <OldHomeNotice />
           <header className="jo-title">
             <div>
               <h1>Home</h1>
@@ -884,6 +896,7 @@ export function HomePage({
     <>
       <style>{styles}</style>
       <section className="home" aria-label="Home">
+        <OldHomeNotice />
         <header className="jo-title">
           <div>
             <h1>Home</h1>

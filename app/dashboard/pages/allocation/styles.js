@@ -290,4 +290,8 @@ export default `
   .allocation *::before,
   .allocation *::after { transition: none; animation: none; }
 }
+.allocation .allocation-figure p { margin: 0; }
+.allocation .allocation-figure .allocation-eur-value { font-size: 26px; font-weight: 700; }
+.allocation-eur-value .eur-amount > span:first-child { font-size: inherit; }
+.allocation .allocation-eur-value .eur-detail { font-size: 12px; }
 `;

@@ -3,8 +3,12 @@ import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportRows } from '../../report-rows.jsx';
 import { currencyFirst, odataLiteral, previewSeries } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
-import { ReportNumber } from '../../report-values.jsx';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import { bucketRank, exactDisplay, panelStateForFailure, orderBuckets, typedCount } from '../po-overview/procurement-cf.js';
+import CommitmentAgeingEur, { eurSummaryUrl } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { isUnpublishedFailure } from '../../service-state.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import styles from './styles.js';
@@ -510,8 +514,9 @@ function Exports({ companies, version, generationRef, onError }) {
   </div>;
 }
 
-function Page({ view }) {
+function Page({ view, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('commitment-ageing');
+  const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
@@ -526,6 +531,13 @@ function Page({ view }) {
   const snapshot = data && data.companies === view.companies ? data : null;
   dataRef.current = snapshot;
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const [eurChangedAt, setEurChangedAt] = useState(null);
+  const eurCompanies = groupEur && effectiveSlice?.company_code ? effectiveSlice.company_code : view.companies;
+  const eurSummary = useEurRead(eurSummaryUrl(eurCompanies), eurReload);
+  const eurAsked = `${eurReload} ${eurCompanies}`;
 
   useEffect(() => {
     generationRef.current += 1;
@@ -700,6 +712,22 @@ function Page({ view }) {
     generationRef.current += 1;
     setSlice(null);
     setReload((value) => value + 1);
+    setRateChanged(false);
+    setEurReload((value) => value + 1);
+  }
+
+  // In Group EUR the filters stay; the rows behind their options are read again with the figures.
+  function refreshEur() {
+    generationRef.current += 1;
+    setReload((value) => value + 1);
+    setRateChanged(false);
+    setEurReload((value) => value + 1);
+  }
+
+  // The administrator chose another rate type: the figures are read again at it.
+  function rateTypeChanged() {
+    setRateChanged(true);
+    setEurReload((value) => value + 1);
   }
 
   const companies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
@@ -774,14 +802,14 @@ function Page({ view }) {
           {companyOptions.map((code) => <option key={code} value={code}>{code}</option>)}
         </select>
       </label>
-      <label className="commitment-ageing-filter">
+      {!groupEur && <label className="commitment-ageing-filter">
         <span>Currency</span>
         <select aria-label="Currency" value={effectiveSlice?.currency ?? ''} disabled={filtersDisabled}
           onChange={(event) => applyGroupFilter('currency', event.target.value)}>
           <option value="">All currencies</option>
           {currencyOptions.map((code) => <option key={code} value={code}>{code}</option>)}
         </select>
-      </label>
+      </label>}
       <label className="commitment-ageing-filter">
         <span>Category</span>
         <select aria-label="Category" value={effectiveSlice?.category ?? ''} disabled={filtersDisabled}
@@ -825,7 +853,12 @@ function Page({ view }) {
       <p className="commitment-ageing-synthetic">{originText(origin, 'Synthetic calculation · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</p>
       <p>The global dashboard date range ({dashboardDates}) does not filter this age snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
-      <p>Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined across companies or currencies.</p>
+      <p>Group EUR is converted by the server and has its own view; nothing is converted or combined in the browser.</p>
+      <EurSwitch value="company" available={Boolean(eurSummary.data)}
+        reason={eurSummary.loading ? 'Checking whether EUR is available'
+          // A EUR refusal gives its own reason; any other "not published" means there is nothing to show in EUR.
+          : eurReason(!eurRefused(eurSummary.error) && isUnpublishedFailure(eurSummary.error) ? EUR_NOTHING_PUBLISHED : eurSummary.error)}
+        onChange={(next) => onGroupEurChange?.(next === 'eur')} />
       {snapshot && <p className="commitment-ageing-version">{snapshot.version === null ? 'No row version was returned for this empty scope; values and exports requiring a snapshot version are unavailable.' : `Data version ${snapshot.version}`}</p>}
     </section>
   );
@@ -914,8 +947,51 @@ function Page({ view }) {
     </details>
   ) : null;
 
+  const explore = [
+    { key: 'open-commitment', label: 'Open Commitment', description: 'What value is still outstanding?', href: '#/report/open-commitment' },
+    { key: 'po-overview', label: 'PO Overview', description: 'Where are orders getting stuck?', href: '#/report/po-overview' },
+  ];
+
+  if (groupEur) {
+    // Basis and currency belong to company and document currency; the other filters still apply.
+    const { company_code, category, bucket } = effectiveSlice ?? {};
+    return (
+      <CommitmentAgeingEur
+        companies={eurCompanies}
+        exportCompanies={view.companies}
+        summary={eurSummary}
+        reload={eurReload}
+        stale={eurChangedAt === eurAsked}
+        onReload={refreshEur}
+        onVersionChanged={() => setEurChangedAt(eurAsked)}
+        rateChanged={rateChanged}
+        onRateChanged={rateTypeChanged}
+        category={category}
+        bucket={bucket}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onRows={() => setTab('rows')}
+        frame={{
+          ariaLabel: 'Commitment Ageing report', reportTitle: 'Commitment Ageing',
+          backLabel: 'Back to Procurement', backHref: '#/area/procurement', pinned,
+          onTogglePin: () => setPinned((current) => {
+            const next = togglePinned('commitment-ageing');
+            return next === null ? !current : next;
+          }),
+          availableFilters: ['company_code', 'category', 'bucket'], dateSemantics: 'as-of', from: view.from, to: view.to,
+          companyLabel: companies, onOpenCompanyPicker: openScopePicker,
+          periodControl: <span className="tag report-frame-period">As-of snapshot · dashboard dates not applied</span>,
+          question: 'Which commitments have been open the longest?', tab, onTabChange: setTab,
+          slice: effectiveSlice, onSliceChange,
+          sliceLabel: makeSliceLabel({ company_code, category, bucket }),
+          filterBar, explore,
+        }}
+      />
+    );
+  }
+
   return <div className="commitment-ageing">
-    <style>{styles}</style>
+    <style>{styles}{eurPartStyles}</style>
     <ReportFrame
       ariaLabel="Commitment Ageing report"
       reportTitle="Commitment Ageing"
@@ -928,7 +1004,7 @@ function Page({ view }) {
       })}
       definition={COMMITMENT_AGEING_NOTES.definition}
       definitionDetails={[
-        { label: 'Currency basis', text: 'Document and company local currency stay separate by company, basis, currency and category. Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined in the browser.' },
+        { label: 'Currency basis', text: 'Document and company local currency stay separate by company, basis, currency and category. Group EUR is converted by the server and has its own view; amounts are never converted or combined in the browser.' },
         { label: 'Snapshot', text: 'Coverage returns business_date, time_zone and max_lookback_days; Groups hold open_commitment and lines by whole-day age bucket. The Lines entity exists but is not exposed on this page.' },
       ]}
       availableFilters={['company_code', 'basis', 'currency', 'category', 'bucket']}
@@ -976,10 +1052,7 @@ function Page({ view }) {
       figure={figureNode}
       resultCount={resultCountNode}
       exportAction={exportActionNode}
-      explore={[
-        { key: 'open-commitment', label: 'Open Commitment', description: 'What value is still outstanding?', href: '#/report/open-commitment' },
-        { key: 'po-overview', label: 'PO Overview', description: 'Where are orders getting stuck?', href: '#/report/po-overview' },
-      ]}
+      explore={explore}
       overview={overview}
       rows={rowsPanel}
       exports={exportsPanel}

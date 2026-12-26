@@ -48,4 +48,6 @@ export default `
   .fiscal-trend-filters label, .fiscal-trend-filters input, .fiscal-trend-filters select, .fiscal-trend-filters .button { width: 100%; }
   .fiscal-trend-series { padding: 11px; }
 }
+.eur-panel { min-width: 0; margin-bottom: 12px; padding: 16px; }
+.eur-panel h2 { margin: 0 0 8px; }
 `;

@@ -20,11 +20,11 @@ export const eurPartStyles = `
 `;
 
 // `value` is 'eur', 'company' or 'document'. Group EUR can be chosen only when the caller says the server has it.
-export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT_AVAILABLE, allowDocument = false }) {
+export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT_AVAILABLE, allowDocument = false, allowCompany = true, companyText = 'Company currency' }) {
   const reasonId = useId();
   const options = [
     ['eur', 'Group EUR', !available],
-    ['company', 'Company currency', false],
+    ...(allowCompany ? [['company', companyText, false]] : []),
     ...(allowDocument ? [['document', 'Document currency', false]] : []),
   ];
   return (

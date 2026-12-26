@@ -83,6 +83,9 @@ export function JoDialog({
       if (event.defaultPrevented || event.key !== 'Tab') return;
       const dialog = ref.current;
       if (!dialog?.open) return;
+      // A dialog opened from inside another one is the only one that traps Tab.
+      const open = [...document.querySelectorAll('dialog[open]')];
+      if (open.length > 1 && open[open.length - 1] !== dialog) return;
       const action = resolveTabTarget(dialog, document.activeElement, event.shiftKey);
       if (!action?.preventDefault) return;
       event.preventDefault();

@@ -1,7 +1,7 @@
 // What a figure on the new Home may show. All figures are made up.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chosenCodes, figureView, orderCompanies } from '../app/dashboard/home-next/model.js';
+import { chosenCodes, figureView, orderCompanies, orderCompaniesEur } from '../app/dashboard/home-next/model.js';
 
 const companies = [{ code: 'T001' }, { code: 'T002' }, { code: 'T003' }];
 const row = (company_code, currency, total, basis = 'LOCAL') => ({ company_code, currency, total, basis });
@@ -72,4 +72,26 @@ test('companies stay together by currency, and a missing amount comes after the 
   // DKK has the most companies, so it comes first although the SEK amount is the largest number.
   assert.deepEqual(codes('invoiced'), ['T004', 'T002', 'T006', 'T005', 'T003', 'T001']);
   assert.deepEqual(codes('code'), ['T001', 'T002', 'T003', 'T004', 'T005', 'T006']);
+});
+
+test('the home company comes first in both views, then the chosen column order', () => {
+  const cell = (total) => ({ kind: 'amounts', amounts: [{ total }] });
+  const company = (code, currency, invoiced) => ({ code, currency, cells: { invoiced } });
+  const rows = [
+    company('T001', 'SEK', cell('900000.00')),
+    company('T002', 'DKK', cell('2.00')),
+    company('T004', 'DKK', cell('10.00')),
+    company('T005', 'DKK', { kind: 'no-invoices' }),
+  ];
+  assert.equal(orderCompanies(rows, 'invoiced', 'T005')[0].code, 'T005');
+  assert.equal(orderCompanies(rows, 'code', 'T004')[0].code, 'T004');
+  // An unknown or lost home company changes nothing.
+  assert.equal(orderCompanies(rows, 'invoiced', 'T999')[0].code, 'T004');
+  const eurRow = (code, total, state = 'ready') => ({
+    code, currency: 'DKK', cells: { invoiced: { kind: 'eur', eur: {}, cell: { state, total } } },
+  });
+  const eurRows = [eurRow('T001', '1.00'), eurRow('T002', '5.00', 'incomplete'), eurRow('T004', '3.00')];
+  assert.equal(orderCompaniesEur(eurRows, 'invoiced', 'T002')[0].code, 'T002');
+  assert.equal(orderCompaniesEur(eurRows, 'invoiced', '')[0].code, 'T004');
+  assert.equal(orderCompaniesEur(eurRows, 'code', 'T004')[0].code, 'T004');
 });

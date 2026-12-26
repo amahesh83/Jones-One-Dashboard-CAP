@@ -118,25 +118,38 @@ export function shareOf(value, total, preferences) {
   return { ratio, text, width: ratio.startsWith('-') ? '0.00' : exactBarWidth(value, total) };
 }
 
+// The user's home company comes first, when it is one of these companies and the user may still see it.
+const homeFirst = (rows, homeCompany) => {
+  if (typeof homeCompany !== 'string' || !homeCompany) return rows;
+  const at = rows.findIndex((row) => row.code === homeCompany);
+  if (at <= 0) return rows;
+  const next = [...rows];
+  const [home] = next.splice(at, 1);
+  next.unshift(home);
+  return next;
+};
+
 // Group currency EUR: every amount compares, highest first. A company with lines without a rate is not ranked among
-// the complete ones.
-export function orderCompaniesEur(rows, sort) {
-  if (sort === 'code') return orderCompanies(rows, sort);
+// the complete ones. The home company comes before the others.
+export function orderCompaniesEur(rows, sort, homeCompany = '') {
+  if (sort === 'code') return homeFirst(orderCompanies(rows, sort), homeCompany);
   const rank = (cell) => (cell.kind !== 'eur' ? 2 + RANK[cell.kind] : cell.cell.state === 'ready' ? 0 : 1);
   const value = (cell) => (cell.kind === 'eur' && cell.cell.state === 'ready' ? cell.cell.total : null);
-  return [...rows].sort((a, b) => rank(a.cells[sort]) - rank(b.cells[sort])
+  const sorted = [...rows].sort((a, b) => rank(a.cells[sort]) - rank(b.cells[sort])
     || compareDescThenCode(value(a.cells[sort]), value(b.cells[sort]), a.code, b.code));
+  return homeFirst(sorted, homeCompany);
 }
 
 // Company currency: companies stay together by currency, the currency with most companies first, because amounts in
 // different currencies cannot be ranked. Inside a currency the chosen column, highest first.
-export function orderCompanies(rows, sort) {
-  if (sort === 'code') return [...rows].sort((a, b) => a.code.localeCompare(b.code));
+export function orderCompanies(rows, sort, homeCompany = '') {
+  if (sort === 'code') return homeFirst([...rows].sort((a, b) => a.code.localeCompare(b.code)), homeCompany);
   const size = new Map();
   for (const row of rows) size.set(row.currency, (size.get(row.currency) ?? 0) + 1);
   const value = (row) => (row.cells[sort].kind === 'amounts' ? row.cells[sort].amounts[0].total : null);
-  return [...rows].sort((a, b) => size.get(b.currency) - size.get(a.currency)
+  const sorted = [...rows].sort((a, b) => size.get(b.currency) - size.get(a.currency)
     || String(a.currency ?? '').localeCompare(String(b.currency ?? ''))
     || RANK[a.cells[sort].kind] - RANK[b.cells[sort].kind]
     || compareDescThenCode(value(a), value(b), a.code, b.code));
+  return homeFirst(sorted, homeCompany);
 }

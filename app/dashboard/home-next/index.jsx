@@ -15,13 +15,34 @@ import { mixView } from './attention-model.js';
 import { Cards } from './cards.jsx';
 import { Companies } from './companies.jsx';
 import { useCompanyHistory } from './company-history.js';
+import { CustomiseHomeDialog } from './customise.jsx';
 import { Months } from './months.jsx';
 import { useMeasure } from './data.js';
 import { cutsAMonth } from './trend-model.js';
 import { moneyText } from './money.js';
 import { HOME_FIGURES, chosenCodes, figureView } from './model.js';
+import {
+  effectiveHomeCompany, homeLayoutKey, loadHomeLayout, oldHomeOrderKey, partShown, saveHomeLayout,
+} from './layout.js';
+import { homeReturnKey, noteHomeState, rememberHomeReport, takeHomeReturn } from './return-position.js';
 import { Trend } from './trend.jsx';
 import styles from './styles.js';
+
+function browserStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function currentHostName() {
+  try {
+    return globalThis.location?.hostname || 'local';
+  } catch {
+    return 'local';
+  }
+}
 
 const MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment'];
 const SHOWN_CURRENCIES = 3;
@@ -176,9 +197,25 @@ const COMMITTED_MONTHS = Object.freeze({ url: 'odata/v4/committed/monthly', peri
 // Line counts by origin, for the share without a PO. No money is read from it.
 const ORIGINS = Object.freeze({ url: 'odata/v4/invoiced/summary', periodic: true });
 
-function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies, needs, pins, eur }) {
+function Loaded({
+  view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies,
+  needs, pins, eur, order, hidden, homeCompany,
+}) {
   const [coverage, setCoverage] = useState(false);
   const history = useCompanyHistory(view, onChooseCompanies);
+  const returnKey = homeReturnKey(view, eur);
+  const restored = useRef(undefined);
+  if (restored.current === undefined) restored.current = takeHomeReturn(returnKey);
+  const [sort, setSort] = useState(() => restored.current?.sort ?? 'invoiced');
+  const [expanded, setExpanded] = useState(() => Boolean(restored.current?.showAll));
+  const restoreScroll = useRef(restored.current ? restored.current.scrollY : null);
+  useEffect(() => {
+    noteHomeState({ key: returnKey, showAll: expanded, sort });
+  }, [returnKey, expanded, sort]);
+  const leave = (target) => {
+    rememberHomeReport();
+    onNavigate?.(target);
+  };
   const invoiced = useMeasure(HOME_FIGURES[0], view, eur);
   const paid = useMeasure(HOME_FIGURES[1], view, eur);
   const committed = useMeasure(HOME_FIGURES[2], view, eur);
@@ -220,39 +257,91 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
       onReload: () => { reads[figure.key][1](); retry(); },
     };
   });
+  const settled = [invoiced[0], paid[0], committed[0], open[0], origins,
+    monthly.invoiced[0], monthly.paid[0], monthly.committed[0]].every((state) => !state.loading);
+  // Put the reader back where they were after a report, once the page has its figures and rows again.
+  useEffect(() => {
+    if (restoreScroll.current === null || !settled) return;
+    const y = restoreScroll.current;
+    restoreScroll.current = null;
+    const run = () => {
+      try {
+        globalThis.scrollTo?.(0, y);
+      } catch {
+        // Scroll restoration is a convenience; ignore restricted environments.
+      }
+    };
+    if (typeof globalThis.requestAnimationFrame === 'function') globalThis.requestAnimationFrame(run);
+    else run();
+  }, [settled]);
+  const shown = (id) => partShown({ hidden }, id);
+  const rows = {
+    trend: shown('trend') || shown('attention') ? (
+      <div key="trend" data-home-row="trend"
+        className={`hn-row${shown('trend') && shown('attention') ? '' : ' single'}`}>
+        {shown('trend') && (
+          <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
+            bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
+        )}
+        {shown('attention') && (
+          <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
+            onNavigate={leave} onMissing={() => setCoverage(true)} />
+        )}
+      </div>
+    ) : null,
+    companies: (
+      <div key="companies" className="hn-order-block" data-home-row="companies">
+        {chosen.length === 1 ? (
+          <Months series={series} company={companies.find((company) => company.code === chosen[0])}
+            canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences}
+            wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
+        ) : (
+          <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
+            exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} eur={eur}
+            sort={sort} onSort={setSort} expanded={expanded} onExpanded={setExpanded} homeCompany={homeCompany} />
+        )}
+      </div>
+    ),
+    cards: shown('mix') || shown('pins') ? (
+      <div key="cards" className="hn-order-block" data-home-row="cards">
+        <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={leave}
+          preferences={numberPreferences} showMix={shown('mix')} showPins={shown('pins')} />
+      </div>
+    ) : null,
+  };
   return (
     <>
       {eur && chosen.length > 1 && <p className="hn-text">{EUR_SUM_NOTE}</p>}
       {eur && refreshed && types.size === 1 && <p role="status" className="hn-text">{eurRateTypeChanged([...types][0])}</p>}
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
-        numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
+        numberPreferences={numberPreferences} onNavigate={leave} onOpenScope={onOpenScope}
         coverage={coverage} onCoverage={setCoverage} />
-      <div className="hn-row">
-      <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
-        bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
-      <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
-        onNavigate={onNavigate} onMissing={() => setCoverage(true)} />
-      </div>
-      {chosen.length === 1 && (
-        <Months series={series} company={companies.find((company) => company.code === chosen[0])}
-          canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences}
-          wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
-      )}
-      {chosen.length > 1 && (
-        <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
-          exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} eur={eur} />
-      )}
-      <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={onNavigate}
-        preferences={numberPreferences} />
+      {order.map((id) => rows[id])}
     </>
   );
 }
 
 export function HomeNextPage({
   view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onChooseCompanies,
-  amountMode, chartMode, numberPreferences, needs, pins = [], groupEur = false,
+  amountMode, onAmountModeChange, chartMode, onChartModeChange, numberPreferences, needs, pins = [], groupEur = false,
 }) {
   const origin = useDataOrigin(...MEASURES);
+  const [keys] = useState(() => {
+    const host = currentHostName();
+    return { layout: homeLayoutKey(host), oldOrder: oldHomeOrderKey(host) };
+  });
+  const [initialLayout] = useState(() => loadHomeLayout(browserStorage(), keys.layout, keys.oldOrder));
+  const [layout, setLayout] = useState(initialLayout.layout);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  useEffect(() => {
+    if (initialLayout.migrated) saveHomeLayout(browserStorage(), keys.layout, initialLayout.layout);
+  }, [initialLayout, keys.layout]);
+  const homeCompany = effectiveHomeCompany(layout.homeCompany, companies);
+  const saveLayout = (next) => {
+    setLayout(next);
+    saveHomeLayout(browserStorage(), keys.layout, next);
+    setCustomizeOpen(false);
+  };
   const chosen = chosenCodes(view, companies);
   const one = chosen.length === 1 ? companies.find((company) => company.code === chosen[0]) : null;
   const denied = companiesError?.status === 403 || ['AccessDenied', 'Forbidden'].includes(companiesError?.code);
@@ -286,13 +375,20 @@ export function HomeNextPage({
     body = (
       <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
-        onChooseCompanies={onChooseCompanies} needs={needs} pins={pins} eur={groupEur} />
+        onChooseCompanies={onChooseCompanies} needs={needs} pins={pins} eur={groupEur}
+        order={layout.order} hidden={layout.hidden} homeCompany={homeCompany} />
     );
   }
   return (
     <>
       <style>{homeStyles}{styles}</style>
-      <section className="home home-next" aria-label="Home">
+      <section className="home home-next" aria-label="Home"
+        onClickCapture={(event) => {
+          const target = event.target;
+          if (target && typeof target.closest === 'function' && target.closest('a[href^="#/report"]')) {
+            rememberHomeReport();
+          }
+        }}>
         <header className="hn-head">
           <div>
             <h1>{one ? one.name || one.code : 'Home'}</h1>
@@ -305,8 +401,24 @@ export function HomeNextPage({
         {!denied && chosen.length > 0 && <DataDates measures={MEASURES} companies={view.companies} />}
         <footer className="hn-foot">
           <span>Read only. {originText(origin, 'Synthetic data · not reconciled or certified to SAP', 'Not reconciled or certified to SAP')}</span>
+          {!denied && (
+            <button type="button" className="hn-link" aria-haspopup="dialog" aria-expanded={customizeOpen}
+              onClick={() => setCustomizeOpen(true)}>Customise Home</button>
+          )}
         </footer>
       </section>
+      {customizeOpen && (
+        <CustomiseHomeDialog
+          layout={layout}
+          companies={companies ?? []}
+          onSave={saveLayout}
+          onClose={() => setCustomizeOpen(false)}
+          amountMode={amountMode}
+          onAmountModeChange={onAmountModeChange}
+          chartMode={chartMode}
+          onChartModeChange={onChartModeChange}
+        />
+      )}
     </>
   );
 }

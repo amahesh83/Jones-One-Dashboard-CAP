@@ -56,9 +56,9 @@ export const REPORT_NOTES = {
     definition: 'What the companies of the group booked as bought from and sold to one another, pair by pair; not certified to SAP.',
     calculation: {
       valuation: 'Invoice lines in document currency, added up for each pair of companies, with totals in company currency. Goods and services alone are compared. A pair agrees when the difference is at most 100 or 0.1% of the larger side (proposed).',
-      exclusions: 'Dividends, loans, other accounts, migration entries and lines whose nature is not known are shown apart and never compared. Reversed documents are left out. A company without a posting in the load cannot be compared.',
+      exclusions: 'Dividends, loans, other accounts, migration entries and lines whose nature is not known are shown apart and never compared. Migration entries are open items carried over from another system, not trade of the year; they stay in Invoiced. Reversed documents are left out. A company without a posting in the load cannot be compared.',
       dateRule: 'The documents of the loaded year, by posting date; a month is the posting month. There is no date filter.',
-      asOf: 'The report is as of its load and is shown with its publication date.',
+      asOf: 'The report is as of its load and is shown with its publication date. A changed list of migration document types shows after the next load.',
     },
   },
   'payables-ageing': {

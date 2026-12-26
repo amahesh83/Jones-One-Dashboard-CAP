@@ -118,6 +118,14 @@ test('no rule describes the supplier spend row limit the server no longer has (A
   assert.doesNotMatch(rule('exports.large').files, /MAX_SUPPLIER_ROWS/);
 });
 
+test('the migration document types rule names the Intercompany screen and its changed-list fields as consumers', () => {
+  const rule = CATALOGUE_DATA.find((each) => each.id === 'intercompany.migration_document_types');
+  assert.match(rule.consumers, /migration_list_changed/);
+  assert.match(rule.consumers, /stay in Invoiced/);
+  assert.match(rule.files, /app\/dashboard\/pages\/intercompany\/words\.js/);
+  assert.match(rule.symbols, /migrationListNotice/);
+});
+
 test('the export safety rule no longer reports the closed access gap (AUD-23)', () => {
   const rule = CATALOGUE_DATA.find((each) => each.id === 'export.boundary');
   for (const field of ['status', 'consumers']) assert.doesNotMatch(rule[field], /OPEN|gap|not revalidated/, field);

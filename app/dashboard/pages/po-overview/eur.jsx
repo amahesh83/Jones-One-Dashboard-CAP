@@ -34,7 +34,7 @@ const SORT = {
   labels: Object.fromEntries(columns().map(({ key, label }) => [key, label])),
 };
 
-export function OrderStatusesEur({ eur, companies, version, filters, filterFields, paged, preferences, onRefresh, onShowAllRows }) {
+export function OrderStatusesEur({ eur, companies, version, filters, filterFields, paged, preferences, onRefresh, onShowAllRows, onVersionChanged }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
   return (
     <>
@@ -72,7 +72,10 @@ export function OrderStatusesEur({ eur, companies, version, filters, filterField
           emptyMessage="No order status rows were returned. An empty result does not mean zero."
           loadingMessage="Loading order statuses in EUR…"
           onRefresh={onRefresh}
-          onError={(failure) => { if (failure.code === 'RateTypeChanged') eur.onRateChanged(); }}
+          onError={(failure) => {
+            if (failure.code === 'RateTypeChanged') eur.onRateChanged();
+            else if (failure.code === 'VersionChanged') onVersionChanged?.();
+          }}
           onShowAllRows={paged ? undefined : onShowAllRows}
         />
       </>}
@@ -81,7 +84,7 @@ export function OrderStatusesEur({ eur, companies, version, filters, filterField
 }
 
 // The same file the service makes of the order statuses in EUR; the document-currency file stays beside it.
-export function OrderStatusesEurExport({ eur, companies, version }) {
+export function OrderStatusesEurExport({ eur, companies, version, onVersionChanged }) {
   const exporting = useExportRun();
   const [failure, setFailure] = useState('');
   async function download(format) {
@@ -93,6 +96,7 @@ export function OrderStatusesEurExport({ eur, companies, version }) {
     } catch (error) {
       if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') eur.onRateChanged();
+      else if (error.code === 'VersionChanged') onVersionChanged();
       else setFailure(error.message);
     }
   }

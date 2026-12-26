@@ -7,6 +7,15 @@ export const EUR_PAGES = Object.freeze([
   'down-payment-summary', 'dpc-chain-list',
   'invoice-timing', 'po-counts', 'supplier-po-counts',
 ]);
+export const EUR_AREAS = Object.freeze(['payables']);
+
+// The routes that show Group EUR figures: registered reports in EUR_PAGES, the new Home, the Action
+// centre and the area page with the incomplete-origin panel (Finance & Payables).
+export const supportsEur = (route, pageId = null) =>
+  route?.name === 'home-next'
+  || route?.name === 'needs'
+  || (route?.name === 'area' && EUR_AREAS.includes(route?.id))
+  || (route?.name === 'report' && EUR_PAGES.includes(pageId));
 
 const KEY = 'jod-group-eur';
 const PARAM = 'currency=EUR';

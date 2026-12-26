@@ -27,6 +27,7 @@ const DATE_RULES = Object.freeze({
   'invoiced-by-company': TRANSLATION,
   'supplier-classes': TRANSLATION,
   'fiscal-trend': TRANSLATION,
+  'incomplete-origin': TRANSLATION,
   paid: TRANSLATION,
   received: 'posting date',
   committed: ORDER,

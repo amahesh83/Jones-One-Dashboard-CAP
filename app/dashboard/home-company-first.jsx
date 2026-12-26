@@ -33,7 +33,7 @@ import { monthWithinRange } from './home-drill.js';
 import { GROUP_DATES_NOTE, figurePeriod } from './figure-period.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
 
-const CURRENCY_HELP = 'Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.';
+const CURRENCY_HELP = 'Group EUR is not shown on this page; amounts stay in each company\'s own currency and are never converted or combined.';
 const COMPLETE_TREND_HINT = 'Use Load more periods under Business activity to complete it.';
 
 let homeUiMemory = {

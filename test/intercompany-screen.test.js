@@ -1,8 +1,9 @@
 // What the intercompany screen says and how it arranges an answer. Made-up companies and amounts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { NO_ACCESS, accountWords, bookTables, errorWords, eurTotalRows, figureOfBlock, lineCount, noPaymentDetail, figureOfPair, figureWords, holds, natureOfLine,
-  outcomeWords, pairCounts, pointWords, rowWords, splitPairs }
+import { MIGRATION_ENTRIES_WORDS, MIGRATION_LIST, NO_ACCESS, accountWords, bookTables, errorWords, eurTotalRows,
+  figureOfBlock, lineCount, migrationListNotice, migrationListState, noPaymentDetail, figureOfPair, figureWords, holds,
+  natureOfLine, outcomeWords, pairCounts, pointWords, rowWords, splitPairs }
   from '../app/dashboard/pages/intercompany/words.js';
 
 const total = (figure, nature, amount, extra = {}) =>
@@ -82,4 +83,33 @@ test('EUR totals make one table for each state with the service figure, and the 
   assert.match(pointWords('OUTSIDE_CONFLICT'), /marks as outside, but another sign says group company$/);
   assert.equal(errorWords({ status: 424, code: 'EurHeldBack' }), 'EUR is held back: a check failed');
   assert.equal(errorWords({ status: 424, code: 'EurNotAvailable' }), 'EUR is available after the next load');
+});
+
+test('migration entries say what they are and stay in Invoiced, and the list has three honest states', () => {
+  assert.match(MIGRATION_ENTRIES_WORDS, /^Migration entries are open items carried over from another system, not trade of the year\./);
+  assert.match(MIGRATION_ENTRIES_WORDS, /They stay in Invoiced; here they are shown apart and never compared\.$/);
+
+  // unchanged: a recorded list version, and a report built with an empty list
+  assert.equal(migrationListState({ migration_list_changed: false, migration_list_version: 'abc123' }), MIGRATION_LIST.UNCHANGED);
+  assert.equal(migrationListNotice({ migration_list_changed: false, migration_list_version: 'abc123' }),
+    'The list of migration document types has not changed since this report was built.');
+  assert.equal(migrationListState({ migration_list_changed: false, migration_list_version: '' }), MIGRATION_LIST.UNCHANGED);
+  assert.equal(migrationListNotice({ migration_list_changed: false, migration_list_version: '' }),
+    'This report was built with an empty list of migration document types, so nothing is a migration entry.');
+
+  // changed: also when the report was built before the list version was recorded
+  assert.equal(migrationListState({ migration_list_changed: true, migration_list_version: 'abc123' }), MIGRATION_LIST.CHANGED);
+  assert.equal(migrationListState({ migration_list_changed: true, migration_list_version: null }), MIGRATION_LIST.CHANGED);
+  assert.equal(migrationListNotice({ migration_list_changed: true, migration_list_version: 'abc123' }),
+    'The list of migration document types has changed since this report was built. The change shows after the next load.');
+
+  // not available: not recorded, or the answer does not carry the fields at all
+  assert.equal(migrationListState({ migration_list_changed: false, migration_list_version: null }), MIGRATION_LIST.NOT_AVAILABLE);
+  assert.equal(migrationListNotice({ migration_list_changed: false, migration_list_version: null }),
+    'This report was built before the migration document types list version was recorded, so the list it used is not available.');
+  for (const answer of [{}, null]) {
+    assert.equal(migrationListState(answer), MIGRATION_LIST.NOT_AVAILABLE);
+    assert.equal(migrationListNotice(answer),
+      'The list of migration document types this report was built with is not available, so whether it has changed cannot be checked.');
+  }
 });

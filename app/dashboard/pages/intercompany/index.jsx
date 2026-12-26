@@ -17,8 +17,9 @@ import { Eur, EurText, EurValue } from './eur.jsx';
 import Items from './items.jsx';
 import { Answer, Money, Refresh, SERVICE, isStale, useAction } from './shared.jsx';
 import styles from './styles.js';
-import { HELD_BACK, NO_ACCESS, bookTables, directionWords, eurTotalRows, exportErrorWords, figureOfBlock, figureOfPair,
-  holds, matchWords, lineCount, outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
+import { HELD_BACK, MIGRATION_ENTRIES_WORDS, MIGRATION_LIST, NO_ACCESS, bookTables, directionWords, eurTotalRows,
+  exportErrorWords, figureOfBlock, figureOfPair, holds, matchWords, lineCount, migrationListNotice, migrationListState,
+  outcomeWords, pairCounts, pairKey, pointWords, rowWords, splitPairs, stateWords } from './words.js';
 
 /** A figure of a pair: an amount, nothing, or that the other book is not the person's to see. */
 function Figure({ row, figure, value, label, onFigure }) {
@@ -133,6 +134,7 @@ function Overview({ answer, onOpen, files }) {
   const eur = useContext(Eur);
   const [compared, rest] = splitPairs(answer.pairs);
   const counts = pairCounts(answer.pairs);
+  const migrationState = migrationListState(answer);
   return (
     <>
       <p className="intercompany-note">Published {datedText(String(answer.published_at).slice(0, 10))}. Companies: {answer.companies.join(', ')}.</p>
@@ -140,6 +142,8 @@ function Overview({ answer, onOpen, files }) {
         The account list has changed since this report was built. The change shows after the next load.</p>}
       {answer.partner_list_changed && <p role="status" className="intercompany-warning">
         The group partner list has changed since this report was built. The change shows after the next load.</p>}
+      {migrationState === MIGRATION_LIST.CHANGED && <p role="status" className="intercompany-warning">
+        {migrationListNotice(answer)}</p>}
       {!answer.account_groups_set && <p className="intercompany-warning">
         No account groups set: group companies are recognised by the other signs only.</p>}
 
@@ -147,6 +151,9 @@ function Overview({ answer, onOpen, files }) {
         <h2 id="intercompany-booked">Booked invoices</h2>
         <p className="intercompany-note">Your companies' books, in {eur ? 'group EUR' : 'company currency'}. Line counts
           in brackets.</p>
+        <p className="intercompany-note" role="note">{MIGRATION_ENTRIES_WORDS}</p>
+        {migrationState !== MIGRATION_LIST.CHANGED && <p className="intercompany-note" role="note">
+          {migrationListNotice(answer)}</p>}
         {bookTables(eur ? eurTotalRows(answer.eur_totals) : answer.totals).map((table) => (
           <div key={table.key}>
             <h3>{table.currency} · {stateWords(table.state)}</h3>
@@ -209,7 +216,8 @@ function PairView({ pair, version, currency, onBack }) {
           <section className="panel" aria-label="Comparison">
             <h3>Goods and services compared</h3>
             <PairTable label="This pair by currency" rows={answer.pairs} onFigure={setFigure} />
-            {answer.pairs.some((row) => row.migration_count > 0) && <p>Migration entries are apart and not compared.</p>}
+            {answer.pairs.some((row) => row.migration_count > 0) &&
+              <p className="intercompany-note">{MIGRATION_ENTRIES_WORDS}</p>}
           </section>
           <section className="panel" aria-label="Every invoice of this pair">
             <h3>Everything booked as an invoice</h3>

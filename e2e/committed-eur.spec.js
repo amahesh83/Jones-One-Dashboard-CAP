@@ -49,11 +49,16 @@ async function serve(page, { eur = () => ({ json: eurAnswer() }), lines = () => 
   });
 }
 
-async function openAll(page) {
+async function openAll(page, { dates = false } = {}) {
   await page.goto('/#/report/committed');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
+  if (dates) {
+    await dialog.getByLabel('Period', { exact: true }).selectOption('Custom');
+    await dialog.getByLabel('Posted from').fill('2025-01-01');
+    await dialog.getByLabel('Posted to').fill('2025-12-31');
+  }
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
 }
 
@@ -96,8 +101,13 @@ test('Group EUR shows the server’s figures with their rate, and the choice is 
     .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(', ')}`));
   expect(violations).toEqual([]);
 
-  // Another page of the app has no EUR yet and says so; coming back, the choice is still there.
+  // A report without amounts keeps the EUR choice on and says there are no amounts.
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
+  await expect(page).toHaveURL(/#\/report\/invoice-timing\?currency=EUR$/);
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toContainText('No amounts in this report');
+  await expect(page.getByRole('note').filter({ hasText: 'Group EUR is not on this page yet' })).toHaveCount(0);
+  // Another report with amounts that has no EUR yet says so and drops it from the address; coming back, the choice is still there.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced-by-company'; });
   await expect(page.getByRole('note').filter({ hasText: 'Group EUR is not on this page yet' })).toBeVisible();
   await expect(page).not.toHaveURL(/currency=EUR/);
   await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });
@@ -174,6 +184,55 @@ test('Back keeps the reader’s last choice, and an opened link still sets Group
 
   await page.evaluate(() => { globalThis.location.hash = '#/report/committed?currency=EUR'; });
   await expect(page.getByText('Committed, group currency EUR')).toBeVisible();
+});
+
+test('a refused EUR export with version changed withholds the figures and refreshes', async ({ page }) => {
+  await serve(page);
+  await openAll(page, { dates: true });
+  await choose(page, 'Group EUR');
+  await expect(page.getByText('Committed, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Committed in EUR by company' })).toBeVisible();
+  let refuse = true;
+  await page.route('**/odata/v4/committed/exportLinesEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.continue()));
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  await expect(report(page).getByRole('button', { name: 'Export CSV' })).toBeVisible();
+  await report(page).getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures, rows and actions are withheld');
+  await expect(report(page).getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures, rows and actions are withheld');
+  await expect(report(page)).not.toContainText('4,321.00');
+  await expect(report(page).getByRole('region', { name: 'Committed in EUR by company' })).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Committed rows' })).toHaveCount(0);
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Committed, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Committed in EUR by company' })).toBeVisible();
+});
+
+test('a refused EUR row read with version changed withholds the figures until refreshed', async ({ page }) => {
+  await serve(page);
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(page.getByText('Committed, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Committed rows' }).first().getByRole('row', { name: /PO-TEST-1/ })).toBeVisible();
+  let refuse = true;
+  await page.route('**/odata/v4/committed/LinesEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.fallback()));
+  await report(page).getByRole('tab', { name: 'Rows' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures, rows and actions are withheld');
+  await expect(report(page).getByRole('region', { name: 'Committed rows table' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('4,321.00');
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('region', { name: 'Committed in EUR by company' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('4,321.00');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Committed, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Committed in EUR by company' })).toBeVisible();
 });
 
 // The filter dialog never applies such a range, so the page is mounted on its own with one.

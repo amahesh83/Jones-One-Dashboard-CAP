@@ -1,12 +1,13 @@
 // Invoiced in group currency EUR (decision 37): the server's total, companies, months, supplier classes and lines,
 // with the rate type and date rule, and its reasons when it has none. Nothing is converted or added here, and no
 // other currency stands under a EUR label.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { dated, request, save, text } from '../../api.js';
 import {
   EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCell, EurCompanies, EurFigure, eurAmountColumns, eurReason, eurRefused,
   eurTableStyles, money, useEurRead, usedTypes,
 } from '../../eur-figures.jsx';
+import { isEurVersionChanged } from '../../eur-refused-export.js';
 import { EurAmount, EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
@@ -18,6 +19,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { datedText } from '../../date-format.js';
+import EurLineDrawer from '../../eur-line-detail.jsx';
 import { noStop } from '../../sentence.js';
 import styles from './styles.js';
 import { isKnownOrigin, monthLabel, originLabel, readinessInfo } from './view.js';
@@ -155,7 +157,7 @@ function Origins({ data, preferences }) {
   );
 }
 
-function Exports({ view, summary, onRateChanged }) {
+function Exports({ view, summary, onRateChanged, onVersionChanged }) {
   const exporting = useExportRun();
   const [failure, setFailure] = useState('');
   async function download(format) {
@@ -167,6 +169,7 @@ function Exports({ view, summary, onRateChanged }) {
     } catch (error) {
       if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') onRateChanged();
+      else if (isEurVersionChanged(error)) onVersionChanged();
       else setFailure(error.message);
     }
   }
@@ -187,13 +190,23 @@ function Exports({ view, summary, onRateChanged }) {
 
 export default function InvoicedEur({
   view, summary, reload, onReload, rateChanged, onRateChanged, bounds, outsideMessage, slice, preferences,
-  onGroupEurChange, onMonth, onRows, onExports, frame,
+  onGroupEurChange, onMonth, onRows, onExports, frame, stale = false, onVersionChanged,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
-  const data = summary.data;
+  const [selectedRow, setSelectedRow] = useState(null);
+  // A version that changed under the page withholds the EUR figures until the report is refreshed.
+  const staleVersion = Boolean(stale);
+  const initialData = staleVersion ? null : summary.data;
+  const months = useEurRead(pinned('monthly', view, initialData), reload);
+  const classes = useEurRead(pinned('supplierSpend', view, initialData), reload);
+  const partVersionChanged = isEurVersionChanged(months.error) || isEurVersionChanged(classes.error);
+  useEffect(() => {
+    if (partVersionChanged) onVersionChanged?.();
+  }, [partVersionChanged, onVersionChanged]);
+  const versionChanged = staleVersion || partVersionChanged || isEurVersionChanged(summary.error);
+  const data = versionChanged ? null : summary.data;
   const eur = data?.eur;
-  const months = useEurRead(pinned('monthly', view, data), reload);
-  const classes = useEurRead(pinned('supplierSpend', view, data), reload);
+  useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);
   const several = (eur?.companies.length ?? 0) > 1;
   const readiness = data ? readinessInfo(data, view) : null;
   const hasLines = Boolean(eur && eur.lines > 0);
@@ -203,7 +216,11 @@ export default function InvoicedEur({
   if (slice?.company_code) predicates.push(`company_code eq ${odataLiteral(slice.company_code)}`);
   if (slice?.origin) predicates.push(`origin eq ${odataLiteral(slice.origin)}`);
 
-  const status = summary.error ? (eurRefused(summary.error) ? (
+  const status = versionChanged ? (
+    <ReportStatePanel state="error" title="Version changed"
+      reason="The data version changed while this report was loading, paging, or exporting. Previous figures and exports are withheld. Refresh the report before exporting again."
+      onRetry={onReload} retryLabel="Refresh report" />
+  ) : summary.error ? (eurRefused(summary.error) ? (
     <ReportStatePanel state="unsupported" title={eurReason(summary.error)}
       reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
   ) : (
@@ -235,7 +252,15 @@ export default function InvoicedEur({
       blockedMessage={outsideMessage}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      drillLabel="Details"
+      drillAriaLabel={(row) => `View details for document ${row.document_key} line ${row.line_key}`}
+      drillIdentifier={(row) => `${row.document_key} line ${row.line_key}`}
+      onOpenRow={setSelectedRow}
+      onError={(failure) => {
+        setSelectedRow(null);
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+        else if (isEurVersionChanged(failure)) onVersionChanged?.();
+      }}
       onShowAllRows={paged ? undefined : onRows}
     />
   ) : data ? <ReportStatePanel state="empty" title="No matching data" reason={NO_LINES} /> : null);
@@ -254,10 +279,10 @@ export default function InvoicedEur({
         scopeBar={(
           <div className="eur-scope">
             <p>Posting dates: <strong>{view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}</strong></p>
-            <EurSwitch value="eur" available={Boolean(data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
+            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
-            {!data && !summary.loading && (
+            {!summary.data && !summary.loading && (
               <button type="button" className="btn sm" onClick={() => onGroupEurChange(false)}>Show company currency</button>
             )}
             {eur && <EurLabelLine reportId="invoiced" rateType={eur.rate_type} postingDateLines={eur.posting_date_lines} usedTypes={usedTypes(eur)} />}
@@ -292,10 +317,29 @@ export default function InvoicedEur({
         exports={(
           <>
             {status}
-            {hasLines && <Exports view={view} summary={data} onRateChanged={onRateChanged} />}
+            {hasLines && <Exports view={view} summary={data} onRateChanged={onRateChanged} onVersionChanged={onVersionChanged} />}
             {data && !hasLines && <ReportStatePanel state="unsupported" title="Export not available" reason={NO_LINES} />}
           </>
         )}
+        drawer={selectedRow ? (
+          <EurLineDrawer
+            kicker="Invoiced line"
+            title={selectedRow.document_key}
+            facts={[
+              ['Company', selectedRow.company_code ?? '—'],
+              ['Posting date', datedText(selectedRow.posting_date ?? '—')],
+              ['Document', selectedRow.document_key ?? '—'],
+              ['Line', selectedRow.line_key ?? '—'],
+              ['Source', selectedRow.origin ? originLabel(selectedRow.origin) : '—'],
+              ['Event kind', selectedRow.event_kind ?? '—'],
+            ]}
+            row={selectedRow}
+            onClose={() => setSelectedRow(null)}
+            note="Values are shown exactly as returned for this line in group currency EUR. The original amount, rate and rate date are shown beside the EUR amount; nothing is converted or totalled here."
+          />
+        ) : null}
+        onCloseDrawer={() => setSelectedRow(null)}
+        drawerLabel="Invoice line details in EUR"
         footNote={data
           ? <>Source: published invoices · Data version {data.version} · Read only · subject to reconciliation</>
           : 'Source: published invoices · Read only · subject to reconciliation'}

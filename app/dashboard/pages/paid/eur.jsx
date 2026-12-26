@@ -1,11 +1,11 @@
 // Paid in group currency EUR (decision 37): the server's total, companies and lines, with the rate type and date rule,
 // and its reasons when it has none. Nothing is converted or added here, and no other currency stands under a EUR label.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import {
-  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCompanies, EurFigure, eurAmountColumns, eurReason, eurRefused, eurTableStyles,
-  usedTypes,
+  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EUR_NOTHING_PUBLISHED, EurCompanies, EurFigure, eurAmountColumns, eurReason,
+  eurRefused, eurTableStyles, usedTypes,
 } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
@@ -16,6 +16,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
+import EurLineDrawer from '../../eur-line-detail.jsx';
 import { noStop } from '../../sentence.js';
 import styles from './styles.js';
 
@@ -87,13 +88,17 @@ export default function PaidEur({
   onRows, onExports, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
+  const [selectedRow, setSelectedRow] = useState(null);
   // A version that changed under the page withholds the EUR figures until the report is refreshed.
   const [stale, setStale] = useState(null);
   const invalid = Boolean(period?.invalid);
   const versionChanged = Boolean(stale) && stale === summary.data;
   const data = invalid || versionChanged ? null : summary.data;
+  // Nothing published for the selection is said as such, not as a failed check.
+  const error = summary.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : summary.error;
   const eur = data?.eur;
-  const onVersionChanged = () => setStale(summary.data);
+  useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);
+  const onVersionChanged = () => { setSelectedRow(null); setStale(summary.data); };
   const outside = data?.readiness === 'wrong-period';
   const companies = eur?.companies ?? [];
   const figured = Boolean(data) && !outside && companies.length > 0;
@@ -108,11 +113,11 @@ export default function PaidEur({
       <ReportStatePanel state="error" title="Version changed"
         reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
         onRetry={onReload} retryLabel="Refresh report" />
-    ) : summary.error ? (eurRefused(summary.error) ? (
-      <ReportStatePanel state="unsupported" title={eurReason(summary.error)}
+    ) : error ? (eurRefused(error) ? (
+      <ReportStatePanel state="unsupported" title={eurReason(error)}
         reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
     ) : (
-      <ReportStatePanel state="error" reason={`Paid in EUR could not be loaded: ${noStop(summary.error.message)}.`}
+      <ReportStatePanel state="error" reason={`Paid in EUR could not be loaded: ${noStop(error.message)}.`}
         onRetry={onReload} retryLabel="Refresh" />
     )) : !data ? <ReportStatePanel state="loading" skeleton="panel" />
       : outside ? (
@@ -151,7 +156,12 @@ export default function PaidEur({
       paged={paged}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
+      drillLabel="Details"
+      drillAriaLabel={(row) => `View details for payment ${row.payment_key} line ${row.line_key}`}
+      drillIdentifier={(row) => `${row.payment_key} line ${row.line_key}`}
+      onOpenRow={setSelectedRow}
       onError={(failure) => {
+        setSelectedRow(null);
         if (failure.code === 'RateTypeChanged') onRateChanged();
         else if (failure.code === 'VersionChanged') onVersionChanged();
       }}
@@ -174,7 +184,7 @@ export default function PaidEur({
         scopeBar={(
           <div className="eur-scope">
             <p>Event months: <strong>{period && !invalid ? `${datedText(period.from)} to ${datedText(period.to)}` : invalid ? 'Invalid date range' : 'All months'}</strong></p>
-            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
+            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
             {!summary.data && !summary.loading && (
@@ -215,6 +225,26 @@ export default function PaidEur({
             {data && !outside && !period && <p className="paid-export-note">Select a dashboard date range to enable month-scoped CSV and Excel exports.</p>}
           </>
         )}
+        drawer={selectedRow ? (
+          <EurLineDrawer
+            kicker="Paid line"
+            title={selectedRow.payment_key}
+            facts={[
+              ['Company', selectedRow.company_code ?? '—'],
+              ['Month', datedText(selectedRow.month ?? '—')],
+              ['Entry class', selectedRow.entry_class ?? '—'],
+              ['Source year', selectedRow.source_year ?? '—'],
+              ['Payment key', selectedRow.payment_key ?? '—'],
+              ['Line key', selectedRow.line_key ?? '—'],
+              ['Event key', selectedRow.event_key ?? '—'],
+            ]}
+            row={selectedRow}
+            onClose={() => setSelectedRow(null)}
+            note="Values are shown exactly as returned for this line in group currency EUR. The original amount, rate and rate date are shown beside the EUR amount; nothing is converted or totalled here."
+          />
+        ) : null}
+        onCloseDrawer={() => setSelectedRow(null)}
+        drawerLabel="Paid line details in EUR"
         footNote={data
           ? <>Source: published payments · version {data.version} · Read only · subject to reconciliation</>
           : 'Source: published payments · Read only · subject to reconciliation'}

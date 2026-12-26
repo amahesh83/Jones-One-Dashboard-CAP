@@ -10,6 +10,7 @@ export const PAGE_MEASURES = {
   people: ['people'],
   'invoice-timing': ['invoice-timing'],
   'payables-ageing': ['payables-ageing'],
+  'recoverable-money': ['recoverable-money'],
   intercompany: ['intercompany'],
   'commitment-ageing': ['commitment-ageing'],
   'open-commitment': ['open-commitment'],

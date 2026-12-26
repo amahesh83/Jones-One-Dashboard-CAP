@@ -28,6 +28,41 @@ export const NO_PAYMENT = 'the payment is not in this load, so there is no rate 
 
 export const stateWords = (state) => (state === 'CONFIRMED' ? 'Confirmed' : 'To be confirmed');
 
+// Migration entries are old items carried over from the former system. They stay in Invoiced (owner decision,
+// 24 December 2026); this report shows them apart and never compares them.
+export const MIGRATION_ENTRIES_WORDS =
+  'Migration entries are open items carried over from another system, not trade of the year. ' +
+  'They stay in Invoiced; here they are shown apart and never compared.';
+
+// The list of document types of migration entries is the admin setting intercompany.migration_document_types. The
+// service says whether it changed since this report was built (migration_list_changed) and the version it used
+// (migration_list_version: empty string when the list was empty, null when the version was not recorded).
+export const MIGRATION_LIST = { UNCHANGED: 'UNCHANGED', CHANGED: 'CHANGED', NOT_AVAILABLE: 'NOT_AVAILABLE' };
+
+export function migrationListState(answer) {
+  if (!answer || typeof answer.migration_list_changed !== 'boolean') return MIGRATION_LIST.NOT_AVAILABLE;
+  if (answer.migration_list_changed) return MIGRATION_LIST.CHANGED;
+  const version = answer.migration_list_version;
+  return version === null || version === undefined ? MIGRATION_LIST.NOT_AVAILABLE : MIGRATION_LIST.UNCHANGED;
+}
+
+export const MIGRATION_LIST_CHANGED_WORDS =
+  'The list of migration document types has changed since this report was built. The change shows after the next load.';
+
+export function migrationListNotice(answer) {
+  const state = migrationListState(answer);
+  if (state === MIGRATION_LIST.CHANGED) return MIGRATION_LIST_CHANGED_WORDS;
+  if (state === MIGRATION_LIST.UNCHANGED) {
+    return answer.migration_list_version === ''
+      ? 'This report was built with an empty list of migration document types, so nothing is a migration entry.'
+      : 'The list of migration document types has not changed since this report was built.';
+  }
+  if (answer && answer.migration_list_changed === false) {
+    return 'This report was built before the migration document types list version was recorded, so the list it used is not available.';
+  }
+  return 'The list of migration document types this report was built with is not available, so whether it has changed cannot be checked.';
+}
+
 const OUTCOMES = {
   AGREES: 'Agrees', DIFFERS: 'Differs', BUYER_ONLY: "In the buyer's book only", SELLER_ONLY: "In the seller's book only",
   NOT_SETTLED: 'Not settled: too much is not known', SMALL: 'Too small to compare',

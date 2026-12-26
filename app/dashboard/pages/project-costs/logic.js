@@ -28,6 +28,18 @@ export const activityNote = (year) => `Projects with activity in ${year}: those 
 /** The column headings of an element's amounts. A screen reader is given the same words with each amount. */
 export const costHeadings = (year) => ({ cost: `Actual cost, to end of ${year}`, cost_year: `Actual cost, ${year}`,
   requisition: `Requisitions, dated up to ${year}`, purchase_order: `Purchase orders, dated up to ${year}` });
+export const costLinesTitle = (year) => `Cost and revenue lines, fiscal year ${year}`;
+export const costLinesToggle = (year, open) => `${open ? 'Hide' : 'Show'} ${year} lines`;
+export const costLinesNote = (year) => `One stored line per WBS element and cost element for fiscal year ${year}, `
+  + 'in EUR as SAP stores it. Individual SAP postings and monthly periods are not kept in this report. '
+  + `Requisitions and purchase orders here are of ${year} only, not the project commitment dated up to ${year}; `
+  + 'a WBS element’s order lines are listed separately.';
+export const costLinesScope = (year, wbsNumber) =>
+  `Fiscal year ${year} lines of WBS element ${wbsNumber} only.`;
+export const noCostLines = (year) => `No stored cost or revenue lines for fiscal year ${year} in your companies.`;
+export const costLineHeadings = (year) => ({ revenue: `Revenue, ${year}`, cost: `Actual cost, ${year}`,
+  requisition: `Requisitions dated ${year}`, purchase_order: `Purchase orders dated ${year}` });
+export const COST_LINE_COLUMNS = ['revenue', 'cost', 'requisition', 'purchase_order'];
 export const LINE_HEADINGS = { net: 'Net', received: 'Received', invoiced: 'Invoiced', open: 'Open' };
 export const EXPORT_NOTE = 'Each file covers every project of the chosen companies, not only those a search or a page shows. '
   + 'Names are in a file only for roles that may see names.';

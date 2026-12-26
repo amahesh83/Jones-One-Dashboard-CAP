@@ -1009,3 +1009,22 @@ test('PO Overview report shell: back link, star, definition, question, coverage,
   await expect(lifecycleTable.getByRole('columnheader', { name: 'Count and unit' })).toHaveAttribute('aria-sort', 'descending');
   expect(mock.reads.some((read) => read.key === 'lifecycle' && read.query.get('$orderby')?.startsWith('line_count desc'))).toBe(true);
 });
+
+test('Group EUR keeps the company-currency ageing line drill off, and says why', async ({ page }) => {
+  await mockServices(page);
+  await page.route('**/odata/v4/lifecycle/StatusesEur**', (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (url.includes('$select=version,rate_type')) {
+      return route.fulfill({ json: { value: [{ version: 17, rate_type: 'EURX' }], '@odata.count': '1' } });
+    }
+    return route.fulfill({ json: { value: [], '@odata.count': '0' } });
+  });
+  await openOverview(page, { companies: ['S001'] });
+  await page.getByRole('group', { name: 'Currency', exact: true }).getByRole('button', { name: 'Group EUR', exact: true }).click();
+  await expect(page).toHaveURL(/currency=EUR/);
+  const ageing = page.getByRole('region', { name: 'Age of open POs' });
+  await expect(ageing.getByRole('note')).toContainText('Line detail for an ageing group is not available in Group EUR yet');
+  await expect(ageing.getByRole('button', { name: /View those POs/ })).toHaveCount(0);
+  await ageing.getByRole('button', { name: 'Expand group S001 DOCUMENT EUR PO 0-30' }).click();
+  await expect(ageing).toContainText('Line detail for this ageing group is not available in Group EUR yet');
+});

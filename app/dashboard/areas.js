@@ -11,8 +11,9 @@
 // - Every figure shown is a string or count returned by a service; nothing is summed, netted,
 //   converted or averaged in the browser. The only arithmetic is bar/segment width scaling from
 //   exact decimal magnitudes with BigInt (presentation only).
-// - Currency bases (DOCUMENT/LOCAL), currencies, companies, origins and periods stay separate.
-//   Group EUR stays unavailable (decision 10); no conversion is performed or implied.
+// - Currency bases (DOCUMENT/LOCAL), currencies, companies, origins and periods stay separate in company
+//   currency. With Group EUR selected (decision 37) every figure, total and state comes from the server's EUR
+//   contracts; the browser never converts, adds or averages.
 // - Every read keeps its own preview coverage, version, readiness and error state. A panel whose
 //   service is unavailable shows an honest dash with the reason; report links stay available.
 // - Amounts use the target's exact money strings; a missing value is `—`, never zero.
@@ -28,6 +29,7 @@ export const REPORT_QUESTIONS = {
   people: 'Who is creating the orders?',
   invoiced: 'Which invoices came through without a PO?',
   'payables-ageing': 'How long have unpaid invoices been open?',
+  'recoverable-money': 'Where might money be tied up in duplicate invoices, unused credits or advances?',
   'invoice-timing': 'Where are invoices taking longer to process?',
   paid: 'Which payments were released?',
   intercompany: 'Do the companies of the group agree what they bought and sold?',
@@ -88,7 +90,7 @@ export const AREAS = [
     question: 'Which invoices came through without a PO, and what is still unpaid?',
     dateBasis: 'Invoiced applies the dashboard date range to invoice posting date; Paid uses the event month; Fiscal Trend uses company fiscal periods; invoice ageing and invoice timing are as-of snapshots with their own returned dates.',
     order: 2,
-    reportIds: ['invoiced', 'payables-ageing', 'invoice-timing', 'paid', 'intercompany'],
+    reportIds: ['invoiced', 'payables-ageing', 'recoverable-money', 'invoice-timing', 'paid', 'intercompany'],
     reads: [
       { call: 'invoiced-summary', label: 'Invoiced summary' },
       { call: 'paid-summary', label: 'Paid summary' },
@@ -174,12 +176,6 @@ export const AREAS = [
       { call: 'allocation-coverage', label: 'Allocation coverage' },
     ],
     unavailable: [
-      {
-        id: 'consolidated-group-eur',
-        title: 'Consolidated Group EUR',
-        status: 'unavailable',
-        reason: 'Unavailable: there is no approved server-side conversion contract to combine company amounts into one EUR figure (decision 10: document and local currency only until reporting-rate evidence exists). No local-currency amount is shown under an EUR label.',
-      },
       {
         id: 'monthly-invoiced-average',
         title: 'Monthly average',

@@ -121,7 +121,7 @@ test('an export refused after the reader left is said on the page they are on', 
   await exportFromCommitted(page);
   await slow.started;
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();
   slow.answer();
   const notice = page.getByRole('alert').filter({ hasText: 'export did not finish' });
   await expect(notice).toContainText('Committed export did not finish Narrow the company or date selection.');

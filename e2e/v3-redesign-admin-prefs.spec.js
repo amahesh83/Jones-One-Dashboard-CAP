@@ -101,7 +101,7 @@ test('Preferences: old settings routes reachable, theme/density/top-menu persist
   }
 
   // Home reorder: cancel discards, save persists across reload, restore defaults, no measure refetch on move.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.locator('#main-content')).toBeVisible();
   const stateful = await installAcceptanceRoutes(page);
   await chooseScope(page, { companies: ['IE01'] });

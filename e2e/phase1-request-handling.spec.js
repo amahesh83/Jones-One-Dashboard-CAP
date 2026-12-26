@@ -15,7 +15,7 @@ const PROXY_HTML = '<html><body><h1>Proxy page</h1>'
   + '<p>The gateway returned a web page instead of data.</p></body></html>';
 
 async function openOverview(page) {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/#/home-classic', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Report filters' })).toBeVisible();
@@ -136,7 +136,7 @@ test('HTML login page on reload fails safely, preserves saved scope and hash, an
 });
 
 test('Reload and sign in forces a fresh navigation with _auth, preserving query, hash and scope after recovery', async ({ page }) => {
-  await page.goto('/?view=keep', { waitUntil: 'domcontentloaded' });
+  await page.goto('/?view=keep#/home-classic', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   await applyScope(page, { companies: ['S001'], from: '2026-01-01', to: '2026-03-31' });

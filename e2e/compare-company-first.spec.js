@@ -81,7 +81,7 @@ async function applyScopeOnPage(page, { codes = [], all = false } = {}) {
 }
 
 async function applyHomeScope(page, options = {}) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await applyScopeOnPage(page, options);
   await expect(page.getByRole('region', { name: 'Home' })).toBeVisible();
@@ -412,13 +412,13 @@ test('Compare single company shows profile, Add companies and neutral Allocation
   await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Back to Home' }).click();
-  await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
-  // Company First Home shows the applied scope in its own summary region rather
-  // than the legacy Compare scope band.
-  const homeApplied = page.getByRole('region', { name: 'Applied scope and filters' });
-  await expect(homeApplied).toContainText('S001 · Synthetic Euro One');
-  await expect(homeApplied).toContainText('Company currency · EUR');
-  await expect(homeApplied).toContainText('1 of 1 company reporting');
+  await expect(page).toHaveURL(/#\/home$/);
+  const home = page.getByRole('region', { name: 'Home', exact: true });
+  await expect(home).toBeVisible();
+  // The new Home shows the applied company and currency in its compact filter bar.
+  const homeApplied = page.getByRole('region', { name: 'Report filters' });
+  await expect(homeApplied).toContainText('S001');
+  await expect(home).toContainText('S001, EUR');
   await openCompare(page);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Compare companies', exact: true, level: 1 })).toBeVisible();

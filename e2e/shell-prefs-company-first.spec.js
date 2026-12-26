@@ -68,7 +68,7 @@ async function waitSettled(page) {
 }
 
 async function openHomeWithScope(page) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
@@ -144,7 +144,7 @@ test('partial or absent myAccess tokens stay unscoped, write no number-format ke
   expect(state.requests.length).toBeGreaterThan(0);
 
   // The in-tab applied draft still reaches mounted display screens.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160,00');
@@ -210,7 +210,7 @@ test('scoped Save persists and applies to Home, Compare and Area without refetch
   await expect(status).toHaveText('Changes discarded. The last saved format is restored.');
 
   // Save applied across the mounted app: Home, Compare and Area show the new format.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160,000 EUR');
@@ -245,7 +245,7 @@ test('scoped Save persists and applies to Home, Compare and Area without refetch
   expect(await numberFormatStorage(page)).toEqual({
     [ALICE_KEY]: JSON.stringify(STORED_DEFAULTS),
   });
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160.00');
@@ -357,7 +357,7 @@ test('changing myAccess tokens resets preferences for the new user, partial toke
   });
   expect(state.requests.length).toBeGreaterThan(0);
 
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('EUR 160.00');
@@ -405,7 +405,7 @@ test('saved format survives reload for the same real userKey/workspaceKey and ap
     .getByRole('button', { name: '-1,234.56', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
   // Home applies the saved format, and keeps applying it after a reload on Home.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
   await expect(trendPanel(page)).toContainText('160,000 EUR');
@@ -445,7 +445,7 @@ test('a different userKey on the same device reloads only their own saved format
   // A different person signs in on the same device/browser and reloads:
   // Bob has no saved format yet and never sees Alice's.
   tokens = { userKey: BOB.user, workspaceKey: WORKSPACE };
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
@@ -478,7 +478,7 @@ test('a different userKey on the same device reloads only their own saved format
   }
 
   // Bob's format remains after reload and applies to Home.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await waitSettled(page);
@@ -537,7 +537,7 @@ test('missing, null or blank userKey or workspaceKey saves in-tab only, writes n
     // The format applies in the open tab even though nothing is stored.
     await expect(card.locator('.settings-number-sample').filter({ hasText: 'Positive amount · AED' }).locator('output'))
       .toHaveText('AED 4.307.094,840');
-    await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+    await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
     await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
     await waitSettled(page);
     await expect(trendPanel(page)).toContainText('EUR 160,000');

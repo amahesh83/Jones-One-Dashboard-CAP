@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test';
 test.describe.configure({ timeout: 180_000 });
 
 async function openOverview(page) {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/#/home-classic', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });

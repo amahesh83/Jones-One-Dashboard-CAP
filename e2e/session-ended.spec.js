@@ -12,11 +12,11 @@ const SIGN_IN = /sign[ -]in/i;
 // The shell loads with a live session; every read after that is refused.
 async function refuseAfterStart(page, status) {
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(page.getByRole('region', { name: 'Company overview' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();
   await page.route(/\/odata\/v4\//, (route) => route.fulfill({
     status, json: { error: { code: status === 403 ? 'AccessDenied' : 'Unauthorized', message: 'Synthetic refusal' } },
   }));
@@ -40,7 +40,8 @@ test('Home asks the user to sign in again, not "Access denied"', async ({ page }
   await show(page, '#/report/paid');
   await show(page, '#/');
   const home = page.getByRole('region', { name: 'Home' });
-  await expect(home.getByRole('button', { name: 'Reload and sign in' }).first()).toBeVisible();
+  await expect(home).toBeVisible();
+  await expect(page.locator('#main-content').getByRole('button', { name: 'Reload and sign in' }).first()).toBeVisible();
   await expect(home).not.toContainText(/access denied|do not have access|do not have permission/i);
 });
 

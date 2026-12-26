@@ -33,7 +33,7 @@ const heading = (page) => page.getByRole('heading', { level: 1 });
 const companyTable = (page) => page.getByRole('region', { name: 'Companies', exact: true });
 
 async function openTwo(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await companyTable(page).getByRole('button', { name: /Test Company Two/ }).click();
   await expect(heading(page)).toHaveText('Test Company Two');
@@ -61,7 +61,7 @@ test('one company has its months and the server’s total, and the way back', as
 
 test('the browser’s Back and Forward do the same, also for a choice of two companies', async ({ page }) => {
   await serve(page);
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await page.getByRole('button', { name: 'Companies: All 3 companies' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });

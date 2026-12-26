@@ -14,7 +14,7 @@ async function mainText(page) {
 async function newMockedPage(page, options = {}) {
   const tab = await page.context().newPage();
   await installAcceptanceRoutes(tab, options);
-  await tab.goto('/');
+  await tab.goto('/#/home-classic');
   await expect(tab.locator('#main-content')).toBeVisible();
   return tab;
 }
@@ -147,7 +147,7 @@ test('Race: a slow old-company response cannot overwrite the new scope, and revo
       return false;
     },
   });
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await chooseScope(page, { companies: ['IE01'] });
   // Switch to AE01 while the IE01 response is still in flight.
   await chooseScope(page, { companies: ['AE01'] });

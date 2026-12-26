@@ -14,7 +14,7 @@ async function openHome(page, other) {
     covered_from: '2026-01-05', covered_to: '2026-12-01', published_at: '2026-12-20T09:00:00.000Z',
     loaded_at: '2026-12-19T08:00:00.000Z', source: 'synthetic',
   }] } }));
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();

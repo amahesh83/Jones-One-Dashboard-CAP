@@ -36,7 +36,7 @@ for (const width of [1440, 768, 390]) {
     for (const event of ['requestfinished', 'requestfailed']) page.on(event, () => { open -= 1; last = Date.now(); });
     const settled = () => expect.poll(() => open === 0 && Date.now() - last > 500, { timeout: 30_000 }).toBe(true);
     await page.goto('/');
-    await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+    await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
     await page.getByRole('radio', { name: 'All companies' }).check();
     await page.getByRole('button', { name: 'Apply filters' }).click();
     const found = [];

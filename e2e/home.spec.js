@@ -141,7 +141,8 @@ async function openScopeDialog(page) {
 async function openHome(page, {
   to = '2026-03-31', from = '2026-01-01', companies = ['S001'], all = false,
 } = {}) {
-  await page.goto('/');
+  if (page.url().includes('#/home-classic')) await page.reload();
+  else await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const dialog = await openScopeDialog(page);
   if (all) {

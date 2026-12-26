@@ -70,7 +70,7 @@ test.afterAll(async () => new Promise((resolve, reject) => {
 }));
 
 async function openScope(page) {
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   await expect(page.getByRole('dialog', { name: 'Dashboard filters' })).toBeVisible();
 }
 

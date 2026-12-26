@@ -42,7 +42,7 @@ async function openFilters(page) {
 }
 
 async function applyScope(page, { codes = [], all = false } = {}) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const dialog = await openFilters(page);
   if (all) await dialog.getByRole('radio', { name: 'All companies' }).check();
@@ -468,8 +468,8 @@ async function reportModeRoutes(page, paths, mode, bodies) {
   }
 }
 
-async function openReport(page, hash) {
-  await applyScope(page, { codes: ['S001', 'S002'] });
+async function openReport(page, hash, codes = ['S001', 'S002']) {
+  await applyScope(page, { codes });
   await page.evaluate((value) => { globalThis.location.hash = value; }, hash);
 }
 
@@ -503,14 +503,14 @@ test('People distinguishes 424 unpublished, empty, real zero, 500 outage and HTM
   await expect(panel.getByRole('alert')).toHaveCount(0);
 
   mode = 'empty';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/people');
   await expect(panel.getByText('No row version was returned for this company scope. Publication state is unknown.')).toBeVisible();
   await expect(panel.getByText('No coverage rows were returned for this company scope. Publication state is unknown.')).toBeVisible();
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'zero';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/people');
   const coverage = panel.getByRole('region', { name: 'People coverage table' });
   await expect(panel.getByText('Data version 7')).toBeVisible();
@@ -521,7 +521,7 @@ test('People distinguishes 424 unpublished, empty, real zero, 500 outage and HTM
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'server';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/people');
   const error = panel.getByRole('alert');
   await expect(error).toContainText('People could not be loaded: Synthetic outage.');
@@ -530,7 +530,7 @@ test('People distinguishes 424 unpublished, empty, real zero, 500 outage and HTM
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'html';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/people');
   const htmlError = panel.getByRole('alert');
   await expect(htmlError).toContainText('unexpected response instead of JSON');
@@ -573,14 +573,14 @@ test('Payables Ageing distinguishes 424 unpublished, empty, real zero, 500 outag
   await expect(panel.getByRole('button', { name: /CSV|Excel/ })).toHaveCount(0);
 
   mode = 'empty';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/payables-ageing');
   await expect(panel.getByText(/No row version was returned/).first()).toBeVisible();
   await expect(panel.getByText(/No coverage rows were returned for this company scope/)).toBeVisible();
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'zero';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/payables-ageing');
   await expect(panel.getByText('Data version 12', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Payables Ageing coverage table' })
@@ -595,7 +595,7 @@ test('Payables Ageing distinguishes 424 unpublished, empty, real zero, 500 outag
   await expect(panel.getByText(/Empty rows do not establish/)).toHaveCount(0);
 
   mode = 'server';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/payables-ageing');
   const error = panel.getByRole('alert');
   await expect(error).toContainText('Payables Ageing could not be loaded: Synthetic outage.');
@@ -604,7 +604,7 @@ test('Payables Ageing distinguishes 424 unpublished, empty, real zero, 500 outag
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'html';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/payables-ageing');
   const htmlError = panel.getByRole('alert');
   await expect(htmlError).toContainText('unexpected response instead of JSON');
@@ -646,7 +646,7 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await expect(panel.getByRole('group', { name: /Export Down Payment Chains/ })).toHaveCount(0);
 
   mode = 'empty';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/down-payment-summary');
   await expect(panel.getByText(/No row version was returned/)).toBeVisible();
   await expect(panel.getByText(/No coverage rows were returned/)).toBeVisible();
@@ -654,7 +654,7 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'zero';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/down-payment-summary');
   await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
   await expect(panel.getByRole('region', { name: 'Down Payment Chains coverage table' })
@@ -668,7 +668,7 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await expect(panel.getByText(/No group rows were returned/)).toHaveCount(0);
 
   mode = 'server';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/down-payment-summary');
   const error = panel.getByRole('alert');
   await expect(error).toContainText('Down Payment Chains summary could not be loaded: Synthetic outage.');
@@ -677,7 +677,7 @@ test('Down Payment Chains distinguishes 424 unpublished, empty, real zero, 500 o
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'html';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/down-payment-summary');
   const htmlError = panel.getByRole('alert');
   await expect(htmlError).toContainText('unexpected response instead of JSON');
@@ -710,7 +710,7 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await expect(panel.getByRole('button', { name: 'Refresh list' })).toHaveCount(0);
 
   mode = 'empty';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/dpc-chain-list');
   await expect(panel.getByText(/No row version was returned/)).toBeVisible();
   await expect(panel.getByText('No rows currently loaded; absence does not establish zero.')).toBeVisible();
@@ -718,7 +718,7 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'zero';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/dpc-chain-list');
   await expect(panel.locator('.dpcl-version')).toHaveText('Data version 11 · first page bounded to 200 rows');
   await expect(panel.getByRole('row', {
@@ -727,7 +727,7 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await expect(panel.getByText(/No chain rows were returned/)).toHaveCount(0);
 
   mode = 'server';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/dpc-chain-list');
   const error = panel.getByRole('alert');
   await expect(error).toContainText('The chain list could not be loaded: Synthetic outage.');
@@ -735,7 +735,7 @@ test('Down Payment Chain List distinguishes 424 unpublished, empty, real zero, 5
   await expect(panel.getByText('Not published for this selection', { exact: true })).toHaveCount(0);
 
   mode = 'html';
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await openReport(page, '#/report/dpc-chain-list');
   const htmlError = panel.getByRole('alert');
   await expect(htmlError).toContainText('unexpected response instead of JSON');
@@ -755,8 +755,8 @@ test('home and touched report states pass axe while showing partial and unavaila
 
   let mode = 'unpublished';
   await reportModeRoutes(page, ['people/Coverage', 'people/Groups'], () => mode, { zero: () => [] });
-  await page.goto('/');
-  await openReport(page, '#/report/people');
+  await page.goto('/#/home-classic');
+  await openReport(page, '#/report/people', ['C001', 'C002']);
   mode = 'unpublished';
   const people = page.getByRole('region', { name: 'People report' });
   await page.addScriptTag({ content: axe.source });

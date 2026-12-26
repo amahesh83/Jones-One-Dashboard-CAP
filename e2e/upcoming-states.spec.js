@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 async function openScope(page) {
   const filterBar = page.getByRole('region', { name: 'Report filters' });
-  await filterBar.getByRole('button', { name: 'Edit filters' }).click();
+  await filterBar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.filter-dialog-form')).toHaveCount(1);

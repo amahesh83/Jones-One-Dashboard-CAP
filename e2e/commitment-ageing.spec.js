@@ -88,7 +88,7 @@ async function mockAgeing(page, options = {}) {
 async function openFilterDialog(page) {
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(filterDialog).toBeVisible();
   return filterDialog;

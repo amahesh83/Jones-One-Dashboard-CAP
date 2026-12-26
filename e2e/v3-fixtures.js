@@ -972,8 +972,9 @@ export async function openScopePicker(page) {
   const candidates = [
     page.getByRole('button', { name: /edit filters/i }),
     page.getByRole('button', { name: /choose scope/i }),
-    page.getByRole('button', { name: /company|companies|scope/i }),
+    page.getByRole('button', { name: /^Companies:/ }),
     page.locator('.scope-summary'),
+    page.getByRole('button', { name: /company|companies|scope/i }),
   ];
   for (const candidate of candidates) {
     const count = await candidate.count();

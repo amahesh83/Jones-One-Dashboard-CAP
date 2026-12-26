@@ -30,7 +30,7 @@ async function open(page, report, measures, published = []) {
     return route.fulfill({ json: { mixed_loads: false, measures: rows } });
   });
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();
@@ -96,7 +96,7 @@ test('a refresh to a new version reads the dates again', async ({ page }) => {
       covered_from: '2026-01-01', covered_to: periods[version][0], published_at: `${periods[version][1]}T09:00:00.000Z` }),
   ] } }));
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();

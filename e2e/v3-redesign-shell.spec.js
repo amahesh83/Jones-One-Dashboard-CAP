@@ -343,7 +343,8 @@ test('Release: no prototype engine, iframes, external CDNs or read-page writes',
   });
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-01-31' });
-  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   const leftovers = await page.evaluate(() => {
     const html = globalThis.document.documentElement.outerHTML;
     return {

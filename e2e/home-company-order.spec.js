@@ -19,7 +19,7 @@ async function openHome(page) {
     await page.route(`**/odata/v4/${service}/summary**`,
       (route) => route.fulfill({ json: summary({ IE01: '160.00', EU02: '70.00' }) }));
   }
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await chooseAll(page);
 }
 

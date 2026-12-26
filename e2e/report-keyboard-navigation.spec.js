@@ -5,7 +5,7 @@ async function openHomeWithScope(page) {
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: 'Home', exact: true })).toBeVisible();
   const filterBar = page.getByRole('region', { name: 'Report filters' });
-  const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
+  const editFilters = filterBar.getByRole('button', { name: /^(Edit filters|Companies:)/ });
   await editFilters.click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(dialog).toBeVisible();

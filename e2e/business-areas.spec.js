@@ -209,7 +209,7 @@ test('AUD-72: the menu marks a report with no published data differently, and Pa
   await page.route(/\/odata\/v4\/payables-ageing\//, (route) => route.fulfill({ status: 424, contentType: 'application/json',
     body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }) }));
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   await page.getByRole('radio', { name: 'All companies' }).check();
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await page.goto('/#/report/payables-ageing');

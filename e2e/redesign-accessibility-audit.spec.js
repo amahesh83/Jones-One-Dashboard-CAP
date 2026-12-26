@@ -353,16 +353,16 @@ test.describe('Redesign shared accessibility audit', () => {
       await gotoRoute(page, '#/home');
       await setTheme(page, theme);
 
-      // Filter dialog: all three segment triggers report the open state and
+      // Filter dialog: the company and period choices report the open state and
       // point at the native dialog; initial focus is the company search.
       const filterBar = page.getByRole('region', { name: 'Report filters' });
-      const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
+      const editFilters = filterBar.getByRole('button', { name: /^(Edit filters|Companies:)/ });
       await editFilters.click();
       const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
       await expect(filterDialog).toBeVisible();
-      await expect(filterBar.getByRole('button', { name: /Company/ })).toHaveAttribute('aria-expanded', 'true');
-      await expect(filterBar.getByRole('button', { name: /Period/ })).toHaveAttribute('aria-expanded', 'true');
-      await expect(filterBar.getByRole('button', { name: /Currency/ })).toHaveAttribute('aria-expanded', 'true');
+      await expect(filterBar.getByRole('button', { name: /^Companies:/ })).toHaveAttribute('aria-expanded', 'true');
+      await expect(filterBar.getByRole('button', { name: /^Period:/ })).toHaveAttribute('aria-expanded', 'true');
+      await expect(filterBar.getByRole('group', { name: 'Currency', exact: true })).toBeVisible();
       await expect(filterDialog.getByLabel('Search companies')).toBeFocused();
       await audit(page, `Dashboard filters dialog (${theme})`);
       await assertNativeModalBackgroundInert(page, filterDialog, `filter dialog (${theme})`);
@@ -475,7 +475,7 @@ test.describe('Redesign shared accessibility audit', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await gotoRoute(page, '#/home');
     const motion = await page.evaluate(() => {
-      const selectors = ['button', '.navitem', '.search-button', '.theme-button', '.card', '.filter-bar'];
+      const selectors = ['button', '.navitem', '.search-button', '.theme-button', '.hn-panel', '.filter-choice'];
       return selectors.map((selector) => {
         const element = globalThis.document.querySelector(selector);
         if (!element) return { selector, missing: true };

@@ -148,7 +148,8 @@ test('Company First skeleton: Back restores Home scope after opening Allocation'
   await page.goBack();
   await expect.poll(() => page.evaluate(() => globalThis.location.hash), 'Back returns to Home')
     .toMatch(/^(#\/(home)?)?$/);
-  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   const scope = page.getByRole('region', { name: 'Report filters' }).or(page.locator('.jo-scopeband, .scopeband')).first();
   await expect(scope).toContainText('IE01');
   await expect(scope).toContainText('1 Jan 2026');
@@ -161,7 +162,7 @@ test('Company First skeleton: keyboard opens/closes filters with focus return an
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
 
-  const edit = page.getByRole('button', { name: 'Edit filters' });
+  const edit = page.getByRole('button', { name: /^(Edit filters|Companies:)/ });
   await edit.focus();
   await expect(edit).toBeFocused();
   await page.keyboard.press('Enter');
@@ -179,7 +180,8 @@ test('Company First skeleton: keyboard opens/closes filters with focus return an
   for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.evaluate(() => { globalThis.location.hash = '#/home'; });
-    await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
     await expectNoPageOverflow(page, `Home ${viewport.width}`);
 
     await page.evaluate(() => { globalThis.location.hash = '#/report/allocation'; });

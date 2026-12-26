@@ -54,6 +54,8 @@ test('each failure says what it is', () => {
   assert.equal(failed({ status: 424, noActivity: ['T001'] }), 'no-invoices');
   assert.equal(failed({ status: 409 }), 'stale');
   assert.equal(failed({ status: 500 }), 'error');
+  assert.equal(failed({ status: 403 }), 'access-denied');
+  assert.equal(failed({ status: 400, code: 'AccessDenied' }), 'access-denied');
   assert.equal(figureView({ loading: true }, ['T001']).kind, 'loading');
 });
 

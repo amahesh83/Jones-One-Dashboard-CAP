@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { installAcceptanceRoutes, chooseScope, openScopePicker } from './v3-fixtures.js';
 
 async function openHome(page) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.locator('#main-content')).toBeVisible();
 }
 
@@ -124,7 +124,7 @@ test('Favourites: star/unstar persists across reload, keeps pinned and recent di
   expect(await mainText(page)).toMatch(/Invoiced/);
 
   // Scope is shell state and is not persisted; reapply it before opening reports again.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.locator('#main-content')).toBeVisible();
   await chooseScope(page, { companies: ['IE01'] });
 
@@ -211,7 +211,7 @@ test('Chart drill: January opens Invoiced Rows with company, month slice, versio
   // Back returns Home with the same applied scope and period (Clear slice may add a history entry).
   const atHomeHash = async () => {
     const hash = await page.evaluate(() => globalThis.location.hash);
-    return hash === '#/home' || hash === '';
+    return hash === '#/home-classic' || hash === '';
   };
   await page.goBack();
   if (!(await atHomeHash())) {

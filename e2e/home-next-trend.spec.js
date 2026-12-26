@@ -45,7 +45,7 @@ async function serve(page, { monthlyVersion = 1, monthTotals, notPublished = [],
 const trend = (page) => page.getByRole('region', { name: 'Monthly trend' });
 
 async function openOne(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await page.getByRole('button', { name: /Test Company One T001/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Test Company One' })).toBeVisible();
@@ -73,7 +73,7 @@ test('one company shows its months, says each one, and links to the invoices', a
 
 test('several companies have no months until the server adds them', async ({ page }) => {
   await serve(page);
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(trend(page)).toContainText('Choose one company to see the months');
   await expect(trend(page).locator('.hn-plot')).toHaveCount(0);
@@ -83,7 +83,7 @@ test('the server’s monthly sums draw the chart for several companies', async (
   await serve(page, {
     monthTotals: [{ month: '2025-01', basis: 'LOCAL', currency: 'DKK', total: '4321.00', lines: 9 }], notPublished: ['T002'],
   });
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(trend(page).getByRole('button', { name: /invoiced/ })).toHaveAccessibleName(/4[,.\s]?321.* invoiced, .*3[,.\s]?210.* paid$/);
   // The company the figure leaves out is named next to the chart, and in the list of amounts.
@@ -111,7 +111,7 @@ test('a company the months leave out is named even when the figure above could n
     figureFails: true, notPublished: ['T002'],
     monthTotals: [{ month: '2025-01', basis: 'LOCAL', currency: 'DKK', total: '4321.00', lines: 9 }],
   });
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(trend(page).locator('.hn-plot')).toBeVisible();
   await expect(trend(page)).toContainText('Invoiced without T002 Test Company Two: not published');

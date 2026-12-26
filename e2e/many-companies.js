@@ -37,7 +37,7 @@ export async function installManyCompanies(page, count = COMPANIES.length) {
 }
 
 export async function openHomeForAll(page) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('button', { name: 'Edit filters' }).first().click();
   await page.getByRole('radio', { name: 'All companies' }).check();
   await page.getByRole('button', { name: /^(Apply|Show)/ }).click();

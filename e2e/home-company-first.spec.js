@@ -142,7 +142,7 @@ async function openScope(page) {
 }
 
 async function openHome(page, { companies = ['IE01'], all = false, from = '2026-01-01', to = '2026-03-31' } = {}) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const dialog = await openScope(page);
   if (all) {

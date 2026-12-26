@@ -50,6 +50,7 @@ export function figureView(state, codes, eur = false) {
         missing: codes.filter((code) => !quiet.includes(code)),
       };
     }
+    if (error.status === 403 || ['AccessDenied', 'Forbidden'].includes(error.code)) return { kind: 'access-denied' };
     return { kind: error.status === 409 || error.code === 'VersionChanged' ? 'stale' : 'error' };
   }
   const notPublished = listed(codes, data?.not_published);

@@ -12,7 +12,7 @@ for (const width of [320, 390, 480, 600, 768, 1100, 1280, 1440, 1920]) {
   test(`twelve month labels stay apart at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.route(/\/odata\/v4\/fiscal-periods\/Periods(?:\?|$)/, (route) => route.fulfill({ json: { value: ROWS } }));
-    await page.goto('/');
+    await page.goto('/#/home-classic');
     await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
     const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
     await dialog.getByRole('radio', { name: 'Selected companies' }).check();

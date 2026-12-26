@@ -120,11 +120,21 @@ export async function stageMeasure(
   const { SELECT, INSERT } = (cds as any).ql;
   // HANA would reject a longer name than the column holds; SQLite would not notice.
   if (!/^[a-z][a-z0-9-]{0,19}$/.test(measure)) throw new Error('A measure name is lowercase and at most 20 characters');
+  // ControlTotals.basis is a String(8) column (db/mart.cds): HANA would reject a longer value, SQLite would not.
+  const checkBasis = (rows: ControlTotal[]): void => {
+    for (const row of rows) {
+      if (String(row.basis).length > 8) {
+        throw new Error(`A ${measure} control total basis is at most 8 characters: '${row.basis}'`);
+      }
+    }
+  };
+  checkBasis(expected);
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   const [alreadyStaged] = await db.run(SELECT.from(VERSIONS).columns('version').where({ measure, load_id }));
   if (alreadyStaged) throw new Error('Load has already been staged');
   const actual = await totals(load);
+  checkBasis(actual);
   const problem = differences(actual, expected, options.adjustments, options.mode, options.empty_explained === true, options.fields);
   const status = problem ? 'failed' : 'checked';
   if (problem && expected.length) {

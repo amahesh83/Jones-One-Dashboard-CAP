@@ -232,11 +232,12 @@ test('Action centre task destinations are explicit and unavailable destinations 
     ['po-overview', { focusReportHeading: true }],
   ]);
 
-  // Project margin has no registered/published report: no button and no fallback to Invoiced.
+  // Project margin has a draft report, but the forecast measure for this category is not published:
+  // no button and no fallback to Invoiced.
   await expect(panel.getByRole('button', { name: /Projects losing margin/ })).toHaveCount(0);
   await expect(panel.locator('.needs-task[data-destination=""]')).toContainText('Projects losing margin');
   await expect(panel.locator('.needs-task[data-destination=""] .needs-task-destination'))
-    .toContainText('No project margin report is registered or published yet');
+    .toContainText('Project forecast margin is not published yet; the draft Project margin report exists');
   await expect(panel.getByText(/no report action is offered/i)).toBeVisible();
   expect(await page.evaluate(() => window.__h.requests.destinations.length)).toBe(5);
 });

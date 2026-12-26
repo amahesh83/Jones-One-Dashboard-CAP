@@ -1,5 +1,5 @@
 // Information page (step 7.7): the text is the measure sheets' text, the data-as-of time is the live load's, the
-// currency policy says the EUR view is off, and every role (and only a person with access) may read it.
+// currency policy states the current Group EUR view and rate rules, and every role (and only a person with access) may read it.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { after } from 'node:test';
@@ -107,12 +107,18 @@ test('it carries no company data: a viewer with no company reads it, and the row
   assert.deepEqual(await measures('root'), all, 'every role sees the same page');
 });
 
-test('the currency policy says the EUR view is off and amounts are never added across currencies', async () => {
+test('the currency policy states the current Group EUR view and amounts are never added across company currencies', async () => {
   const policy = (await call('viewer', 'information/currencyPolicy()')).body;
-  assert.equal(policy.eur_view_on, false);
+  assert.equal(policy.eur_view_on, true);
   assert.match(policy.in_force, /never added across currencies/);
-  assert.match(policy.planned, /switched off/);
-  assert.match(policy.planned, /decision 10/);
+  assert.match(policy.in_force, /Group EUR/);
+  assert.match(policy.in_force, /chosen in Administration/);
+  assert.match(policy.planned, /Group EUR is built/);
+  assert.match(policy.planned, /currency\.eur_rate_type/);
+  assert.match(policy.planned, /missing rate is shown as missing/i);
+  assert.match(policy.planned, /Recoverable Money and Invoiced by company/);
+  assert.doesNotMatch(policy.planned, /switched off|decision 10|planned \(step 6\.12\)/i);
+  assert.ok(policy.in_force.length <= 800 && policy.planned.length <= 1200);
 });
 
 // The examples against the parity fixture: the real calculation over the reference ledger gives these exact figures.

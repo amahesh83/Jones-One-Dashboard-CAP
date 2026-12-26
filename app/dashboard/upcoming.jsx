@@ -2,8 +2,8 @@
 const groups = [
   ['procurement', 'Procurement', [
     ['no-receipt', 'PO lines with no receipt', 'The eligible line detail and receipt evidence for this exception are not available yet.'],
-    ['po-detail', 'PO detail', 'The order-line list and its reconciliation contract are still pending.'],
-    ['open-commitment-detail', 'Open Commitment detail', 'The line-level amounts needed to explain the grouped report are not available yet.'],
+    ['po-detail', 'PO detail', 'The full purchase-order item list with description, quantity and unit of measure is not available yet. Published order-line amounts can be opened from Open Commitment and PO Overview.'],
+    ['open-commitment-detail', 'Open Commitment detail', 'Order-line amounts can be viewed from Open Commitment. Document assignments, delivery dates and receipt/invoice history actions are not wired on the page yet.'],
     ['requisitions', 'Requisitions', 'Requisition backlog and release information are not available yet.'],
     ['delivery-performance', 'Delivery performance', 'The schedule-line measures needed for this view are not available yet.'],
     ['contracts', 'Contracts and renewals', 'Contract utilisation and renewal measures are not available yet.'],
@@ -31,7 +31,7 @@ const groups = [
     ['capex-opex', 'CAPEX / OPEX', 'The approved mapping and measures are not available yet.'],
     ['accruals', 'Accruals', 'The accrual rule and candidate rows are not available yet.'],
     ['month-end', 'Month-end close', 'The close measures and supporting evidence are not available yet.'],
-    ['eur-group', 'EUR group view', 'The approved exchange-rate evidence and group conversion service are still pending.'],
+    ['eur-group', 'EUR group view on every report', 'Group EUR is available on the reports that have an EUR view. Reports without one, such as Recoverable money and Invoiced by company, still show their own currencies only.'],
   ]],
   ['operations', 'Operations', [
     ['process-health', 'Process health', 'The stage measures needed for process health are not available yet.'],

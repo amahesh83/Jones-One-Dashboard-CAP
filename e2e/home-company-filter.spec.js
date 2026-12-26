@@ -76,7 +76,7 @@ const home = (page) => page.getByRole('region', { name: 'Home', exact: true });
 const dialog = (page, name) => page.getByRole('dialog', { name });
 
 async function openNewHomeAll(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await expect(page.getByRole('heading', { name: 'No company chosen' })).toBeVisible();
   await home(page).getByRole('button', { name: 'Show all companies' }).click();
   await expect(page.locator('[data-figure="invoiced"]')).not.toHaveAttribute('data-state', 'loading');

@@ -114,7 +114,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(filterDialog).toHaveCount(0);
   await expect(editFilters).toBeFocused();
   await expect(filterBar).toContainText('S001');
-  await expect(filterBar).toContainText('All dates');
+  await expect(filterBar.getByRole('button', { name: 'Period: All dates', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Expand Finance & Payables reports' }).click();
   const scopeButton = page.locator('.scope-summary');
   const scopePopover = page.getByRole('dialog', { name: 'Report scope' });

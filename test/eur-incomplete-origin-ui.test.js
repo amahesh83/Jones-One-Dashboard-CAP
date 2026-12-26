@@ -7,6 +7,7 @@ import {
   originEurProbeUrl, originEurRateNote, readOriginEur,
 } from '../app/dashboard/incomplete-origin-eur.js';
 import { supportsEur } from '../app/dashboard/eur-choice.js';
+import { parseHash } from '../app/dashboard/router.js';
 
 test('EUR URLs name GroupsEur, pin coverage version and shown rate type, and never ask for row keys', () => {
   const url = originEurGroupsUrl('S001,S002', 200, 17, 'EURX');
@@ -88,7 +89,7 @@ test('the reader takes Coverage first, pins GroupsEur to its version, and keeps 
 
 test('the Action centre, Compare, the default Home and business-area routes support the EUR address; other areas do not', () => {
   assert.equal(supportsEur({ name: 'home' }), true);
-  assert.equal(supportsEur({ name: 'home-next' }), true);
+  assert.equal(supportsEur(parseHash('#/home-next')), true);
   assert.equal(supportsEur({ name: 'home-classic' }), false);
   assert.equal(supportsEur({ name: 'needs' }), true);
   assert.equal(supportsEur({ name: 'compare' }), true);

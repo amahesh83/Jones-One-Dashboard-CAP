@@ -10,11 +10,10 @@ export const EUR_PAGES = Object.freeze([
 export const EUR_AREAS = Object.freeze(['procurement', 'payables', 'projects', 'suppliers', 'group-finance']);
 
 // The routes that show Group EUR figures: registered reports in EUR_PAGES, Compare, the new Home
-// (default #/home, and its legacy #/home-next alias), the Action centre and the business-area
-// dashboards in EUR_AREAS. The old Home at #/home-classic never showed Group EUR.
+// (route name home; #/home and the legacy #/home-next alias both parse to it), the Action centre
+// and the business-area dashboards in EUR_AREAS. The old Home at #/home-classic never showed Group EUR.
 export const supportsEur = (route, pageId = null) =>
   route?.name === 'home'
-  || route?.name === 'home-next'
   || route?.name === 'compare'
   || route?.name === 'needs'
   || (route?.name === 'area' && EUR_AREAS.includes(route?.id))

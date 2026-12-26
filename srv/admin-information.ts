@@ -10,7 +10,7 @@ export const SHEET_MEASURE: Record<string, string> = {
   'down-payment-chains': 'down-payment-chains', 'fiscal-periods': 'fiscal-periods', invoiced: 'invoiced',
   lifecycle: 'lifecycle', 'open-commitment': 'open-commitment', paid: 'paid', 'payables-ageing': 'payables-ageing',
   'incomplete-origin': 'incomplete-origin', intercompany: 'intercompany', people: 'people',
-  'po-counts': 'po-counts', received: 'received', timing: 'invoice-timing',
+  'po-counts': 'po-counts', 'project-costs': 'project-costs', received: 'received', timing: 'invoice-timing',
 };
 
 export interface MeasureInfo {

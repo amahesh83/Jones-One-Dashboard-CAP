@@ -98,6 +98,10 @@ service IntercompanyService {
     published_at         : Timestamp;
     account_list_changed : Boolean;   // the list was changed since this report was built
     partner_list_changed : Boolean;   // the group partner list was changed since this report was built
+    // The document types of migration entries: the list this report was built with (empty: none; null: not
+    // recorded), and whether the setting was changed since.
+    migration_list_version : String(16);
+    migration_list_changed : Boolean;
     outside              : many Amount; // invoices the partner list takes out, company currency
     account_groups_set   : Boolean;   // false: no account group was used as a sign of a group company
     companies            : many String(4);

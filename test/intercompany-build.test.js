@@ -8,6 +8,7 @@ import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 import { stagePaid } from '../srv/paid-publish.ts';
 import { intercompanyTotals, stageIntercompany } from '../srv/intercompany-publish.ts';
 import { partnerListVersion, replacePartnerList } from '../srv/intercompany-partner-list.ts';
+import { migrationListVersion } from '../srv/intercompany-list-store.ts';
 
 const model = await cds.load('db');
 const { SELECT, INSERT } = cds.ql;
@@ -118,6 +119,27 @@ test('the account list in the app names the natures, its version is kept, and on
   assert.equal(built.account_list_version, listVersion(['400000', '600000'].map((account) =>
     ({ chart: 'CHRT', account: account.padStart(10, '0'), nature: 'GOODS_SERVICES', direction: '', state: 'CONFIRMED' }))));
   assert.equal(Boolean(built.account_groups_set), false); // none was configured for this build
+});
+
+test('the migration document types are the admin setting, read at each build, and the report keeps their version', async () => {
+  const built = async (types) => {
+    const db = await database();
+    if (types) {
+      await db.run(INSERT.into('jod.settings.Values').entries({
+        name: 'intercompany.migration_document_types', value: JSON.stringify(types), changed_by: 'admin',
+        changed_at: new Date().toISOString(),
+      }));
+    }
+    await buildIntercompany(db, load_id);
+    const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id, nature: 'MIGRATION' }));
+    const [build] = await db.run(SELECT.from('jod.core.IntercompanyBuilds').where({ load_id }));
+    return [lines.map((line) => line.document_number).sort(), build.migration_list_version];
+  };
+  // Nothing set: ZZ, which no made-up document has.
+  assert.deepEqual(await built(null), [[], migrationListVersion(['ZZ'])]);
+  // The sales invoice is the only document of type DR.
+  assert.deepEqual(await built(['DR']), [['1800000001'], migrationListVersion(['DR'])]);
+  assert.deepEqual(await built([]), [[], '']);
 });
 
 test('every supplier and customer line reaches the calculation with its number, group company or not', async () => {

@@ -77,7 +77,7 @@ test('the load copies the new tables, and line text only for documents of group 
   const result = await loadFromSource(db, { listSize: 2 });
   assert.equal(result.status, 'complete', result.problem);
   const load = result.load_id;
-  assert.equal(PLANNER_VERSION, 5);
+  assert.equal(PLANNER_VERSION, 6);
   assert.deepEqual(await column(db, 'BSEG_TEXT', load, 'BELNR', 'BUZEI'), ['1000000001', '1000000002', '1000000003', '1400000001', '1400000002', '1400000004']
     .flatMap((belnr) => [`${belnr}/001`, `${belnr}/002`]));
   assert.deepEqual(await column(db, 'BSEG_TEXT', load, 'SGTXT'), (await column(db, 'BSEG_TEXT', load, 'BELNR', 'BUZEI'))
@@ -201,6 +201,7 @@ test('the check before the load says yes or no for each new table, and only a ne
   await personTables(db);
   await put(db, 'SRC_AUSP', { MANDT: '100', OBJEK: 'V' });
   await put(db, 'SRC_USR21', { MANDT: M, BNAME: 'USER_A' });
+  for (const table of ['PROJ', 'PRPS', 'RPSCO', 'SETHEADER', 'SETHEADERT', 'SETNODE', 'SETLEAF', 'CSKU']) await put(db, `SRC_${table}`, { MANDT: M });
   const asked = [];
   const run = db.run.bind(db);
   db.run = (sql, ...rest) => { if (typeof sql === 'string') asked.push(sql); return run(sql, ...rest); };
@@ -208,7 +209,7 @@ test('the check before the load says yes or no for each new table, and only a ne
   db.run = run;
   assert.equal(asked.length, all.lines.length);
   assert.ok(asked.every((sql) => /^SELECT \w+ AS c FROM \S+ WHERE \w+ = \? LIMIT 1$/.test(sql)), 'one row at most from each table');
-  assert.deepEqual(all, { ready: true, lines: ['CABN yes', 'AUSP yes', 'KNA1 yes', 'SKAT yes', 'TCURR yes', 'TCURV yes', 'USR21 yes', 'ADR6 no'] });
+  assert.deepEqual(all, { ready: true, lines: ['CABN yes', 'AUSP yes', 'KNA1 yes', 'SKAT yes', 'TCURR yes', 'TCURV yes', 'PROJ yes', 'PRPS yes', 'RPSCO yes', 'SETHEADER yes', 'SETHEADERT yes', 'SETNODE yes', 'SETLEAF yes', 'CSKU yes', 'USR21 yes', 'ADR6 no'] });
   await db.run('DROP TABLE SRC_SKAT');
   const missing = await checkNewTables(db);
   assert.equal(missing.ready, false);

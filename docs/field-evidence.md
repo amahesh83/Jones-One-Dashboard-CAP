@@ -442,3 +442,19 @@ repository fields and recorded evidence, reused as they are.
 | `BKPF-BLDAT` | Recalled only (`docs/field-evidence.md:412`) | not used | Supplier invoice date not used because evidence is only recalled |
 | `ZFBDT`, `ZTERM`, `ZLSPR` | Exist in SAP/pilot copy but not in RAW (`docs/field-evidence.md:354`) | not loaded | Not used; no due-date or payment-block claim |
 
+## Project cost load, planner version 6 (2026-12-25)
+
+This change did not read SAP. "Reported" means: named by a read-only SAP check reported to the builder on 25 December
+2026. "Recalled" means: a standard SAP name from memory, not yet checked in this system. The loader compares every
+column with the source before it copies anything, as for version 5.
+
+| Table | Loaded fields | Load scope | Proves `exists` |
+|---|---|---|---|
+| `PROJ` | `MANDT`, `PSPNR`, `PSPID`, `POST1`, `OBJNR`, `VBUKR` | Whole table by client | Reported |
+| `PRPS` | `MANDT`, `PSPNR`, `POSID`, `POST1`, `OBJNR`, `PSPHI`, `PBUKR`, `STUFE`; `BELKZ`, `FAKKZ`, `LOEVM` (optional) | Whole table by client | Reported; the three indicators recalled |
+| `RPSCO` | `MANDT`, `OBJNR`, `LEDNR`, `WRTTP`, `TRGKZ`, `GJAHR`, `ACPOS`, `VORGA`, `VERSN`, `ABKAT`, `GEBER`, `TWAER`, `PERBL`, `BELTP`, `WLP00`-`WLP16`, `WTP00`-`WTP16` | WBS elements, ledger 0001, version 000, value types 04, 21, 22: the load year, and every earlier year (none later) of the projects active in it | Reported (key flags not checked) |
+| `SETHEADER`, `SETHEADERT`, `SETNODE`, `SETLEAF` | Key, `SETTYPE`; `DESCRIPT`; the subordinate set; `VALSIGN`, `VALOPTION`, `VALFROM`, `VALTO`, `SEQNR` | Set class 0102, by client | Reported |
+| `CSKU` | `MANDT`, `SPRAS`, `KTOPL`, `KSTAR`, `KTEXT`; `LTEXT` (optional) | English, charts of accounts of the loaded companies | Reported |
+
+How `RPSCO-ACPOS` matches a cost element is not proved for every project; the reports must allow for a value without
+the leading zeros that `CSKU` and the set ranges may carry.

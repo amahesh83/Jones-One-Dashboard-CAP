@@ -5,12 +5,13 @@
 // file directly. Money is an exact decimal string from the service and is
 // never parsed through Number, added or converted here. A "total" is only ever
 // a string the server returned for an explicit scope and grain; the browser
-// never sums company rows. Document and local bases stay separate and Group
-// EUR is unavailable until an approved server conversion contract exists.
+// never sums company rows. Document and local bases stay separate; Group
+// EUR is converted by the server where a report has it, and is never
+// converted or combined in the browser.
 
 export const GROUP_EUR = Object.freeze({
-  code: 'GROUP_EUR_UNAVAILABLE',
-  reason: 'Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined in the browser.',
+  code: 'GROUP_EUR_SERVER_CONVERTED',
+  reason: 'Group EUR is converted by the server where a report has it; amounts are never converted or combined in the browser.',
 });
 
 export const MONEY_BASES = Object.freeze(['DOCUMENT', 'LOCAL']);

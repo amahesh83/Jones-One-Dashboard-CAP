@@ -338,9 +338,9 @@ export function FinancialTable({
 
 const DEFAULT_CURRENCY_OPTIONS = Object.freeze([
   { value: 'company', label: 'Company currency' },
-  { value: 'eur', label: 'EUR (unavailable)', disabled: true },
+  { value: 'eur', label: 'Group EUR (not on this page)', disabled: true },
 ]);
-const DEFAULT_EUR_EXPLANATION = 'Group EUR unavailable: no approved conversion contract; company currencies are never combined.';
+const DEFAULT_EUR_EXPLANATION = 'Group EUR is not shown on this page; amounts stay in each company\'s own currency and are never converted or combined.';
 
 // Filter bar presentation. The applied summary always shows the applied scope
 // once; a draft is rendered separately and never replaces it. An empty draft
@@ -448,6 +448,6 @@ export function FilterBar({
 
 function currencyLabelForDraft(currency) {
   if (currency === 'document') return 'Document currency';
-  if (currency === 'eur') return 'Group EUR (unavailable)';
+  if (currency === 'eur') return 'Group EUR';
   return 'Company currency';
 }

@@ -868,7 +868,7 @@ export function scopeSummaryLabel(companies) {
 
 export function currencySummaryLabel({ currency = 'company', iso = '', currencyCount = null } = {}) {
   if (currency === 'document') return 'Document currency';
-  if (currency === 'eur') return 'Group EUR (unavailable)';
+  if (currency === 'eur') return 'Group EUR';
   if (Number.isInteger(currencyCount) && currencyCount > 1) {
     return `Company currencies · ${currencyCount} currencies kept separate`;
   }

@@ -297,7 +297,8 @@ test('Overview default, single, multi and All scopes keep layout and scope evide
       const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
       await expect(appliedScope).toContainText(scope.scopeText);
       await expect(appliedScope).toContainText(scope.currencyText);
-      await expect(appliedScope).toContainText('Group EUR unavailable');
+      await expect(appliedScope).toContainText('Group EUR is not shown on this page');
+      await expect(appliedScope).not.toContainText('Group EUR unavailable');
     }
     for (const viewport of VIEWPORTS) {
       await assertLayout(

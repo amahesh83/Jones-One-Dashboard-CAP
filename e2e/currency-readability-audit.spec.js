@@ -94,7 +94,9 @@ test('Home filter keeps company-code currency, offers no Group EUR conversion an
   await expect(appliedScope).toContainText('Period');
   await expect(appliedScope).toContainText('All dates');
   await expect(home).toContainText('Period All dates · Project forecast as-of: not published · Company code currency only');
-  await expect(appliedScope).toContainText('Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.');
+  await expect(appliedScope).toContainText('Group EUR is not shown on this page; amounts stay in each company\'s own currency and are never converted or combined.');
+  await expect(appliedScope).not.toContainText('Group EUR unavailable');
+  await expect(appliedScope).not.toContainText(/no approved conversion contract/i);
 
   await financeRegion(page).getByRole('button', { name: 'How totals work' }).click();
   const help = page.getByRole('dialog', { name: 'Which currency am I seeing?' });

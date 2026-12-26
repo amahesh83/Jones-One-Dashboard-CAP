@@ -400,7 +400,7 @@ test('filter helpers never equate an empty selection with All companies', () => 
   assert.equal(currencySummaryLabel({ currency: 'company', currencyCount: 1, iso: 'EUR' }), 'Company currency · EUR');
   assert.equal(currencySummaryLabel({ currency: 'company', iso: 'EUR' }), 'Company currency · EUR');
   assert.equal(currencySummaryLabel({ currency: 'document' }), 'Document currency');
-  assert.equal(currencySummaryLabel({ currency: 'eur' }), 'Group EUR (unavailable)');
+  assert.equal(currencySummaryLabel({ currency: 'eur' }), 'Group EUR');
 
   assert.equal(
     reportingSummaryLabel({ count: 5, total: 6, measure: 'Invoice lines', currencyCount: 3 }),
@@ -653,11 +653,12 @@ test('FilterBar renders applied summary once, partial warning, EUR explanation a
   assert.match(bar, /5 of 6 companies reporting · Invoice lines · 3 currencies/);
   assert.match(bar, /1 company has missing data/);
   assert.match(bar, /Review coverage/);
-  assert.match(bar, /EUR \(unavailable\)/);
-  assert.match(bar, /Group EUR unavailable/);
+  assert.match(bar, /Group EUR \(not on this page\)/);
+  assert.match(bar, /Group EUR is not shown on this page; amounts stay in each company&#x27;s own currency and are never converted or combined\./);
+  assert.doesNotMatch(bar, /unavailable|no approved/i);
   assert.match(bar, /No companies selected/);
   assert.match(bar, /Select at least one company to apply/);
-  const optionsCount = (bar.match(/EUR \(unavailable\)/g) || []).length;
+  const optionsCount = (bar.match(/Group EUR \(not on this page\)/g) || []).length;
   assert.equal(optionsCount, 1);
 });
 

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import cds from '@sap/cds';
-import { buildRecoverableMoneyFromLoad } from '../srv/core-recoverable-money.ts';
-import { publishRecoverableMoney, stageRecoverableMoney } from '../srv/recoverable-money-publish.ts';
+import { MAX_DOCUMENTS_TEXT, buildRecoverableMoneyFromLoad } from '../srv/core-recoverable-money.ts';
+import { publishRecoverableMoney, rollbackRecoverableMoney, stageRecoverableMoney } from '../srv/recoverable-money-publish.ts';
 import { RunProblem } from '../srv/run-problems.ts';
 
 const model = await cds.load('db');
@@ -251,6 +251,39 @@ test('staging checks the stored CORE against the built publication and keeps the
   assert.equal(active.version, 1, 'the previously published version stays active');
   const versions = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'recoverable-money' }));
   assert.deepEqual(versions.map((row) => [row.version, row.status]), [[1, 'checked']]);
+
+  // A later checked version publishes through the shared pointer and rolls back one step.
+  const clean = await stageRecoverableMoney(db, secondLoad, second);
+  assert.deepEqual([clean.status, clean.version], ['checked', 2]);
+  await publishRecoverableMoney(db, clean.version);
+  let [live] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'recoverable-money' }));
+  assert.deepEqual([live.version, live.previous], [2, 1]);
+  assert.equal(await rollbackRecoverableMoney(db), 1);
+  [live] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'recoverable-money' }));
+  assert.equal(live.version, 1);
+});
+
+test('truncated document lists stop on a document boundary and keep the true count', async () => {
+  const db = await database();
+  const numbers = Array.from({ length: 100 }, (_, index) => String(2000000000 + index));
+  const load_id = await seedLoad(db, {
+    headers: numbers.map((BELNR) => ({ BELNR, BUDAT: '20250115', XBLNR: 'LONG-1' })),
+    open: numbers.map((BELNR) => ({ BELNR, WRBTR: '100.00' })),
+  });
+  const publication = await buildRecoverableMoneyFromLoad(db, load_id, { as_of: AS_OF });
+  const [row] = publication.duplicates;
+  assert.equal(row.document_count, numbers.length);
+  assert.equal(row.duplicate_amount, '9900.00');
+  assert.equal(row.documents_truncated, true);
+  assert.ok(row.documents.length <= MAX_DOCUMENTS_TEXT, 'stored list stays inside the CORE width');
+  const listed = row.documents.split(' ');
+  const expected = numbers.map((BELNR) => `2025${BELNR}`);
+  assert.ok(listed.length > 0 && listed.length < expected.length);
+  assert.deepEqual(listed, expected.slice(0, listed.length), 'every listed key is a complete document number in order');
+  assert.ok(listed.every((key) => /^2025\d{10}$/.test(key)), 'no key is cut in half');
+  assert.ok(row.documents.length + 1 + expected[listed.length].length > MAX_DOCUMENTS_TEXT,
+    'the next complete key would not fit, so the cut is on a boundary before the limit');
+  assert.equal(publication.coverage[0].duplicate_documents, numbers.length, 'coverage counts all documents, not only the listed ones');
 });
 
 test('malformed source rows and invalid key dates refuse with named problems', async () => {

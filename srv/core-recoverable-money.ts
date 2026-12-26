@@ -161,6 +161,15 @@ function addCount(counts: Map<string, number>, company: string): void {
   counts.set(company, (counts.get(company) ?? 0) + 1);
 }
 
+/** Join document keys, truncating on a space separator so no document number is cut in half; the flag still says the full count. */
+function documentsList(keys: string[], max = MAX_DOCUMENTS_TEXT): { documents: string; documents_truncated: boolean } {
+  const joined = keys.join(' ');
+  if (joined.length <= max) return { documents: joined, documents_truncated: false };
+  const boundary = joined.lastIndexOf(' ', max);
+  // A single key longer than the whole limit leaves no complete key; never return a partial number.
+  return { documents: boundary > 0 ? joined.slice(0, boundary) : '', documents_truncated: true };
+}
+
 type DocumentAggregate = {
   headerKey: string;
   company_code: string;
@@ -471,8 +480,7 @@ export async function buildRecoverableMoneyFromLoad(
     const companyCoverage = coverageOf(cluster.company_code);
     companyCoverage.duplicate_groups += 1;
     companyCoverage.duplicate_documents += cluster.docs.length;
-    const joined = cluster.docs.map((doc) => doc.document_key).join(' ');
-    const truncated = joined.length > MAX_DOCUMENTS_TEXT;
+    const listed = documentsList(cluster.docs.map((doc) => doc.document_key));
     return {
       company_code: cluster.company_code, group_no: groupNo, supplier_id: cluster.supplier_id,
       invoice_reference: cluster.invoice_reference, currency: cluster.currency,
@@ -480,8 +488,8 @@ export async function buildRecoverableMoneyFromLoad(
       document_count: cluster.docs.length,
       first_posting_date: cluster.docs[0]!.posting_date,
       last_posting_date: cluster.docs[cluster.docs.length - 1]!.posting_date,
-      documents: truncated ? joined.slice(0, MAX_DOCUMENTS_TEXT) : joined,
-      documents_truncated: truncated,
+      documents: listed.documents,
+      documents_truncated: listed.documents_truncated,
     };
   });
 

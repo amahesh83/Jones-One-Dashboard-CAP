@@ -132,11 +132,13 @@ test('ready publication shows possible-only labels, server totals by currency, c
   await expect(panel.getByText(/1 possible duplicate group/)).toBeVisible();
   await expect(panel.getByText(/Server totals by company, category and document currency; currencies are never added together/i)).toBeVisible();
 
+  await expect(panel.getByText(/Rows counted are duplicate candidate groups for possible duplicates and individual items for credits and advances/i)).toBeVisible();
   const totalsTable = panel.getByRole('region', { name: 'Possible recoverable amounts totals table' });
-  await expect(totalsTable.getByRole('row', { name: /S001.*Possible duplicate supplier invoices.*EUR.*1.*125\.50/ })).toBeVisible();
-  await expect(totalsTable.getByRole('row', { name: /S001.*Possible unused supplier credits.*EUR.*1.*40\.25/ })).toBeVisible();
-  await expect(totalsTable.getByRole('row', { name: /S001.*Possible unused supplier advances.*EUR.*1.*100\.00/ })).toBeVisible();
-  await expect(totalsTable.getByRole('row', { name: /S002.*Possible unused supplier advances.*JPY.*1.*1,200/ })).toBeVisible();
+  await expect(totalsTable.getByRole('columnheader', { name: 'Rows counted' })).toBeVisible();
+  await expect(totalsTable.getByRole('row', { name: /S001.*Possible duplicate supplier invoices.*EUR.*Duplicate groups: 1.*125\.50/ })).toBeVisible();
+  await expect(totalsTable.getByRole('row', { name: /S001.*Possible unused supplier credits.*EUR.*Credit items: 1.*40\.25/ })).toBeVisible();
+  await expect(totalsTable.getByRole('row', { name: /S001.*Possible unused supplier advances.*EUR.*Advance items: 1.*100\.00/ })).toBeVisible();
+  await expect(totalsTable.getByRole('row', { name: /S002.*Possible unused supplier advances.*JPY.*Advance items: 1.*1,200/ })).toBeVisible();
 
   const duplicateTable = panel.getByRole('region', { name: 'Possible duplicate supplier invoices table' });
   await expect(duplicateTable.getByRole('row', { name: /S001.*V0001.*INV-100.*EUR.*125\.50.*125\.50.*2.*10 Jan 2025 to 20 Jan 2025.*20251000000001 20251000000002/ })).toBeVisible();

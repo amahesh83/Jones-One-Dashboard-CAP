@@ -19,6 +19,18 @@ export function categoryLabel(category) {
   return CATEGORY_LABELS[category] ?? String(category ?? 'Not available');
 }
 
+// What each server total's item_count actually counts: one listed row per duplicate candidate group, or per
+// credit/advance item. Naming the counted row keeps the totals table label unambiguous.
+export const COUNT_LABELS = Object.freeze({
+  DUPLICATE: 'Duplicate groups',
+  CREDIT: 'Credit items',
+  ADVANCE: 'Advance items',
+});
+
+export function countLabel(category) {
+  return COUNT_LABELS[category] ?? 'Rows counted';
+}
+
 export function valueText(value) {
   return value === null || value === undefined || value === '' ? 'Not available' : String(value);
 }

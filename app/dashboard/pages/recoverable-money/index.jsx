@@ -11,7 +11,7 @@ import { usePinned } from '../../use-pinned.js';
 import styles from './styles.js';
 import {
   CURRENCY_NOTE, NO_EUR_NOTE, POSSIBLE_LABEL, POSSIBLE_NOTE,
-  asOfText, categoryLabel, documentsText, failureInfo, postingRange, recoverableAmount, recoverableCount, valueText,
+  asOfText, categoryLabel, countLabel, documentsText, failureInfo, postingRange, recoverableAmount, recoverableCount, valueText,
 } from './present.js';
 
 // Recoverable money (owner decision 43): one page listing possible duplicate supplier invoices and possible unused
@@ -124,12 +124,12 @@ function TotalsTable({ rows, asOf }) {
       <table className="recoverable-money-table">
         <caption className="visually-hidden">Server-side possible recoverable amounts by company, category and document currency</caption>
         <thead><tr><th scope="col">Company</th><th scope="col">Category</th><th scope="col">Currency</th>
-          <th scope="col">Candidates</th><th scope="col">Possible amount</th></tr></thead>
+          <th scope="col">Rows counted</th><th scope="col">Possible amount</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={`${row.company_code}|${row.category}|${row.currency}`}>
           <th scope="row">{valueText(row.company_code)}</th>
           <td>{categoryLabel(row.category)}</td>
           <td>{valueText(row.currency)}</td>
-          <td className="amount"><Count value={row.item_count} row={row} asOf={asOf} label="Candidates" /></td>
+          <td className="amount"><Count value={row.item_count} row={row} asOf={asOf} label={countLabel(row.category)} /></td>
           <td className="amount"><Amount value={row.amount_text} row={row} asOf={asOf} label="Possible amount" /></td>
         </tr>)}</tbody>
       </table>
@@ -306,7 +306,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         <>
           <section className="recoverable-money-section" aria-labelledby="recoverable-money-totals-heading">
             <h2 id="recoverable-money-totals-heading">Possible amounts by company, category and currency</h2>
-            <p className="recoverable-money-hint">Server-side totals of the listed possible items only. Different currencies and companies are separate and never added together. {POSSIBLE_LABEL}.</p>
+            <p className="recoverable-money-hint">Server-side totals of the listed possible items only. Different currencies and companies are separate and never added together. Rows counted are duplicate candidate groups for possible duplicates and individual items for credits and advances. {POSSIBLE_LABEL}.</p>
             {data.totals.length
               ? <TotalsTable rows={data.totals} asOf={asOf} />
               : <Empty title="No possible amounts listed" reason="No possible duplicate invoice, credit or advance total was returned for this selection. Empty rows do not establish zero." />}

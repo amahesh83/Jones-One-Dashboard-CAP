@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  CURRENCY_NOTE, NO_EUR_NOTE, POSSIBLE_LABEL, POSSIBLE_NOTE, asOfText, categoryLabel, documentsText,
+  CURRENCY_NOTE, NO_EUR_NOTE, POSSIBLE_LABEL, POSSIBLE_NOTE, asOfText, categoryLabel, countLabel, documentsText,
   failureInfo, postingRange, recoverableAmount, recoverableCount,
 } from '../app/dashboard/pages/recoverable-money/present.js';
 import { entryFor } from '../app/dashboard/registry.js';
@@ -27,6 +27,11 @@ test('possible label and notes say Finance must check and never claim a confirme
   assert.equal(categoryLabel('CREDIT'), 'Possible unused supplier credits');
   assert.equal(categoryLabel('ADVANCE'), 'Possible unused supplier advances');
   assert.equal(categoryLabel('OTHER'), 'OTHER');
+  // Item_count counts duplicate groups for DUPLICATE and individual items for CREDIT and ADVANCE: name what each count is.
+  assert.equal(countLabel('DUPLICATE'), 'Duplicate groups');
+  assert.equal(countLabel('CREDIT'), 'Credit items');
+  assert.equal(countLabel('ADVANCE'), 'Advance items');
+  assert.equal(countLabel('OTHER'), 'Rows counted');
 });
 
 test('presentation helpers keep exact document-currency amounts, never coerce money and never show missing as zero', () => {
@@ -82,6 +87,10 @@ test('delivered rows are labelled possible only, read from the service and never
   assert.match(pageSource, /question="Where might money be tied up in duplicate invoices, unused credits or advances\?"/);
   assert.ok(pageSource.includes('POSSIBLE_LABEL'));
   assert.ok(pageSource.includes('NO_EUR_NOTE'));
+  assert.ok(pageSource.includes('Rows counted'), 'the totals column names what item_count counts');
+  assert.ok(pageSource.includes('label={countLabel(row.category)}'), 'each count names its own counted row');
+  assert.doesNotMatch(pageSource, /label="Candidates"/);
+  assert.doesNotMatch(pageSource, /<th scope="col">Candidates<\/th>/);
   assert.match(pageSource, /ReportStatePanel state="loading"/);
   assert.match(pageSource, /ReportStatePanel state="unsupported" title="Export not available"/);
   assert.doesNotMatch(pageSource, /\bparseFloat\b/);

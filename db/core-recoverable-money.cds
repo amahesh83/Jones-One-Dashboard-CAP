@@ -25,7 +25,8 @@ entity RecoverableCoverage {
 }
 
 // Server-side possible amounts by company, category (DUPLICATE, CREDIT or ADVANCE) and document currency. Currencies are
-// never added together.
+// never added together. item_count counts the listed candidate rows behind each total: duplicate candidate groups for
+// DUPLICATE, and individual items for CREDIT and ADVANCE.
 entity RecoverableTotals {
   key load_id      : String(36);
   key company_code : String(4);

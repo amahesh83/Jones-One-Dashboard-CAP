@@ -35,6 +35,14 @@ async function mockProjects(page, { refuse, waiting } = {}) {
   let version = 5;
   await page.route(/\/odata\/v4\/project-costs\//, async (route) => {
     const request = route.request();
+    const path = decodeURIComponent(new URL(request.url()).pathname);
+    if (path.includes('/export')) {
+      const [, name, asked] = /\/(export[A-Za-z]+)\((.*)\)$/.exec(path);
+      const expected = Number(/expected_version=(\d+)/.exec(asked)[1]);
+      calls.push({ action: name, body: { asked, expected_version: expected } });
+      if (expected !== version) return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'Made-up change' } } });
+      return route.fulfill({ status: 200, contentType: 'text/csv', body: 'made-up file' });
+    }
     if (request.method() === 'GET') return route.fulfill({ status: 200, headers: { 'x-csrf-token': 'made-up' }, body: '{}' });
     const action = new URL(request.url()).pathname.split('/project-costs/')[1];
     const body = request.postDataJSON();
@@ -198,4 +206,35 @@ test('with Group EUR chosen, the bar says these figures are already EUR as SAP s
   await openReport(page);
   await expect(page.getByRole('note').filter({ hasText: 'These figures are in EUR as SAP stores them.' })).toBeVisible();
   await expect(page.getByText('Group EUR is not on this page yet')).toHaveCount(0);
+});
+
+test('the Exports tab downloads both files of the version it names, and reads again after a newer one', async ({ page }) => {
+  const service = await mockProjects(page);
+  await openReport(page);
+  await openHarbour(page);
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await expect(report(page).getByText('Data version 5, fiscal years to 2025.')).toBeVisible();
+  await expect(report(page).getByText('Each file covers every project of the chosen companies', { exact: false })).toBeVisible();
+  const projects = page.getByRole('group', { name: 'Export Projects' });
+  const lines = page.getByRole('group', { name: 'Export Cost and revenue lines' });
+  for (const [group, button, name] of [[projects, 'Export CSV', 'jod_project-margin_v5.csv'], [lines, 'Export Excel', 'jod_project-margin-lines_v5.xlsx']]) {
+    const download = page.waitForEvent('download');
+    await group.getByRole('button', { name: button }).click();
+    expect((await download).suggestedFilename()).toBe(name);
+  }
+  expect(service.calls.find((call) => call.action === 'exportProjectFile').body.asked).toContain("companies='S001,S002',format='csv'");
+  await accessible(page);
+  await fitsNarrow(page);
+
+  service.publish();
+  await projects.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page).getByText('The data has changed since this view was loaded.')).toBeVisible();
+  await report(page).getByRole('button', { name: 'Refresh' }).click();
+  await expect(report(page).getByText('Data version 6, fiscal years to 2025.')).toBeVisible();
+
+  // The project opened before is still open on the way back, and the newer publication is read on request.
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('button', { name: 'Back to all projects' })).toBeVisible();
+  await report(page).getByRole('button', { name: 'Refresh' }).click();
+  await expect(report(page).getByText('These are company S001’s part of the project.', { exact: false })).toBeVisible();
 });

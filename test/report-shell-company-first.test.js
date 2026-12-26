@@ -331,11 +331,11 @@ function loadShellForRender() {
     import { ReportNumber, ReportNumberProvider } from './app/dashboard/report-values.jsx';
     import { ReportStatePanel, ReportState, UnpublishedStatus } from './app/dashboard/report-status.jsx';
     import { UnpublishedState } from './app/dashboard/report-unpublished.jsx';
-    import { ReportFrame, ReportChart, ReportSegmented } from './app/dashboard/report-frame.jsx';
+    import { ReportFrame, ReportChart, ReportSegmented, ReportTitleLineContext } from './app/dashboard/report-frame.jsx';
     import { ReportRows } from './app/dashboard/report-rows.jsx';
     export {
       createElement, renderToStaticMarkup, ReportNumber, ReportNumberProvider, ReportStatePanel, ReportState,
-      UnpublishedStatus, UnpublishedState, ReportFrame, ReportChart, ReportSegmented, ReportRows,
+      UnpublishedStatus, UnpublishedState, ReportFrame, ReportChart, ReportSegmented, ReportTitleLineContext, ReportRows,
     };
   `;
   const built = buildSync({
@@ -658,6 +658,21 @@ test('ReportFrame renders allowlisted tabs, honest missing panels and non-inert 
 
   const titled = render(h(shell.ReportFrame, { ...options, title: 'Owned heading' }));
   assert.equal((titled.match(/<h1/g) || []).length, 1);
+
+  // The title sentence is a paragraph, never a heading. Under the shared shell
+  // the same definition is rendered once (by the shell), while a page-specific
+  // override still renders below the frame heading.
+  const sentence = 'One short sentence about this report.';
+  const standalone = render(h(shell.ReportFrame, { ...options, title: 'Owned heading', definition: sentence }));
+  assert.equal((standalone.match(/<h1/g) || []).length, 1);
+  assert.ok(standalone.includes('<p class="report-frame-title-definition">One short sentence about this report.</p>'));
+  const mounted = render(h(shell.ReportTitleLineContext.Provider, { value: sentence },
+    h(shell.ReportFrame, { ...options, definition: sentence })));
+  assert.ok(!mounted.includes('<p class="report-frame-title-definition">'));
+  assert.equal((mounted.match(/<h1/g) || []).length, 0);
+  const overridden = render(h(shell.ReportTitleLineContext.Provider, { value: sentence },
+    h(shell.ReportFrame, { ...options, definition: 'A page-specific override sentence.' })));
+  assert.ok(overridden.includes('<p class="report-frame-title-definition">A page-specific override sentence.</p>'));
 });
 
 test('ReportRows keeps legacy columns, loading skeleton and reserved row space', () => {

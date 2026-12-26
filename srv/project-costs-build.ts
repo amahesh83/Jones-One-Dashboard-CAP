@@ -5,6 +5,7 @@ import { lit } from '../load/plan.ts';
 import { selectQuoted } from '../load/sql.ts';
 import type { ControlTotal } from './invoiced.ts';
 import { accountKey, costGroups, shortAccount, type CostGroupSetting } from './measures/costGroups.ts';
+import { marginPercent, projectNumber } from './measures/projectFigures.ts';
 import { addDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
 
@@ -48,6 +49,14 @@ function addFigures(total: Total, line: Figures, fiscalYear: string, year: strin
     total.requisition = addDecimal(total.requisition, line.requisition);
     total.purchase_order = addDecimal(total.purchase_order, line.purchase_order);
   }
+}
+
+// Stored beside the totals, so that the report's file holds the same margin as the screen.
+function margins(total: Total): Record<string, string | null> {
+  const margin = subtractDecimal(total.revenue, total.cost);
+  const margin_year = subtractDecimal(total.revenue_year, total.cost_year);
+  return { margin: exact(margin), margin_year: exact(margin_year), margin_percent: marginPercent(margin, total.revenue),
+    margin_percent_year: marginPercent(margin_year, total.revenue_year) };
 }
 
 async function insert(db: any, entity: string, rows: unknown[]): Promise<void> {
@@ -202,6 +211,7 @@ export async function buildProjectCosts(
       load_id, company_code, project, wbs: wbs?.wbs ?? '',
       project_id: projects.get(project)?.PSPID ?? null, project_name: projects.get(project)?.POST1 ?? null,
       wbs_id: wbs?.wbs_id ?? null, wbs_name: wbs?.wbs_name ?? null,
+      project_number: projectNumber(projects.get(project)?.PSPID ?? null), ...margins(total),
       ...Object.fromEntries(Object.entries(total).map(([name, value]) => [name, exact(value as Decimal)])),
     })));
     await insert(db, 'ProjectCostElements', [...new Set([...lines.values()].map((line) => line.cost_element))].map((cost_element) => {

@@ -40,25 +40,10 @@ import { routeTabFromValue, routeTabToHashPart } from '../../report-slice.js';
 
 const SERVICE = 'odata/v4/people/';
 const PEOPLE_NOTES = notesFor('people');
-// The shared note still says "created in the selected period"; the supported
-// source basis is the PO document date (EKKO-BEDAT), explicitly not a creation
-// date, so the page states the supported basis and keeps the limitation visible.
-const PEOPLE_DEFINITION = 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind, creator classification and document currency; business classification figures are a floor and amounts stay in the document currency.';
-// Page-local override of the shared People note: the shared report-notes
-// wording still says "Creation date", which contradicts the supported PO
-// document-date basis (EKKO-BEDAT). Replace only the Date rule line here so
-// the opened calculation disclosure matches the page without editing the
-// shared notes module.
-const PEOPLE_CALCULATION = calculationLines(PEOPLE_NOTES).map((line) => (line.label === 'Date rule'
-  ? {
-    ...line,
-    text: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
-  }
-  : line));
 // What the frame says instead while the page is read in group currency EUR.
 const EUR_FRAME = {
   definition: PEOPLE_EUR_DEFINITION,
-  calculation: PEOPLE_CALCULATION.map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)),
+  calculation: calculationLines(PEOPLE_NOTES).map((line) => (line.label === 'Valuation' ? { ...line, text: PEOPLE_EUR_VALUATION } : line)),
 };
 const COVERAGE_SELECT = ['version', 'company_code', 'date_from', 'date_to', 'state', 'documents', 'unclassified_documents', 'unvalued_documents', 'reason', 'ids_shown', 'labels_shown'];
 const GROUP_SELECT = ['version', 'company_code', 'document_kind', 'classification', 'currency_code', 'amount_text', 'documents'];
@@ -715,10 +700,10 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur
         backLabel="Procurement"
         backHref="#/area/procurement"
         eyebrow="Procurement / report"
-        definition={PEOPLE_DEFINITION}
+        definition={PEOPLE_NOTES.definition}
         explanation="Orders without a counted line are included here, so there can be more orders than in PO counts."
         question="Who is creating the orders?"
-        calculation={PEOPLE_CALCULATION}
+        calculation={calculationLines(PEOPLE_NOTES)}
         {...(groupEur ? EUR_FRAME : null)}
         scopeBar={['denied', 'sign-in'].includes(failurePanel?.state) ? null : (
           <AppliedScope view={view} version={version} loaded={loaded}>

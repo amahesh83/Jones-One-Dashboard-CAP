@@ -17,6 +17,42 @@ service SettingsService {
     consumer_status : String(30); // verified, or no_active_consumer: nothing that runs reads it
   }
 
+  // The live reports in group currency EUR, for each rate type (srv/admin-eur-status.ts).
+  type EurRateType {
+    rate_type  : String(4);
+    ready      : Integer; // reports
+    incomplete : Integer; // with lines without a rate
+    failed     : Integer; // EUR held back after a check
+  }
+
+  type EurReport {
+    report    : String(20);
+    rate_type : String(4);
+    state     : String(10);
+    reason    : String(200);
+  }
+
+  type EurMissingRate {
+    rate_type   : String(4);
+    currency    : String(5);
+    reason      : String(20);
+    first_month : String(7); // of the rate date
+    last_month  : String(7);
+    first_rate  : Date;      // where the first rate is later than the date asked for
+    reports     : many String(20);
+    companies   : many String(4);
+    lines       : Integer;
+  }
+
+  type EurOverview {
+    rate_type  : String(4); // the type in use
+    rate_types : many EurRateType;
+    reports    : many EurReport;
+    missing    : many EurMissingRate;
+  }
+
+  function eurStatus() returns EurOverview;
+
   // Every setting there is, with its stored value or else the default, and the default.
   function list() returns many Setting;
 

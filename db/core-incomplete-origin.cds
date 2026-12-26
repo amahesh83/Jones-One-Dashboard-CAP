@@ -38,3 +38,18 @@ entity IncompleteOriginScope {
   key load_id      : String(36);
   key company_code : String(4);
 }
+
+// Group currency EUR (decision 37): for each company that lacks an expected origin, the EUR of its Invoiced lines added
+// up. In EUR a company is one group, whatever currencies its documents are in. A missing origin has no amount.
+entity IncompleteOriginGroupsEur {
+  key load_id            : String(36);
+  key company_code       : String(4);
+  key rate_type          : String(4);
+      metric_revision    : String(24) not null;
+      expected_origins   : String(16) not null;
+      missing_origins    : String(16) not null;
+      po_total           : Decimal(28, 6); // the converted part; null when missing or when no line has a rate
+      non_po_total       : Decimal(28, 6);
+      lines              : Integer not null;
+      lines_without_rate : Integer not null;
+}

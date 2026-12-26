@@ -200,6 +200,8 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   const mixed = types.size > 1;
   const [refreshed, setRefreshed] = useState(false);
   const triedFor = useRef(null);
+  // The sentence belongs to that refresh, so another currency or view takes it away.
+  useEffect(() => setRefreshed(false), [eur, view]);
   useEffect(() => {
     if (!mixed || triedFor.current === view) return;
     triedFor.current = view;

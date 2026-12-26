@@ -1,10 +1,12 @@
 # Incomplete invoice origin
 
-Status: **synthetic-only calculation, CORE/MART publication, read-only `IncompleteOriginService` and Action-centre/Area-page read path; not reconciled to SAP; no real-source build or run-now job; no dedicated report route or export.**
+Status: **built from a load's checked Invoiced lines by the load run, with group currency EUR; read through
+`IncompleteOriginService` by the Action centre and the area page; not yet published or reconciled on real data; no
+dedicated report route and no export.** The required origins are a working rule, to be confirmed by Finance.
 
 ## Definition
 
-For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when an origin explicitly required by Finance is absent. The required-origin setting has no default until Finance records step 0.9. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.
+For each observed DOCUMENT/LOCAL basis, company and currency group, report it only when a required origin is absent. Which origins are required is a working rule, to be confirmed by Finance: every company is expected to have invoices both with and without a purchase order. An absent origin and the combined total are `null`; an observed zero remains zero. No global or cross-currency total is produced.
 
 ## Source fields
 
@@ -23,9 +25,42 @@ For each observed DOCUMENT/LOCAL basis, company and currency group, report it on
 | R3 | If any origin required by the explicit Finance setting is absent, preserve present amounts and row keys, represent missing amounts and the combined total as null, and report missing origins. | Reference contract `backend/overview.py:91-104`; `docs/metric-definitions.md:214-220`; `tests/test_overview_api.py:69-73`. The required-origin list itself is a Finance setting, not a reference default. |
 | R4 | Do not treat an observed zero as an absent origin, and do not sum across currencies, companies or bases. | Reference `backend/overview.py:91-104`; `docs/metric-definitions.md:214-220`; `tests/test_overview_api.py:66-73` |
 
+## Working rule for the required origins (to be confirmed)
+
+Every company is expected to have invoices both with and without a purchase order. Finance has not confirmed this; it
+is set in one place, `WORKING_ORIGIN_RULE` in `srv/measures/incomplete-origin.ts`, and every publication carries the
+origins it was worked out with (`expected_origins`).
+
+## Build from a load
+
+`buildIncompleteOriginFromLoad` (`srv/core-incomplete-origin.ts`), job `incomplete-origin` in `load/run-now.ts`:
+
+- The input is the stored Invoiced lines of the load, so every sign, tax and exclusion rule is that of Invoiced, and
+  migration entries (document type ZZ) stay in as they do there.
+- It needs the checked Invoiced figure of the same load, and is rebuilt whenever Invoiced is rebuilt.
+- The companies are those with Invoiced lines. A company with no invoice at all is not listed: there is no currency to
+  list it under.
+- Stage checks: what is stored is what the lines give, and the line count and total of every company, basis and
+  currency equal those of the checked Invoiced figure, which was matched to the source's own totals. A difference fails
+  the version.
+- A later version may add a company and may not drop one, as for every measure.
+
+## Group currency EUR
+
+`GroupsEur` (decisions 37 and 38, `docs/measures/group-currency.md`): the EUR of each Invoiced line, added up. In EUR
+amounts of all currencies are added, so a company is one group: one row for each company that lacks a required origin,
+and rate type, with `po_total`, `non_po_total`, the number of lines and of lines without a rate. A missing origin has no
+amount. There is no combined total and nothing across companies, as in the other views.
+
+A company can lack an origin in one document currency (a `Groups` row on the DOCUMENT basis) and still have it in
+another; it then has no `GroupsEur` row. Before publication the sums are compared with the lines, and the companies, missing
+origins and line counts with the report's own groups in company currency (check E3, with E1, E2, E4 and E5 on the lines
+themselves); a failed check holds EUR back and company and document currency are still published. A listed company
+whose amounts add up to zero shows 0.00.
+
 ## Sign and currency basis
 
-Amounts are inherited as exact decimal strings from the canonical Invoiced calculation. DOCUMENT and LOCAL bases remain separate; currencies are never combined. This calculation does not revalue rows or apply exchange rates.
+Amounts are inherited as exact decimal strings from the canonical Invoiced calculation. DOCUMENT and LOCAL bases remain separate and their currencies are never combined. The calculation does not revalue rows or apply exchange rates; only `GroupsEur` shows converted amounts, the ones Invoiced stored.
 
 ## Parity cases
 
@@ -33,15 +68,15 @@ Amounts are inherited as exact decimal strings from the canonical Invoiced calcu
 
 ## Reconciliation test
 
-No SAP reconciliation is claimed. The synthetic publisher records the explicit company scope, preserves present origin amounts as exact decimal text and source row keys, checks source counts and signed amounts, and makes only a checked full snapshot publishable. Every declared company needs source controls; zero-population company coverage is unsupported. Successors retain the same company scope at publish time; date-bounded snapshots are refused. Finance must set the required origins before it runs. A missing setting is an error, not an inferred business rule.
+No SAP reconciliation is claimed. A real load is checked against its own checked Invoiced figure, as above. The
+synthetic publisher (`buildIncompleteOrigin`, used by the parity fixtures) records the explicit company scope, preserves
+present origin amounts as exact decimal text and source row keys, checks source counts and signed amounts, and makes only
+a checked full snapshot publishable; its successors keep the same company scope.
 
 ## Open points
 
-- Finance must record step 0.9's required-origin rule. Until then, no runtime default is supplied.
-- SAP mapping and a real-source build/run-now job are not implemented: the synthetic build and
-  publisher refuse non-synthetic loads (`srv/core-incomplete-origin.ts`,
-  `srv/incomplete-origin-publish.ts`), and `incomplete-origin` is not in `load/run-now.ts` `JOBS`.
-- The read-only service and UI read path exist (`srv/incomplete-origin-service.cds/.ts` projections
-  `Coverage` and `Groups`; Action centre `app/dashboard/needs.jsx`; area page reads in
-  `app/dashboard/area-page.jsx`). There is no export function and no separate unresolved-origin
-  report route; Action centre and the area page are the read destinations.
+- Finance to confirm the working rule for the required origins.
+- Not yet run on real data.
+- There is no export function and no separate unresolved-origin report route; the Action centre
+  (`app/dashboard/needs.jsx`) and the area page (`app/dashboard/area-page.jsx`) are the read destinations, and neither
+  reads `GroupsEur` yet.

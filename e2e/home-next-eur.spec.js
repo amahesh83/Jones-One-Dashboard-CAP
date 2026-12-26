@@ -102,6 +102,12 @@ test('figures at two rate types are read again and never shown together', async 
   await expect(home(page).getByText('The EUR rate type was changed to M. Figures were refreshed.')).toBeVisible();
   await expect(figure(page, 'invoiced')).toContainText('EUR, rate type M, translation date');
   await expect(home(page)).not.toContainText('rate type EURX');
+  // The sentence is about that refresh: it does not come back after another choice.
+  await currency(page).getByRole('button', { name: 'Company currency' }).click();
+  await expect(figure(page, 'invoiced')).toContainText('2 currencies');
+  await currency(page).getByRole('button', { name: 'Group EUR' }).click();
+  await expect(figure(page, 'invoiced')).toContainText('EUR, rate type M, translation date');
+  await expect(home(page)).not.toContainText('The EUR rate type was changed');
 });
 
 test('choosing company currency again brings the company figures back', async ({ page }) => {

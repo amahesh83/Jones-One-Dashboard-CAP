@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  COMMITMENT_NAME, DRAFT_NOTE, GROUP_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes,
+  COMMITMENT_NAME, DRAFT_NOTE, FILES, GROUP_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes,
   partNote, percentText, periodNames,
 } from '../app/dashboard/pages/project-costs/logic.js';
 
@@ -25,6 +25,14 @@ test('the screen says which projects are listed and which figures are not includ
   assert.deepEqual(Object.values(costHeadings('2025')), ['Actual cost, to end of 2025', 'Actual cost, 2025',
     'Requisitions, dated up to 2025', 'Purchase orders, dated up to 2025']);
   assert.doesNotMatch(page, /label=\{key\}/, 'no amount is read out with a field name');
+});
+
+test('the two files are those the service makes', () => {
+  const service = readFileSync(new URL('../srv/project-costs-service.cds', import.meta.url), 'utf8');
+  for (const file of FILES) {
+    assert.match(service, new RegExp(`function ${file.call}\\(`));
+    assert.ok(service.includes(`'${file.file.slice(4)}'`), file.file);
+  }
 });
 
 test('a project without revenue says so instead of showing a percentage', () => {

@@ -29,6 +29,14 @@ export const activityNote = (year) => `Projects with activity in ${year}: those 
 export const costHeadings = (year) => ({ cost: `Actual cost, to end of ${year}`, cost_year: `Actual cost, ${year}`,
   requisition: `Requisitions, dated up to ${year}`, purchase_order: `Purchase orders, dated up to ${year}` });
 export const LINE_HEADINGS = { net: 'Net', received: 'Received', invoiced: 'Invoiced', open: 'Open' };
+export const EXPORT_NOTE = 'Each file covers every project of the chosen companies, not only those a search or a page shows. '
+  + 'Names are in a file only for roles that may see names.';
+/** The two files: the call that makes each, and the start of its name. */
+export const FILES = [
+  { call: 'exportProjectFile', file: 'jod_project-margin', label: 'Projects', note: 'One row per project and company, with the figures of the list.' },
+  { call: 'exportLineFile', file: 'jod_project-margin-lines', label: 'Cost and revenue lines',
+    note: 'One row per WBS element, cost element and fiscal year.' },
+];
 export const CURRENCY_NOTE = 'EUR as SAP stores it for each posting. The exchange rate setting of this app does not apply.';
 export const LINES_TITLE = (year) => `Order lines dated ${year} for this WBS element`;
 export const LINES_NOTE = 'These do not add up to the project’s figures: cost also comes from labour, invoices without an order '

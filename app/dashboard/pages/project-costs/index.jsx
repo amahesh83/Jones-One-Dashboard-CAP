@@ -1,15 +1,17 @@
 // The draft project margin report: the projects of the chosen companies, one project's WBS elements and cost, and the
 // order lines of one element. Every figure is the service's own text; nothing is added up, rounded or converted here.
 import { useCallback, useEffect, useState } from 'react';
-import { actionWithCsrf } from '../../api.js';
+import { actionWithCsrf, request, save, text } from '../../api.js';
 import { ReportFrame } from '../../report-frame.jsx';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { ReportNumber } from '../../report-values.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
+import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
+import { useExportRun } from '../../export-run.jsx';
 import { isUnpublishedFailure, isVersionChangedFailure } from '../../service-state.js';
 import { panelStateForFailure } from '../po-overview/procurement-cf.js';
 import {
-  COMMITMENT_NAME, CURRENCY_NOTE, DRAFT_NOTE, GROUP_NOTE, LINE_HEADINGS, LINES_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, ORDERS,
+  COMMITMENT_NAME, CURRENCY_NOTE, DRAFT_NOTE, EXPORT_NOTE, FILES, GROUP_NOTE, LINE_HEADINGS, LINES_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, ORDERS,
   SERVICE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes, partNote,
   percentText, periodNames,
 } from './logic.js';
@@ -331,25 +333,72 @@ function ProjectList({ companies, asked, onAsked, onOpen }) {
   );
 }
 
-const NOTES = notesFor('project-costs');
+// The files are made by the server, of the version named here; a newer one is refused until this is read again.
+function Exports({ companies }) {
+  const [state, retry] = useAction('projects', { companies });
+  const exporting = useExportRun();
+  const [failure, setFailure] = useState(null);
+  const again = () => { setFailure(null); retry(); };
+  if (state.status === 'loading') return <ReportStatePanel state="loading" />;
+  if (state.status === 'error') return <Failure error={state.error} onRetry={again} onRefresh={again} subject="Exports" />;
+  const { version, fiscal_year: year } = state.body;
+  async function download(file, format) {
+    setFailure(null);
+    try {
+      const response = await request(`${SERVICE}${file.call}(companies=${text(companies)},format='${format}',expected_version=${version})`);
+      await save(response, `${file.file}_v${version}.${format}`);
+    } catch (error) {
+      if (isExportBusy(error)) throw error;
+      setFailure(error);
+    }
+  }
+  return (
+    <section className="project-costs-section">
+      <h2>Exports</h2>
+      <p className="project-costs-note">{EXPORT_NOTE} {EXPORT_LIMIT_TEXT}</p>
+      <p className="project-costs-note">Data version {version}, fiscal years to {year}.</p>
+      {failure && <Failure error={failure} onRetry={() => setFailure(null)} onRefresh={again} subject="The export" />}
+      {FILES.map((file) => (
+        <div key={file.call} role="group" aria-label={`Export ${file.label}`}>
+          <h3>{file.label}</h3>
+          <p className="project-costs-note">{file.note}</p>
+          <div className="project-costs-pager">
+            {[['csv', 'CSV'], ['xlsx', 'Excel']].map(([format, name]) => (
+              <button key={format} type="button" className="button" disabled={exporting.running([file.call, format])}
+                onClick={() => exporting.run([file.call, format], () => download(file, format))}>Export {name}</button>
+            ))}
+          </div>
+        </div>
+      ))}
+      {exporting.status}
+    </section>
+  );
+}
 
-// What is being looked at. It starts again when other companies are chosen.
-function Projects({ companies }) {
-  const [asked, setAsked] = useState({ search: '', order_by: 'PROJECT', marker: '' });
-  const [open, setOpen] = useState(null);
-  return open
-    ? <ProjectDetail {...open} onBack={() => setOpen(null)} />
-    : <ProjectList companies={companies} asked={asked} onAsked={setAsked} onOpen={setOpen} />;
+const NOTES = notesFor('project-costs');
+const FIRST = { search: '', order_by: 'PROJECT', marker: '' };
+
+// What is being looked at, kept while another tab is shown. It starts again when other companies are chosen.
+function useLook(companies) {
+  const [look, setLook] = useState({ companies, asked: FIRST, open: null });
+  const current = look.companies === companies ? look : { companies, asked: FIRST, open: null };
+  return [current, (change) => setLook({ ...current, ...change })];
 }
 
 function Page({ view }) {
+  const companies = view ? String(view.companies) : '';
+  const [look, setLook] = useLook(companies);
+  const choose = <ReportStatePanel state="empty" title="No companies chosen" reason="Choose your companies to see their projects." />;
   const content = (
     <>
       <p className="project-costs-draft" role="note">{DRAFT_NOTE} {GROUP_NOTE}</p>
       <p className="project-costs-note">{NOT_INCLUDED_NOTE}</p>
       <p className="project-costs-note">{CURRENCY_NOTE} The date range of the dashboard does not apply.</p>
-      {!view && <ReportStatePanel state="empty" title="No companies chosen" reason="Choose your companies to see their projects." />}
-      {view && <Projects key={String(view.companies)} companies={view.companies} />}
+      {!view && choose}
+      {view && (look.open
+        ? <ProjectDetail key={companies} {...look.open} onBack={() => setLook({ open: null })} />
+        : <ProjectList key={companies} companies={view.companies} asked={look.asked} onAsked={(asked) => setLook({ asked })}
+          onOpen={(open) => setLook({ open })} />)}
     </>
   );
   return (
@@ -361,8 +410,9 @@ function Page({ view }) {
         definition={NOTES.definition}
         question="Which projects are losing margin?"
         calculation={calculationLines(NOTES)}
-        tabs={['overview']}
+        tabs={['overview', 'exports']}
         overview={content}
+        exports={view ? <Exports key={companies} companies={view.companies} /> : choose}
         footNote="Source: published project figures · Draft, not reconciled to SAP · Read only"
       />
     </div>

@@ -84,14 +84,32 @@ test('lines keep the year, and totals run to the end of the load year with the y
   assert.deepEqual(money(project, 'requisition', 'purchase_order'), [7, 1029]);
   const older = await rows(db, 'ProjectCostLines', { fiscal_year: '2024', wbs: '00000011', cost_element: '100000' });
   assert.deepEqual(older.map((line) => money(line, 'purchase_order', 'cost')), [[999, 0]], 'the line keeps its year');
+  assert.deepEqual([Number(project.margin), Number(project.margin_year), project.margin_percent, project.margin_percent_year],
+    [404.82, 304.72, '33.7', '30.5']);
   const other = totals.find((t) => t.project === '00000002' && t.wbs === '');
   assert.deepEqual(money(other, 'revenue', 'cost', 'purchase_order'), [0, 0, 12]);
+  assert.deepEqual([Number(other.margin), other.margin_percent], [0, null], 'no percentage without revenue');
   const [build] = await rows(db, 'ProjectCostBuilds');
   assert.deepEqual([build.fiscal_year, build.groups_state, build.unmatched_rows], ['2025', 'READY', 1]);
   // The outside totals are added up by the database, one per company, year and figure; every year's commitment is checked.
   assert.deepEqual(expected.filter((c) => Number(c.total)).map((c) => `${c.company_code} ${c.period} ${c.basis} ${Number(c.total)}`).sort(), [
     'C1 2023 COST 100', 'C1 2024 COMMIT 999', 'C1 2024 REVENUE 200.1', 'C1 2025 COMMIT 37', 'C1 2025 COST 695.28', 'C1 2025 REVENUE 1000', 'C2 2025 COMMIT 12',
   ]);
+});
+
+test('margin and margin percent are stored beside the totals, one decimal, blank without revenue', async () => {
+  const db = await database([
+    total('PR00000011', '500000', '-1000.00', { BELTP: '2' }),
+    total('PR00000011', '100000', '750.00'),
+    total('PR00000021', '100000', '12.00', { WRTTP: '22' }),
+  ]);
+  await buildProjectCosts(db, load_id, { year: '2025', costGroups: GROUPS });
+  const totals = await rows(db, 'ProjectCostTotals');
+  const project = totals.find((t) => t.project === '00000001' && t.wbs === '');
+  assert.deepEqual([Number(project.margin), Number(project.margin_year)], [250, 250]);
+  assert.deepEqual([project.margin_percent, project.margin_percent_year], ['25.0', '25.0'], 'a whole percentage keeps its one decimal');
+  const other = totals.find((t) => t.project === '00000002' && t.wbs === '');
+  assert.deepEqual([Number(other.margin), other.margin_percent], [0, null]);
 });
 
 test('what is in no figure is counted: an element with no company, and a posting that is neither cost nor revenue', async () => {

@@ -310,7 +310,7 @@ test('All-companies Home table follows the ISO chip and shows top business excep
   expect(violations).toEqual([]);
 });
 
-test('single-company Home shows one clear Group EUR unavailable explanation and keeps the required meaning', async ({ page }) => {
+test('single-company Home explains once that Group EUR is not on this page and amounts stay in company currency', async ({ page }) => {
   const companies = [{ code: 'S001', name: 'Synthetic Company 01', currency: 'JPY' }];
   const summary = {
     readiness: 'ready', version: 101, covered_from: '2026-01-01', covered_to: '2026-01-31', not_published: [],
@@ -320,12 +320,15 @@ test('single-company Home shows one clear Group EUR unavailable explanation and 
   await applyHomeScope(page, { codes: ['S001'], from: '2026-01-01', to: '2026-01-31' });
 
   const homeText = await page.locator('.home').innerText();
-  expect((homeText.match(/Group EUR unavailable/gi) ?? [])).toHaveLength(1);
+  expect((homeText.match(/Group EUR is not shown on this page/gi) ?? [])).toHaveLength(1);
+  expect(homeText).not.toMatch(/Group EUR unavailable/i);
   const band = page.getByRole('region', { name: 'Applied scope and filters' });
-  await expect(band).toContainText('Group EUR unavailable');
-  await expect(band).toContainText('no approved server-side conversion contract');
+  await expect(band).toContainText('Group EUR is not shown on this page');
+  await expect(band).toContainText("amounts stay in each company's own currency");
   await expect(band).toContainText('never converted or combined');
+  await expect(band).not.toContainText('no approved conversion contract');
   await expect(page.getByRole('region', { name: 'Report filters' })).not.toContainText('Group EUR unavailable');
+  await expect(page.getByRole('region', { name: 'Report filters' })).not.toContainText('Group EUR is not shown on this page');
 });
 
 test('same-currency Home wording does not promise or calculate unavailable contribution shares', async ({ page }) => {

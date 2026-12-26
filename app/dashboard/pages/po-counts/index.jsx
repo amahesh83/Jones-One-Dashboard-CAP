@@ -28,6 +28,7 @@ import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { noStop } from '../../sentence.js';
 import { usePinned } from '../../use-pinned.js';
+import { EurNoAmounts, eurPartStyles } from '../../eur-parts.jsx';
 
 const SERVICE = 'odata/v4/po-counts/';
 const PO_COUNTS_NOTES = notesFor('po-counts');
@@ -257,7 +258,7 @@ function Exports({ companies, version, generationRef, onError }) {
   );
 }
 
-function AppliedScope({ view, data }) {
+function AppliedScope({ view, data, groupEur, onGroupEurChange }) {
   const origin = useDataOrigin('po-counts');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
@@ -268,6 +269,8 @@ function AppliedScope({ view, data }) {
       <p>PO headers count distinct documents from the same eligible line population shown as eligible PO lines. Vendor ORDERED PO counts remain separate by company, vendor code and currency. PO documents and eligible lines are not added together, and service totals are not split into monthly counts.</p>
       <p><strong>Data version:</strong> {data?.version ?? '—'}</p>
       <p>Service publication coverage is shown per row in the tables.</p>
+      <p>Counts only: no amounts or currency basis.</p>
+      <EurNoAmounts value={groupEur} onChange={onGroupEurChange} />
     </section>
   );
 }
@@ -312,7 +315,7 @@ function Headline({ data, error, slice }) {
   );
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('po-counts');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -560,7 +563,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   return (
     <div className="po-counts-page">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Purchase order counts"
         reportTitle="PO counts"
@@ -573,7 +576,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         explanation="Only orders with a counted line are counted here. People also counts orders without one, so its number of orders can be higher."
         question="How many orders and lines were placed?"
         calculation={calculationLines(PO_COUNTS_NOTES)}
-        scopeBar={<AppliedScope view={view} data={data} />}
+        scopeBar={<AppliedScope view={view} data={data} groupEur={groupEur} onGroupEurChange={onGroupEurChange} />}
         headline={<Headline data={data} error={error} slice={slice} />}
         tab={tab}
         onTabChange={changeTab}

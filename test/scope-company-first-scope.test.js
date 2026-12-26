@@ -237,6 +237,9 @@ test('currency summary names multiple company currencies and never says Not appl
   assert.equal(scope.currencySummary(
     { companies: 'S001', currency: 'company' }, reportNone, COMPANIES,
   ).value, 'Not applied — this report has no currency amounts');
+  const reportNoneSummary = scope.currencySummary({ companies: 'S001', currency: 'company' }, reportNone, COMPANIES);
+  assert.equal(reportNoneSummary.note, 'No amounts in this report');
+  assert.doesNotMatch(reportNoneSummary.note, /unavailable/i);
   assert.equal(scope.currencySummary(
     { companies: 'S001', currency: 'document' }, home, COMPANIES,
   ).value, 'Not applied — Document currency is an option inside individual reports');

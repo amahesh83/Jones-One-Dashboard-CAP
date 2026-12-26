@@ -12,8 +12,8 @@ const built = buildSync({
     contents: `
       import { createElement } from 'react';
       import { renderToStaticMarkup } from 'react-dom/server';
-      import { EurAmount, EurLabelLine, EurSwitch } from './app/dashboard/eur-parts.jsx';
-      export const render = (name, props) => renderToStaticMarkup(createElement({ EurAmount, EurLabelLine, EurSwitch }[name], props));
+      import { EurAmount, EurLabelLine, EurNoAmounts, EurSwitch } from './app/dashboard/eur-parts.jsx';
+      export const render = (name, props) => renderToStaticMarkup(createElement({ EurAmount, EurLabelLine, EurNoAmounts, EurSwitch }[name], props));
     `,
     resolveDir: root,
     loader: 'jsx',
@@ -38,6 +38,19 @@ test('Group EUR cannot be chosen until the server has it, and says why', () => {
   assert.match(button(on, 'Group EUR'), /aria-pressed="true"/);
   assert.match(on, /Document currency/);
   assert.doesNotMatch(on, /after the next load/);
+});
+
+test('a report without amounts keeps the Group EUR choice on and says there are no amounts', () => {
+  const on = render('EurNoAmounts', { value: true });
+  assert.match(button(on, 'Group EUR'), /aria-pressed="true"/);
+  assert.doesNotMatch(button(on, 'Group EUR'), /disabled/);
+  assert.match(on, /role="note">No amounts in this report</);
+  assert.doesNotMatch(on, /rate type|no EUR rate|EUR\s?-?\d[\d,]*\.\d{2}|0\.00/i);
+
+  const off = render('EurNoAmounts', { value: false });
+  assert.match(button(off, 'Company currency'), /aria-pressed="true"/);
+  assert.doesNotMatch(button(off, 'Group EUR'), /disabled/);
+  assert.doesNotMatch(off, /No amounts in this report/);
 });
 
 test('the label line shows rate type and date rule, or nothing', () => {

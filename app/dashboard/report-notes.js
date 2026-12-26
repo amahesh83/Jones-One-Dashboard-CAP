@@ -447,7 +447,7 @@ export function basisControl({ currencyModes, value, stated } = {}) {
       value: null,
       label: 'Currency does not apply to this report',
       options: [],
-      note: GROUP_EUR_NOTE,
+      note: 'No amounts in this report',
     };
   }
   if (modes.includes('DOCUMENT') && modes.includes('LOCAL')) {

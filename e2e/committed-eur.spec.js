@@ -96,8 +96,13 @@ test('Group EUR shows the server’s figures with their rate, and the choice is 
     .map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(' ')).join(', ')}`));
   expect(violations).toEqual([]);
 
-  // Another page of the app has no EUR yet and says so; coming back, the choice is still there.
+  // A report without amounts keeps the EUR choice on and says there are no amounts.
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
+  await expect(page).toHaveURL(/#\/report\/invoice-timing\?currency=EUR$/);
+  await expect(page.getByRole('region', { name: 'Invoice Timing report' })).toContainText('No amounts in this report');
+  await expect(page.getByRole('note').filter({ hasText: 'Group EUR is not on this page yet' })).toHaveCount(0);
+  // Another report with amounts that has no EUR yet says so and drops it from the address; coming back, the choice is still there.
+  await page.evaluate(() => { globalThis.location.hash = '#/report/invoiced-by-company'; });
   await expect(page.getByRole('note').filter({ hasText: 'Group EUR is not on this page yet' })).toBeVisible();
   await expect(page).not.toHaveURL(/currency=EUR/);
   await page.evaluate(() => { globalThis.location.hash = '#/report/committed'; });

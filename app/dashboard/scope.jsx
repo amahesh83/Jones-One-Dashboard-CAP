@@ -18,7 +18,7 @@ import { reportingSummaryLabel } from './company-first/model.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { datedText } from './date-format.js';
 import { EurSwitch } from './eur-parts.jsx';
-import { EUR_TOOLTIP } from './eur-view.js';
+import { EUR_NO_AMOUNTS, EUR_TOOLTIP } from './eur-view.js';
 
 const NOT_IN_EUR_YET = 'Group EUR is not on this page yet. Its figures are in company or document currency.';
 const FY2025_FROM = '2025-01-01';
@@ -180,7 +180,7 @@ export function currencySummary(view, meta, companies = null) {
     if (modes.length === 0) {
       return {
         value: 'Not applied — this report has no currency amounts',
-        note: 'Group EUR unavailable; this report has no currency amounts.',
+        note: EUR_NO_AMOUNTS,
       };
     }
     if (mode === 'document') {

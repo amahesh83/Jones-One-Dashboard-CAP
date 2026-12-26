@@ -9,7 +9,7 @@ const examples = [{ id: 'synthetic-invoiced', measure: 'invoiced', title: 'Invoi
   lines: [{ document: '7001', date: '2026-01-02', what: 'Invoice', origin: 'PO', amount: '100.125', currency: 'BHD' }, { document: '7002', date: '2026-01-04', what: 'Credit', origin: 'PO', amount: '-20.125', currency: 'BHD' }],
   results: [{ label: 'PO invoices', basis: 'DOCUMENT', origin: 'PO', currency: 'BHD', total: '80.000' }, { label: 'PO invoices', basis: 'LOCAL', origin: 'PO', currency: 'JPY', total: '800' }],
   note: 'Figures are invented and checked against a synthetic parity example.' }];
-const policy = { eur_view_on: false, in_force: 'Document and local currencies are shown side by side and never added across currencies.', planned: 'A EUR view is planned and remains switched off.' };
+const policy = { eur_view_on: true, in_force: 'Amounts are shown in the document currency and in the company local currency, side by side. They are never added across currencies.', planned: 'Group EUR is built on the reports that have an EUR view.' };
 
 async function mockInformation(page, overrides = {}) {
   const requests = [];
@@ -23,9 +23,15 @@ async function mockInformation(page, overrides = {}) {
   return requests;
 }
 
-async function openInformation(page) {
+async function openInformation(page, requests) {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
+  if (requests) {
+    // The Home screen shares information/measures() through data-origin before Information opens;
+    // clear those earlier requests so the assertions count only what the Information page calls.
+    await expect.poll(() => requests.length).toBeGreaterThan(0);
+    requests.length = 0;
+  }
   await page.getByRole('button', { name: 'Information and definitions' }).click();
   return page.getByRole('region', { name: 'Information reference' });
 }
@@ -37,7 +43,7 @@ async function violations(page, region) {
 
 test('Information is global, uses only the three service responses, and preserves exact supplied values', async ({ page }) => {
   const requests = await mockInformation(page);
-  const panel = await openInformation(page);
+  const panel = await openInformation(page, requests);
   await expect(page.getByRole('heading', { level: 1, name: 'Information' })).toHaveCount(1);
   await expect(panel.getByText('This page is global. Dashboard company and date selections do not apply.')).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Measure definitions' })).toBeVisible();
@@ -63,8 +69,9 @@ test('Information is global, uses only the three service responses, and preserve
   await expect(panel.getByRole('cell', { name: /Input amount: BHD \(20\.125\).*exact source -20\.125/ })).toBeVisible();
   await expect(panel.getByRole('cell', { name: /Exact result: BHD 80\.000;.*exact source 80\.000/ })).toBeVisible();
   await expect(panel.getByRole('cell', { name: /Exact result: JPY 800;.*exact source 800/ })).toBeVisible();
-  await expect(panel.getByText('Document and local currencies are shown side by side and never added across currencies.')).toBeVisible();
-  await expect(panel.getByText('A EUR view is planned and remains switched off.')).toBeVisible();
+  await expect(panel.getByText('EUR view: On')).toBeVisible();
+  await expect(panel.getByText('Amounts are shown in the document currency and in the company local currency, side by side. They are never added across currencies.')).toBeVisible();
+  await expect(panel.getByText('Group EUR is built on the reports that have an EUR view.')).toBeVisible();
   await expect(page.locator('.scope-form, .scope-prompt, .scope-summary')).toHaveCount(0);
   await expect.poll(() => requests.length).toBe(3);
   expect(requests.map((url) => new URL(url).pathname).sort()).toEqual([
@@ -106,7 +113,7 @@ test('loading, empty and endpoint error states stay clear without invented publi
     examples: { value: [] },
     currencyPolicy: async (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Synthetic service unavailable' } }) }),
   });
-  const panel = await openInformation(page);
+  const panel = await openInformation(page, requests);
   await expect(panel.locator('.report-state-panel[data-state="loading"]').first()).toBeVisible();
   release();
   await expect(panel.getByText(/No measure definitions were returned/)).toBeVisible();

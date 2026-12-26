@@ -1,6 +1,6 @@
 // The words for the group currency EUR view: the label, the date rule of each report and the states of
 // docs/measures/group-currency.md. Pure text: nothing is converted or added here, amounts arrive already
-// formatted. No screen uses it yet and Group EUR stays switched off.
+// formatted. Used by the shared EUR parts, the report pages and the area dashboards that have a server EUR view.
 
 export const EUR_RATE_TYPES = Object.freeze(['EURX', 'M', 'P']);
 

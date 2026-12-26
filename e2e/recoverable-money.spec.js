@@ -78,7 +78,7 @@ async function mockRecoverable(page, options = {}) {
         body: JSON.stringify({ error: { code: 'VersionChanged', message: 'The published publication changed' } }),
       });
     }
-    const source = fixtures[entity];
+    const source = options.coverage && entity === 'Coverage' ? options.coverage : fixtures[entity];
     if (!source) return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
     const selected = url.searchParams.get('companies');
     const rows = source.map((row) => ({ ...row, version: currentVersion }));
@@ -125,6 +125,11 @@ test('ready publication shows possible-only labels, server totals by currency, c
   await expect(panel.getByText(/Group EUR is not built for this report/i)).toBeVisible();
   await expect(panel.getByText('Synthetic calculation · not certified or reconciled to SAP', { exact: true })).toBeVisible();
   await expect(panel.getByText('Data version 7', { exact: true })).toBeVisible();
+  await expect(panel.locator('.recoverable-money-intro')).toContainText('As of 30 Jun 2025');
+  await expect(panel.locator('.recoverable-money-intro').getByText('Data version 7', { exact: true })).toBeVisible();
+  await expect(panel.locator('.recoverable-money-figure').getByText('As of 30 Jun 2025 · Data version 7', { exact: true })).toBeVisible();
+  await expect(panel.getByText('As of date not available')).toHaveCount(0);
+  await expect(page.locator('.report-asof')).toHaveText('As of 30 Jun 2025');
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText(/duplicate window: inclusive 90 days/i)).toBeVisible();
   await expect(panel.getByText(/dashboard date range does not filter it/i)).toBeVisible();
@@ -167,6 +172,36 @@ test('ready publication shows possible-only labels, server totals by currency, c
   expect(mock.requests.some((request) => request.entity === 'Duplicates' && request.query.get('expected_version') === String(VERSION))).toBe(true);
   expect(mock.requests.some((request) => request.entity === 'Credits' && request.query.get('expected_version') === String(VERSION))).toBe(true);
   expect(mock.requests.some((request) => request.entity === 'Advances' && request.query.get('expected_version') === String(VERSION))).toBe(true);
+});
+
+test('per-company as-of dates are listed from the coverage rows, never a dash or a guessed date', async ({ page }) => {
+  const differing = coverage.map((row) => (row.company_code === 'S002' ? { ...row, as_of: '2025-05-31' } : row));
+  await mockRecoverable(page, { coverage: differing });
+  await openRecoverable(page);
+  const panel = page.getByRole('region', { name: 'Recoverable money report' });
+  await expect(panel.locator('.recoverable-money-intro'))
+    .toContainText('As of per company: S001 30 Jun 2025; S002 31 May 2025');
+  await expect(panel.getByText('As of date not available')).toHaveCount(0);
+  await expect(page.locator('.report-asof')).toHaveText('As of per company: S001 30 Jun 2025; S002 31 May 2025');
+  await expect(panel.locator('.recoverable-money-figure')).toContainText('As of per company: S001 30 Jun 2025; S002 31 May 2025');
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  const coverageTable = panel.getByRole('region', { name: 'Recoverable money coverage and exclusions table' });
+  await expect(coverageTable.getByRole('row', { name: /S001.*30 Jun 2025/ })).toBeVisible();
+  await expect(coverageTable.getByRole('row', { name: /S002.*31 May 2025/ })).toBeVisible();
+});
+
+test('when the server returns no as-of date the page says so honestly and never invents a date', async ({ page }) => {
+  const undated = coverage.map((row) => ({ ...row, as_of: null }));
+  await mockRecoverable(page, { coverage: undated });
+  await openRecoverable(page);
+  const panel = page.getByRole('region', { name: 'Recoverable money report' });
+  await expect(panel.locator('.recoverable-money-intro')).toContainText('As of date not available');
+  await expect(panel.locator('.recoverable-money-figure')).toContainText('As of date not available');
+  await expect(page.locator('.report-asof')).toHaveText('As of date not available');
+  await expect(panel.getByText(/As of: Not available|As of —/)).toHaveCount(0);
+  await expect(panel.locator('.recoverable-money-intro').getByText('Data version 7', { exact: true })).toBeVisible();
+  await panel.getByRole('tab', { name: 'Rows' }).click();
+  await expect(panel.getByRole('region', { name: 'Recoverable money coverage and exclusions table' })).toBeVisible();
 });
 
 test('unpublished selection shows the honest state and no rows', async ({ page }) => {

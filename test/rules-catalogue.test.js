@@ -141,10 +141,22 @@ test('rules no longer describe behaviour that has since changed', () => {
     'home.action': ['consumers', /Only fixed incomplete-origin action items/],
     'display.numbers': ['status', /blocked by issue #417/],
     'display.density': ['status', /awaits #417/],
+    'money.basis': ['consumers', /Information currency policy shows EUR view off/],
+    'money.group': ['status', /used by no load, service or screen yet|EUR view still off/],
+    'money.rate_date': ['status', /no rate loader or service consumer yet/],
   };
   for (const [id, [field, phrase]] of Object.entries(stale)) {
     assert.doesNotMatch(CATALOGUE_DATA.find((each) => each.id === id)[field], phrase, id);
   }
+  const moneyGroup = CATALOGUE_DATA.find((each) => each.id === 'money.group');
+  assert.match(moneyGroup.status, /Group EUR is built/);
+  assert.match(moneyGroup.consumers, /eur-read\.ts|scoped-service\.ts/);
+  assert.match(moneyGroup.files, /app\/dashboard\/eur-view\.js/);
+  const moneyRateDate = CATALOGUE_DATA.find((each) => each.id === 'money.rate_date');
+  assert.doesNotMatch(moneyRateDate.consumers, /not imported by services or load job/);
+  assert.match(moneyRateDate.consumers, /eur-read\.ts|eur-stage\.ts/);
+  const moneyBasis = CATALOGUE_DATA.find((each) => each.id === 'money.basis');
+  assert.doesNotMatch(moneyBasis.files, /group-currency\.ts:1-16 \(off\)/);
 });
 
 test('rules point at files that exist', () => {

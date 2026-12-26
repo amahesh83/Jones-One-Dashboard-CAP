@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  CURRENCY_NOTE, NO_EUR_NOTE, POSSIBLE_LABEL, POSSIBLE_NOTE, asOfText, categoryLabel, countLabel, documentsText,
-  failureInfo, postingRange, recoverableAmount, recoverableCount,
+  CURRENCY_NOTE, NO_EUR_NOTE, POSSIBLE_LABEL, POSSIBLE_NOTE, asOfText, categoryLabel, countLabel, coverageAsOf,
+  documentsText, failureInfo, postingRange, recoverableAmount, recoverableCount,
 } from '../app/dashboard/pages/recoverable-money/present.js';
 import { entryFor } from '../app/dashboard/registry.js';
 import { AREAS, REPORT_QUESTIONS } from '../app/dashboard/areas.js';
@@ -63,6 +63,24 @@ test('presentation helpers keep exact document-currency amounts, never coerce mo
   assert.equal(recoverableCount(null, { company: 'S001', label: 'Documents' }).state, 'null');
   assert.equal(asOfText('2025-06-30'), '30 Jun 2025');
   assert.equal(asOfText(null), 'Not available');
+
+  const dated = coverageAsOf([{ company_code: 'S001', as_of: '2025-06-30' }, { company_code: 'S002', as_of: '2025-06-30' }]);
+  assert.deepEqual(dated, { available: true, display: 'As of 30 Jun 2025', frame: '30 Jun 2025', meta: '30 Jun 2025' });
+  const differing = coverageAsOf([{ company_code: 'S001', as_of: '2025-06-30' }, { company_code: 'S002', as_of: '2025-05-31' }]);
+  assert.equal(differing.available, true);
+  assert.equal(differing.display, 'As of per company: S001 30 Jun 2025; S002 31 May 2025');
+  assert.equal(differing.frame, 'per company: S001 30 Jun 2025; S002 31 May 2025');
+  assert.ok(differing.display.includes('S001 30 Jun 2025') && differing.display.includes('S002 31 May 2025'));
+  assert.doesNotMatch(differing.display, /Not available|—/);
+  const partlyMissing = coverageAsOf([{ company_code: 'S001', as_of: '2025-06-30' }, { company_code: 'S002', as_of: null }]);
+  assert.equal(partlyMissing.display, 'As of per company: S001 30 Jun 2025; S002 date not available');
+  for (const noDate of [[], [{ company_code: 'S001', as_of: null }], [{ company_code: 'S001', as_of: '' }]]) {
+    const missing = coverageAsOf(noDate);
+    assert.deepEqual(missing, {
+      available: false, display: 'As of date not available', frame: 'date not available', meta: 'date not available',
+    });
+    assert.doesNotMatch(missing.display, /20\d\d/);
+  }
   assert.equal(postingRange('2025-01-10', '2025-04-10'), '10 Jan 2025 to 10 Apr 2025');
   assert.equal(postingRange('2025-01-10', '2025-01-10'), '10 Jan 2025');
   assert.equal(documentsText({ documents: 'A B', documents_truncated: false }), 'A B');
@@ -96,6 +114,9 @@ test('delivered rows are labelled possible only, read from the service and never
   assert.doesNotMatch(pageSource, /\bparseFloat\b/);
   assert.doesNotMatch(pageSource, /Number\([^)]*(?:amount|total|price)/i);
   assert.doesNotMatch(pageSource, /\bEurSwitch\b|eurSummary|totalsEur/);
+  assert.ok(pageSource.includes('data-as-of={asOf.frame}'), 'the top as-of display supplies the shell as-of value');
+  assert.ok(pageSource.includes('asOf.display'), 'the top and figure show the returned as-of display');
+  assert.doesNotMatch(pageSource, /as-of date per coverage row/);
   assert.doesNotMatch(serviceSource, /\bfunction\s+\w*export|@Core\.MediaType|\bentity\s+\w*Export/);
   assert.doesNotMatch(serviceSource, /\bfunction\s+\w+\s*\(/);
 });

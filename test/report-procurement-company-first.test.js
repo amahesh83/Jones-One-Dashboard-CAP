@@ -214,11 +214,18 @@ test('page-specific Company First content contracts are present in source', () =
   }
   assert.doesNotMatch(received, /\bpaid total\b/i, 'Received never labels its values as paid');
   const people = readPage('people');
-  for (const text of ['document-date basis', 'not a creation date', 'PR and PO documents are counted separately', 'Purchasing-group breakdown is not published', 'no individual performance ranking', 'creator IDs and names are not requested or displayed', 'canonicalDecimalText', 'PEOPLE_CALCULATION', 'PO document date (EKKO.BEDAT)', 'calculation={PEOPLE_CALCULATION}']) {
+  for (const text of ['not a creation date', 'PR and PO documents are counted separately', 'Purchasing-group breakdown is not published', 'no individual performance ranking', 'creator IDs and names are not requested or displayed', 'canonicalDecimalText', 'definition={PEOPLE_NOTES.definition}', 'calculation={calculationLines(PEOPLE_NOTES)}']) {
     assert.ok(people.includes(text), `People: ${text}`);
   }
-  assert.ok(!people.includes('calculation={calculationLines(PEOPLE_NOTES)}'), 'People never passes the unmodified shared creation-date calculation');
-  assert.ok(people.includes("line.label === 'Date rule'"), 'People overrides only the Date rule line');
   const peopleCode = people.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   assert.ok(!peopleCode.includes('Creation date'), 'People page code never renders the shared Creation date wording');
+  const notes = readFileSync(new URL('../app/dashboard/report-notes.js', import.meta.url), 'utf8');
+  const peopleStart = notes.indexOf('  people: {');
+  const peopleEnd = notes.indexOf("  'down-payment-summary': {");
+  assert.ok(peopleStart > 0 && peopleEnd > peopleStart, 'shared People note block is found');
+  const peopleNotes = notes.slice(peopleStart, peopleEnd);
+  assert.ok(peopleNotes.includes('PR and PO documents counted separately on the published document-date basis (not a creation date)'),
+    'shared People note uses the published document-date definition');
+  assert.ok(peopleNotes.includes('PO document date (EKKO.BEDAT)'), 'shared People note uses the PO document-date basis');
+  assert.doesNotMatch(peopleNotes, /Creation date/, 'shared People note never says Creation date');
 });

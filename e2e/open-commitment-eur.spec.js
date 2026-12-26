@@ -73,7 +73,8 @@ test('Group EUR shows the total, companies and groups at the key date, and a mis
   expect(seen[0]).toContain('expected_version=5');
   expect(seen[0]).toContain('expected_rate_type=EURX');
   // No company-currency figure or basis stands on the EUR view.
-  await expect(report(page).getByRole('region', { name: 'Open commitment chart' })).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Open commitment chart', exact: true })).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Open commitment chart in EUR', exact: true })).toBeVisible();
   await expect(report(page)).not.toContainText('LOCAL');
 
   await page.addScriptTag({ content: axe.source });

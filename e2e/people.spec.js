@@ -134,7 +134,7 @@ test('published coverage and groups keep exact amount text, scope and no combine
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('Synthetic calculation · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(none selected\) does not filter this publication/)).toBeVisible();
-  await expect(panel.getByText(/PR and PO documents counted separately on the published document-date basis/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/PR and PO documents counted separately on the published document-date basis/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

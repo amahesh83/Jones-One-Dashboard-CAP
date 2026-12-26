@@ -131,7 +131,7 @@ test('exact coverage and signed groups, scope, accessibility, responsive tables 
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible();
   await expect(panel.getByText('The global dashboard date range (1 Jan 2026 to 31 Mar 2026) does not filter this age snapshot.')).toBeVisible();
   await expect(panel.getByText('Data version 12')).toBeVisible();
-  await expect(panel.getByText(/Open commitment aged by whole days since the purchase order document date/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/Open commitment aged by whole days since the purchase order document date/);
   for (const name of [
     /S001.*10 Dec 2026.*Europe\/London.*open-ageing-v1.*730.*NB, ZB.*OPEN.*124.*5.*Yes$/,
     /S001.*DOCUMENT.*EUR.*PO.*0-30.*12345678901234567890\.123456.*2$/,

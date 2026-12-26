@@ -35,6 +35,8 @@ import { entryFor, pageReadiness, readinessStatus } from './registry.js';
 import { SettingsPage } from './settings.jsx';
 import { upcoming, UpcomingPage } from './upcoming.jsx';
 import AdminHub, { adminPageAllowed } from './admin.jsx';
+import { titleLineFor } from './report-notes.js';
+import { ReportTitleLineContext } from './report-frame.jsx';
 import {
   BrandMark, BridgeArtwork, Icon, Modal, NavPair, areaIcon, areaLabel,
 } from './ui.jsx';
@@ -631,6 +633,9 @@ function App({ pages }) {
       || navItems.find((item) => item.id === route.name)?.label || 'Home';
   const pageEyebrow = selectedPage?.kind === 'admin' ? 'Administration'
     : selectedPage?.kind === 'report' ? areaLabel(areaById.get(selectedPage.area)) || 'REPORT' : 'REFERENCE';
+  // One short sentence under the page title; the same shared definition the
+  // Reports library and the report's Definition dialog use (no second copy).
+  const selectedTitleLine = selectedPage ? titleLineFor(selectedPage.id) : null;
 
   // AUD-56: a tab is told apart from the others by the page it shows.
   useEffect(() => {
@@ -1782,8 +1787,10 @@ function App({ pages }) {
               <h1 ref={reportHeadingRef} tabIndex={-1}>{selectedPage.title}</h1>
               {asOfPageId && <span className="report-asof" role="status">{datedText(reportAsOf) ?? (filterMeta.dateSemantics === 'data-load' ? 'Data loaded —' : 'As of —')}</span>}
             </div>
+            {selectedTitleLine && <p className="report-title-definition muted">{selectedTitleLine}</p>}
             <p className="muted">{selectedPage.scopeFree ? 'Global reference · dashboard filters do not apply.' : view ? scopeLabel : selectedPage.scopeOptional ? 'Works without a company scope: the run panel and catalogue are not company data.' : 'Set a company scope to load this report.'}</p>
               <DataDates key={selectedPage.id} pageId={selectedPage.id} companies={view?.companies} /></div></div>
+            <ReportTitleLineContext.Provider value={selectedTitleLine}>
             {PageComponent && (selectedPage.scopeFree || selectedPage.scopeOptional || view)
               ? <PageComponent key={`${selectedPage.id}-${scopeRun}`} view={selectedPage.scopeFree ? undefined : view} onNavigate={navigateById}
                 routeTab={route.name === 'report' ? route.tab ?? null : null}
@@ -1792,6 +1799,7 @@ function App({ pages }) {
                 numberPreferences={numberPreferences} groupEur={groupEur} onGroupEurChange={setGroupEur} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
+            </ReportTitleLineContext.Provider>
           </div>}
 
           {selectedUpcoming && <UpcomingPage entry={selectedUpcoming}

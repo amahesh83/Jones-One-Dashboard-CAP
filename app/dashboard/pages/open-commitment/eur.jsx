@@ -1,6 +1,6 @@
-// Open Commitment in group currency EUR (decision 37): the server's total, companies and groups, converted at the rate of
-// the key date, and its reasons when it has none. Nothing is converted or added here, and no other currency stands under
-// a EUR label.
+// Open Commitment in group currency EUR (decision 37): the server's total, companies, chart, groups and order lines,
+// converted at the rate of the key date, and its reasons when it has none. Nothing is converted or added here, and no
+// other currency stands under a EUR label.
 import { useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
@@ -15,6 +15,8 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { noStop } from '../../sentence.js';
+import EurChart from './eur-chart.jsx';
+import OrderItems from './items.jsx';
 import styles from './styles.js';
 
 const SERVICE = 'odata/v4/open-commitment/';
@@ -73,7 +75,7 @@ function Exports({ companies, data, onRateChanged }) {
 
 export default function OpenCommitmentEur({
   companies, covers, summary, onReload, rateChanged, onRateChanged, slice, preferences, onGroupEurChange,
-  onRows, onExports, frame,
+  onRows, onExports, onPick, focusItems, onAgeGroup, onBack, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
   const data = summary.data;
@@ -96,6 +98,18 @@ export default function OpenCommitmentEur({
     : !figured ? <ReportStatePanel state="empty" reason="No Open Commitment lines were returned for this company scope." /> : null;
   const without = data?.not_published?.length > 0 && <p role="note">Not published: {data.not_published.join(', ')}.</p>;
 
+  // The order lines are a company's purchase order lines, as below its PO group in company currency.
+  const itemsGroup = figured && slice?.company_code && (slice.category ?? 'PO') === 'PO' ? slice : null;
+  const itemsColumn = {
+    key: 'items',
+    label: 'Items',
+    sortable: false,
+    render: (row) => (row.category === 'PO' ? (
+      <button type="button" className="linkish" aria-label={`View items: ${row.company_code}, EUR`}
+        onClick={() => onPick(row.company_code, 'PO')}>View items</button>
+    ) : null),
+  };
+
   const rows = (paged) => (figured ? (
     <ReportRows
       key={`${companies}|${data.version}|${eur.rate_type}`}
@@ -103,7 +117,7 @@ export default function OpenCommitmentEur({
       heading="Rows"
       tableLabel="Open Commitment groups in EUR table"
       tableClassName="plain-table open-commitment-table"
-      columns={columns(preferences)}
+      columns={[itemsColumn, ...columns(preferences)]}
       numberPreferences={preferences}
       rowKey={(row) => `${row.company_code}|${row.category}`}
       service={SERVICE}
@@ -162,14 +176,32 @@ export default function OpenCommitmentEur({
                 <p className="muted">Lines are purchase order lines.</p>
               </section>
             )}
+            {figured && (
+              <EurChart key={`${companies}|${data.version}|${eur.rate_type}`} companies={companies} version={data.version}
+                rateType={eur.rate_type} preferences={preferences} onReload={onReload} onRateChanged={onRateChanged}
+                onPick={onPick} />
+            )}
             {rows(false)}
           </>
         )}
         rows={(
           <>
             {status}
-            {figured && <p className="open-commitment-table-hint">Order lines are not listed in EUR here yet. Choose Company currency to see them.</p>}
             {rows(true)}
+            {itemsGroup && (
+              <OrderItems
+                key={[companies, itemsGroup.company_code, data.version, eur.rate_type].join('|')}
+                companies={companies}
+                group={itemsGroup}
+                version={data.version}
+                ageGroup={itemsGroup.ageGroup}
+                onAgeGroup={onAgeGroup}
+                onBack={onBack}
+                onRefresh={() => { onBack(); onReload(); }}
+                focusOnOpen={focusItems}
+                eur={{ rateType: eur.rate_type, preferences, onRateChanged }}
+              />
+            )}
           </>
         )}
         exports={(

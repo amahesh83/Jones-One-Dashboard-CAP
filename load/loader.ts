@@ -33,6 +33,8 @@ export interface LoadOptions {
   canaryCompany?: string;
   /** Account groups that mark group companies: their documents get line text too. None listed adds nobody. */
   accountGroups?: AccountGroups;
+  /** The cost element group set the project report groups by, set in the deployment (`jod.load.costGroups`), never in the code. The load itself does not use it. */
+  costGroups?: { set?: string; subclass?: string };
   /** Called with the new load id before anything is written to RAW, so the caller can record it and clean up after a crash. */
   onStart?: (load_id: string) => Promise<void>;
   /** Checked before every slice; true stops the load (the run lost its lock to another process). */

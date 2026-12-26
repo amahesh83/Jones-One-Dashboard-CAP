@@ -312,8 +312,9 @@ test('Down Payment Chain List defaults to exact highest still_to_pay first and s
   await page.route(/\/odata\/v4\/down-payment-chains\//, (route) => {
     const url = new URL(route.request().url());
     const query = url.searchParams;
-    requests.push({ path: url.pathname, query });
+    // Only the reads of chain rows are counted: the EUR totals the page also asks for are a function, with nothing to sort.
     if (!url.pathname.endsWith('/Chains')) return route.continue();
+    requests.push({ path: url.pathname, query });
     const selected = query.get('companies');
     const scoped = selected === 'all' ? rows : rows.filter((row) => selected.split(',').includes(row.company_code));
     const skip = Number(query.get('$skip') ?? 0);

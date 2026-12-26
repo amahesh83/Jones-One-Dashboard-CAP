@@ -62,7 +62,7 @@ test('lists each area with its available reports and collapsed coming-later list
   const expectedReports = {
     Procurement: ['PO Overview', 'PO counts', 'Committed', 'Open Commitment', 'Received', 'Commitment Ageing', 'People'],
     'Finance & Payables': ['Invoiced', 'Paid', 'Invoice Timing', 'Payables Ageing'],
-    'Projects & Margins': ['Down Payment Chains', 'Down Payment Chain List'],
+    'Projects & Margins': ['Down Payment Chains', 'Down Payment Chain List', 'Project margin (draft)'],
     Suppliers: ['Spend by supplier class', 'Suppliers by PO count'],
     'Group finance': ['Fiscal Trend', 'Invoiced by company'],
   };

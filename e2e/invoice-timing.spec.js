@@ -114,7 +114,7 @@ test('Coverage and results use one scoped version and export without dashboard d
   await expect(panel.getByText('Synthetic publication · not reconciled or certified to SAP')).toBeVisible();
   await expect(panel.getByText(/dashboard date range \(1 Jan 2026 to 31 Jan 2026\) is not applied/)).toBeVisible();
   await expect(panel.getByText('Applied company scope: S001, S002')).toBeVisible(); await expect(panel.getByText('Data version 11', { exact: true })).toBeVisible();
-  await expect(panel.getByText(/lag in days between an unambiguous goods receipt/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/lag in days between an unambiguous goods receipt/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

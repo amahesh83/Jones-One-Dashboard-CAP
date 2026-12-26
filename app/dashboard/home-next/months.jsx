@@ -1,22 +1,29 @@
 // One company month by month: Invoiced, Paid and Committed.
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
 import { moneyText } from './money.js';
-import { readSeries } from './trend.jsx';
+import { isShort, readSeries } from './trend.jsx';
 import { chartView } from './trend-model.js';
 
-export function Months({ series, company, canGoBack, onBack, preferences, wholeMonths }) {
+export function Months({ series, company, canGoBack, onBack, preferences, wholeMonths, eur = false }) {
   const shown = readSeries(series);
   const loading = shown.some((item) => item.loading);
   const problems = shown.filter((item) => item.message);
   const drawable = shown.filter((item) => item.drawable);
   const view = !loading && drawable.length ? chartView(drawable.map((item) => ({ key: item.key, data: item.state.data })),
-    [company.code], { [company.code]: company.currency }) : null;
+    [company.code], { [company.code]: company.currency }, null, eur) : null;
   const months = view?.kind === 'months' ? view : null;
   const columns = months ? shown.filter((item) => months.keys.includes(item.key)) : [];
   const money = (total) => moneyText({ total, currency: months.currency }, preferences, 'exact');
   // The last line is the server's total for the period, the one the figure above shows; nothing is added here.
-  const totalOf = (item) => (item.figure.kind === 'amounts'
-    ? item.figure.amounts.find((row) => row.currency === months.currency)?.total ?? null : null);
+  const totalOf = (item) => {
+    if (item.figure.kind === 'eur') return item.figure.cell;
+    return item.figure.kind === 'amounts' ? item.figure.amounts.find((row) => row.currency === months.currency) ?? null : null;
+  };
+  // A EUR month or total with a line not converted says so, and never reads as zero.
+  const written = (value) => {
+    if (!isShort(value)) return money(value.total);
+    return value.state === 'none' ? 'Incomplete' : `${money(value.total)} incomplete`;
+  };
   return (
     <section className="hn-panel hn-by-month" aria-label="Month by month">
       <div className="hn-panel-head">
@@ -46,20 +53,20 @@ export function Months({ series, company, canGoBack, onBack, preferences, wholeM
               {months.months.map(({ month, values }) => (
                 <tr key={month}>
                   <th scope="row">
-                    {!values.invoiced ? monthLabel(month) : (
+                    {eur || !values.invoiced ? monthLabel(month) : (
                       <a href={invoicedDrillHash({ company: company.code, month, basis: 'LOCAL', currency: months.currency })}>
                         {monthLabel(month)}
                       </a>
                     )}
                   </th>
-                  {columns.map((item) => <td key={item.key}>{values[item.key] ? money(values[item.key].total) : 'No amount'}</td>)}
+                  {columns.map((item) => <td key={item.key}>{values[item.key] ? written(values[item.key]) : 'No amount'}</td>)}
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
                 <th scope="row">Total</th>
-                {columns.map((item) => <td key={item.key}>{totalOf(item) === null ? '–' : money(totalOf(item))}</td>)}
+                {columns.map((item) => <td key={item.key}>{totalOf(item) === null ? '–' : written(totalOf(item))}</td>)}
               </tr>
             </tfoot>
           </table>

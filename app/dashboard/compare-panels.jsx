@@ -15,11 +15,15 @@ import {
   THRESHOLDS,
   activityModel, basisLabel, buildActivityDrill, canonicalCodes, compareDescThenCode,
   compareNumberPreferences, countOf, coverageGapText, exactBarWidth, explicitCodes, figureOfRows,
+  eurCompanyRows, eurFigureOfRows, eurMeasureView, eurRateTypes, eurRowsForCompany,
   formatCountDisplay, formatMoneyResult, formatRateDisplay,
   invoiceCounts, isUnpublishedError, isVersionError, maxExactMagnitude, measureCoverage,
-  noPoIndicator, originLabel, parseExact, publicationSourceLabel, ratioPercent, rowsForCompany,
+  noPoIndicator, originLabel, parseExact, performanceRows, publicationSourceLabel, ratioPercent, rowsForCompany,
   scopeSummary, sliceHashForInvoiced, sortCompanyTableRows, splitNotPublished, tableSortMixesBases, topSupplier,
 } from './compare-model.js';
+import { EurAmount, EurLabelLine, EurSwitch, eurPartStyles } from './eur-parts.jsx';
+import { eurShortfall, usedTypes } from './eur-figures.jsx';
+import { EUR_NO_AMOUNTS, EUR_SUM_NOTE, eurRateTypeChanged } from './eur-view.js';
 import { savedNumberFormat } from './number-format.js';
 import { GROUP_DATES_NOTE, companyPeriod, countPeriod, figurePeriod } from './figure-period.js';
 import {
@@ -526,12 +530,29 @@ function basisNote(basis) {
 
 export function CompanyAmountsTable({
   rows, sortable = false, onOpenCompany, onOpenCoverage, regionLabel = 'Company amounts by currency', currency = null,
-  periods = {}, datesFor = () => '',
+  periods = {}, datesFor = () => '', eur = false, rateTypes = {},
 }) {
   const [sort, setSort] = useState({ key: 'name', dir: 'asc' });
   const list = Array.isArray(rows) ? rows : [];
   const sorted = sortable ? sortCompanyTableRows(list, sort) : list;
   const mixedSort = sortable && tableSortMixesBases(list, sort.key);
+  const eurFigures = (figures, rateType) => {
+    if (!Array.isArray(figures) || figures.length === 0) return '—';
+    return figures.map((figure, index) => {
+      const missing = figure.state === 'incomplete' || figure.state === 'none';
+      const detail = missing
+        ? (figure.linesWithoutRate
+          ? `${figure.linesWithoutRate} ${figure.linesWithoutRate === 1 ? 'line has' : 'lines have'} no ${rateType || 'EUR'} rate`
+          : `No ${rateType || 'EUR'} rate`)
+        : null;
+      return (
+        <span key={`${figure.key}-${index}`}>
+          {index > 0 ? ' · ' : null}
+          <EurAmount state={missing ? 'incomplete' : 'ready'} amount={figure.amount} detail={detail} />
+        </span>
+      );
+    });
+  };
   const toggleSort = (key) => setSort((current) => ({
     key,
     dir: current.key === key && current.dir === 'asc' ? 'desc' : 'asc',
@@ -562,7 +583,9 @@ export function CompanyAmountsTable({
       <div className="jo-table-wrap jo-space" role="region" aria-label={regionLabel} tabIndex="0" onKeyDown={scrollTable}>
         <table className="jo-table jo-company-table" data-basis-labelled="true">
         <caption className="visually-hidden">
-          Company amounts in each company’s own code currency{currency ? `, showing ${currency} companies selected by the ISO currency chip` : ''}; no total row and no combined total across currencies. Each measure names its Local or Document basis; the coverage column checks only PO counts and Invoiced, never Paid, Committed or Open commitment.
+          {eur
+            ? `Company amounts in group currency EUR on one scale${currency ? `, showing ${currency}` : ''}; the server converts each line and returns totals with state. Each amount names whether it is complete or Incomplete; the coverage column checks only PO counts and Invoiced, never Paid, Committed or Open commitment.`
+            : `Company amounts in each company’s own code currency${currency ? `, showing ${currency} companies selected by the ISO currency chip` : ''}; no total row and no combined total across currencies. Each measure names its Local or Document basis; the coverage column checks only PO counts and Invoiced, never Paid, Committed or Open commitment.`}
         </caption>
         <thead>
           <tr>
@@ -594,7 +617,8 @@ export function CompanyAmountsTable({
                     const own = datesFor(row.code, measure);
                     return (
                       <td key={key} className="jo-right" title={figureTitle(figures)}>
-                        {figureText(figures)}{basisNote(basis)}
+                        {eur ? eurFigures(figures, rateTypes[measure]) : figureText(figures)}
+                        {!eur && basisNote(basis)}
                         {Array.isArray(figures) && figures.length > 0 && (
                           <span className="visually-hidden"> Exact: {figureSpoken(figures)}.</span>
                         )}
@@ -1351,6 +1375,203 @@ export function FinancialsPanel({
   );
 }
 
+// --- Group currency EUR on Compare -----------------------------------------
+// All selected companies side by side on one EUR scale. The server converts each line and returns every total
+// with its state; the browser never converts or adds amounts, and a missing rate is Incomplete, never zero.
+const COMPARE_EUR_STYLES = `
+.jo-moneycards.jo-eur-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.jo-eur-cards .jo-moneycard { cursor: default; }
+.jo-eur-cards .jo-eur-value { font-size: clamp(1.05rem, 1.5vw, 1.35rem); font-weight: 680; overflow-wrap: anywhere; }
+.jo-eur-cards .eur-label { margin-top: 2px; }
+@media (max-width: 1100px) { .jo-moneycards.jo-eur-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .jo-moneycards.jo-eur-cards { grid-template-columns: 1fr; } }
+`;
+
+function EurMeasureCard({ measure, state, preferences, display, onRefresh, eurMixed }) {
+  const view = eurMeasureView(state);
+  let body;
+  if (eurMixed) {
+    body = <p role="status" className="jo-muted">Data was updated.</p>;
+  } else if (view.kind === 'loading') {
+    body = <p role="status" className="jo-muted">Loading…</p>;
+  } else if (view.kind === 'refused') {
+    body = <p role="status" className="jo-state">{view.reason}</p>;
+  } else if (view.kind === 'unpublished') {
+    body = <p role="status" className="jo-state">Not published yet</p>;
+  } else if (view.kind === 'stale') {
+    body = (
+      <>
+        <p role="status" className="jo-state">The data version changed. Previous values are withheld.</p>
+        {onRefresh && <button type="button" className="jo-linkish" onClick={onRefresh}>Refresh</button>}
+      </>
+    );
+  } else if (view.kind === 'error') {
+    body = (
+      <>
+        <p role="alert" className="jo-state jo-error">{view.reason ?? 'Could not be loaded.'}</p>
+        {onRefresh && <button type="button" className="jo-linkish" onClick={onRefresh}>Refresh</button>}
+      </>
+    );
+  } else if (view.kind === 'no-amounts') {
+    body = <p role="status" className="jo-muted">{EUR_NO_AMOUNTS}</p>;
+  } else {
+    const eur = view.eur;
+    const short = eur.state !== 'ready';
+    const amount = eur.total !== null && eur.total !== undefined && eur.state !== 'none'
+      ? formatMoneyResult(eur.total, {
+        preferences, display, currency: 'EUR', currencyDisplay: 'iso-before',
+      })
+      : null;
+    const detail = short ? eurShortfall({ eur, cell: eur, preferences }) : null;
+    body = (
+      <>
+        <b className="jo-eur-value">
+          <EurAmount state={short ? 'incomplete' : 'ready'} amount={amount?.ok ? amount.text : null} detail={detail} />
+        </b>
+        <EurLabelLine reportId={measure.report} rateType={eur.rate_type}
+          postingDateLines={eur.posting_date_lines} usedTypes={usedTypes(eur)} />
+      </>
+    );
+  }
+  return (
+    <div className="jo-moneycard" data-measure={measure.key}>
+      <span className="jo-dotlabel"><strong>{measure.label}</strong></span>
+      {body}
+    </div>
+  );
+}
+
+export function CompareEurFinancials({
+  companies, states, poState, exact, display: displayProp = null,
+  numberPreferences = savedNumberFormat(), view, onOpenCompany, onOpenCoverage,
+  onOpenCurrencyHelp, onExactChange, onRefresh, eurMixed = false, eurRefreshed = false,
+  heading: headingProp = null, singleCompany = false,
+}) {
+  const prefs = compareNumberPreferences(numberPreferences);
+  const resolvedExact = exact === undefined || exact === null ? prefs.display !== 'compact' : Boolean(exact);
+  const display = displayProp ?? (resolvedExact ? 'exact' : 'compact');
+  const formatOptions = { preferences: prefs, display };
+  const list = Array.isArray(companies) ? companies : [];
+  const measures = [
+    { key: 'invoiced', label: 'Invoiced', report: 'invoiced', state: states.invoiced },
+    { key: 'paid', label: 'Paid', report: 'paid', state: states.paid },
+    { key: 'committed', label: 'Committed', report: 'committed', state: states.committed },
+    { key: 'open', label: 'Open commitment', report: 'open-commitment', state: states.open },
+  ];
+  const types = eurRateTypes(states);
+  const rateType = types.length === 1 ? types[0] : null;
+  const heading = headingProp ?? 'Financials';
+  const subtitle = singleCompany
+    ? `${String(list[0]?.name || '').trim() || 'Name withheld for your role'} · ${list[0]?.code ?? ''} · Group currency EUR`
+    : 'All selected companies · Group currency EUR · one scale · server-converted';
+
+  if (eurMixed) {
+    return (
+      <section className="jo-panel jo-finance" aria-label="Financials" data-panel="financials">
+        <style>{eurPartStyles}{COMPARE_EUR_STYLES}</style>
+        <div className="jo-between jo-panel-head">
+          <div><h2>{heading}</h2><p className="jo-muted">{subtitle}</p></div>
+        </div>
+        <p role="alert" className="jo-state">
+          Reads returned different EUR rate types. No EUR figure is shown until every figure uses one rate type.
+        </p>
+        {onRefresh && <button type="button" className="jo-btn" onClick={onRefresh}>Refresh</button>}
+      </section>
+    );
+  }
+
+  const performance = performanceRows({
+    companies: list, invoicedState: states.invoiced, poCompaniesState: poState,
+  });
+  const perfByCode = new Map(performance.rows.map((row) => [row.code, row]));
+  const rows = eurCompanyRows({
+    companies: list, states, poState, exact: resolvedExact, format: formatOptions,
+  }).map((row) => ({
+    ...row,
+    status: perfByCode.get(row.code)?.status ?? 'Checking',
+    statusDetail: perfByCode.get(row.code)?.statusDetail ?? 'Checking publication coverage.',
+  }));
+  const rateTypes = {
+    invoiced: states.invoiced?.data?.eur?.rate_type,
+    paid: states.paid?.data?.eur?.rate_type,
+    committed: states.committed?.data?.eur?.rate_type,
+    open: states.open?.data?.eur?.rate_type,
+  };
+  const codes = list.map((company) => company.code);
+
+  return (
+    <section className={`jo-panel jo-finance${singleCompany ? '' : ' jo-finance-compare'}`}
+      aria-label="Financials" data-panel="financials">
+      <style>{eurPartStyles}{COMPARE_EUR_STYLES}</style>
+      <div className="jo-between jo-panel-head">
+        <div>
+          <h2>{heading}</h2>
+          <p className="jo-muted">{subtitle}</p>
+        </div>
+        <div className="jo-actions">
+          <Segmented
+            label="Amount display"
+            options={[{ value: 'compact', label: 'Compact' }, { value: 'exact', label: 'Exact' }]}
+            value={resolvedExact ? 'exact' : 'compact'}
+            onChange={(next) => onExactChange?.(next === 'exact')}
+          />
+          <button type="button" className="jo-textbtn" onClick={onOpenCurrencyHelp}>
+            How totals work
+          </button>
+        </div>
+      </div>
+      {list.length > 1 && <p className="jo-note" role="note">{EUR_SUM_NOTE}</p>}
+      {eurRefreshed && rateType && <p role="status">{eurRateTypeChanged(rateType)}</p>}
+      <div className="jo-moneycards jo-eur-cards" role="group" aria-label="Group EUR measures">
+        {measures.map((measure) => (
+          <EurMeasureCard key={measure.key} measure={measure} state={measure.state}
+            preferences={prefs} display={display} onRefresh={onRefresh} eurMixed={eurMixed} />
+        ))}
+      </div>
+      <ul className="jo-coverage-list" aria-label="Measure coverage">
+        {measures.map((measure) => {
+          const coverage = measureCoverage(measure.state, codes);
+          const version = measure.state?.data?.version;
+          const covered = measure.state?.data?.covered_from && measure.state?.data?.covered_to
+            ? `Coverage ${datedText(measure.state.data.covered_from)} to ${datedText(measure.state.data.covered_to)}`
+            : null;
+          return (
+            <li key={measure.key}>
+              <strong>{measure.label}</strong> {coverage.label}
+              {coverageGapText(coverage) ? ` · ${coverageGapText(coverage)}` : ''}
+              {version !== null && version !== undefined ? ` · Version ${version}` : ''}
+              {covered ? ` · ${covered}` : ''}
+            </li>
+          );
+        })}
+      </ul>
+      <CompanyAmountsTable
+        eur
+        rateTypes={rateTypes}
+        periods={{
+          invoiced: figurePeriod(states.invoiced?.data, { view }),
+          paid: figurePeriod(states.paid?.data, { view }),
+          committed: figurePeriod(states.committed?.data, { view }),
+          open: figurePeriod(states.open?.data, { noDates: true }),
+        }}
+        datesFor={(code, measure) => (list.length > 1 ? companyPeriod(states[measure]?.data, code, view) : '')}
+        rows={rows}
+        sortable={!singleCompany}
+        onOpenCompany={onOpenCompany}
+        onOpenCoverage={onOpenCoverage}
+        regionLabel="Company financials"
+        currency="EUR"
+      />
+      <p className="jo-note" role="note">
+        All amounts are in group currency EUR, converted and totalled by the server; the browser never converts or
+        adds amounts. A line without a rate is Incomplete, never zero or one. PO and No PO origins are shown
+        separately. Coverage checks PO counts and Invoiced only; Paid, Committed and Open commitment keep their own
+        coverage.
+      </p>
+    </section>
+  );
+}
+
 // --- Company performance ---------------------------------------------------
 export function PerformancePanel({
   rows, limit = 5, heading = 'Company performance', subtitle,
@@ -1515,7 +1736,7 @@ export function PerformancePanel({
 
 export function SingleCompanyDetail({
   company, states, poState, exact = true, onOpen, onOpenScope, onOpenCompany, onOpenCoverage,
-  sectionLabel = 'Company detail', panelId = 'company-detail',
+  sectionLabel = 'Company detail', panelId = 'company-detail', eur = false, eurMixed = false,
   numberPreferences = savedNumberFormat(), display: displayProp = null,
 }) {
   if (!company) return null;
@@ -1528,7 +1749,12 @@ export function SingleCompanyDetail({
   const countEntry = counts.byCompany.get(company.code) ?? null;
   const rate = countEntry ? ratioPercent(countEntry.nonPo, countEntry.total) : null;
   const rateText = rate !== null ? formatRateDisplay(rate, prefs) : null;
-  const rowsFor = (state) => rowsForCompany(state?.data, company.code, company.currency);
+  const rowsFor = (state) => (eur
+    ? { basis: 'EUR', rows: eurRowsForCompany(state?.data, company.code, null) }
+    : rowsForCompany(state?.data, company.code, company.currency));
+  const figuresFor = (rows) => (eur
+    ? eurFigureOfRows(rows.rows, exact, formatOptions)
+    : figureOfRows(rows.rows, exact, formatOptions));
   const nonPoText = countEntry ? (formatCountDisplay(countEntry.nonPo.toString(), prefs) ?? countEntry.nonPo.toString()) : null;
   const totalText = countEntry ? (formatCountDisplay(countEntry.total.toString(), prefs) ?? countEntry.total.toString()) : null;
   const poHeadersText = poRow ? (formatCountDisplay(String(poRow.po_headers ?? ''), prefs) ?? String(poRow.po_headers ?? '—')) : null;
@@ -1538,7 +1764,9 @@ export function SingleCompanyDetail({
       <div className="jo-between jo-panel-head">
         <div>
           <h2>{sectionLabel}</h2>
-          <p className="jo-muted">One company selected. Add companies to compare; no ranking is shown.</p>
+          <p className="jo-muted">{eur
+            ? 'One company selected. Group currency EUR figures are converted by the server; add companies to compare on one scale.'
+            : 'One company selected. Add companies to compare; no ranking is shown.'}</p>
         </div>
         <div className="jo-actions">
           <button type="button" className="jo-btn" onClick={() => onOpenCompany?.(company)}>
@@ -1563,7 +1791,7 @@ export function SingleCompanyDetail({
       </div>
       {[['Invoiced', states.invoiced, false], ['Paid', states.paid, false], ['Committed', states.committed, false], ['Open commitment', states.open, true]].map(([label, state, noDates]) => {
         const rows = rowsFor(state);
-        const figures = figureOfRows(rows.rows, exact, formatOptions);
+        const figures = figuresFor(rows);
         const coverage = measureCoverage(state, [company.code]);
         return (
           <div className="jo-field" key={label}>
@@ -1575,9 +1803,23 @@ export function SingleCompanyDetail({
                   ? ` · Coverage ${datedText(state.data.covered_from)} to ${datedText(state.data.covered_to)}` : noDates ? ' · No date range applies' : ''}
               </span>
             </div>
-            {figures && figures.length > 0 ? (
+            {eur && eurMixed ? (
+              <p className="jo-muted">Data was updated; refresh to load one EUR rate type.</p>
+            ) : figures && figures.length > 0 ? (
               <p className="jo-figure-line" title={figureTitle(figures)}>
-                {figures.map((figure) => figure.text).join(' · ')}
+                {eur ? figures.map((figure, index) => (
+                  <span key={`${figure.key}-${index}`}>
+                    {index > 0 ? ' · ' : null}
+                    <EurAmount
+                      state={figure.state === 'incomplete' || figure.state === 'none' ? 'incomplete' : 'ready'}
+                      amount={figure.amount}
+                      detail={figure.state === 'ready' ? null
+                        : (figure.linesWithoutRate
+                          ? `${figure.linesWithoutRate} ${figure.linesWithoutRate === 1 ? 'line has' : 'lines have'} no ${state?.data?.eur?.rate_type ?? 'EUR'} rate`
+                          : null)}
+                    />
+                  </span>
+                )) : figures.map((figure) => figure.text).join(' · ')}
                 <span className="visually-hidden"> Exact: {figures.map((figure) => figure.accessibleText ?? figure.text).join(', ')}.</span>
               </p>
             ) : (
@@ -1615,7 +1857,9 @@ export function SingleCompanyDetail({
           </button>
           <button type="button" className="jo-textbtn" onClick={() => onOpenCoverage?.(company.code)}>Publication coverage</button>
         </span>
-        <small className="jo-meta">Allocation opens the existing report; no cross-currency total is calculated here.</small>
+        <small className="jo-meta">{eur
+          ? 'Allocation opens the existing report; Group EUR amounts are converted by the server.'
+          : 'Allocation opens the existing report; no cross-currency total is calculated here.'}</small>
       </div>
     </section>
   );
@@ -1627,8 +1871,9 @@ export function SingleCompanyDetail({
 // can never contradict the header selection button.
 export function SelectionScopeBand({
   companies, groups, selectedCurrency, view, onOpenHelp, onOpenCoverage, companyList = null,
+  eur = false, onGroupEurChange = null,
 }) {
-  const summary = scopeSummary({ companies, groups, view, companyList });
+  const summary = scopeSummary({ companies, groups, view, companyList, eur });
   const desc = summary.desc;
   const period = view?.from && view?.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   return (
@@ -1639,10 +1884,16 @@ export function SelectionScopeBand({
           <Icon name="bank" />
           <strong>{desc}</strong>
         </button>
-        <span className="jo-scopeband-meta">Company code currency · Period {period}</span>
+        <span className="jo-scopeband-meta">
+          <strong>{eur ? 'Group currency EUR' : 'Company code currency'}</strong> · Period {period}
+        </span>
       </div>
       <div className="jo-scopeband-side">
-        <span className="jo-scopeband-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.</span>
+        <EurSwitch value={eur ? 'eur' : 'company'} available
+          onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+        <span className="jo-scopeband-note">{eur
+          ? 'Converted and totalled by the server at the administrator’s rate type. The browser never converts or adds amounts.'
+          : 'Company code currencies stay separate; amounts are never converted or combined across currencies.'}</span>
         <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}>
           <Icon name="info" /> Currency help
         </button>

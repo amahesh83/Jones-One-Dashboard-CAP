@@ -539,7 +539,9 @@ function App({ pages }) {
       && (gateLoading || access.error || adminPageAllowed(foundPage.id, roles)))
     || (route.name === 'information' && foundPage.id === 'information')
   ) ? foundPage : undefined;
-  const eurPage = route.name === 'home-next' || (route.name === 'report' && EUR_PAGES.includes(selectedPage?.id));
+  const eurPage = route.name === 'home-next'
+    || (route.name === 'compare' && EUR_PAGES.includes('compare'))
+    || (route.name === 'report' && EUR_PAGES.includes(selectedPage?.id));
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
   const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
@@ -898,7 +900,7 @@ function App({ pages }) {
   useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
-    if (route.name !== 'report' && route.name !== 'home-next') return;
+    if (!['report', 'home-next', 'compare'].includes(route.name)) return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
   }, [route, groupEur, eurPage]);
@@ -1723,7 +1725,9 @@ function App({ pages }) {
             onBack={() => navigateTo({ name: 'home' }, true)}
             amountMode={amountMode}
             onAmountModeChange={setAmountMode}
-            numberPreferences={numberPreferences} />}
+            numberPreferences={numberPreferences}
+            groupEur={groupEur}
+            onGroupEurChange={setGroupEur} />}
 
           {route.name === 'favourites' && (FavouritesPage
             ? <FavouritesPage pages={registered} onNavigate={navigateById}

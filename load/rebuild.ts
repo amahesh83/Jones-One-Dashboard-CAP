@@ -23,6 +23,8 @@ export const CORE_TABLES: Record<string, string[]> = {
   'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope',
     'IncompleteOriginGroupsEur'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage', 'PayablesAgeEurLines', 'PayablesAgeGroupsEur'],
+  'project-costs': ['ProjectCostLines', 'ProjectCostTotals', 'ProjectCostElements', 'ProjectCostBuilds', 'ProjectCostOtherPostings'],
+  'recoverable-money': ['RecoverableCoverage', 'RecoverableTotals', 'RecoverableDuplicates', 'RecoverableCredits', 'RecoverableAdvances'],
   'people': ['PeopleGroups', 'PeopleEurLines', 'PeopleGroupsEur', 'PeopleCreatorGroupsEur', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
 };
 /** Tables shared by several measures, whose rows carry the measure name (cleared by measure, not by table). */

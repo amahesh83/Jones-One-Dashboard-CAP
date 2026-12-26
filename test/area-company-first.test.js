@@ -234,7 +234,7 @@ test('Allocation summary/coverage helpers and states never invent totals', () =>
   assert.equal(allocationPanelState({ status: 'error', error: { status: 500 } }, coverage), 'error');
 });
 
-test('area-page wiring: Company First table, shared formatter, no dead allocation lookup, 19 reports once', () => {
+test('area-page wiring: Company First table, shared formatter, no dead allocation lookup, 21 reports once', () => {
   const source = read('../app/dashboard/area-page.jsx');
   assert.equal(source.includes('CompanyFirstSurface'), true);
   assert.equal(source.includes('CompanyHierarchy'), true);
@@ -254,12 +254,12 @@ test('area-page wiring: Company First table, shared formatter, no dead allocatio
   assert.equal(helper.includes("from './number-format.js'"), true);
   assert.equal(/parseFloat\s*\(/.test(helper), false);
 
-  // All 20 business reports remain linked exactly once in their areas in registry order.
+  // All 21 business reports remain linked exactly once in their areas in registry order.
   const reportEntries = entries.filter((entry) => entry.kind === 'report');
-  assert.equal(reportEntries.length, 20);
+  assert.equal(reportEntries.length, 21);
   const linked = AREAS.flatMap((area) => area.reportIds);
-  assert.equal(linked.length, 20);
-  assert.equal(new Set(linked).size, 20);
+  assert.equal(linked.length, 21);
+  assert.equal(new Set(linked).size, 21);
   assert.deepEqual([...linked].sort(), reportEntries.map((entry) => entry.id).sort());
   const groupFinance = AREAS.find((area) => area.id === 'group-finance');
   assert.deepEqual(groupFinance.reportIds, ['invoiced-by-company', 'fiscal-trend', 'allocation']);

@@ -41,7 +41,7 @@ export const REPORT_DEFINITIONS = {
   'open-commitment': 'The remaining obligation on each purchase order line after received and invoiced progress, with returns negative and currencies kept separate.',
   committed: 'The signed value of purchase order and scheduling agreement lines for the selected purchase order dates, with returns reducing the total and currencies kept separate.',
   'commitment-ageing': 'Open commitment aged by whole days since the purchase order document date, grouped by bucket with document and local currencies kept separate.',
-  people: 'PR and PO documents created in the selected period, grouped by technical, business and unclassified creator; business figures are a floor and amounts stay in document currency.',
+  people: 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind, creator classification and document currency; business classification figures are a floor and amounts stay in the document currency.',
   invoiced: 'Supplier invoices signed and net of tax, with credit memos and linked reversals netted, by posting date; PO and non-PO origins stay separate.',
   paid: 'Supplier cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
   intercompany: 'What the companies of the group booked as bought from and sold to one another, pair by pair; not certified to SAP.',
@@ -50,6 +50,7 @@ export const REPORT_DEFINITIONS = {
   'recoverable-money': 'Possible duplicate supplier invoices and unused supplier credits and advances, listed for Finance to check; document currency only, indicative and not certified to SAP.',
   'down-payment-summary': 'Down payment chain measures by company and currency, with the certified running total shown separately from the period measures.',
   'dpc-chain-list': 'Every published down payment chain with its period measures, and the certified running total shown separately.',
+  'project-costs': 'Draft: revenue, actual cost and margin of each project by project, WBS element and cost element, not consolidated for sales and costs between group companies.',
   'supplier-classes': 'Invoiced spend split into exclusive supplier classes by basis, company and currency; credits and reversals stay signed and unknown suppliers remain unclassified.',
   'supplier-po-counts': 'Distinct ordered purchase orders counted separately for each company, supplier and currency.',
   'fiscal-trend': 'Invoiced amounts assigned to each company fiscal period by its own fiscal calendar, with currencies compared separately and missing prior periods left unknown.',
@@ -75,6 +76,7 @@ export const REPORT_QUESTIONS = {
   paid: 'Which payments were released?',
   'down-payment-summary': 'How much certified work is still unpaid?',
   'dpc-chain-list': 'Which contracts explain the balance?',
+  'project-costs': 'Which projects are losing margin?',
   'supplier-classes': 'Which supplier groups account for spend?',
   'supplier-po-counts': 'Which suppliers receive the most orders?',
   'invoiced-by-company': 'How much was invoiced in each company?',
@@ -87,7 +89,7 @@ export const REPORT_QUESTIONS = {
 export const REPORT_ORDER = {
   procurement: ['po-overview', 'po-counts', 'committed', 'open-commitment', 'commitment-ageing', 'received', 'people'],
   payables: ['invoiced', 'payables-ageing', 'recoverable-money', 'invoice-timing', 'paid', 'intercompany'],
-  projects: ['down-payment-summary', 'dpc-chain-list'],
+  projects: ['down-payment-summary', 'dpc-chain-list', 'project-costs'],
   suppliers: ['supplier-classes', 'supplier-po-counts'],
   'group-finance': ['invoiced-by-company', 'fiscal-trend', 'allocation'],
 };

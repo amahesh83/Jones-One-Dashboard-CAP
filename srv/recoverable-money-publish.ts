@@ -87,5 +87,5 @@ export async function stageRecoverableMoney(
 }
 
 export const publishRecoverableMoney = (db: any, version: number): Promise<void> =>
-  publishMeasure(db, MEASURE, version);
-export const rollbackRecoverableMoney = (db: any): Promise<number> => rollbackMeasure(db, MEASURE);
+  publishMeasure(db, 'recoverable-money', version);
+export const rollbackRecoverableMoney = (db: any): Promise<number> => rollbackMeasure(db, 'recoverable-money');

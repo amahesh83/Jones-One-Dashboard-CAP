@@ -62,6 +62,7 @@ const EXPECTED_PAGES = {
   intercompany: { area: 'payables', kind: 'report' },
   'down-payment-summary': { area: 'projects', kind: 'report' },
   'dpc-chain-list': { area: 'projects', kind: 'report' },
+  'project-costs': { area: 'projects', kind: 'report' },
   'supplier-classes': { area: 'suppliers', kind: 'report' },
   'supplier-po-counts': { area: 'suppliers', kind: 'report' },
   'fiscal-trend': { area: 'group-finance', kind: 'report' },

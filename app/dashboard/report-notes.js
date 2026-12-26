@@ -134,12 +134,21 @@ export const REPORT_NOTES = {
     },
   },
   people: {
-    definition: 'PR and PO documents created in the selected period, grouped by technical, business and unclassified creator; business figures are a floor and amounts stay in document currency.',
+    definition: 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind, creator classification and document currency; business classification figures are a floor and amounts stay in the document currency.',
     calculation: {
       valuation: 'PR and PO document counts and exact document-currency amounts grouped by company, document kind, creator class and currency; business is a floor, other class totals are exact, and amounts are not converted or rounded.',
       exclusions: 'Without any technical key there is no technical or business split and no zero class figure: every creator is listed as unclassified when creator display is on, and otherwise only an unavailable state and the in-scope document count are returned; unmatched creators stay unclassified; duplicate documents and conflicting classes are refused.',
-      dateRule: 'Creation date, ordered inclusive dates in the measure; the dashboard date range is ignored and the page shows the company publication period.',
+      dateRule: 'Date basis: PO document date (EKKO.BEDAT), ordered inclusive; the measure groups by each company publication period, from its first to its last date. The dashboard date range is ignored, and no creation timestamp or last-change date is used.',
       asOf: 'Company publication period, from and to, in Coverage.',
+    },
+  },
+  'project-costs': {
+    definition: 'Draft: revenue, actual cost and margin of each project by project, WBS element and cost element, not consolidated for sales and costs between group companies.',
+    calculation: {
+      valuation: 'Amounts as SAP stores them in its project totals, in the controlling area currency. Revenue is posted revenue, actual cost is posted cost, margin is revenue less actual cost, and margin % is margin over revenue. Commitment is shown apart and is in no margin.',
+      exclusions: 'Statistical postings are left out. A project is listed when it had a posting or commitment in the loaded fiscal year. Commitment is what is dated up to that year, its fiscal years added up; later years are not read. Contract value, costs to come and a projected margin are not included.',
+      dateRule: 'Fiscal years: from the start of the project to the end of the loaded year, and the loaded year by itself. The dashboard date range is ignored.',
+      asOf: 'The data load of the published version.',
     },
   },
   'down-payment-summary': {
@@ -275,6 +284,18 @@ function completeNotes(entry) {
   if (!calculation || typeof calculation !== 'object') return false;
   return Object.keys(CALCULATION_LABELS)
     .every((key) => typeof calculation[key] === 'string' && calculation[key].trim() !== '');
+}
+
+/**
+ * The one short plain-English sentence shown under a report page title.
+ * It is the shared definition itself, so the title line, the Reports library
+ * and the Definition dialog stay one source and cannot drift apart.
+ * Unknown or incomplete ids return null.
+ */
+export function titleLineFor(id) {
+  const notes = notesFor(id);
+  if (!completeNotes(notes)) return null;
+  return notes.definition.trim();
 }
 
 /**

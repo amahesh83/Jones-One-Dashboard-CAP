@@ -29,7 +29,7 @@ import cds from '@sap/cds';
 import { accessMode, heldCompanies, roleOf, rolesFor } from './access.ts';
 import { recordExport } from './audit.ts';
 import { checkRateType, eurState, isEurView, rateType } from './eur-read.ts';
-import { csvHead, csvRows, toXlsx, type Kind, type Sheet } from './files.ts';
+import { csvHead, csvRows, toCsv, toXlsx, type Kind, type Sheet } from './files.ts';
 import { formatAmount } from './invoiced.ts';
 import { boundMeasure, needsMeasureFilter, unmarkedName } from './measure-source.ts';
 import { chosenCompanies, companyNames, namesAllowed, refuse } from './scope.ts';
@@ -236,15 +236,48 @@ export async function checkStillAllowed(db: any, user: any, companies: string[],
   if (lost) refuse(403, refusal);
 }
 
+// Inside a $batch there is one answer for all the requests in it: a file has no length or end of its own there.
+function refuseInBatch(): void {
+  const url = (cds as any).context?.http?.req?.originalUrl ?? '';
+  if (/\/\$batch\/?(\?|$)/i.test(url)) refuse(400, 'Ask for an export on its own, not inside a $batch');
+}
+
+/** A file of a service's own rows: who may see what is in it is settled by the service that builds them. */
+export interface OwnSheet {
+  sheet: Sheet; format: 'csv' | 'xlsx'; version: number; file: string;
+  held: string[]; // the companies the rows were read for
+  filter: Record<string, unknown>;
+}
+
+/** A small file a service builds from the rows its screen shows: limited, recorded and sent like any other export. */
+export async function exportSheet(db: any, user: any, subject: string, build: () => Promise<OwnSheet>) {
+  const res = (cds as any).context?.http?.res;
+  refuseInBatch();
+  const make = async () => {
+    const { sheet, format, version, file, held, filter } = await build();
+    if (sheet.rows.length > exportLimits[format]) refuse(422, 'Narrow the companies: too many rows for the file', 'TooManyRows');
+    const body = format === 'csv' ? toCsv(sheet) : toXlsx(sheet);
+    await checkStillAllowed(db, user, held);
+    await recordExport(db, user.id, subject, filter, sheet.rows.length, version);
+    return { body, filename: `jod_${file}_v${version}.${format}`, type: TYPES[format] };
+  };
+  // As for exportRows: in a transaction of its own, so the audit row is committed before the file leaves.
+  const made = res ? await (cds as any).tx(make) : await make();
+  noStore();
+  if (res && !res.headersSent && typeof res.setHeader === 'function') res.setHeader('Content-Length', made.body.length);
+  return {
+    value: Readable.from([made.body]), $mediaContentType: made.type,
+    $mediaContentDispositionFilename: made.filename, $mediaContentDispositionType: 'attachment',
+  };
+}
+
 /** A service's own reason to make no file. It is asked only once the caller's companies and version are settled. */
 export type ExportRefusal = (live: { version: number; published: string[] }) => Promise<void>;
 
 export async function exportRows(db: any, user: any, data: any, entityName: string, service: { name: string },
   refusal?: ExportRefusal) {
-  const http = (cds as any).context?.http;
-  const res = http?.res;
-  // Inside a $batch there is one answer for all the requests in it: a file has no length or end of its own there.
-  if (/\/\$batch\/?(\?|$)/i.test(http?.req?.originalUrl ?? '')) refuse(400, 'Ask for an export on its own, not inside a $batch');
+  const res = (cds as any).context?.http?.res;
+  refuseInBatch();
   const held: Held = {};
   const gone = () => res?.destroyed === true;
   const release = () => {

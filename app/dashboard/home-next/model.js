@@ -1,6 +1,9 @@
 // What each of the four figures on the new Home may show. Pure, so Node tests can read it. It never converts
 // or adds amounts: a figure over several companies comes from the server or is not shown.
-import { compareDescThenCode, isUnpublishedError } from '../compare-model.js';
+import { compareDescThenCode, exactBarWidth, formatRatioDisplay, isUnpublishedError, parseExact } from '../compare-model.js';
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE } from '../eur-view.js';
+
+const EUR_REFUSED = Object.freeze({ EurNotAvailable: EUR_NOT_AVAILABLE, EurHeldBack: EUR_HELD_BACK });
 
 export const HOME_FIGURES = Object.freeze([
   {
@@ -32,11 +35,14 @@ export function chosenCodes(view, companies) {
 
 const listed = (codes, list) => codes.filter((code) => (Array.isArray(list) ? list : []).includes(code));
 
-export function figureView(state, codes) {
+// `eur`: the answer was asked for in group currency EUR. Its figure is the server's own, with its state.
+export function figureView(state, codes, eur = false) {
   if (!state || state.loading) return { kind: 'loading' };
   const total = codes.length;
   const { error, data } = state;
   if (error) {
+    // Both EUR refusals arrive as 424, as a report that is not published does: the code tells them apart.
+    if (eur && EUR_REFUSED[error.code]) return { kind: 'eur-refused', reason: EUR_REFUSED[error.code] };
     if (isUnpublishedError(error)) {
       const quiet = listed(codes, error.noActivity);
       return {
@@ -59,6 +65,14 @@ export function figureView(state, codes) {
   };
   if (quiet.length === total) return { ...base, kind: 'no-invoices' };
   if (missing.length === total) return { ...base, kind: 'unpublished' };
+  // Never company currency under a EUR label: without EUR figures there is no figure.
+  if (eur) {
+    if (!data?.eur) return { ...base, kind: 'error' };
+    // One company reads its own cell of the answer, several the server's figure over them.
+    const companies = data.eur.companies ?? [];
+    const cell = total === 1 ? companies.find((row) => row.company_code === codes[0]) : companies.length ? data.eur : null;
+    return cell ? { ...base, kind: 'eur', eur: data.eur, cell } : { ...base, kind: 'no-amounts' };
+  }
   const rows = (data?.totals ?? []).filter((row) => row.basis === 'LOCAL' && codes.includes(row.company_code));
   if (!rows.length) return { ...base, kind: 'no-amounts' };
   const amount = (row) => ({ currency: row.currency, total: row.total });
@@ -80,6 +94,39 @@ export function figureView(state, codes) {
 
 // Companies without an amount come last: no amounts in the period, then no invoices, then not published.
 const RANK = { amounts: 0, loading: 1, error: 1, stale: 1, 'no-amounts': 2, 'no-invoices': 3, unpublished: 4 };
+
+// A company's share of a server total, as an exact ratio text. Null when an amount is missing or the total is
+// zero or negative: a share is never invented.
+export function shareRatio(value, total) {
+  const top = parseExact(value);
+  const bottom = parseExact(total);
+  if (!top || !bottom || bottom.negative || bottom.magnitude === 0n) return null;
+  const scale = Math.max(top.scale, bottom.scale);
+  const numerator = top.magnitude * 10n ** BigInt(scale - top.scale);
+  const denominator = bottom.magnitude * 10n ** BigInt(scale - bottom.scale);
+  const fourths = (numerator * 10000n + denominator / 2n) / denominator;
+  const sign = top.negative && fourths !== 0n ? '-' : '';
+  return `${sign}${fourths / 10000n}.${String(fourths % 10000n).padStart(4, '0')}`;
+}
+
+// Share text in the user's number format, and a bar width that never draws a negative share to the right.
+export function shareOf(value, total, preferences) {
+  const ratio = shareRatio(value, total);
+  if (!ratio) return null;
+  const text = formatRatioDisplay(ratio, preferences);
+  if (!text) return null;
+  return { ratio, text, width: ratio.startsWith('-') ? '0.00' : exactBarWidth(value, total) };
+}
+
+// Group currency EUR: every amount compares, highest first. A company with lines without a rate is not ranked among
+// the complete ones.
+export function orderCompaniesEur(rows, sort) {
+  if (sort === 'code') return orderCompanies(rows, sort);
+  const rank = (cell) => (cell.kind !== 'eur' ? 2 + RANK[cell.kind] : cell.cell.state === 'ready' ? 0 : 1);
+  const value = (cell) => (cell.kind === 'eur' && cell.cell.state === 'ready' ? cell.cell.total : null);
+  return [...rows].sort((a, b) => rank(a.cells[sort]) - rank(b.cells[sort])
+    || compareDescThenCode(value(a.cells[sort]), value(b.cells[sort]), a.code, b.code));
+}
 
 // Company currency: companies stay together by currency, the currency with most companies first, because amounts in
 // different currencies cannot be ranked. Inside a currency the chosen column, highest first.

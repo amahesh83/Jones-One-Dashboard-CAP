@@ -805,8 +805,8 @@ export function FilterBar({
           onClick={(event) => openDialog('period', event)}>
           <span className="visually-hidden">Period: </span>{view?.from && view?.to ? period.value : 'All dates'}
         </button>
-        {/* The figures are in company currency; Group EUR is off until the server has it. */}
-        <EurSwitch value="company" />
+        <EurSwitch value={groupEur?.chosen && groupEur.supported ? 'eur' : 'company'} available={Boolean(groupEur?.supported)}
+          onChange={(next) => groupEur?.onChange?.(next === 'eur')} />
         {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{meta?.pageId === 'project-costs' ? STORED_IN_EUR : NOT_IN_EUR_YET}</p>}
         {dialog}
       </div>

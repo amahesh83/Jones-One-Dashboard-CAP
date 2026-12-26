@@ -11,6 +11,9 @@ export function listVersionOf<Row>(rows: Row[], keyOf: (row: Row) => string, con
   return createHash('sha256').update(sorted.map(content).join('\n')).digest('hex').slice(0, 16);
 }
 
+// The document types of migration entries are an admin setting; a report names the list it was built with by this.
+export const migrationListVersion = (types: string[]): string => listVersionOf(types, (type) => type, (type) => type);
+
 interface Replacement<Row> {
   table: string;
   audit: string; // the subject of the audit row

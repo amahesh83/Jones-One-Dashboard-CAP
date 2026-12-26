@@ -89,6 +89,7 @@ const NO_TAKEN_AMOUNT = {
 export async function storeIntercompany(db: any, load_id: string, result: IntercompanyResult, book: RateBook | null,
   built: {
     partners: Partner[]; points: PartnerPoint[]; account_list_version?: string; partner_list_version?: string;
+    migration_list_version?: string;
     account_groups_set?: boolean;
     outside?: TakenOut[];
   } = { partners: [], points: [] }): Promise<void> {
@@ -153,6 +154,7 @@ export async function storeIntercompany(db: any, load_id: string, result: Interc
     // What the report was built with, so that a screen can say when a changed account list needs a new build.
     IntercompanyBuilds: [{ account_list_version: built.account_list_version ?? '',
       partner_list_version: built.partner_list_version ?? '',
+      migration_list_version: built.migration_list_version ?? null,
       account_groups_set: built.account_groups_set ?? false, built_at: new Date().toISOString() }],
   };
 

@@ -56,9 +56,9 @@ export const REPORT_NOTES = {
     definition: 'What the companies of the group booked as bought from and sold to one another, pair by pair; not certified to SAP.',
     calculation: {
       valuation: 'Invoice lines in document currency, added up for each pair of companies, with totals in company currency. Goods and services alone are compared. A pair agrees when the difference is at most 100 or 0.1% of the larger side (proposed).',
-      exclusions: 'Dividends, loans, other accounts, migration entries and lines whose nature is not known are shown apart and never compared. Reversed documents are left out. A company without a posting in the load cannot be compared.',
+      exclusions: 'Dividends, loans, other accounts, migration entries and lines whose nature is not known are shown apart and never compared. Migration entries are open items carried over from another system, not trade of the year; they stay in Invoiced. Reversed documents are left out. A company without a posting in the load cannot be compared.',
       dateRule: 'The documents of the loaded year, by posting date; a month is the posting month. There is no date filter.',
-      asOf: 'The report is as of its load and is shown with its publication date.',
+      asOf: 'The report is as of its load and is shown with its publication date. A changed list of migration document types shows after the next load.',
     },
   },
   'payables-ageing': {
@@ -68,6 +68,15 @@ export const REPORT_NOTES = {
       exclusions: 'Only documents of the loaded year are included, so unpaid invoices from earlier years are missing. Cleared items do not contribute; absent ageing groups stay absent rather than zero; explicitly controlled empty company/basis/currency slices remain coverage only. Publication stores aggregate buckets and count coverage, not invoice-item keys. Full as-of reconstruction from payment, credit and clearing events is not implemented; due-date ageing is not implemented; AR scope is unclear.',
       dateRule: 'Whole days from invoice posting date to the supplied as-of date in inclusive buckets 0-30, 31-60, 61-90 and 91+. The age basis is a required setting with no default; only posting date is supported today, and Finance decision 0.9 must set the invoice-age basis before use.',
       asOf: 'The as-of date and age basis are shown exactly as published on each coverage and group row; neither is defaulted or inferred. When no age basis is published the page shows Finance basis decision pending.',
+    },
+  },
+  'recoverable-money': {
+    definition: 'Possible duplicate supplier invoices and unused supplier credits and advances, listed for Finance to check; document currency only, indicative and not certified to SAP.',
+    calculation: {
+      valuation: 'Possible duplicate invoice groups compare normal vendor items per accounting document in document currency; possible credits and advances are open debit items with exact amounts. Server totals stay separate by company, category and currency and are never added across currencies or companies.',
+      exclusions: 'Reversal-linked documents, blank invoice references, mixed supplier or currency documents, net-zero or non-positive documents, cleared items, down-payment requests and other special G/L items are excluded and counted in coverage. Items without a supplier are excluded and counted. These are possible items only; nothing is confirmed.',
+      dateRule: 'As-of snapshot: vendor items and accounting documents posted on or before the as-of date; open means not cleared on or before it. A duplicate group needs posting dates within the inclusive window of the group\'s first document',
+      asOf: 'As-of date is shown from the published coverage rows and is never defaulted by the page. The dashboard date range is not applied.',
     },
   },
   committed: {
@@ -468,7 +477,7 @@ export function basisControl({ currencyModes, value, stated } = {}) {
       value: null,
       label: 'Currency does not apply to this report',
       options: [],
-      note: GROUP_EUR_NOTE,
+      note: 'No amounts in this report',
     };
   }
   if (modes.includes('DOCUMENT') && modes.includes('LOCAL')) {

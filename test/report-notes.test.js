@@ -101,6 +101,13 @@ test('Received says it uses the current PO price, not the SAP-posted receipt val
     'says it is not the SAP-posted receipt value');
 });
 
+test('Intercompany says migration entries stay in Invoiced and a changed list shows after the next load', () => {
+  const text = stringsOf(notesFor('intercompany')).join(' ');
+  assert.match(text, /Migration entries are open items carried over from another system, not trade of the year/i);
+  assert.match(text, /they stay in Invoiced/i);
+  assert.match(text, /changed list of migration document types shows after the next load/i);
+});
+
 test('no entry claims Group EUR', () => {
   for (const id of registryIds) {
     for (const value of stringsOf(notesFor(id))) {

@@ -1,10 +1,11 @@
 // Action centre (route #/needs, historic name Needs you): the action queue over published
 // exception checks. Today the only check wired to a published service is the
-// incomplete-invoice-origin publication (IncompleteOriginService Groups/Coverage). Amounts are
-// shown as the exact returned text and never parsed, rounded, summed or converted here; the
-// queue count is the number of returned Group rows, and an unpublished check is shown as
-// unavailable, never as zero. The shell wires this component (nav badge, route, Home and area
-// panels); fetchNeedsYou is the shared helper those surfaces consume.
+// incomplete-invoice-origin publication (IncompleteOriginService Groups/Coverage/GroupsEur).
+// In company currency amounts are shown as the exact returned text and never parsed, rounded,
+// summed or converted here; in Group EUR the server converts and adds (GroupsEur) and the browser
+// only formats. The queue count is the number of returned Group rows, and an unpublished check is
+// shown as unavailable, never as zero. The shell wires this component (nav badge, route, Home and
+// area panels); fetchNeedsYou is the shared helper those surfaces consume.
 //
 // The Jones One Action centre adds issue categories and a ranked Overdue by company panel.
 // Categories whose measures are not published are listed as awaiting data, never as zero; any
@@ -40,10 +41,13 @@
 //   projects-margin     -> no project margin report is registered or published, so no action
 //                          is offered and an explanation is shown (never routed to Invoiced).
 // Unknown/unresolved invoice origin is explained separately from a valid No PO direct invoice.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { entryFor, pageReadiness } from './registry.js';
 import styles from './needs-styles.js';
 import { noStop } from './sentence.js';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, useEurProbe } from './eur-figures.jsx';
+import { IncompleteOriginEurControl, OriginEurAmount } from './incomplete-origin-eur.jsx';
+import { originEurProbeUrl, readOriginEur } from './incomplete-origin-eur.js';
 
 const SERVICE = 'odata/v4/incomplete-origin/';
 const PAGE_SIZE = 200;
@@ -113,12 +117,16 @@ async function readSnapshot(companies, signal) {
   return { version, coverage: coverage.rows, groups: groups.rows };
 }
 
+const EUR_REFUSALS = new Set(['EurNotAvailable', 'EurHeldBack']);
+
 function isVersionConflict(failure) {
+  if (failure?.code === 'RateTypeChanged') return false;
   return failure?.status === 409 || failure?.code === 'VersionChanged';
 }
 
 function isUnpublished(failure) {
-  return failure?.status === 424 || failure?.code === 'SourceNotPublished';
+  if (failure?.code === 'SourceNotPublished') return true;
+  return failure?.status === 424 && !EUR_REFUSALS.has(failure?.code);
 }
 
 // The published incomplete-origin check for one view { companies }, for the nav badge, the Home
@@ -132,15 +140,22 @@ function isUnpublished(failure) {
 //   count is the number of Group rows returned across all pages. Counting returned rows is the
 //   only arithmetic: amounts are never parsed, summed or derived from here.
 // Any other failure (network, 403, 5xx, abort) is thrown with its status/code attached.
-export async function fetchNeedsYou(view, signal) {
+// `eur` reads IncompleteOriginService.GroupsEur with Coverage instead of the company-currency Groups;
+// `expectedRateType` is the type already shown, so a changed setting is refused, never mixed.
+export async function fetchNeedsYou(view, signal, { eur = false, expectedRateType = null } = {}) {
   if (!view?.companies) return null;
   let snapshot;
   try {
-    snapshot = await readSnapshot(view.companies, signal);
+    snapshot = eur
+      ? await readOriginEur(view.companies, signal, { expectedRateType })
+      : await readSnapshot(view.companies, signal);
   } catch (failure) {
     if (isUnpublished(failure)) return null;
     if (isVersionConflict(failure)) {
-      return { state: 'refresh', count: null, version: null, groups: [], groupsByCompany: {}, coverage: [] };
+      return {
+        state: 'refresh', count: null, version: null, groups: [], groupsByCompany: {}, coverage: [],
+        eur, rateType: null,
+      };
     }
     throw failure;
   }
@@ -148,15 +163,16 @@ export async function fetchNeedsYou(view, signal) {
   for (const row of snapshot.groups) {
     (groupsByCompany[row.company_code] ??= []).push(row);
   }
+  const rateType = snapshot.rateType ?? null;
   if (snapshot.version === null) {
     return {
       state: 'unknown', count: null, version: null,
-      groups: snapshot.groups, groupsByCompany, coverage: snapshot.coverage,
+      groups: snapshot.groups, groupsByCompany, coverage: snapshot.coverage, eur, rateType,
     };
   }
   return {
     state: 'published', count: snapshot.groups.length, version: snapshot.version,
-    groups: snapshot.groups, groupsByCompany, coverage: snapshot.coverage,
+    groups: snapshot.groups, groupsByCompany, coverage: snapshot.coverage, eur, rateType,
   };
 }
 
@@ -343,6 +359,29 @@ function GroupsTable({ rows }) {
   </>;
 }
 
+function GroupsTableEur({ rows, preferences }) {
+  return <>
+    <div className="needs-table-wrap" role="region" aria-label="Incomplete-origin groups in EUR table" tabIndex="0" onKeyDown={scrollTableWithKeyboard}>
+      <table className="needs-table">
+        <caption className="visually-hidden">Published incomplete-origin invoice groups in group currency EUR by company and
+          rate type, with the expected origins, the origins missing, the PO and non-PO totals converted by the server,
+          lines and lines without a rate. A missing origin and a line without a rate are never zero.</caption>
+        <thead><tr><th scope="col">Company</th><th scope="col">Rate type</th>
+          <th scope="col">Missing origins</th><th scope="col">Expected origins</th><th scope="col">PO total (EUR)</th>
+          <th scope="col">Non-PO total (EUR)</th><th scope="col">Lines</th><th scope="col">Lines without EUR rate</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={`${row.company_code}|${row.rate_type}`}>
+          <th scope="row">{valueText(row.company_code)}</th><td>{valueText(row.rate_type)}</td>
+          <td>{valueText(row.missing_origins)}</td><td>{valueText(row.expected_origins)}</td>
+          <td className="amount"><OriginEurAmount row={row} origin="PO" preferences={preferences} /></td>
+          <td className="amount"><OriginEurAmount row={row} origin="NON_PO" preferences={preferences} /></td>
+          <td className="amount">{valueText(row.lines)}</td>
+          <td className="amount">{valueText(row.lines_without_rate)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </>;
+}
+
 // One coverage segment per returned Coverage row, verbatim: source rows are listed, never added up.
 function CoverageLine({ coverage }) {
   if (!coverage.length) return null;
@@ -453,11 +492,22 @@ function useDensityPreference(prop) {
   return prop === 'compact' || prop === 'relaxed' ? prop : stored;
 }
 
-export function NeedsYouPage({ view, onNavigate, actionData, roles, density: densityProp }) {
+export function NeedsYouPage({
+  view, onNavigate, actionData, roles, density: densityProp, groupEur = false, onGroupEurChange, numberPreferences,
+}) {
   const [result, setResult] = useState(undefined);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const expectedRateTypeRef = useRef(null);
   const density = useDensityPreference(densityProp);
+  const eurProbe = useEurProbe(view?.companies ? originEurProbeUrl(view.companies) : null);
+  const probeReloadRef = useRef(null);
+  probeReloadRef.current = eurProbe.onRateChanged;
+  const probeKey = groupEur ? `${eurProbe.loading}|${eurProbe.rateType ?? ''}` : 'company';
+  const probeError = eurProbe.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : eurProbe.error;
+
+  useEffect(() => { setRateChanged(false); }, [groupEur, view?.companies]);
 
   useEffect(() => {
     if (!view?.companies) {
@@ -465,22 +515,41 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles, density: den
       setError(null);
       return undefined;
     }
+    if (groupEur && eurProbe.loading) {
+      setResult(undefined);
+      setError(null);
+      return undefined;
+    }
     const controller = new AbortController();
     setResult(undefined);
     setError(null);
-    fetchNeedsYou(view, controller.signal).then((next) => {
-      if (!controller.signal.aborted) setResult(next);
+    const expectedRateType = groupEur ? (expectedRateTypeRef.current ?? eurProbe.rateType) : null;
+    fetchNeedsYou(view, controller.signal, { eur: groupEur, expectedRateType }).then((next) => {
+      if (controller.signal.aborted) return;
+      if (groupEur && next?.rateType) expectedRateTypeRef.current = next.rateType;
+      setResult(next);
     }).catch((failure) => {
-      if (!controller.signal.aborted) setError(failure);
+      if (controller.signal.aborted) return;
+      if (groupEur && failure?.code === 'RateTypeChanged') {
+        expectedRateTypeRef.current = null;
+        setRateChanged(true);
+        probeReloadRef.current?.();
+        setReload((value) => value + 1);
+        return;
+      }
+      setError(failure);
     });
     return () => controller.abort();
-  }, [view, reload]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, reload, groupEur, probeKey]);
 
-  const refresh = () => setReload((value) => value + 1);
+  const refresh = () => { setRateChanged(false); setReload((value) => value + 1); };
   const chosen = Boolean(view?.companies);
   const companies = !chosen ? '' : view.companies === 'all'
     ? 'All accessible companies' : view.companies.split(',').join(', ');
   const published = result?.state === 'published' ? result : null;
+  const eurRefusal = Boolean(error && groupEur && eurRefused(error));
+  const rateType = result?.rateType ?? eurProbe.rateType ?? null;
   const states = categoryStates({ result, chosen, actionData, roles });
   const activeCategories = states.filter((category) => category.state === 'published' && Number(category.count) > 0);
   const awaitingCategories = states.filter((category) => category.state === 'unavailable'
@@ -512,6 +581,13 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles, density: den
       </span>}
     </div>
 
+    {chosen && <div className="needs-eur">
+      <IncompleteOriginEurControl groupEur={groupEur} onGroupEurChange={onGroupEurChange}
+        available={eurProbe.ready} loading={eurProbe.loading}
+        error={eurRefusal ? error : probeError} rateType={rateType} rateChanged={rateChanged}
+        showBack={groupEur && Boolean(error) && !eurRefusal} />
+    </div>}
+
     {!chosen && <div className="card needs-card" role="status">
       <span className="sem"><span className="dot" aria-hidden="true" />No scope selected</span>
       <h2>Choose a scope to check</h2>
@@ -519,7 +595,15 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles, density: den
         incomplete-origin groups for that scope. Until a scope is chosen nothing is checked and no count is shown.</p>
     </div>}
 
-    {chosen && error && <div className="needs-error" role="alert">
+    {chosen && error && eurRefusal && <div className="card needs-card" role="status">
+      <span className="sem warn"><span className="dot warn" aria-hidden="true" />Group EUR unavailable</span>
+      <h2>{eurReason(error)}</h2>
+      <p>No figure is shown in Group EUR. Choose Company currency to see the incomplete-origin groups of this
+        check, never another currency under a EUR label.</p>
+      <button type="button" className="btn" onClick={refresh}>Retry check</button>
+    </div>}
+
+    {chosen && error && !eurRefusal && <div className="needs-error" role="alert">
       <p>Action centre could not be loaded: {noStop(error.message)}. </p>
       <button type="button" className="btn" onClick={refresh}>Retry check</button>
     </div>}
@@ -550,9 +634,9 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles, density: den
         <span className="sem good"><span className="dot good" aria-hidden="true" />Checked</span>
         <h2>No incomplete-origin groups need attention</h2>
         <p>The published check was available against data version {published.version} and returned no
-          incomplete-origin groups for this scope. That checked-empty result is different from the check being
+          incomplete-origin groups{published.eur ? ' in Group EUR' : ''} for this scope. That checked-empty result is different from the check being
           unavailable, and it is not inferred from any amount.</p>
-        <CoverageLine coverage={published.coverage} />
+        {!published.eur && <CoverageLine coverage={published.coverage} />}
       </div> : <>
         <p className="needs-summary-line">
           <span className="sem warn"><span className="dot warn" aria-hidden="true" />Needs attention</span>
@@ -609,12 +693,13 @@ export function NeedsYouPage({ view, onNavigate, actionData, roles, density: den
     </div>
 
     {published && published.count > 0 && <>
-      <GroupsTable rows={published.groups} />
-      <CoverageLine coverage={published.coverage} />
-      <p className="needs-note">Amounts are shown exactly as published and are not combined here; an em dash means the
-        service returned no value for that total. Each group is missing at least one of its expected origins.
-        Unknown origin is not the same as No PO: a direct invoice without a PO is valid, while an unresolved
-        origin needs investigation in the source document.</p>
+      {published.eur
+        ? <GroupsTableEur rows={published.groups} preferences={numberPreferences} />
+        : <GroupsTable rows={published.groups} />}
+      {!published.eur && <CoverageLine coverage={published.coverage} />}
+      <p className="needs-note">{published.eur
+        ? 'Amounts are in group currency EUR, converted and added by the server; a missing origin and a line without a rate are never shown as zero. Each row is one company that lacks an expected origin; no combined total is produced.'
+        : 'Amounts are shown exactly as published and are not combined here; an em dash means the service returned no value for that total. Each group is missing at least one of its expected origins. Unknown origin is not the same as No PO: a direct invoice without a PO is valid, while an unresolved origin needs investigation in the source document.'}</p>
       {invoicedDestination && typeof onNavigate === 'function' && <div className="needs-actions">
         <button type="button" className="btn primary"
           onClick={() => onNavigate(invoicedDestination, { focusReportHeading: true })}>Open Invoiced report</button>

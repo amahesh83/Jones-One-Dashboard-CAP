@@ -65,6 +65,13 @@ async function publish({ rates = RATES, translation, damage, zero } = {}) {
 const ask = (user, more = '') => call(user, `paid/summary(companies='all',currency_view='EUR'${more})`);
 const shown = (body) => body.totals.map((row) => [row.company_code, row.currency, row.total, row.lines, row.state]);
 
+test('nothing published for the selection is refused, not zero', async () => {
+  const eur = await ask('bob');
+  assert.deepEqual([eur.status, eur.body.error?.code], [424, 'SourceNotPublished']);
+  const own = await call('bob', "paid/summary(companies='all')");
+  assert.deepEqual([own.status, own.body.error?.code], [424, 'SourceNotPublished']);
+});
+
 test('a load without rates gives no EUR figure, and company currency as before', async () => {
   await publish({ rates: [] });
   const eur = await ask('bob');

@@ -3,7 +3,7 @@ import axe from 'axe-core';
 
 // Jones One target Overview (Home) at #/home. Covers exact
 // compact/exact figures, no browser money arithmetic, unknown vs zero,
-// unpublished and error states, Group EUR unavailable, single/multi/All scope,
+// unpublished and error states, Group EUR not shown on Home, single/multi/All scope,
 // activity month drill with a removable chip, performance table basics,
 // customise reorder, theme axe and responsive layout. Synthetic fixtures only.
 
@@ -188,9 +188,11 @@ for (const theme of ['light', 'dark']) {
     await expect(appliedScope).toContainText('S001 · Synthetic Company 01');
     await expect(appliedScope).toContainText('Company currency · JPY');
     await expect(appliedScope).toContainText('1 of 1 company reporting');
-    await expect(appliedScope).toContainText('Group EUR unavailable');
-    await expect(appliedScope).toContainText(/no approved server-side conversion contract/i);
+    await expect(appliedScope).toContainText('Group EUR is not shown on this page');
+    await expect(appliedScope).toContainText("amounts stay in each company's own currency");
     await expect(appliedScope).toContainText(/never converted or combined/i);
+    await expect(appliedScope).not.toContainText('Group EUR unavailable');
+    await expect(appliedScope).not.toContainText(/no approved conversion contract/i);
 
     for (const label of ['Overdue orders', 'Invoices without PO', 'Margin at risk', 'Top supplier share']) {
       await expect(page.locator('.jo-cards')).toContainText(label);
@@ -432,7 +434,7 @@ test('a published-service error has a retry and does not hide the other figures'
   await expect(finance(page).locator('.jo-moneycard').filter({ hasText: 'Invoiced' })).toContainText('JPY (125.25)');
 });
 
-test('multi-company and All scopes show Group EUR unavailable and never pool currencies', async ({ page }) => {
+test('multi-company and All scopes say Group EUR is not on this page and never pool currencies', async ({ page }) => {
   const multiInvoice = {
     readiness: 'ready', version: 21, covered_from: '2026-03-01', covered_to: '2026-03-31', not_published: [],
     totals: [
@@ -450,7 +452,8 @@ test('multi-company and All scopes show Group EUR unavailable and never pool cur
     await openHome(page, scope);
     const appliedScope = page.getByRole('region', { name: 'Applied scope and filters' });
     await expect(appliedScope).toContainText('Company currencies · 2 currencies kept separate');
-    await expect(appliedScope).toContainText('Group EUR unavailable');
+    await expect(appliedScope).toContainText('Group EUR is not shown on this page');
+    await expect(appliedScope).not.toContainText('Group EUR unavailable');
     await expect(finance(page)).toContainText('Financials by currency');
     await expect(finance(page)).toContainText('AED 1');
     await expect(finance(page)).toContainText('EUR 1');

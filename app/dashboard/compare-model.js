@@ -23,6 +23,7 @@ import {
 } from './number-format.js';
 import { normalizeNumberPreferences } from './preferences.js';
 import { datedText } from './date-format.js';
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE } from './eur-view.js';
 
 export const THRESHOLDS = Object.freeze({
   overduePct: 8,
@@ -382,7 +383,7 @@ export function initialCurrency(companies, groups) {
 // the actual applied selection: All companies (with or without its authorised
 // rows yet), a specific single or multi company selection, or truly none. It
 // never says "No company selected" while a scope is selected or still loading.
-export function scopeSummary({ companies = [], groups = null, view = null, companyList = null } = {}) {
+export function scopeSummary({ companies = [], groups = null, view = null, companyList = null, eur = false } = {}) {
   const list = Array.isArray(companies) ? companies : [];
   const count = list.length;
   const companyGroups = Array.isArray(groups) ? groups : currencyGroups(list);
@@ -434,7 +435,11 @@ export function scopeSummary({ companies = [], groups = null, view = null, compa
   const unknownCurrency = loadingList ? 'checking currency…' : 'currency unavailable';
   const prefix = all ? `All companies (${count})` : `${count} companies selected`;
   let desc;
-  if (single && !all) {
+  if (eur) {
+    desc = single && !all ? `${single.code} · Group currency EUR`
+      : single && all ? `${prefix} · ${single.code} · Group currency EUR`
+        : `${prefix} · Group currency EUR · one scale`;
+  } else if (single && !all) {
     desc = `${single.code} · ${single.currency || unknownCurrency}`;
   } else if (single && all) {
     desc = `${prefix} · ${single.code} · ${single.currency || unknownCurrency}`;
@@ -491,7 +496,7 @@ export function invoiceCounts(invoicedData) {
   let invalid = false;
   for (const row of totals) {
     const basis = row?.basis;
-    if (basis !== 'LOCAL' && basis !== 'DOCUMENT') { invalid = true; continue; }
+    if (basis !== 'LOCAL' && basis !== 'DOCUMENT' && basis !== 'EUR') { invalid = true; continue; }
     const code = typeof row.company_code === 'string' ? row.company_code : '';
     if (!code) continue;
     if (!byBasis.has(basis)) byBasis.set(basis, new Map());
@@ -517,8 +522,9 @@ export function invoiceCounts(invoicedData) {
   for (const code of codes) {
     const local = byBasis.get('LOCAL')?.get(code);
     const document = byBasis.get('DOCUMENT')?.get(code);
-    const chosen = local ?? document;
-    if (chosen) byCompany.set(code, { ...chosen, basis: local ? 'LOCAL' : 'DOCUMENT' });
+    const euro = byBasis.get('EUR')?.get(code);
+    const chosen = local ?? document ?? euro;
+    if (chosen) byCompany.set(code, { ...chosen, basis: local ? 'LOCAL' : document ? 'DOCUMENT' : 'EUR' });
   }
   const basesUsed = new Set([...byCompany.values()].map((entry) => entry.basis));
   const basis = basesUsed.size === 1 ? [...basesUsed][0] : null;
@@ -670,6 +676,117 @@ export function figureOfRows(rows, exact = false, options = {}) {
   });
 }
 
+export function eurRefusalReason(error) {
+  if (!error) return null;
+  if (error.code === 'EurHeldBack') return EUR_HELD_BACK;
+  if (error.code === 'EurNotAvailable') return EUR_NOT_AVAILABLE;
+  if (error.code === 'EurNothingPublished') return 'Nothing is published for this selection, so there is no EUR view.';
+  return null;
+}
+
+// The EUR rate types of the server's answers, in a stable order. More than one means the reads are being
+// refreshed: the page never shows figures from two rate types together.
+export function eurRateTypes(states = {}) {
+  const types = new Set();
+  for (const key of ['invoiced', 'paid', 'committed', 'open']) {
+    const type = states?.[key]?.data?.eur?.rate_type;
+    if (typeof type === 'string' && type) types.add(type);
+  }
+  return [...types].sort();
+}
+
+export function eurRatesMixed(states = {}) {
+  return eurRateTypes(states).length > 1;
+}
+
+// What one measure may show in group currency EUR. Never another currency under a EUR label and never a made-up
+// figure: the server's `eur` answer carries the state and the total over the chosen companies.
+export function eurMeasureView(state) {
+  if (!state || state.loading) return { kind: 'loading' };
+  if (state.error) {
+    const refused = eurRefusalReason(state.error);
+    if (refused) return { kind: 'refused', reason: refused, code: state.error.code };
+    if (isUnpublishedError(state.error)) return { kind: 'unpublished' };
+    if (isVersionError(state.error)) return { kind: 'stale' };
+    return { kind: 'error' };
+  }
+  const data = state.data;
+  if (!data) return { kind: 'error' };
+  const eur = data.eur;
+  if (!eur || typeof eur !== 'object') return { kind: 'error', reason: 'The service returned no EUR figures.' };
+  const hasAmount = eur.total !== null && eur.total !== undefined && eur.state !== 'none';
+  if ((!Array.isArray(eur.companies) || eur.companies.length === 0) && !hasAmount) {
+    return { kind: 'no-amounts', eur, message: 'No amounts in this report' };
+  }
+  return { kind: 'eur', eur };
+}
+
+// EUR rows of one company, from the server's `totals` in group currency. No browser conversion or addition.
+export function eurRowsForCompany(summaryData, code, origin = null) {
+  const totals = Array.isArray(summaryData?.totals) ? summaryData.totals : [];
+  return totals.filter((row) => row?.company_code === code && row?.basis === 'EUR' && row?.currency === 'EUR'
+    && (!origin || row?.origin === origin));
+}
+
+// The same as figureOfRows, keeping the server's EUR state of each row. Missing lines are never zero or one.
+export function eurFigureOfRows(rows, exact = false, options = {}) {
+  const figures = figureOfRows(rows, exact, options);
+  if (!Array.isArray(figures)) return figures;
+  return figures.map((figure, at) => ({
+    ...figure,
+    state: rows[at]?.state ?? 'ready',
+    linesWithoutRate: Number(rows[at]?.lines_without_rate) || 0,
+  }));
+}
+
+// One company's line of the Compare table in group currency EUR. Amounts are only formatted from server rows.
+export function eurCompanyRow({ company, states, poState, exact = false, format = {} }) {
+  const invoicedData = states?.invoiced?.data ?? null;
+  const invoicePo = eurRowsForCompany(invoicedData, company.code, 'PO');
+  const invoiceNonPo = eurRowsForCompany(invoicedData, company.code, 'NON_PO');
+  const paid = eurRowsForCompany(states?.paid?.data, company.code);
+  const committed = eurRowsForCompany(states?.committed?.data, company.code);
+  const open = eurRowsForCompany(states?.open?.data, company.code);
+  const poRows = Array.isArray(poState?.data?.rows) ? poState.data.rows : [];
+  const poRow = poRows.find((row) => row?.company_code === company.code);
+  const counts = invoicedData ? invoiceCounts(invoicedData) : { byCompany: new Map() };
+  const countEntry = counts.byCompany.get(company.code) ?? null;
+  const nonPo = countEntry ? countEntry.nonPo : null;
+  const totalLines = countEntry ? countEntry.total : null;
+  const options = { ...format, exact };
+  return {
+    code: company.code,
+    name: company.name,
+    nameWithheld: company.nameWithheld,
+    currency: company.currency,
+    invoicedBasis: invoicePo.length || invoiceNonPo.length ? 'EUR' : null,
+    invoicedPo: eurFigureOfRows(invoicePo, exact, options),
+    invoicedNonPo: eurFigureOfRows(invoiceNonPo, exact, options),
+    invoicedPoValue: invoicePo[0]?.total ?? null,
+    invoicedNonPoValue: invoiceNonPo[0]?.total ?? null,
+    paid: eurFigureOfRows(paid, exact, options),
+    paidValue: paid[0]?.total ?? null,
+    paidBasis: paid.length ? 'EUR' : null,
+    committed: eurFigureOfRows(committed, exact, options),
+    committedValue: committed[0]?.total ?? null,
+    committedBasis: committed.length ? 'EUR' : null,
+    open: eurFigureOfRows(open, exact, options),
+    openValue: open[0]?.total ?? null,
+    openBasis: open.length ? 'EUR' : null,
+    poCount: poRow ? countOf(poRow.po_headers) : null,
+    poLines: poRow ? countOf(poRow.po_lines) : null,
+    nonPoRate: nonPo !== null && totalLines !== null ? ratioPercent(nonPo, totalLines) : null,
+    nonPoLines: nonPo === null ? null : nonPo.toString(),
+    totalLines: totalLines === null ? null : totalLines.toString(),
+  };
+}
+
+export function eurCompanyRows({ companies, states, poState, exact = false, format = {} }) {
+  return (Array.isArray(companies) ? companies : []).map((company) => eurCompanyRow({
+    company, states, poState, exact, format,
+  }));
+}
+
 // Coverage for one measure over a group of companies (usually one currency).
 // AUD-18: `not_published` also lists companies the load read and found no invoices
 // for. The server names those, and they are said so instead of "not published".
@@ -700,6 +817,10 @@ export function measureCoverage(state, groupCodes) {
     return { status: 'loading', total, reported: null, missing: [], partial: false, label: 'Checking publication…' };
   }
   if (state.error) {
+    const refused = eurRefusalReason(state.error);
+    if (refused) {
+      return { status: 'eur-refused', total, reported: null, missing: [], partial: false, label: refused };
+    }
     if (isUnpublishedError(state.error)) {
       // A refusal carries the list too, without any dates.
       const quiet = quietCodes(state.error, codes);
@@ -845,6 +966,7 @@ function summaryChipPresentation(key, measure, coverage, state, dateBasis) {
   let label;
   let tone = '';
   if (coverage.status === 'loading') label = 'Checking…';
+  else if (coverage.status === 'eur-refused') { label = coverage.label; tone = 'warn'; }
   else if (coverage.status === 'unpublished') { label = 'Not published'; tone = 'warn'; }
   else if (coverage.status === 'stale') { label = 'Version changed · refresh required'; tone = 'warn'; }
   else if (coverage.status === 'error') { label = 'Unavailable'; tone = 'warn'; }

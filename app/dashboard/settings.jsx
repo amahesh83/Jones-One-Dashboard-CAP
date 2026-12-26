@@ -269,7 +269,7 @@ function AppearanceSection({
           <option value="left">Side</option><option value="top">Top</option>
         </select></label>
       <div className="settings-option-row settings-info-row">
-        <span><strong>Company code currency</strong><small>Group EUR is unavailable. Document currency is available inside supported reports.</small></span>
+        <span><strong>Company code currency</strong><small>Group EUR is converted by the server where a report has it. Document and company currencies stay separate in the supported reports.</small></span>
       </div>
     </div>
     <div className="settings-appearance-foot">

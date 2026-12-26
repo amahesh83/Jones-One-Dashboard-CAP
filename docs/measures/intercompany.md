@@ -215,6 +215,15 @@ The list is the admin setting `intercompany.migration_document_types` (`ZZ` to s
 digits; it may be empty). A change is audited and acts at the next build. The report keeps the version of the list it
 used and says when the setting has changed since. Payables Ageing keeps its own fixed list.
 
+On the Intercompany screen:
+
+- Migration entries are named as open items carried over from another system, not trade of the year, that stay in
+  Invoiced; here they are shown apart and never compared.
+- A changed list says: "The list of migration document types has changed since this report was built. The change shows
+  after the next load."
+- An unchanged list says so, and an empty list says nothing is a migration entry. A report built before the list
+  version was recorded, or an answer without the field, says the list is not available rather than guessing.
+
 ## Pair
 
 Seller, buyer, document currency and state. Only **goods and services** are compared: Bought in the

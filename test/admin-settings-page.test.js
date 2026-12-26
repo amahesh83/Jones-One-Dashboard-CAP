@@ -64,6 +64,12 @@ const SETTINGS = [
     value: '"EURX"', default_value: '"EURX"', is_default: true, changed_by: null, changed_at: null,
     editable: true, consumer_status: 'verified',
   },
+  {
+    name: 'intercompany.migration_document_types', group: 'Intercompany', label: 'Document types of migration entries',
+    help: 'Entries of these SAP document types are shown apart. Applies from the next load.',
+    value: '["ZZ"]', default_value: '["ZZ"]', is_default: true, changed_by: null, changed_at: null,
+    editable: true, consumer_status: 'verified',
+  },
 ];
 
 const TIMING = {
@@ -75,6 +81,7 @@ const TIMING = {
   'committed.included_states': 'No effect: this setting is not currently applied to reports.',
   'timing.overdue_tolerance_days': 'No effect: this setting is not currently applied to reports.',
   'currency.eur_rate_type': 'From the next EUR request.',
+  'intercompany.migration_document_types': 'At the next build of the Intercompany report.',
 };
 
 function catalogueFor(rows = SETTINGS) {
@@ -110,7 +117,7 @@ test('quarantine notice wording is exact and UI metadata carries no consumer or 
   assert.equal(QUARANTINE_NOTICE, 'This setting is not currently applied to reports.');
   assert.deepEqual(KNOWN_EDITABLE_SETTINGS, [
     'people.show_creator', 'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'snapshots.rollback_steps',
-    'currency.eur_rate_type',
+    'currency.eur_rate_type', 'intercompany.migration_document_types',
   ]);
   for (const name of KNOWN_EDITABLE_SETTINGS) assert.equal(isKnownEditable(name), true, name);
   assert.equal(isKnownEditable('future.unknown'), false);
@@ -156,7 +163,7 @@ test('unused state and status badge come from the server consumer status', () =>
 
 test('mergeSettings uses server fields and fails closed on missing, malformed or contradictory eligibility', () => {
   const merged = mergeSettings(SETTINGS, catalogueFor(), { catalogueLoaded: true });
-  assert.equal(merged.length, 8);
+  assert.equal(merged.length, 9);
   const byName = Object.fromEntries(merged.map((row) => [row.name, row]));
   for (const name of KNOWN_EDITABLE_SETTINGS) assert.equal(byName[name].editable, true, name);
   for (const name of ['committed.categories', 'committed.included_states', 'timing.overdue_tolerance_days']) {
@@ -467,8 +474,8 @@ test('draft encoding and change detection match the service JSON contract', () =
 });
 
 test('search filters by label, name, help and group with a live count', () => {
-  assert.equal(filterSettings(SETTINGS, '').length, 8);
-  assert.equal(filterSettings(SETTINGS, '   ').length, 8);
+  assert.equal(filterSettings(SETTINGS, '').length, 9);
+  assert.equal(filterSettings(SETTINGS, '   ').length, 9);
   assert.deepEqual(filterSettings(SETTINGS, 'retention').map((s) => s.name), ['diagnostics.retention_days']);
   assert.deepEqual(filterSettings(SETTINGS, 'RETENTION DAYS').map((s) => s.name), ['diagnostics.retention_days']);
   assert.deepEqual(filterSettings(SETTINGS, 'Show creator').map((s) => s.name), ['people.show_creator']);
@@ -522,4 +529,21 @@ test('the EUR rate type is a choice of EURX, M or P, sent as the service stores 
   assert.ok(validateDraft(editor, 'X').error);
   assert.equal(readableSettingValue(setting, '"P"'), 'P');
   assert.match(readableSettingValue(setting), /^EURX/);
+});
+
+test('migration document types are typed as text and sent sorted, in capitals; none is allowed', () => {
+  const setting = SETTINGS.find((row) => row.name === 'intercompany.migration_document_types');
+  const editor = editorFor(setting);
+  assert.equal(editor.kind, 'codes');
+  assert.equal(initialDraft(editor, setting), 'ZZ');
+  assert.equal(isChanged(editor, setting, ' zz '), false);
+  assert.equal(isChanged(editor, setting, 'ZZ, AB'), true);
+  assert.equal(isChanged(editor, setting, ''), true);
+  assert.deepEqual(validateDraft(editor, 'zz, a1'), { value: '["A1","ZZ"]' });
+  assert.deepEqual(validateDraft(editor, ''), { value: '[]' });
+  for (const draft of ['Z', 'ZZZ', 'Z-', 'ZZ, zz']) assert.deepEqual(validateDraft(editor, draft), { error: editor.message }, draft);
+  assert.equal(readableSettingValue(setting), 'ZZ');
+  assert.equal(readableSettingValue(setting, '["AB","ZZ"]'), 'AB, ZZ');
+  assert.equal(readableSettingValue(setting, '[]'), 'None');
+  assert.equal(canonicalCurrent(editor, { ...setting, value: '[]' }), '[]');
 });

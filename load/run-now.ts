@@ -24,6 +24,8 @@ import { publishOpenCommitment, stageOpenCommitment } from '../srv/open-commitme
 import { buildPayablesAgeingFromLoad } from '../srv/core-payables-ageing.ts';
 import { publishPayablesAgeing, stagePayablesAgeingFromSource } from '../srv/payables-ageing-publish.ts';
 import type { PayablesAgeingSettings } from '../srv/measures/payablesAgeing.ts';
+import { buildRecoverableMoneyFromLoad } from '../srv/core-recoverable-money.ts';
+import { publishRecoverableMoney, stageRecoverableMoney } from '../srv/recoverable-money-publish.ts';
 import { buildPeopleFromLoad } from '../srv/core-people.ts';
 import { publishPeople, stagePeopleFromSource } from '../srv/people-publish.ts';
 import { loadCreatorNames } from './creator-names.ts';
@@ -343,6 +345,18 @@ export const JOBS: Job[] = [
         as_of, run_id: c.run_id,
       });
       return stagePayablesAgeingFromSource(db, load_id, expected as any);
+    },
+  },
+  {
+    // Recoverable money: possible duplicate supplier invoices and possible unused supplier credits and advances as of
+    // 31 December of the load year, in document currency only. No external source control totals exist yet, so staging
+    // checks the stored CORE rows and per-company coverage markers against the publication just built (an integrity
+    // check, not a SAP reconciliation); a mismatch never publishes.
+    measure: 'recoverable-money',
+    publish: publishRecoverableMoney,
+    async run(db, load_id, _controls, c) {
+      const publication = await buildRecoverableMoneyFromLoad(db, load_id, { as_of: `${c.year}-12-31` });
+      return stageRecoverableMoney(db, load_id, publication);
     },
   },
 ];

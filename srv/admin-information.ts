@@ -11,6 +11,7 @@ export const SHEET_MEASURE: Record<string, string> = {
   lifecycle: 'lifecycle', 'open-commitment': 'open-commitment', paid: 'paid', 'payables-ageing': 'payables-ageing',
   'incomplete-origin': 'incomplete-origin', intercompany: 'intercompany', people: 'people',
   'po-counts': 'po-counts', 'project-costs': 'project-costs', received: 'received', timing: 'invoice-timing',
+  'recoverable-money': 'recoverable-money',
 };
 
 export interface MeasureInfo {

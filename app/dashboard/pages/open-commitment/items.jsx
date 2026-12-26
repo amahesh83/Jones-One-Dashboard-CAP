@@ -8,6 +8,7 @@ import { datedText } from '../../date-format.js';
 import { eurAmountColumns, eurReason, eurRefused, money } from '../../eur-figures.jsx';
 import { EurAmount } from '../../eur-parts.jsx';
 import { ReportRows } from '../../report-rows.jsx';
+import { isVersionChangedFailure } from '../../service-state.js';
 import { typedMoney } from '../po-overview/procurement-cf.js';
 import { AGE_BANDS, FILTER_FIELDS, ITEM_SORT, endsView, errorWords, exploreRequest, readFilters } from './items-request.js';
 
@@ -150,6 +151,11 @@ export default function OrderItems({ companies, group, version, ageGroup, onAgeG
         // Another rate type: the page reads its EUR figures again, and these lines with them.
         if (!signal.aborted && eur && error?.code === 'RateTypeChanged') {
           eur.onRateChanged();
+          return { rows: [] };
+        }
+        // A newer version in EUR withholds the report's figures and lines until it is refreshed.
+        if (!signal.aborted && eur && eur.onVersionChanged && isVersionChangedFailure(error)) {
+          eur.onVersionChanged();
           return { rows: [] };
         }
         if (!signal.aborted && endsView(error)) {

@@ -15,6 +15,7 @@ import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { noStop } from '../../sentence.js';
 import { usePinned } from '../../use-pinned.js';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { eurDataForVersion, isEurVersionChanged } from '../../eur-refused-export.js';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
 import {
   EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCompanies, EurFigure, eurReason, eurRefused as isRefused, eurTableStyles, usedTypes,
@@ -199,10 +200,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
     ? slice
     : null;
   const eurSummary = useEurSummary(view, period, reload);
-  const eur = groupEur ? eurSummary.data?.eur : null;
+  // A version that changed under an EUR export, row or read withholds the EUR answer until the report is refreshed.
+  const versionChanged = isEurVersionChanged(error) || (groupEur && isEurVersionChanged(eurSummary.error));
+  const eurData = eurDataForVersion(groupEur, versionChanged, eurSummary.data);
+  const eur = groupEur ? eurData?.eur : null;
   // What the page is drawn from: the EUR summary, or the first rows in company currency. No version, no rows.
-  const data = !groupEur ? probe : eurSummary.data ? {
-    version: eur.lines ? eurSummary.data.version : null,
+  const data = !groupEur ? probe : eurData ? {
+    version: eur.lines ? eurData.version : null,
     companies: (eur.companies ?? []).map((row) => row.company_code),
   } : null;
   const allFields = rowsFilterFields(data, view, effectiveSlice);
@@ -318,7 +322,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   const failurePanel = shownError
     ? panelStateForFailure(shownError, {
       subject: 'Committed rows',
-      versionMessage: 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld.',
+      versionMessage: groupEur && versionChanged
+        ? 'The data version changed while this report was loading, paging, or exporting. Previous figures, rows and actions are withheld.'
+        : 'The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld.',
       fallback: `Committed rows could not be loaded or exported: ${noStop(shownError.message)}.`,
       retryLabel: 'Refresh report',
     })
@@ -384,7 +390,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
         entity={groupEur ? 'LinesEur' : 'Lines'}
         params={[['companies', view.companies], ['expected_version', data.version],
           ...(groupEur ? [['expected_rate_type', eur.rate_type]] : [])]}
-        onError={(failure) => { if (failure.code === 'RateTypeChanged') handleError(failure); }}
+        onError={(failure) => {
+          if (failure.code === 'RateTypeChanged' || isEurVersionChanged(failure)) handleError(failure);
+        }}
         basePredicates={basePredicates}
         filterFields={filterFields}
         filters={rowFilters}

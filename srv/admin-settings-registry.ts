@@ -5,6 +5,7 @@
 // A check accepts exactly what the measure accepts: a stored value the measure would refuse must never get in.
 import { ROLES } from './access.ts';
 import { RATE_TYPES } from './group-currency.ts';
+import { MIGRATION_DOCUMENT_TYPES } from './migration-types.ts';
 export interface SettingDef {
   name: string;
   group: string;
@@ -31,6 +32,17 @@ function oneOf(allowed: string[], what: string, must?: string) {
     if (must && !value.includes(must)) return bad(`${what} must include ${must}`);
     return allowed.filter((item) => value.includes(item));
   };
+}
+
+// SAP document types: two letters or digits each, none twice; written in capitals and kept sorted, so that equal lists
+// are stored equally. The list may be empty.
+function documentTypes(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string' && /^[A-Za-z0-9]{2}$/.test(item))) {
+    return bad('Each document type must be two letters or digits');
+  }
+  const types = value.map((item: string) => item.toUpperCase());
+  if (new Set(types).size !== types.length) return bad('A document type is listed twice');
+  return types.sort();
 }
 
 export const REGISTRY: SettingDef[] = [
@@ -93,6 +105,14 @@ export const REGISTRY: SettingDef[] = [
     default: 'EURX',
     check: (value) => ((RATE_TYPES as readonly unknown[]).includes(value)
       ? value : bad(`The rate type must be one of ${RATE_TYPES.join(', ')}`)),
+  },
+  {
+    // Intercompany specification 5.6. Read when the report is built (srv/intercompany-build.ts); Payables Ageing keeps
+    // its own fixed list.
+    name: 'intercompany.migration_document_types', group: 'Intercompany', label: 'Document types of migration entries',
+    help: 'Entries of these SAP document types are shown apart in Intercompany and are not counted as trade. Each is two letters or digits; the list may be empty. Applies from the next load.',
+    default: [...MIGRATION_DOCUMENT_TYPES],
+    check: documentTypes,
   },
 ];
 

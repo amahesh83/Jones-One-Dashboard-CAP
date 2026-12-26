@@ -43,6 +43,11 @@ setting of the remote source, not of the loader), one slice at a time, EKBE by i
 | EKKO | company codes with `BEDAT` in the year, then the older POs that the year's EKBE names, by exact key | PR 124 |
 | EKPO, EKKN, EKET | first 7 characters of `EBELN` for the year's POs (cut back to those POs), then older POs by exact key | pilot design plus PR 124 |
 | LFA1 | suppliers that appear in the loaded EKKO, RBKP, BSIK or BSAK, 200 per request | data minimisation |
+| PROJ, PRPS | whole table, `MANDT` (no fiscal year); cut by digits of `PSPNR` only if the agent runs out of memory | project and WBS element masters |
+| RPSCO, load year | one per value type 04, 21 and 22, WBS element objects, ledger 0001 and plan version 000; cut by digits of `OBJNR` only if out of memory | one count check per value type |
+| RPSCO, earlier years | every fiscal year before the load year (no later year) of all WBS elements of the projects with a row of value type 04, 21 or 22 in the load year, the same ledger, version and value types, 200 elements per request | owner, 25 Dec: the years before, for active projects |
+| SETHEADER, SETHEADERT, SETNODE, SETLEAF | whole, `MANDT` and set class 0102 (English texts) | cost element groups; all of them, so no group name is in the code |
+| CSKU | English names for the loaded companies' charts of accounts | cost element names |
 
 Each slice is one transaction: insert from the source, count RAW with the slice filter, count the source with the same
 filter, compare (a difference rolls the slice back), then cut back rows fetched only because the slice was wider

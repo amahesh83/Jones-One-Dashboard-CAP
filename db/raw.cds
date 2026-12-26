@@ -224,3 +224,57 @@ entity SAPPCE_TDPC21 : Loaded {
   DPCPT : String(1); SHKZG : String(1); SP_GL_IND : String(1); CURRENCY : String(5); AMT_DOCCUR_NET : Amount;
   AMT_DOCCUR_GROSS : Amount;
 }
+
+// Project and WBS element masters. SAP keeps no fiscal year on them. No person fields are loaded.
+entity PROJ : Loaded {
+  key MANDT : String(3); key PSPNR : String(8);
+  PSPID : String(24); POST1 : String(40); OBJNR : String(22); VBUKR : String(4);
+}
+
+entity PRPS : Loaded {
+  key MANDT : String(3); key PSPNR : String(8);
+  POSID : String(24); POST1 : String(40); OBJNR : String(22); PSPHI : String(8); PBUKR : String(4); STUFE : String(3);
+  BELKZ : String(1); FAKKZ : String(1); LOEVM : String(1);
+}
+
+// Project totals: cost, revenue and commitment by object, ledger, fiscal year and cost element. WLPnn are in the ledger's currency,
+// WTPnn in the transaction currency; 00 has no period. SAP's key flags are not checked, so every column that is not an
+// amount is part of the key here: that cannot refuse two rows SAP holds apart.
+entity RPSCO : Loaded {
+  key MANDT : String(3); key OBJNR : String(22); key LEDNR : String(4); key WRTTP : String(2); key TRGKZ : String(2);
+  key GJAHR : String(4); key ACPOS : String(24); key VORGA : String(4); key VERSN : String(3); key ABKAT : String(6);
+  key GEBER : String(10); key TWAER : String(5); key PERBL : String(6); key BELTP : String(2);
+  WLP00 : Amount; WLP01 : Amount; WLP02 : Amount; WLP03 : Amount; WLP04 : Amount; WLP05 : Amount;
+  WLP06 : Amount; WLP07 : Amount; WLP08 : Amount; WLP09 : Amount; WLP10 : Amount; WLP11 : Amount;
+  WLP12 : Amount; WLP13 : Amount; WLP14 : Amount; WLP15 : Amount; WLP16 : Amount;
+  WTP00 : Amount; WTP01 : Amount; WTP02 : Amount; WTP03 : Amount; WTP04 : Amount; WTP05 : Amount;
+  WTP06 : Amount; WTP07 : Amount; WTP08 : Amount; WTP09 : Amount; WTP10 : Amount; WTP11 : Amount;
+  WTP12 : Amount; WTP13 : Amount; WTP14 : Amount; WTP15 : Amount; WTP16 : Amount;
+}
+
+// Cost element groups (SAP sets): the group, its text, the groups under it and the cost element ranges in it.
+entity SETHEADER : Loaded {
+  key MANDT : String(3); key SETCLASS : String(4); key SUBCLASS : String(12); key SETNAME : String(34);
+  SETTYPE : String(1);
+}
+
+entity SETHEADERT : Loaded {
+  key MANDT : String(3); key SETCLASS : String(4); key SUBCLASS : String(12); key SETNAME : String(34); key LANGU : String(1);
+  DESCRIPT : String(40);
+}
+
+entity SETNODE : Loaded {
+  key MANDT : String(3); key SETCLASS : String(4); key SUBCLASS : String(12); key SETNAME : String(34); key LINEID : String(10);
+  SUBSETCLS : String(4); SUBSETSCLS : String(12); SUBSETNAME : String(34); SEQNR : Integer;
+}
+
+entity SETLEAF : Loaded {
+  key MANDT : String(3); key SETCLASS : String(4); key SUBCLASS : String(12); key SETNAME : String(34); key LINEID : String(10);
+  VALSIGN : String(1); VALOPTION : String(2); VALFROM : String(24); VALTO : String(24); SEQNR : Integer;
+}
+
+// Cost element names.
+entity CSKU : Loaded {
+  key MANDT : String(3); key SPRAS : String(1); key KTOPL : String(4); key KSTAR : String(10);
+  KTEXT : String(20); LTEXT : String(40);
+}

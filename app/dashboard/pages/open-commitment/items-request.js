@@ -45,12 +45,12 @@ export function readFilters(draft) {
   return { filters };
 }
 
-export function exploreRequest({ companies, group, version, detailVersion, ageGroup, filters, sort, pageSize, marker }) {
+// With `rateType` the lines are asked for in EUR: the figure is then the company's, whatever basis and currency say.
+export function exploreRequest({ companies, group, version, detailVersion, ageGroup, filters, sort, pageSize, marker, rateType }) {
   return {
     companies,
     company_code: group.company_code,
-    basis: group.basis,
-    currency: group.currency,
+    ...(rateType ? { currency_view: 'EUR', expected_rate_type: rateType } : { basis: group.basis, currency: group.currency }),
     category: 'PO',
     expected_version: version,
     ...(Number.isInteger(detailVersion) ? { expected_detail_version: detailVersion } : {}),

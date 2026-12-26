@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { json, request, text } from '../../api.js';
 import styles from './styles.js';
 import OrderItems from './items.jsx';
+import { absolute, parseAmountUnits, percentWidth } from './bars.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import { buildHash } from '../../router.js';
@@ -137,23 +138,6 @@ function groupsFilterFields(view, data, slice) {
       predicate: (value) => `category eq ${odataLiteral(value)}`,
     },
   ];
-}
-
-function parseAmountUnits(value) {
-  const match = /^(-?)([0-9]+)(?:[.]([0-9]{1,6}))?$/.exec(String(value));
-  if (!match) return null;
-  const magnitude = BigInt(match[2]) * 1000000n + BigInt((match[3] ?? '').padEnd(6, '0'));
-  return match[1] === '-' ? -magnitude : magnitude;
-}
-
-function absolute(value) {
-  return value < 0n ? -value : value;
-}
-
-function percentWidth(value, maximum) {
-  if (value === 0n || maximum === 0n) return '0%';
-  const hundredths = (absolute(value) * 10000n) / maximum;
-  return String(hundredths / 100n) + '.' + String(hundredths % 100n).padStart(2, '0') + '%';
 }
 
 // The service orders company_code, basis and currency before category; a key
@@ -638,6 +622,14 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
         rateChanged={rateChanged}
         onRateChanged={() => { setRateChanged(true); setEurReload((value) => value + 1); }}
         slice={eurSlice}
+        onPick={(company_code, category) => {
+          setFocusItems(category === 'PO');
+          choose({ company_code, category, version: eurSummary.data.version, companies: view.companies,
+            label: `${company_code} · ${category}` }, 'rows');
+        }}
+        focusItems={focusItems}
+        onAgeGroup={(ageGroup) => choose({ ...eurSlice, ageGroup })}
+        onBack={() => { setFocusItems(false); choose(null); }}
         preferences={numberPreferences}
         onGroupEurChange={onGroupEurChange}
         onRows={() => choose(effectiveSlice, 'rows')}

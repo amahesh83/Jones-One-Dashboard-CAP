@@ -106,7 +106,7 @@ test('with no measure list every wired measure runs, and one that has no control
   const db = await fresh();
   const result = await runNow(db, 'admin1', { ...config(), measures: undefined });
   assert.equal(result.status, 'partial');
-  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['incomplete-origin', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['project-costs', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed']]);
+  assert.deepEqual(result.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published'], ['fiscal-periods', 'published'], ['incomplete-origin', 'published'], ['committed', 'build-failed'], ['received', 'not-published'], ['open-commitment', 'build-failed'], ['commitment-ageing', 'build-failed'], ['po-counts', 'build-failed'], ['allocation', 'build-failed'], ['lifecycle', 'build-failed'], ['invoice-timing', 'build-failed'], ['down-payment-chains', 'build-failed'], ['paid', 'build-failed'], ['intercompany', 'build-failed'], ['project-costs', 'build-failed'], ['people', 'build-failed'], ['payables-ageing', 'build-failed'], ['recoverable-money', 'published']]);
   // Intercompany is built on a checked Paid figure only, and says so when there is none.
   assert.match(result.measures.find((m) => m.measure === 'intercompany').problem, /needs a checked Paid figure/);
   assert.equal(await activeVersion(db, 'intercompany'), null);
@@ -124,6 +124,30 @@ test('totals that differ keep the version staged and never publish it', async ()
   assert.equal(await activeVersion(db, 'invoiced'), null);
   const [version] = await db.run(SELECT.from('jod.mart.Versions').where({ measure: 'invoiced' }));
   assert.equal(version.status, 'failed');
+});
+
+test('Recoverable money is wired into run now: built from the load at the load year end, staged and published, and rollback ready', async () => {
+  const { rollbackRecoverableMoney } = await import('../srv/recoverable-money-publish.ts');
+  const db = await fresh();
+  const result = await runNow(db, 'admin1', { ...config(), measures: ['recoverable-money'] });
+  assert.deepEqual([result.status, result.measures.map((m) => [m.measure, m.status, m.problem])],
+    ['published', [['recoverable-money', 'published', '']]]);
+  assert.equal(await activeVersion(db, 'recoverable-money'), 1);
+  const [coverage] = await db.run(SELECT.from('jod.core.RecoverableCoverage').where({ load_id: result.load_id, company_code: 'S001' }));
+  assert.deepEqual([coverage.as_of, coverage.duplicate_window_days, Number(coverage.source_items)], ['2026-12-31', 90, 5]);
+  const [total] = await db.run(SELECT.from('jod.core.RecoverableTotals')
+    .where({ load_id: result.load_id, company_code: 'S001', category: 'ADVANCE', currency: 'BHD' }));
+  // BHD has three decimals: the raw 2-decimal-base 100.00 shifts to 10.000 in document currency.
+  assert.deepEqual([total.amount_text, Number(total.item_count)], ['10.000', 1]);
+  const [live] = await db.run(SELECT.from('jod.mart.Active').where({ measure: 'recoverable-money' }));
+  assert.equal(live.version, 1);
+
+  // A second load with the same companies publishes version 2 and rolls back to version 1 through the shared pointer.
+  const second = await runNow(db, 'admin2', { ...config(), measures: ['recoverable-money'] });
+  assert.equal(second.measures[0].status, 'published');
+  assert.equal(await activeVersion(db, 'recoverable-money'), 2);
+  assert.equal(await rollbackRecoverableMoney(db), 1);
+  assert.equal(await activeVersion(db, 'recoverable-money'), 1);
 });
 
 test('with no outside totals configured the data is staged and nothing goes live', async () => {

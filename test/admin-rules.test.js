@@ -53,7 +53,7 @@ test('area mapping follows Company First and maps every report ID through the re
   ]);
   const reportIds = [
     'po-overview', 'po-counts', 'committed', 'open-commitment', 'commitment-ageing', 'received', 'people',
-    'invoiced', 'payables-ageing', 'invoice-timing', 'paid',
+    'invoiced', 'payables-ageing', 'recoverable-money', 'invoice-timing', 'paid',
     'down-payment-summary', 'dpc-chain-list',
     'supplier-classes', 'supplier-po-counts',
     'fiscal-trend', 'invoiced-by-company', 'allocation',

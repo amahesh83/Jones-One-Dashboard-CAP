@@ -130,6 +130,13 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "tooltip": null
   },
   {
+    "sheet": "recoverable-money",
+    "title": "Recoverable money",
+    "status": "RAW build, run-now job, read-only service and report page; synthetic tests only; field mapping partly evidenced, not reconciled to SAP and no external source control totals yet. Every listed item is possible and Finance must check it.",
+    "definition": "One page listing possible duplicate supplier invoices and possible unused supplier credits and advances, so the business can see where money might be saved. The list is indicative only: a candidate duplicate is never a confirmed duplicate and an open debit or down-payment item is never a confirmed credit, advance or saving. Finance must check each item in SAP before trusting it or acting on it.\n\nThe measure is an as-of snapshot in document currency only. Items and accounting documents posted after the as-of date are excluded. A normal vendor item is open when it is not cleared on or before the as-of date (`AUGDT` blank, `00000000` or after the as-of date). Duplicate candidates are normal vendor invoice documents with the same company, supplier, trimmed upper-case `BKPF-XBLNR` invoice reference, currency and exact signed document total, with posting dates inside an inclusive 90-day window from the first document of the cluster; at least two distinct documents are required.",
+    "tooltip": "Possible duplicate supplier invoices and unused supplier credits and advances, for Finance to check. Document currency only; indicative, never confirmed duplicates or savings, and not certified to SAP."
+  },
+  {
     "sheet": "supplier-classes",
     "title": "Supplier classes",
     "status": "synthetic implementation; supplier-key mapping not certified; amounts not reconciled to SAP.",

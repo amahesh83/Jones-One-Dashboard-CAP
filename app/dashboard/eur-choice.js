@@ -3,10 +3,20 @@
 // 'No amounts in this report' (eur-view.js); pages not listed here keep their own currencies and say so.
 export const EUR_PAGES = Object.freeze([
   'invoiced', 'committed', 'people', 'po-overview', 'paid', 'payables-ageing', 'received', 'intercompany',
-  'allocation', 'open-commitment', 'fiscal-trend', 'commitment-ageing', 'supplier-classes',
+  'allocation', 'open-commitment', 'fiscal-trend', 'commitment-ageing', 'supplier-classes', 'compare',
   'down-payment-summary', 'dpc-chain-list',
   'invoice-timing', 'po-counts', 'supplier-po-counts',
 ]);
+export const EUR_AREAS = Object.freeze(['procurement', 'payables', 'projects', 'suppliers', 'group-finance']);
+
+// The routes that show Group EUR figures: registered reports in EUR_PAGES, Compare, the new Home, the
+// Action centre and the business-area dashboards in EUR_AREAS.
+export const supportsEur = (route, pageId = null) =>
+  route?.name === 'home-next'
+  || route?.name === 'compare'
+  || route?.name === 'needs'
+  || (route?.name === 'area' && EUR_AREAS.includes(route?.id))
+  || (route?.name === 'report' && EUR_PAGES.includes(pageId));
 
 const KEY = 'jod-group-eur';
 const PARAM = 'currency=EUR';

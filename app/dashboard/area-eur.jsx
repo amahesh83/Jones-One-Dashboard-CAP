@@ -6,9 +6,10 @@ import { datedText } from './date-format.js';
 import { createAreaFormat } from './area-company-first.js';
 import { MIGRATED, MIGRATED_NOTE, bucketLabel } from './age-bucket.js';
 import {
-  EurFigure, eurGroupAmount, eurReason, eurRefused, usedTypes, eurTableStyles,
+  EUR_NOTHING_PUBLISHED, EurFigure, eurGroupAmount, eurReason, eurRefused, usedTypes, eurTableStyles,
 } from './eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from './eur-parts.jsx';
+import { IncompleteOriginEurControl, OriginEurTable } from './incomplete-origin-eur.jsx';
 import { EUR_SUM_NOTE, eurLabel, eurRateTypeChanged } from './eur-view.js';
 import SortByControl from './sort-control.jsx';
 import { sortRecords } from './sort-utils.js';
@@ -242,6 +243,9 @@ export function AreaEurScope({
       <EurSwitch value={groupEur ? 'eur' : 'company'} available={!refused}
         reason={refused ? eurReason(refused) : undefined} label="Group EUR choice"
         onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+      {groupEur && !refused && (
+        <p className="eur-label"><strong>Group EUR applied</strong> · server-converted totals and rows</p>
+      )}
       {groupEur && refused && (
         <p className="eur-label">No figure is shown in Group EUR. Choose Company currency to see the figures of this area.</p>
       )}
@@ -526,7 +530,10 @@ function FiscalEurSection({
   );
 }
 
-function PayablesEur({ area, results, view, reports, onNavigate, onRetry }) {
+function PayablesEur({
+  area, results, view, reports, onNavigate, onRetry,
+  groupEur = false, onGroupEurChange, eurProbe, eurRateType = null, eurRateChanged = false, numberPreferences,
+}) {
   const { preferences } = useEurFormat();
   const several = isSeveralCompanies(view);
   const titleFor = (id, fallback) => reports.find((report) => report.id === id)?.title ?? fallback;
@@ -535,6 +542,9 @@ function PayablesEur({ area, results, view, reports, onNavigate, onRetry }) {
   const unresolved = results['incomplete-origin'];
   const unresolvedRows = unresolved?.status === 'ready' && Array.isArray(unresolved.payload.rows) ? unresolved.payload.rows : [];
   const missing = unresolvedRows.filter((row) => typeof row.missing_origins === 'string' && row.missing_origins.trim() !== '');
+  const probeError = eurProbe?.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : eurProbe?.error ?? null;
+  const unresolvedEurRefusal = Boolean(unresolved?.status === 'error' && eurRefused(unresolved.error));
+  const originRateType = eurRateType ?? eurProbe?.rateType ?? null;
   const timing = results['timing-coverage'];
   const timingRows = timing?.status === 'ready' && Array.isArray(timing.payload.rows) ? timing.payload.rows : [];
   return (
@@ -542,7 +552,7 @@ function PayablesEur({ area, results, view, reports, onNavigate, onRetry }) {
       <div className="area-charts-grid two">
         <EurMeasurePanel label="Invoiced" reportId="invoiced" result={invoiced} several={several}
           onRetry={onRetry} onNavigate={onNavigate} reportTitle={titleFor('invoiced', 'Invoiced')} />
-        <section className="area-panel" aria-label="Invoice origin in EUR">
+        <section className="area-panel" aria-label="Invoiced by origin in EUR">
           <div className="area-panel-head">
             <div>
               <h2>Invoiced by origin · Group EUR</h2>
@@ -571,26 +581,38 @@ function PayablesEur({ area, results, view, reports, onNavigate, onRetry }) {
         </section>
       </div>
 
-      <section className="area-panel" aria-label="Origin unresolved in EUR">
+      <section className="area-panel" aria-label="Invoice origin">
         <div className="area-panel-head">
           <div>
             <h2>Origin unresolved</h2>
             <p className="area-panel-sub">Incomplete-origin groups in EUR where a required origin is absent; no amount is shown as zero and no percentage is derived in the browser.</p>
           </div>
         </div>
-        {unresolved?.status !== 'ready' ? <EurStatus result={unresolved} label="Unresolved origins" onRetry={onRetry} /> : missing.length > 0 ? (
-          <>
-            {missing.map((row, index) => (
-              <p className="area-state" key={`${row.company_code}|${index}`}>
-                <span className="area-badge warn">Unresolved</span>{' '}
-                {joinLabel(row.company_code, row.currency)} · missing required origin: {String(row.missing_origins).split(',').map((value) => originTextOf(value.trim())).join(', ')}. No invoice share is published for an unresolved group.
-              </p>
-            ))}
-            <button type="button" className="area-link-btn" onClick={() => onNavigate('needs')}>
-              Review unresolved origins in Action centre <span aria-hidden="true">›</span>
-            </button>
-          </>
-        ) : <p className="area-state">No unresolved origin groups were returned for this scope.</p>}
+        <div className="area-origin-group">
+          <p className="area-origin-group-title">Origin unresolved</p>
+          <IncompleteOriginEurControl groupEur={groupEur} onGroupEurChange={onGroupEurChange}
+            available={Boolean(eurProbe?.ready)} loading={Boolean(eurProbe?.loading)}
+            error={unresolvedEurRefusal ? unresolved.error : probeError} rateType={originRateType}
+            rateChanged={eurRateChanged} showBack={groupEur && Boolean(unresolved?.error)} />
+          {groupEur && unresolvedEurRefusal ? (
+            <p role="status" className="area-state">
+              <strong>{eurReason(unresolved.error)}.</strong> No figure is shown in Group EUR. Choose Company
+              currency to see the incomplete-origin groups of this check.
+            </p>
+          ) : unresolved?.status === 'ready' ? (
+            missing.length > 0 ? (
+              <>
+                <OriginEurTable rows={missing} preferences={numberPreferences} />
+                <button type="button" className="area-link-btn" onClick={() => onNavigate('needs')}>
+                  Review unresolved origins in Action centre <span aria-hidden="true">›</span>
+                </button>
+              </>
+            ) : <p className="area-state">No unresolved origin groups were returned for this scope.</p>
+          ) : (
+            <EurStatus result={unresolved} label="Unresolved origins" onRetry={onRetry} />
+          )}
+          <p className="area-ageing-note">Group EUR incomplete-origin groups come from the server, which converts and adds the lines; a missing origin and a line without a rate are never shown as zero or a rate of one. Each row is one company that lacks a required origin. Incomplete-origin evidence is reviewed in the Action centre; no separate unresolved-origin report route is published.</p>
+        </div>
       </section>
 
       <div className="area-charts-grid two">
@@ -1018,7 +1040,10 @@ function GroupFinanceEur({ area, results, view, reports, onNavigate, onRetry }) 
   );
 }
 
-export function AreaEurDashboard({ area, results, view, reports, hasScope, onNavigate, onRetry, numberPreferences }) {
+export function AreaEurDashboard({
+  area, results, view, reports, hasScope, onNavigate, onRetry, numberPreferences,
+  groupEur = false, onGroupEurChange, eurProbe, eurRateType = null, eurRateChanged = false,
+}) {
   const format = useMemo(() => createAreaFormat(numberPreferences), [numberPreferences]);
   const context = useMemo(() => ({ format, preferences: format.preferences }), [format]);
   if (!hasScope) return null;
@@ -1026,7 +1051,11 @@ export function AreaEurDashboard({ area, results, view, reports, hasScope, onNav
   if (area.id === 'procurement') {
     dashboard = <ProcurementEur area={area} results={results} view={view} reports={reports} onNavigate={onNavigate} onRetry={onRetry} />;
   } else if (area.id === 'payables') {
-    dashboard = <PayablesEur area={area} results={results} view={view} reports={reports} onNavigate={onNavigate} onRetry={onRetry} />;
+    dashboard = (
+      <PayablesEur area={area} results={results} view={view} reports={reports} onNavigate={onNavigate} onRetry={onRetry}
+        groupEur={groupEur} onGroupEurChange={onGroupEurChange} eurProbe={eurProbe}
+        eurRateType={eurRateType} eurRateChanged={eurRateChanged} numberPreferences={numberPreferences} />
+    );
   } else if (area.id === 'projects') {
     dashboard = <ProjectsEur area={area} results={results} view={view} reports={reports} onNavigate={onNavigate} onRetry={onRetry} />;
   } else if (area.id === 'suppliers') {

@@ -44,6 +44,7 @@ companies are included."
 | 7 | Cost groups are the sets directly under the set the deployment names (`jod.load.costGroups`). An element in two groups is shown as in both and counted once; an element in none keeps its own name | none |
 | 8 | What is in no figure is counted and kept for the report: WBS elements with no company, actual postings marked neither cost nor revenue (by company, with their amount) and totals whose WBS element is not in the load | none |
 | 9 | Order lines of a WBS element are the loaded year's only and do not add up to the project's figures. A line's part on the element is that of the app's allocation, and order lines are shown only when a checked allocation of the same load exists; received, invoiced and open are split in the same proportion. A line of a company the person does not hold is only counted | none |
+| 10 | The stored lines of the loaded fiscal year are shown one row per WBS element and cost element, with the cost group; they add up to the year columns by WBS element and project. Individual SAP postings and monthly periods are not stored, so they are not shown. Requisitions and purchase orders on a year's line are that year's only, not the commitment dated up to the year | none |
 
 ## Sign and currency basis
 
@@ -52,18 +53,21 @@ exact decimals and rounded only for display. No total across companies.
 
 ## Read service, screen and files
 
-`ProjectCostsService` (`srv/project-costs-service.cds`/`.ts`) exposes the read actions `projects`, `project` and
-`orderLines`; they re-add every figure from the stored lines and check company scope, the live version and audit.
-`ProjectFile` and `LineFile` are projections of the published MART views (`db/mart-project-costs.cds`). They cannot be
+`ProjectCostsService` (`srv/project-costs-service.cds`/`.ts`) exposes the read actions `projects`, `project`, `lines` and
+`orderLines`; they re-add every figure from the stored lines and check company scope, the live version and audit. `lines`
+returns the stored cost and revenue lines of the loaded fiscal year, optionally one WBS element, 50 rows to a page with a
+marker; it refuses with `WAITING` when the stored lines and totals disagree, and shows no individual SAP postings or
+monthly periods because they are not stored. `ProjectFile` and `LineFile` are projections of the published MART views (`db/mart-project-costs.cds`). They cannot be
 read as entities (405) and are used only by `exportProjectFile` and `exportLineFile`. A file holds every project or
 line row of the companies held, not only the search or page shown, of the version named in the request; a stale version
 is refused with 409 and no file. Names (`project_name`, `wbs_name`, `cost_element_name`, `cost_group_name`) are in a
 file only for the roles that may see names. Files are CSV or Excel (500,000 rows for CSV, 5,000 for a workbook), and
 each export is audited with a filter hash, never the filter or result data. The build stores margin and margin % beside
 the totals (`srv/measures/projectFigures.ts`); margin % has one decimal and is blank when revenue is zero or less, and
-the files hold those stored values. The `#/report/project-costs` page shows the figures marked draft and an Exports
-tab. Tests: `test/project-costs.test.js`, `test/project-costs-service.test.js`, `test/project-costs-screen.test.js`,
-`test/export-contracts-v3.test.js`, `e2e/project-costs.spec.js`.
+the files hold those stored values. The `#/report/project-costs` page shows the figures marked draft, a `Show 2025 lines`
+panel for the loaded year's stored lines, and an Exports tab. Tests: `test/project-costs.test.js`,
+`test/project-costs-service.test.js`, `test/project-costs-screen.test.js`, `test/export-contracts-v3.test.js`,
+`e2e/project-costs.spec.js`.
 
 ## Parity cases
 

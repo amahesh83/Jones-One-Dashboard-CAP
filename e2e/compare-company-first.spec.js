@@ -192,11 +192,13 @@ test('Compare opens with per-measure coverage chips, mixed-basis rows and never 
   await expect(table).not.toContainText('IE01');
   await expect(finance).not.toContainText('300.00');
 
-  // Group EUR is explained once in the scope band; the dialog is closed.
+  // Group EUR is offered by the server-side contract on Compare; no unavailable fallback text remains.
   const band = page.locator('.compare-page .scopeband');
-  await expect(band).toContainText('Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.');
+  await expect(band).toContainText('Company code currencies stay separate; amounts are never converted or combined across currencies.');
+  await expect(page.getByRole('group', { name: 'Currency', exact: true })
+    .getByRole('button', { name: 'Group EUR', exact: true })).toBeEnabled();
   const compareText = await page.locator('.compare-page').innerText();
-  expect((compareText.match(/Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined\./g) ?? [])).toHaveLength(1);
+  expect(compareText).not.toMatch(/Group EUR unavailable/i);
 
   // Accessibility and narrow-width sanity for the Compare content.
   await page.addScriptTag({ content: axe.source });

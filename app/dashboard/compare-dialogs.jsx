@@ -5,11 +5,12 @@
 // states, never fabricated figures.
 import { JoDialog, Segmented, CompanyIdentity } from './compare-common.jsx';
 import {
-  THRESHOLDS, basisLabel, canonicalCodes, compareNumberPreferences, figureOfRows,
-  coverageGapText, formatCountDisplay, formatRateDisplay, invoiceCounts,
+  THRESHOLDS, basisLabel, canonicalCodes, compareNumberPreferences, figureOfRows, eurFigureOfRows,
+  coverageGapText, eurRefusalReason, eurRowsForCompany, formatCountDisplay, formatRateDisplay, invoiceCounts,
   isUnpublishedError, isVersionError, measureCoverage, originLabel, ratioPercent,
   rowsForCompany, splitNotPublished,
 } from './compare-model.js';
+import { EurAmount } from './eur-parts.jsx';
 import { datedText } from './date-format.js';
 import { savedNumberFormat } from './number-format.js';
 
@@ -44,7 +45,7 @@ export function ThresholdsDialog({ onClose }) {
   );
 }
 
-export function CurrencyHelpDialog({ onClose, onOpenCoverage }) {
+export function CurrencyHelpDialog({ onClose, onOpenCoverage, eur = false }) {
   const pair = (label, value) => (
     <div className="jo-field"><span className="jo-muted">{label}</span><b>{value}</b></div>
   );
@@ -64,13 +65,20 @@ export function CurrencyHelpDialog({ onClose, onOpenCoverage }) {
       )}
     >
       <p className="jo-space">
-        Each company reports in its own company code currency. A company reporting in EUR does not make EUR
-        conversion available for the group. Amounts are never converted, combined or added across currencies here.
+        Each company reports in its own company code currency. Group currency EUR is converted and totalled by
+        the server at the rate type set by an administrator; the browser never converts or adds amounts.
+        Missing rates are shown as Incomplete, never as zero or one.
       </p>
-      {pair('One company', 'Local amounts in that company’s currency')}
-      {pair('Same currency', 'Separate reported amounts; no group total or contribution share is published, so none is calculated here')}
-      {pair('Mixed currencies', 'Separate amounts by currency and company')}
-      {pair('Group EUR', 'Unavailable — no approved server-side conversion contract')}
+      {pair('One company', eur
+        ? 'Group EUR amounts returned by the server'
+        : 'Local amounts in that company’s currency')}
+      {pair('Same currency', eur
+        ? 'All selected companies on one EUR scale, with the server’s total and state'
+        : 'Separate reported amounts; no group total or contribution share is published, so none is calculated here')}
+      {pair('Mixed currencies', eur
+        ? 'All selected companies on one EUR scale; no separate groups per currency'
+        : 'Separate amounts by currency and company')}
+      {pair('Group EUR', 'Available on Compare and the reports that show it. Simple sum of the companies; trade between group companies is not removed.')}
       {pair('Document currency', 'Available only inside supported reports')}
       <p className="jo-space jo-muted">
         Invoiced includes all published origins for the posting period. Committed uses PO document dates. Open
@@ -175,8 +183,9 @@ export function DisplaySettingsDialog({
       <div className="jo-field">
         <h3>Company code currency</h3>
         <p className="jo-muted">
-          Group EUR is unavailable: no approved server-side conversion contract exists. Document currency is
-          available inside supported reports. Display settings change presentation only, never scope or values.
+          Group EUR is converted and totalled by the server at the administrator’s rate type where a screen
+          offers it. Document currency is available inside supported reports. Display settings change
+          presentation only, never scope or values.
         </p>
       </div>
     </JoDialog>
@@ -187,6 +196,8 @@ function sourceState(state) {
   if (!state) return { label: 'Not checked', tone: 'muted' };
   if (state.loading) return { label: 'Loading…', tone: 'muted' };
   if (state.error) {
+    const refused = eurRefusalReason(state.error);
+    if (refused) return { label: refused, tone: 'warn' };
     if (isUnpublishedError(state.error)) return { label: 'Not published', tone: 'warn' };
     if (isVersionError(state.error)) return { label: 'Version changed', tone: 'warn' };
     return { label: 'Unavailable', tone: 'warn' };
@@ -307,7 +318,7 @@ export function CoverageDialog({
 
 export function CompanyDrawer({
   company, states, poCompanies, onClose, onSelectCompany, onOpenScope,
-  numberPreferences = savedNumberFormat(),
+  numberPreferences = savedNumberFormat(), eur = false, eurMixed = false,
 }) {
   if (!company) return null;
   const prefs = compareNumberPreferences(numberPreferences);
@@ -349,11 +360,16 @@ export function CompanyDrawer({
     >
       <div className="jo-between">
         <CompanyIdentity company={company} />
-        <span className="jo-tag">{code} · {currency || 'ISO unavailable'}</span>
+        <span className="jo-tag">{code} · {eur ? 'Group EUR' : currency || 'ISO unavailable'}</span>
       </div>
       <p className="jo-space jo-muted">
-        Scope facts for {code}. Amounts remain in this company’s own currency; nothing is converted or combined.
+        {eur
+          ? `Scope facts for ${code}. Amounts are in group currency EUR, converted and totalled by the server at the administrator’s rate type; the browser never converts or adds.`
+          : `Scope facts for ${code}. Amounts remain in this company’s own currency; nothing is converted or combined.`}
       </p>
+      {eur && eurMixed && (
+        <p role="status" className="jo-state">EUR rate types changed; figures are being refreshed.</p>
+      )}
       <h3 className="jo-space">PO and invoice coverage</h3>
       <div className="jo-field jo-between">
         <span>Purchase orders</span>
@@ -378,31 +394,54 @@ export function CompanyDrawer({
         <b>Project forecasts not published</b>
       </div>
       {measures.map(([label, state, noDates, origin]) => {
-        const rows = rowsForCompany(state?.data, code, currency, null);
-        const figures = figureOfRows(rows.rows, true, { preferences: prefs, display: 'exact' });
+        const rows = eur
+          ? { basis: 'EUR', rows: eurRowsForCompany(state?.data, code, null) }
+          : rowsForCompany(state?.data, code, currency, null);
+        const figures = eur
+          ? eurFigureOfRows(rows.rows, true, { preferences: prefs, display: 'exact' })
+          : figureOfRows(rows.rows, true, { preferences: prefs, display: 'exact' });
         const status = sourceState(state);
+        const refused = eurRefusalReason(state?.error);
         return (
           <div className="jo-space" key={label}>
             <div className="jo-between">
               <h3>{label}</h3>
               <span className={`jo-tag ${status.tone}`}>{status.label}</span>
             </div>
-            {rows.rows.length > 0 ? (
+            {rows.rows.length > 0 && !(eur && eurMixed) ? (
               <ul className="jo-figure-list">
                 {figures.map((figure) => (
                   <li key={figure.key}>
-                    <span>{figure.origin ? `${originLabel(figure.origin)} · ` : ''}{basisLabel(rows.basis)}</span>
-                    <b>{figure.text}</b>
-                    <small className="jo-meta">exact {figure.exactAmount} {figure.currency}</small>
+                    <span>{figure.origin ? `${originLabel(figure.origin)} · ` : ''}{eur ? 'Group EUR' : basisLabel(rows.basis)}</span>
+                    {eur ? (
+                      <>
+                        <EurAmount
+                          state={figure.state === 'incomplete' || figure.state === 'none' ? 'incomplete' : 'ready'}
+                          amount={figure.amount}
+                          detail={figure.state === 'ready' ? null
+                            : (figure.linesWithoutRate
+                              ? `${figure.linesWithoutRate} ${figure.linesWithoutRate === 1 ? 'line has' : 'lines have'} no ${state?.data?.eur?.rate_type ?? 'EUR'} rate`
+                              : null)}
+                        />
+                        <small className="jo-meta">exact {figure.exactAmount ?? '—'} EUR</small>
+                      </>
+                    ) : (
+                      <>
+                        <b>{figure.text}</b>
+                        <small className="jo-meta">exact {figure.exactAmount} {figure.currency}</small>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="jo-muted">
                 {state?.loading ? 'Loading…'
-                  : state?.error && isUnpublishedError(state.error) ? 'Not published for this selection.'
-                    : state?.error ? 'Could not be loaded; refresh on the dashboard.'
-                      : state?.data ? 'No rows returned for this company on the published basis.' : 'Status unavailable.'}
+                  : refused ? refused
+                    : state?.error && isUnpublishedError(state.error) ? 'Not published for this selection.'
+                      : state?.error ? 'Could not be loaded; refresh on the dashboard.'
+                        : state?.data && eur ? 'No EUR rows returned for this company.'
+                          : state?.data ? 'No rows returned for this company on the published basis.' : 'Status unavailable.'}
               </p>
             )}
             <p className="jo-meta">{coverageTextFor(state?.data, noDates)}</p>

@@ -29,6 +29,9 @@ import {
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { request, text } from '../../api.js';
 import { decodeGroupKey, encodeGroupKey } from '../../po-ageing-key.js';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurTableStyles, useEurProbe } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { LIFECYCLE_SERVICE, OrderStatusesEur, OrderStatusesEurExport, PAYMENT_ONLY } from './eur.jsx';
 import { parseSlice, serializeSlice } from '../../report-slice.js';
 import styles from './styles.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
@@ -540,7 +543,7 @@ const ROW_SORTS = Object.fromEntries(Object.entries(ROW_TABLES).map(([name, tabl
   labels: Object.fromEntries(table.columns.map(({ key, label }) => [key, label])),
 }]));
 
-function DatasetRows({ name, companies, version, slice, paged, blocked = false, sort, onSortChange, onRefresh, onShowAllRows }) {
+function DatasetRows({ name, companies, version, slice, paged, blocked = false, sort, onSortChange, onRefresh, onShowAllRows, basePredicates }) {
   const table = ROW_TABLES[name];
   return <ReportRows
     ariaLabel={table.ariaLabel}
@@ -553,6 +556,7 @@ function DatasetRows({ name, companies, version, slice, paged, blocked = false, 
     entity={table.entity}
     params={[['companies', companies], ['expected_version', version]]}
     filters={companyFilters(slice)}
+    basePredicates={basePredicates}
     filterFields={COMPANY_FILTER_FIELDS}
     sortSpec={ROW_SORTS[name]}
     sort={sort}
@@ -903,7 +907,7 @@ function Export({ name, keyName, companies, version, generationRef, onFailure })
     version={version} generationRef={generationRef} onFailure={onFailure} />;
 }
 
-function OverviewExports({ states, companies, generationRef, onFailure }) {
+function OverviewExports({ states, companies, generationRef, onFailure, extra }) {
   const datasets = [
     { keyName: 'counts', label: 'PO count coverage' },
     { keyName: 'commitment', label: 'Open Commitment groups' },
@@ -933,6 +937,7 @@ function OverviewExports({ states, companies, generationRef, onFailure }) {
             </div>
           );
         })}
+        {extra}
       </div>
     </details>
   );
@@ -994,7 +999,7 @@ function FrontDoorHeadline({ states }) {
   </div>;
 }
 
-function AppliedScope({ companies, dashboardDates, scopeText }) {
+function AppliedScope({ companies, dashboardDates, scopeText, currency }) {
   const origin = useDataOrigin('po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle');
   return (
     <section className="po-overview-applied-scope panel" aria-label="Applied scope">
@@ -1002,21 +1007,36 @@ function AppliedScope({ companies, dashboardDates, scopeText }) {
       <p>{scopeText} Selected dashboard dates: {dashboardDates}. Each service has its own independent version; versions are not compared as one shared snapshot.</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
       <p>No dataset on this page is filtered by posting date. If a section has no matching rows, narrowing or widening the dashboard date range will not change it; change the company scope instead. On the linked Committed and Received reports, widen the date range there.</p>
-      <p>Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined across companies or currencies.</p>
+      {currency}
       <p>Activate a company in the PO counts chart to filter every service on the server by that company. Exports cover the full company scope above.</p>
     </section>
   );
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPreferences, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('po-counts', 'open-commitment', 'commitment-ageing', 'lifecycle');
   const initialRoute = parsedRoute(routeSlice);
   const initialTab = routeTab === 'rows' || routeTab === 'exports' ? routeTab : 'overview';
   const [pinned, setPinned] = useState(() => readPinned('po-overview'));
   const [states, setStates] = useState(INITIAL);
+  // Whether the order statuses can be shown in EUR, held to the version on the lifecycle card. Query options of an
+  // entity read are not quoted.
+  const lifecycleVersion = states.lifecycle.data?.version ?? null;
+  // With no version to hold to, say why once the card has settled.
+  const lifecycleError = states.lifecycle.error?.error;
+  let unasked = null;
+  if (!states.lifecycle.loading && lifecycleVersion === null) {
+    unasked = lifecycleError && !isUnpublishedFailure(lifecycleError) ? lifecycleError : EUR_NOTHING_PUBLISHED;
+  }
+  const eur = useEurProbe(lifecycleVersion === null ? null : `${LIFECYCLE_SERVICE}StatusesEur?companies=${encodeURIComponent(view.companies)}`
+    + `&expected_version=${encodeURIComponent(lifecycleVersion)}&$select=version,rate_type&$top=1`, unasked);
+  useEffect(() => { eur.forget(); }, [groupEur]);
   const [sorts, setSorts] = useState(() => Object.fromEntries(Object.keys(ROW_TABLES)
     .map((name) => [name, normalizeSort(null, ROW_SORTS[name])])));
   const [reload, setReload] = useState(0);
+  // A version that changed under an EUR export withholds the EUR order statuses until the report is refreshed.
+  const [eurStale, setEurStale] = useState(null);
+  const eurVersionChanged = eurStale !== null && eurStale === states.lifecycle.data;
   const [tab, setTab] = useState(initialTab);
   const [slice, setSlice] = useState(() => (initialRoute.company
     ? { company_code: initialRoute.company, label: `Company ${initialRoute.company}` }
@@ -1268,6 +1288,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     setReload((value) => value + 1);
   }
 
+  function refreshAfterVersionChanged() {
+    setEurStale(null);
+    eur.reload();
+    retry();
+  }
+
   function applySlice(companyCode) {
     setSlice({ company_code: companyCode, label: `Company ${companyCode}` });
     setTab('rows');
@@ -1320,8 +1346,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const makeMore = (key, entity, data, slot) => data.version !== null && data[slot].more && <More name={entity} loading={states[key].loadingMore === entity} disabled={!!states[key].loadingMore} onClick={() => loadMore(key, entity)} />;
   const scopeText = 'The dashboard date range is not applied to these date-free services.';
   const paged = tab === 'rows';
-  const rowsFor = (name, version) => <DatasetRows
+  const rowsFor = (name, version, basePredicates) => <DatasetRows
     name={name}
+    basePredicates={basePredicates}
     companies={view.companies}
     version={version}
     slice={slice}
@@ -1350,7 +1377,25 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         onSort={(next) => { setAgeSort(next); setAgePage(0); }} page={agePage} onPage={setAgePage} />}
     {makeMore('ageing', 'Groups', data, 'groups')}
   </>;
-  const lifecycleContent = (data) => rowsFor('lifecycle', data.version);
+  const eurVersionNotice = groupEur && eurVersionChanged ? (
+    <ReportStatePanel state="error" title="Version changed"
+      reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
+      onRetry={refreshAfterVersionChanged} retryLabel="Refresh report" />
+  ) : null;
+  const lifecycleContent = (data) => (!groupEur ? rowsFor('lifecycle', data.version) : <>
+    {eurVersionChanged ? eurVersionNotice : (
+      <OrderStatusesEur eur={eur} companies={view.companies} version={data.version} filters={companyFilters(slice)}
+        filterFields={COMPANY_FILTER_FIELDS} paged={paged} preferences={numberPreferences} onRefresh={refreshAfterVersionChanged}
+        onVersionChanged={() => setEurStale(states.lifecycle.data)}
+        onShowAllRows={() => changeTab('rows')} />
+    )}
+    <h3>Payment statuses, document currency</h3>
+    {rowsFor('lifecycle', data.version, PAYMENT_ONLY)}
+  </>);
+  const eurExport = groupEur && !eurVersionChanged && eur.ready && eur.rateType && lifecycleVersion !== null
+    ? <OrderStatusesEurExport eur={eur} companies={view.companies} version={lifecycleVersion}
+      onVersionChanged={() => setEurStale(states.lifecycle.data)} /> : null;
+  const otherCurrencies = groupEur ? ' Company and document currency here; not in EUR on this page yet.' : '';
 
   const orderedSection = (
     <section className="po-overview-card po-overview-link-card" aria-label="Ordered value">
@@ -1387,7 +1432,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   </Card>;
 
   const commitmentCard = <Card name="Open Commitment" title="Open commitment groups" level={3}
-    note="Exact returned open commitment groups by company, category, basis and currency. No total is added across currencies or bases. This is the current published snapshot position: the service returns no as-of date and the dashboard dates do not apply. Line-level open commitment detail is not published, so no line drill is offered."
+    note={`Exact returned open commitment groups by company, category, basis and currency. No total is added across currencies or bases. This is the current published snapshot position: the service returns no as-of date and the dashboard dates do not apply. Line-level open commitment detail is not published, so no line drill is offered.${otherCurrencies}`}
     asOf="As of: latest published snapshot (no as-of date is returned by the service)."
     calculation={CALC.commitment} state={states.commitment} retry={retry}
     preview={(data) => firstPage(data.rows, 'commitment group', 'commitment groups')}
@@ -1396,7 +1441,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   </Card>;
 
   const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
-    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.`}
+    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.${otherCurrencies}`}
     asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
     preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}
     rowCounts={(data) => data.coverage.rows.length + data.groups.rows.length} slice={slice}>
@@ -1404,7 +1449,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   </Card>;
 
   const lifecycleCard = <Card name="Lifecycle statuses" title="Lifecycle"
-    note="Delivery, invoice, and payment groups are independent statuses, not a stage funnel. Values remain in returned document currency."
+    note={`Delivery, invoice, and payment groups are independent statuses, not a stage funnel. ${groupEur
+      ? 'Order statuses are in group currency EUR, converted by the server; payment statuses stay in document currency.'
+      : 'Values remain in returned document currency.'}`}
     asOf="As of: latest published snapshot (no as-of date is returned by the service)."
     calculation={CALC.lifecycle} state={states.lifecycle} retry={retry}
     preview={(data) => firstPage(data.rows, 'status group', 'status groups')}
@@ -1452,11 +1499,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     <section aria-label="Exports">
       <h2>Exports</h2>
       <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. Rows filters, sort and slice do not change any export. For each service, {EXPORT_LIMIT_TEXT}</p>
+      {eurVersionNotice}
       <div className="po-overview-grid">
         {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
         {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}
         {exportSection({ name: 'Commitment Ageing', exportName: 'Commitment Ageing', keyName: 'ageing' })}
         {exportSection({ name: 'Lifecycle status groups', exportName: 'Lifecycle status groups', keyName: 'lifecycle' })}
+        {eurExport}
       </div>
     </section>
   );
@@ -1678,7 +1727,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
 
   return (
     <div className="po-overview-page">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}{eurTableStyles}</style>
       <ReportFrame
         ariaLabel="PO Overview"
         reportTitle="PO Overview"
@@ -1692,7 +1741,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         definition={PO_OVERVIEW_NOTES.definition}
         definitionDetails={[
           { label: 'Services', text: 'PO counts, Open Commitment, Commitment Ageing and Lifecycle; each keeps its own live version and no cross-service snapshot is claimed.' },
-          { label: 'Currency basis', text: 'Document and company local currency stay separate per company. Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined in the browser.' },
+          { label: 'Currency basis', text: `Document and company local currency stay separate per company. ${eur.ready
+            ? 'Order statuses can also be shown in group currency EUR, converted by the server; amounts are never converted or combined in the browser.'
+            : 'Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined in the browser.'}` },
         ]}
         availableFilters={['company_code']}
         calculation={calculationLines(PO_OVERVIEW_NOTES)}
@@ -1703,11 +1754,21 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         serviceMessage={overviewMessage}
         companyLabel={companies}
         onOpenCompanyPicker={openScopePicker}
-        periodControl={<><span className="tag report-frame-period">All dates · not applied</span><span className="tag report-frame-basis-tag">Document &amp; company currency separate</span></>}
+        periodControl={<><span className="tag report-frame-period">All dates · not applied</span><span className="tag report-frame-basis-tag">{groupEur ? 'Order statuses in EUR; other cards in their own currencies' : 'Document & company currency separate'}</span></>}
         question="Where are orders getting stuck?"
         explanation="Read PO counts, open commitments, commitment ageing and lifecycle statuses from four independent services. Each publishes at its own version and date basis; no figure is summed across services, currencies or bases."
         coverage={coverageInfo}
-        scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} />}
+        scopeBar={<AppliedScope companies={companies} dashboardDates={dashboardDates} scopeText={scopeText} currency={eur.ready || groupEur ? (
+          <div className="eur-scope">
+            <p>Order statuses can be shown in group currency EUR. The other cards keep their own currencies.</p>
+            <EurSwitch value={groupEur ? 'eur' : 'document'} available={eur.ready} allowCompany={false} allowDocument
+              reason={eur.loading ? 'Checking whether EUR is available' : eurReason(eur.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+            {groupEur && eur.error && (
+              <button type="button" className="btn sm" onClick={() => onGroupEurChange?.(false)}>Show document currency</button>
+            )}
+          </div>
+        ) : <p>Group EUR is unavailable: no approved server-side conversion contract exists, and amounts are never converted or combined across companies or currencies.</p>} />}
         headline={<FrontDoorHeadline states={states} />}
         tab={tab}
         onTabChange={changeTab}
@@ -1720,7 +1781,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         chart={countsChartNode}
         figure={overviewFigure}
         resultCount={<span className="muted">Loaded rows by service: {loadedRowSummary(states)}</span>}
-        exportAction={<OverviewExports states={states} companies={view.companies} generationRef={generations} onFailure={fail} />}
+        exportAction={<OverviewExports states={states} companies={view.companies} generationRef={generations} onFailure={fail} extra={eurExport} />}
         explore={[
           { key: 'commitment-ageing', label: 'Commitment Ageing', description: 'Which commitments have been open the longest?', href: '#/report/commitment-ageing' },
           { key: 'received', label: 'Received', description: 'What was received and when?', href: '#/report/received' },

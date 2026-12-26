@@ -159,9 +159,9 @@ export const entries = [
     snapshot: true,
     grain: 'Pairs by seller, buyer, document currency and state (confirmed or to be confirmed); booked invoices by company currency, state, book and nature; points to check by count.',
     pagingSort: 'No paging on the overview or a pair; pairs sorted by seller, buyer, currency and state.',
-    coverage: 'Sources: intercompany/overview and intercompany/pair (IntercompanyService; rules in docs/measures/intercompany.md). Controls: company scope, one version, 409 VersionChanged, 424 SourceNotPublished, WAITING when totals and lines disagree, a book only for a person who holds that company. Gaps: no date filter; no export; no Group EUR; no ranking of the largest flows.',
+    coverage: 'Sources: intercompany/overview and intercompany/pair (IntercompanyService; rules in docs/measures/intercompany.md). Controls: company scope, one version, 409 VersionChanged, 424 SourceNotPublished, WAITING when totals and lines disagree, a book only for a person who holds that company. The pair table is exported by intercompany/exportPairs. Gaps: no date filter; the pair and lines views have no export; no ranking of the largest flows.',
     drill: { overview: true, chart: false, rowDetail: false },
-    exportFormats: [],
+    exportFormats: ['csv', 'xlsx'],
   },
   {
     id: 'committed',

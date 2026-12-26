@@ -9,12 +9,16 @@ import { useEffect, useRef, useState } from 'react';
 import { json, request, text } from '../../api.js';
 import styles from './styles.js';
 import OrderItems from './items.jsx';
+import { absolute, parseAmountUnits, percentWidth } from './bars.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import { buildHash } from '../../router.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { usePinned } from '../../use-pinned.js';
+import OpenCommitmentEur, { eurSummaryUrl } from './eur.jsx';
+import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 
 // Open Commitment inside ReportFrame: the company/basis/currency chart and the
 // shared Rows table on Overview, the full paged table on Rows, and the exports
@@ -134,23 +138,6 @@ function groupsFilterFields(view, data, slice) {
       predicate: (value) => `category eq ${odataLiteral(value)}`,
     },
   ];
-}
-
-function parseAmountUnits(value) {
-  const match = /^(-?)([0-9]+)(?:[.]([0-9]{1,6}))?$/.exec(String(value));
-  if (!match) return null;
-  const magnitude = BigInt(match[2]) * 1000000n + BigInt((match[3] ?? '').padEnd(6, '0'));
-  return match[1] === '-' ? -magnitude : magnitude;
-}
-
-function absolute(value) {
-  return value < 0n ? -value : value;
-}
-
-function percentWidth(value, maximum) {
-  if (value === 0n || maximum === 0n) return '0%';
-  const hundredths = (absolute(value) * 10000n) / maximum;
-  return String(hundredths / 100n) + '.' + String(hundredths % 100n).padStart(2, '0') + '%';
 }
 
 // The service orders company_code, basis and currency before category; a key
@@ -351,7 +338,7 @@ export function selectionAddress(slice) {
   }) || null;
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPreferences, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('open-commitment');
   const origin = useDataOrigin('open-commitment');
   const [data, setData] = useState(null);
@@ -364,6 +351,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const controllerRef = useRef(null);
   const generationRef = useRef(0);
   const effectiveSlice = slice && slice.companies === view.companies ? slice : null;
+  // The summary in EUR is also how the company-currency page learns whether EUR can be chosen.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurSummary = useEurRead(eurSummaryUrl(view.companies), `${reload}.${eurReload}`);
 
   // Back, Forward and links: the address changes the page. A selection the address already matches is
   // left as it is, because it may hold the category, which the address does not.
@@ -401,6 +392,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     setData(null);
     setError(null);
     setSummary(null);
+    if (groupEur) return undefined;
     // A missing total only leaves the headline a dash; the groups report failures.
     json(`${SERVICE}summary(companies=${text(view.companies)})`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setSummary(result); })
@@ -414,7 +406,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload]);
+  }, [view, reload, groupEur]);
   useEffect(() => () => { generationRef.current += 1; }, []);
 
   function refreshReport() {
@@ -559,6 +551,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       <p>The global dashboard date range does not filter these groups. This is the current published position, not a dated as-of balance: the service returns no as-of date and no coverage date range, so dashboard dates are never applied as an as-of.</p>
       <p>Remaining value stays separate by company, category group, basis and currency; no total is formed across groups, bases or currencies. View items beside a PO group lists its order lines.</p>
       <p>Applied company scope: <strong>{appliedCompanies}</strong></p>
+      <EurSwitch value="company" available={Boolean(eurSummary.data)}
+        reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+        onChange={(next) => onGroupEurChange?.(next === 'eur')} />
       {data && <p className="open-commitment-version">{data.version === null ? 'No group version was returned for this scope.' : `Data version ${data.version}`}</p>}
     </section>
   );
@@ -615,9 +610,44 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     </>
   );
 
+  if (groupEur) {
+    // Basis and currency belong to company and document currency; a company or category still applies.
+    const eurSlice = effectiveSlice?.company_code || effectiveSlice?.category ? effectiveSlice : null;
+    return (
+      <OpenCommitmentEur
+        companies={view.companies}
+        covers={(data) => coversText(data, data.version)}
+        summary={eurSummary}
+        onReload={() => { setRateChanged(false); setEurReload((value) => value + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((value) => value + 1); }}
+        slice={eurSlice}
+        onPick={(company_code, category) => {
+          setFocusItems(category === 'PO');
+          choose({ company_code, category, version: eurSummary.data.version, companies: view.companies,
+            label: `${company_code} · ${category}` }, 'rows');
+        }}
+        focusItems={focusItems}
+        onAgeGroup={(ageGroup) => choose({ ...eurSlice, ageGroup })}
+        onBack={() => { setFocusItems(false); choose(null); }}
+        preferences={numberPreferences}
+        onGroupEurChange={onGroupEurChange}
+        onRows={() => choose(effectiveSlice, 'rows')}
+        onExports={() => choose(effectiveSlice, 'exports')}
+        frame={{
+          ariaLabel: 'Open Commitment report', reportTitle: 'Open Commitment', pinned, onTogglePin: togglePinned,
+          backLabel: 'Procurement', backHref: '#/area/procurement', eyebrow: 'Procurement / report',
+          question: 'What value is still outstanding?', tab, onTabChange: (next) => choose(effectiveSlice, next),
+          slice: eurSlice, onSliceChange, sliceLabel: [eurSlice?.company_code, eurSlice?.category].filter(Boolean).join(' · ') || undefined,
+          onClearFilters: eurSlice ? () => choose(null) : undefined,
+        }}
+      />
+    );
+  }
+
   return (
     <div className="open-commitment-page">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Open Commitment report"
         reportTitle="Open Commitment"

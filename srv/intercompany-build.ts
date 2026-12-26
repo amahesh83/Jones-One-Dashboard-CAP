@@ -2,8 +2,10 @@
 // company, their items with headers and the other lines of each document, then the calculation and the store.
 // The load's Paid figure must have passed its check: Paid lines are taken from it, never worked out again.
 import cds from '@sap/cds';
+import { settingValue } from './admin-settings.ts';
 import { storeIntercompany } from './core-intercompany.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
+import { migrationListVersion } from './intercompany-list-store.ts';
 import { partnerList, partnerListVersion } from './intercompany-partner-list.ts';
 import { rateBook } from './group-currency.ts';
 import { addTo } from './group.ts';
@@ -11,16 +13,15 @@ import { rawCurrencyPlaces } from './problem-values.ts';
 import { sapDate, tcurxCompleteForLoad } from './source-values.ts';
 import { parseDecimal, shiftDecimal, toFixedDecimal } from './measures/decimal.ts';
 import { calculateIntercompany, type Header, type IntercompanyInput, type Item, type PaidEvent } from './measures/intercompany.ts';
-import { MIGRATION_DOCUMENT_TYPES } from './migration-types.ts';
 import {
   partnerKey, recognisePartners, sapNumber, SIGNS, type NumberFacts, type PartnerPoint, type Side,
 } from './measures/intercompany-partners.ts';
 
-/** Set in the deployment, never in the code: account groups and the document types of migration entries. */
+/** Set in the deployment, never in the code: the account groups that mark group companies. */
 export interface IntercompanySettings {
   accountGroups?: { supplier?: string[]; customer?: string[] };
-  migrationTypes?: string[];
 }
+export const MIGRATION_SETTING = 'intercompany.migration_document_types';
 const FLAG = 'Z_INTERNAL_VENDOR';
 const CHUNK = 500;
 
@@ -33,6 +34,7 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
   const [load] = await db.run(SELECT.from('jod.raw.Loads').where({ load_id }));
   if (!load) throw new Error('Unknown load');
   const client = { load_id, MANDT: load.client };
+  const migrationTypes = await settingValue(db, MIGRATION_SETTING) as string[];
   const read = (table: string, more: Record<string, unknown> = {}) =>
     db.run(SELECT.from(`jod.raw.${table}`).where({ ...client, ...more }));
   // Large tables are read only for the documents or numbers wanted.
@@ -219,23 +221,28 @@ export async function intercompanyInput(db: any, load_id: string, settings: Inte
     paid: [...events.values()] as PaidEvent[],
     accounts_copied: lines.some((row) => text(row.HKONT) !== ''),
     account_list: list,
-    migration_types: settings.migrationTypes ?? MIGRATION_DOCUMENT_TYPES,
+    migration_types: migrationTypes,
   };
 
   const [rates, factors, types] = await Promise.all([read('TCURR'), read('TCURF'), read('TCURV')]);
   return {
     input, partnerPoints: recognised.points as PartnerPoint[], book: rateBook({ rates, factors, types }),
     listVersion: listVersion(list), partnerListVersion: partnerListVersion(partnersListed), outside,
+    migrationListVersion: migrationListVersion(migrationTypes),
   };
 }
 
 export async function buildIntercompany(db: any, load_id: string, settings: IntercompanySettings = {}) {
   const {
     input, partnerPoints, book, listVersion: account_list_version, partnerListVersion: partner_list_version, outside,
+    migrationListVersion: migration_list_version,
   } = await intercompanyInput(db, load_id, settings);
   const result = calculateIntercompany(input);
   const account_groups_set = [settings.accountGroups?.supplier, settings.accountGroups?.customer].some((groups) => Boolean(groups?.length));
   await storeIntercompany(db, load_id, result, book,
-    { partners: input.partners, points: partnerPoints, account_list_version, partner_list_version, account_groups_set, outside });
+    {
+      partners: input.partners, points: partnerPoints, account_list_version, partner_list_version, migration_list_version,
+      account_groups_set, outside,
+    });
   return result;
 }

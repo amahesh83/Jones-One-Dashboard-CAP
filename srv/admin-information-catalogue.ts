@@ -116,6 +116,13 @@ export const MEASURE_SHEETS: MeasureSheet[] = [
     "tooltip": null
   },
   {
+    "sheet": "project-costs",
+    "title": "Project cost and margin",
+    "status": "draft, synthetic implementation; not certified and not reconciled to SAP. Finance has not confirmed the definition. The reference app has no such report, so there is no parity case against it.",
+    "definition": "Revenue, actual cost, margin and commitment of each project that had an actual or commitment posting in the loaded year, by project, WBS element and cost element. The main figures run from the project's start to the end of the loaded year; the loaded year is shown beside them. Commitment is the sum of the fiscal years up to the loaded year. It is not a consolidated margin: sales and costs between group companies are included.",
+    "tooltip": "Project costs as SAP holds them in its project totals, in EUR (SAP's own stored amounts, not the app's exchange rates). Margin is revenue less actual cost, to the end of the loaded year. Commitment is what is dated up to the loaded year, purchase orders and requisitions apart, and is not the app's Open Commitment. Not a consolidated margin: sales and costs between group companies are included."
+  },
+  {
     "sheet": "received",
     "title": "Received",
     "status": "synthetic calculation only; SAP fields and the measure have not been reconciled.",

@@ -112,6 +112,7 @@ Contract:
 | `committed.included_states` | None (hardcoded `["ACTIVE"]` in ledger builds) | Not applicable — not applied to reports | Quarantined (E-1) |
 | `timing.overdue_tolerance_days` | None (`isOverdue` is a pure helper with no runtime caller; never invoice lag or AP ageing) | Not applicable — not applied to reports | Quarantined (E-2) |
 | `currency.eur_rate_type` | Every EUR view and EUR export reads it (decision 37) | From the next EUR request; no run | Editable through the service; the screen's editor comes with the EUR screens |
+| `intercompany.migration_document_types` | `srv/intercompany-build.ts` at each build; the report keeps the version of the list it used | At the next build of the Intercompany report | Editable through the service; the screen's editor comes next |
 
 ## Preserved contracts
 

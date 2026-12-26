@@ -297,7 +297,9 @@ function Loaded({
             chosen={chartCurrency} onChoose={setChartCurrency} onCurrency={setTrendCurrency} />
         )}
         {shown('attention') && (
-          <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
+          <Attention needs={needs}
+            figures={figures.map(({ figure, result }) => ({ ...result, figureKey: figure.key, label: figure.label }))}
+            mix={mix} age={age} eur={eur} preferences={numberPreferences} companies={picked}
             onNavigate={leave} onMissing={() => setCoverage(true)} />
         )}
       </div>

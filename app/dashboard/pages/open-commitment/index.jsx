@@ -354,7 +354,10 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   // The summary in EUR is also how the company-currency page learns whether EUR can be chosen.
   const [eurReload, setEurReload] = useState(0);
   const [rateChanged, setRateChanged] = useState(false);
+  // A version that changed under the EUR view withholds its figures until that read is refreshed.
+  const [eurChangedAt, setEurChangedAt] = useState(null);
   const eurSummary = useEurRead(eurSummaryUrl(view.companies), `${reload}.${eurReload}`);
+  const eurAsked = `${reload}.${eurReload} ${view.companies}`;
 
   // Back, Forward and links: the address changes the page. A selection the address already matches is
   // left as it is, because it may hold the category, which the address does not.
@@ -618,6 +621,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
         companies={view.companies}
         covers={(data) => coversText(data, data.version)}
         summary={eurSummary}
+        stale={eurChangedAt === eurAsked}
+        onVersionChanged={() => setEurChangedAt(eurAsked)}
         onReload={() => { setRateChanged(false); setEurReload((value) => value + 1); }}
         rateChanged={rateChanged}
         onRateChanged={() => { setRateChanged(true); setEurReload((value) => value + 1); }}

@@ -313,7 +313,7 @@ function Loaded({
         {chosen.length === 1 ? (
           <Months series={series} company={companies.find((company) => company.code === chosen[0])}
             canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences}
-            wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
+            wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} view={view} />
         ) : (
           <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
             exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} eur={eur}

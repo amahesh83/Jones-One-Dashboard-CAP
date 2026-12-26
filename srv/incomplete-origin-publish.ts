@@ -53,6 +53,10 @@ export function stageIncompleteOrigin(db: any, load_id: string, expected: Incomp
   });
 }
 
+export const stageIncompleteOriginEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: MEASURE, version, load_id, table: 'jod.core.InvoiceLines',
+    local: 'net_local', document: 'net_document', gapsOf: 'invoiced', also: () => incompleteOriginEurFailures(db, load_id) });
+
 /**
  * Stages a build of a load (buildIncompleteOriginFromLoad). The outside check is the checked Invoiced figure of the same
  * load, which was matched to the source's own totals: the coverage holds its line count and total for every company,
@@ -82,8 +86,7 @@ export async function stageIncompleteOriginFromLoad(db: any, load_id: string): P
     return coverage.map((row: any) => ({ company_code: row.company_code, period: 'ALL', basis: row.basis,
       currency: row.currency, lines: Number(row.source_rows), total: String(row.source_total_text) }));
   });
-  await stageEurLines(db, { measure: MEASURE, version: staged.version, load_id, table: 'jod.core.InvoiceLines',
-    local: 'net_local', document: 'net_document', gapsOf: 'invoiced', also: () => incompleteOriginEurFailures(db, load_id) });
+  await stageIncompleteOriginEur(db, staged.version, load_id);
   return staged;
 }
 

@@ -6,7 +6,7 @@ import {
   checkEuroCompanies, checkEuroLines, checkGaps, checkGroups, checkRecalculation, checkTotal, eurStatus, loadRates,
   NO_RATE_NEEDED, SOURCE_RULE, COLUMN, type CheckedLine, type EurFailure, type SourceSum,
 } from './eur.ts';
-import { EUR, RATE_TYPES } from './group-currency.ts';
+import { EUR, RATE_TYPES, type RateType } from './group-currency.ts';
 import { money } from './summary.ts';
 
 export interface StoredLines {
@@ -83,9 +83,8 @@ async function checkedStates(db: any, at: StoredLines) {
   })));
 
   // E4: the source amounts, added up by a query of their own that does not ask `eurSource`; the lines with both
-  // amounts zero by another, and the stored lines that say they need no rate.
-  const needsNone = RATE_TYPES.map((type) => ({ func: 'count', as: `zeros_${type}`, args: [{ xpr: ['case', 'when',
-    { ref: [`${COLUMN[type]}_reason`] }, '=', { val: NO_RATE_NEEDED }, 'then', { val: 1 }, 'end'] }] }));
+  // amounts zero by another, and the stored lines that say they need no rate by one simple grouped count per rate
+  // type. (A CASE inside an aggregate is not sent to HANA: its client refuses it with "Argument must be a string".)
   const sources: Array<[string, string, object]> = at.fromDocument ? [[documentCurrency, at.document, {}]]
     : SOURCE_RULE === 'sap'
       ? [[localCurrency, at.local, { [localCurrency]: EUR }], [documentCurrency, at.document, { [localCurrency]: { '!=': EUR } }]]
@@ -94,20 +93,28 @@ async function checkedStates(db: any, at: StoredLines) {
   for (const [currency, amount, filter] of sources) {
     const found = await db.run(SELECT.from(at.table).where({ ...where, ...filter })
       .columns('company_code', { ref: [currency], as: 'currency' }, 'eur_date', counted,
-        { func: 'sum', args: [{ ref: [amount] }], as: 'source', cast: money }, ...sums, ...needsNone)
+        { func: 'sum', args: [{ ref: [amount] }], as: 'source', cast: money }, ...sums)
       .groupBy('company_code', currency, 'eur_date'));
     const zero = await db.run(SELECT.from(at.table).where({ ...where, ...filter, [at.local]: 0, [at.document]: 0 })
       .columns('company_code', { ref: [currency], as: 'currency' }, 'eur_date', counted)
       .groupBy('company_code', currency, 'eur_date'));
     const id = (row: any) => JSON.stringify([row.company_code, row.currency, String(row.eur_date)]);
     const zeros = new Map<string, number>(zero.map((row: any) => [id(row), Number(row.lines)]));
+    const needless = new Map<RateType, Map<string, number>>();
+    for (const type of RATE_TYPES) {
+      const rows = await db.run(SELECT.from(at.table)
+        .where({ ...where, ...filter, [`${COLUMN[type]}_reason`]: NO_RATE_NEEDED })
+        .columns('company_code', { ref: [currency], as: 'currency' }, 'eur_date', counted)
+        .groupBy('company_code', currency, 'eur_date'));
+      needless.set(type, new Map(rows.map((row: any) => [id(row), Number(row.lines)])));
+    }
     for (const row of found) {
       recalculate.push({
         company_code: row.company_code, currency: row.currency, rateDate: String(row.eur_date ?? ''), source: text(row.source),
         lines: Number(row.lines),
         zeros: row.currency === EUR ? 0 : zeros.get(id(row)) ?? 0, // an amount in EUR needs no rate anyway
         eur: Object.fromEntries(RATE_TYPES.map((type) => [type, { amount: text(row[`sum_${type}`]),
-          lines: Number(row[`count_${type}`]), zeros: Number(row[`zeros_${type}`]) }])) as SourceSum['eur'],
+          lines: Number(row[`count_${type}`]), zeros: needless.get(type)!.get(id(row)) ?? 0 }])) as SourceSum['eur'],
       });
     }
   }

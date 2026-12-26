@@ -33,6 +33,10 @@ async function periodFailures(db: any, load_id: string, lines: CheckedLine[]): P
   return failed;
 }
 
+export const stageFiscalPeriodsEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: 'fiscal-periods', version, load_id, table: 'jod.core.InvoiceLines',
+    local: 'net_local', document: 'net_document', gapsOf: 'invoiced', also: (lines) => periodFailures(db, load_id, lines) });
+
 export async function stageFiscalPeriods(db: any, load_id: string, expected: ControlTotal[]): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const staged = await stageMeasure(db, 'fiscal-periods', load_id, expected, async () => {
@@ -48,8 +52,7 @@ export async function stageFiscalPeriods(db: any, load_id: string, expected: Con
     }
     return [...groups.values()];
   });
-  await stageEurLines(db, { measure: 'fiscal-periods', version: staged.version, load_id, table: 'jod.core.InvoiceLines',
-    local: 'net_local', document: 'net_document', gapsOf: 'invoiced', also: (lines) => periodFailures(db, load_id, lines) });
+  await stageFiscalPeriodsEur(db, staged.version, load_id);
   return staged;
 }
 

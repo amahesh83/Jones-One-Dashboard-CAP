@@ -32,6 +32,11 @@ export function intercompanyTotals(rows: Row[]): ControlTotal[] {
   return [...groups.values()].map((group) => ({ ...group, total: toFixedDecimal(group.total, group.total.scale) })) as unknown as ControlTotal[];
 }
 
+export const stageIntercompanyEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: 'intercompany', version, load_id, table: 'jod.core.IntercompanyLines',
+    local: 'local_amount', localCurrency: 'local_currency', document: 'amount', documentCurrency: 'currency_code', fromDocument: true,
+    also: () => outsideEurFailures(db, load_id) });
+
 export async function stageIntercompany(db: any, load_id: string, calculated: ControlTotal[]): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   // Expected and stored totals use the same basis codes, whichever shape the caller handed in.
@@ -41,9 +46,7 @@ export async function stageIntercompany(db: any, load_id: string, calculated: Co
     async () => intercompanyTotals(await db.run(SELECT.from('jod.core.IntercompanyLines')
       .columns('company_code', 'month', 'figure', { ref: ['currency_code'], as: 'currency' }, 'amount').where({ load_id }))),
     { empty_explained: calculated.length === 0 });
-  await stageEurLines(db, { measure: 'intercompany', version: staged.version, load_id, table: 'jod.core.IntercompanyLines',
-    local: 'local_amount', localCurrency: 'local_currency', document: 'amount', documentCurrency: 'currency_code', fromDocument: true,
-    also: () => outsideEurFailures(db, load_id) });
+  await stageIntercompanyEur(db, staged.version, load_id);
   return staged;
 }
 

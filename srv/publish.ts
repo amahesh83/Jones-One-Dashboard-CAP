@@ -278,6 +278,9 @@ export interface InvoicedStageOptions {
   run_id?: string;
   exceptions?: MeasureException[];
 }
+export const stageInvoicedEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: 'invoiced', version, load_id, table: 'jod.core.InvoiceLines',
+    local: 'net_local', document: 'net_document' });
 export async function stageInvoiced(db: any, load_id: string, expected: ControlTotal[], options: InvoicedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const exceptions = options.exceptions ?? [];
@@ -302,8 +305,7 @@ export async function stageInvoiced(db: any, load_id: string, expected: ControlT
     });
     return withMarkers(totals, exceptions, 'total');
   });
-  await stageEurLines(db, { measure: 'invoiced', version: staged.version, load_id, table: 'jod.core.InvoiceLines',
-    local: 'net_local', document: 'net_document' });
+  await stageInvoicedEur(db, staged.version, load_id);
   return staged;
 }
 export const publishInvoiced = (db: any, version: number): Promise<void> => publishMeasure(db, 'invoiced', version);
@@ -319,6 +321,9 @@ export interface ListedStageOptions {
   /** True when every PO line of the population was listed: an empty source control set is then explained. */
   empty_explained?: boolean;
 }
+export const stageCommittedEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: 'committed', version, load_id, table: 'jod.core.CommittedLines',
+    local: 'amount_local', document: 'amount_document' });
 export async function stageCommitted(db: any, load_id: string, expected: ControlTotal[], listed: ListedStageOptions = {}): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const markers = (listed.markers ?? []) as ControlTotal[];
@@ -347,7 +352,6 @@ export async function stageCommitted(db: any, load_id: string, expected: Control
     }
     return [...totals.values()];
   }, { adjustments: listed.adjustments, mode: 'month', fields: COMMITTED_FIELDS, empty_explained: listed.empty_explained });
-  await stageEurLines(db, { measure: 'committed', version: staged.version, load_id, table: 'jod.core.CommittedLines',
-    local: 'amount_local', document: 'amount_document' });
+  await stageCommittedEur(db, staged.version, load_id);
   return staged;
 }

@@ -29,7 +29,10 @@ export function withoutText(series, companies) {
   }).filter(Boolean);
 }
 
-export function Trend({ series, companies, exactFirst, preferences, bars, wholeMonths }) {
+// A month in EUR whose lines were not all converted.
+export const isShort = (value) => Boolean(value?.state) && value.state !== 'ready';
+
+export function Trend({ series, companies, exactFirst, preferences, bars, wholeMonths, eur = false }) {
   const [mode, setMode] = useState('paid');
   const [chosen, setChosen] = useState(null);
   const [active, setActive] = useState(null);
@@ -46,19 +49,27 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
   const problems = shownSeries.filter((item) => item.message);
   const drawable = shownSeries.filter((item) => item.drawable);
   const view = !loading && drawable.length
-    ? chartView(drawable.map((item) => ({ key: item.key, data: item.state.data })), codes, currencyOf, chosen) : null;
+    ? chartView(drawable.map((item) => ({ key: item.key, data: item.state.data })), codes, currencyOf, chosen, eur) : null;
   const months = view?.kind === 'months' ? view : null;
   const drawn = months ? shownSeries.filter((item) => months.keys.includes(item.key)) : [];
   const scale = months ? scaleOf(months.months.flatMap((month) => months.keys.map((key) => month.values[key]?.total ?? null))) : null;
   const points = months ? months.months.map((month, index) => ({ ...month, x: ((index + 0.5) / months.months.length) * 100 })) : [];
   const total = (point, key) => point.values[key]?.total ?? null;
   const first = drawn[0];
-  const best = first ? highest(points.map((point) => ({ month: point.month, total: total(point, first.key) }))) : null;
+  const shortAt = (point, key) => isShort(point.values[key]);
+  // An incomplete month is not ranked among the complete ones.
+  const best = first ? highest(points.filter((point) => !shortAt(point, first.key))
+    .map((point) => ({ month: point.month, total: total(point, first.key) }))) : null;
   const shown = points.find((point) => point.month === active) ?? null;
   const short = (month) => monthLabel(month).slice(0, 3);
   const amount = (value) => (value === null ? 'no amount' : money(value, months.currency, 'exact'));
-  const amounts = (point) => drawn.map((item) => (total(point, item.key) === null && drawn.length === 1
-    ? 'no amount' : `${amount(total(point, item.key))} ${DATE_WORDS[item.key]}`)).join(', ');
+  const said = (point, key) => {
+    if (!shortAt(point, key)) return amount(total(point, key));
+    return total(point, key) === null ? 'incomplete' : `${amount(total(point, key))} incomplete`;
+  };
+  const amounts = (point) => drawn.map((item) => (total(point, item.key) === null && drawn.length === 1 && !shortAt(point, item.key)
+    ? 'no amount' : `${said(point, item.key)} ${DATE_WORDS[item.key]}`)).join(', ');
+  const incomplete = points.filter((point) => drawn.some((item) => shortAt(point, item.key))).map((point) => monthLabel(point.month));
   // Unbroken stretches of months with an amount; a gap is never drawn over.
   const lines = (key) => points.reduce((found, point) => {
     const y = scale.height(total(point, key));
@@ -129,12 +140,12 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
             if (y === null) return null;
             const width = 60 / points.length / drawn.length;
             return bars ? (
-              <i key={`${item.key} ${point.month}`} className={`hn-bar ${item.key}`} aria-hidden="true" style={{
+              <i key={`${item.key} ${point.month}`} className={`hn-bar ${item.key}${shortAt(point, item.key) ? ' short' : ''}`} aria-hidden="true" style={{
                 left: `${point.x - 30 / points.length + place * width}%`, width: `${width}%`,
                 bottom: `${Math.min(y, scale.zero)}%`, height: `${Math.abs(y - scale.zero)}%`,
               }} />
             ) : (
-              <i key={`${item.key} ${point.month}`} className={`hn-dot ${item.key}`} aria-hidden="true"
+              <i key={`${item.key} ${point.month}`} className={`hn-dot ${item.key}${shortAt(point, item.key) ? ' short' : ''}`} aria-hidden="true"
                 style={{ left: `${point.x}%`, bottom: `${y}%` }} />
             );
           }))}
@@ -158,10 +169,13 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
       {months && (
         <div className="hn-panel-head">
           <p className="hn-text">
-            Company currency{wholeMonths && drawn.some((item) => item.key === 'paid') ? '. Paid counts whole months.' : ''}
+            {eur ? 'Group currency EUR' : 'Company currency'}{wholeMonths && drawn.some((item) => item.key === 'paid') ? '. Paid counts whole months.' : ''}
           </p>
           <button type="button" className="hn-link" onClick={() => setList(true)}>See the monthly amounts</button>
         </div>
+      )}
+      {incomplete.length > 0 && (
+        <p className="hn-short">Incomplete: {incomplete.join(', ')}. Some lines have no EUR rate; only the converted part is drawn.</p>
       )}
       {without.map((text) => <p className="hn-text" key={text}>{text}</p>)}
       {list && months && (
@@ -173,12 +187,13 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
           <ul className="hn-months">
             {points.map((point) => (
               <li key={point.month}>
-                {total(point, 'invoiced') === null ? <span>{monthLabel(point.month)}</span> : (
+                {eur || total(point, 'invoiced') === null ? <span>{monthLabel(point.month)}</span> : (
                   <a href={invoicedDrillHash({
                     company: codes.length > 1 ? '' : codes[0], month: point.month, basis: 'LOCAL', currency: months.currency,
                   })}>{monthLabel(point.month)}</a>
                 )}
-                <b>{drawn.map((item) => (total(point, item.key) === null ? 'No amount' : amount(total(point, item.key)))).join(' / ')}</b>
+                <b>{drawn.map((item) => (total(point, item.key) === null && !shortAt(point, item.key)
+                  ? 'No amount' : said(point, item.key))).join(' / ')}</b>
                 <small>{drawn.map((item) => point.values[item.key]?.lines ?? '–').join(' / ')} {
                   drawn.length === 1 && point.values[drawn[0].key]?.lines === 1 ? 'line' : 'lines'}</small>
               </li>

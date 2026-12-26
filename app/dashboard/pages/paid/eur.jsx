@@ -50,7 +50,7 @@ const SORT = {
 export const eurSummaryUrl = (view) => `${SERVICE}summary(companies=${text(view.companies)}`
   + `${view.from && view.to ? `,date_from=${view.from},date_to=${view.to}` : ''},currency_view='EUR')`;
 
-function Exports({ view, period, summary, onRateChanged }) {
+function Exports({ view, period, summary, onRateChanged, onVersionChanged }) {
   const exporting = useExportRun();
   const [failure, setFailure] = useState('');
   async function download(format) {
@@ -63,6 +63,7 @@ function Exports({ view, period, summary, onRateChanged }) {
     } catch (error) {
       if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') onRateChanged();
+      else if (error.code === 'VersionChanged') onVersionChanged();
       else setFailure(error.message);
     }
   }
@@ -86,9 +87,13 @@ export default function PaidEur({
   onRows, onExports, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
+  // A version that changed under the page withholds the EUR figures until the report is refreshed.
+  const [stale, setStale] = useState(null);
   const invalid = Boolean(period?.invalid);
-  const data = invalid ? null : summary.data;
+  const versionChanged = Boolean(stale) && stale === summary.data;
+  const data = invalid || versionChanged ? null : summary.data;
   const eur = data?.eur;
+  const onVersionChanged = () => setStale(summary.data);
   const outside = data?.readiness === 'wrong-period';
   const companies = eur?.companies ?? [];
   const figured = Boolean(data) && !outside && companies.length > 0;
@@ -99,7 +104,11 @@ export default function PaidEur({
   if (slice?.entry_class) predicates.push(`entry_class eq ${odataLiteral(slice.entry_class)}`);
 
   const status = invalid ? <ReportStatePanel state="error" title="Invalid date range" reason={BAD_RANGE} />
-    : summary.error ? (eurRefused(summary.error) ? (
+    : versionChanged ? (
+      <ReportStatePanel state="error" title="Version changed"
+        reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
+        onRetry={onReload} retryLabel="Refresh report" />
+    ) : summary.error ? (eurRefused(summary.error) ? (
       <ReportStatePanel state="unsupported" title={eurReason(summary.error)}
         reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
     ) : (
@@ -142,7 +151,10 @@ export default function PaidEur({
       paged={paged}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      onError={(failure) => {
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+        else if (failure.code === 'VersionChanged') onVersionChanged();
+      }}
       onShowAllRows={paged ? undefined : onRows}
     />
   ) : null);
@@ -162,10 +174,10 @@ export default function PaidEur({
         scopeBar={(
           <div className="eur-scope">
             <p>Event months: <strong>{period && !invalid ? `${datedText(period.from)} to ${datedText(period.to)}` : invalid ? 'Invalid date range' : 'All months'}</strong></p>
-            <EurSwitch value="eur" available={Boolean(data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
+            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
-            {!data && !summary.loading && (
+            {!summary.data && !summary.loading && (
               <button type="button" className="btn sm" onClick={() => onGroupEurChange(false)}>Show company currency</button>
             )}
             {eur && <EurLabelLine reportId="paid" rateType={eur.rate_type} postingDateLines={eur.posting_date_lines} usedTypes={usedTypes(eur)} />}
@@ -198,7 +210,8 @@ export default function PaidEur({
         exports={(
           <>
             {status}
-            {exportable && <Exports view={view} period={period} summary={data} onRateChanged={onRateChanged} />}
+            {exportable && <Exports view={view} period={period} summary={data} onRateChanged={onRateChanged}
+              onVersionChanged={onVersionChanged} />}
             {data && !outside && !period && <p className="paid-export-note">Select a dashboard date range to enable month-scoped CSV and Excel exports.</p>}
           </>
         )}

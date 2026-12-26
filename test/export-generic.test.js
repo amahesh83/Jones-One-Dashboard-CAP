@@ -293,7 +293,7 @@ test("a service cannot export another service's entity, and nothing is read", as
 
 test('a decimal marked as a plain number is exported as a number, exact, with a blank when unknown', async () => {
   cds.model.definitions['TestService.Quantities'] = entity({
-    elements: { ...entity().elements, net_local: element({ type: 'cds.Decimal', '@jod.number': true }) },
+    elements: { ...entity().elements, net_local: element({ type: 'cds.Decimal', precision: 28, scale: 1, '@jod.number': true }) },
     '@jod.export.columns': ['document_key', 'net_local'],
   });
   const source = await db.run(cds.ql.SELECT.from('jod.mart.InvoiceLines').orderBy('document_key', 'company_code'));
@@ -302,6 +302,12 @@ test('a decimal marked as a plain number is exported as a number, exact, with a 
   const lines = (await bytes(out)).split('\r\n').filter((line) => line && !line.includes('# '));
   assert.equal(lines[1], `${source[0].document_key},${source[0].net_local}`, 'the stored value, not rounded to a currency');
   assert.equal(lines[2], `${source[1].document_key},`);
+  // A database that gives a plain decimal with fewer places than its column scale is padded, never rounded or cut.
+  const shortened = changing((rows) => { rows[0].net_local = '25'; rows[1].net_local = '25.25'; });
+  const padded = (await bytes(await exportRows(shortened, viewer, { companies: 'all', format: 'csv', expected_version: 1 },
+    'TestService.Quantities', { name: 'TestService' }))).split('\r\n').filter((line) => line && !line.includes('# '));
+  assert.equal(padded[1], `${source[0].document_key},25.0`);
+  assert.equal(padded[2], `${source[1].document_key},25.25`);
   // Marked as both is a setting nobody can honour.
   cds.model.definitions['TestService.Quantities'].elements.net_local['@jod.currency'] = 'currency_document';
   await assert.rejects(exportRows(db, viewer, { companies: 'all', format: 'csv', expected_version: 1 }, 'TestService.Quantities', { name: 'TestService' }),

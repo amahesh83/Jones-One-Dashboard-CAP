@@ -194,6 +194,11 @@ async function eurGroupFailures(db: any, load_id: string): Promise<EurFailure[]>
   return failed;
 }
 
+export const stageLifecycleEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: 'lifecycle', version, load_id, table: 'jod.core.LifecycleLines',
+    local: 'net_local', document: 'document_net', documentCurrency: 'currency', only: { dimension: 'DELIVERY' },
+    also: () => eurGroupFailures(db, load_id) });
+
 export async function stageLifecycle(db: any, load_id: string, expected: LifecyclePublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   const expectedRows = [
@@ -237,9 +242,7 @@ export async function stageLifecycle(db: any, load_id: string, expected: Lifecyc
     return actual as unknown as ControlTotal[];
   }, { empty_explained: expected.empty_explained === true });
   // A line stands on a DELIVERY row and on an INVOICE row with the same EUR: the lines are checked once.
-  await stageEurLines(db, { measure: 'lifecycle', version: staged.version, load_id, table: 'jod.core.LifecycleLines',
-    local: 'net_local', document: 'document_net', documentCurrency: 'currency', only: { dimension: 'DELIVERY' },
-    also: () => eurGroupFailures(db, load_id) });
+  await stageLifecycleEur(db, staged.version, load_id);
   return staged;
 }
 

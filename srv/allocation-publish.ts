@@ -88,6 +88,10 @@ async function eurShareFailures(db: any, load_id: string): Promise<EurFailure[]>
   });
 }
 
+export const stageAllocationEur = (db: any, version: number, load_id: string): Promise<void> =>
+  stageEurLines(db, { measure: 'allocation', version, load_id, table: 'jod.core.AllocationEurLines',
+    local: 'amount_local', document: 'amount_document', also: () => eurShareFailures(db, load_id) });
+
 export async function stageAllocation(db: any, load_id: string, expected: AllocationPublication): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
   // Shared ControlTotals hold six decimal places; allocation permits nine. Use its count groups as markers,
@@ -106,8 +110,7 @@ export async function stageAllocation(db: any, load_id: string, expected: Alloca
     if (!rowsMatch(lines, expected.lines, [], ['amount'])) throw new Error('Allocation CORE shares differ from the calculated results');
     return totals(lines);
   });
-  await stageEurLines(db, { measure: 'allocation', version: staged.version, load_id, table: 'jod.core.AllocationEurLines',
-    local: 'amount_local', document: 'amount_document', also: () => eurShareFailures(db, load_id) });
+  await stageAllocationEur(db, staged.version, load_id);
   return staged;
 }
 

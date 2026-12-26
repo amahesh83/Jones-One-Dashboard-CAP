@@ -40,6 +40,40 @@ export function parseDecimal(value: string): Decimal {
   return result;
 }
 
+const MAX_SCIENTIFIC_LENGTH = MAX_TEXT_LENGTH + 16;
+
+function invalidDecimal(): never {
+  throw new Error('Amount must be finite decimal text');
+}
+
+/**
+ * A database amount in plain or scientific decimal text (HANA answers some SUM results as `9.99e+9`), parsed exactly
+ * by shifting the digit text, never through floating point. Plain decimal text keeps parseDecimal's rules.
+ */
+export function parseDecimalLoose(value: string): Decimal {
+  if (typeof value !== 'string' || value.length > MAX_SCIENTIFIC_LENGTH) invalidDecimal();
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(value);
+  if (!match) invalidDecimal();
+  const [, sign, whole, fraction = '', exponentText] = match;
+  if (exponentText === undefined) return parseDecimal(value);
+  const exponentDigits = exponentText.replace(/^[+-]/, '').replace(/^0+(?=\d)/, '');
+  if (exponentDigits.length > 3) invalidDecimal();
+  let exponent = 0;
+  for (const digit of exponentDigits) exponent = exponent * 10 + digit.charCodeAt(0) - 48;
+  if (exponentText.startsWith('-')) exponent = -exponent;
+  if (Math.abs(exponent) > MAX_DIGITS + MAX_SCALE) invalidDecimal();
+  let digits = `${whole}${fraction}`;
+  let scale = fraction.length - exponent;
+  if (scale < 0) {
+    digits += '0'.repeat(-scale);
+    scale = 0;
+  }
+  const unsigned = scale === 0 ? digits
+    : digits.length <= scale ? `0.${'0'.repeat(scale - digits.length)}${digits}`
+    : `${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return parseDecimal(`${sign}${unsigned}`);
+}
+
 export function addDecimal(left: Decimal, right: Decimal): Decimal {
   const scale = Math.max(left.scale, right.scale);
   const result = { coefficient: atScale(left, scale) + atScale(right, scale), scale };

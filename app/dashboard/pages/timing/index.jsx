@@ -30,6 +30,7 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { dated } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { isExportBusy } from '../../export-limits.js';
+import { EurNoAmounts, eurPartStyles } from '../../eur-parts.jsx';
 
 const SERVICE = 'odata/v4/invoice-timing/';
 const TIMING_NOTES = notesFor('invoice-timing');
@@ -379,7 +380,7 @@ function TimingChart({ rows, slice, onSlice }) {
   );
 }
 
-function AppliedScope({ view, data }) {
+function AppliedScope({ view, data, groupEur, onGroupEurChange }) {
   const companies = companyScopeText(view.companies);
   const dates = view.from && view.to ? `${dated(view.from)} to ${dated(view.to)}` : 'no dashboard dates selected';
   return (
@@ -387,7 +388,7 @@ function AppliedScope({ view, data }) {
       <p><strong>Applied company scope:</strong> {companies}</p>
       <p>The dashboard date range ({dates}) is not applied to this report. The data load time appears in Coverage.</p>
       <p className="invoice-timing-scope-basis">Currency basis: none; this report counts invoices and days, separately by company.</p>
-      <p className="invoice-timing-scope-group">Group EUR unavailable: this is a count-only report; no amounts or currency apply.</p>
+      <EurNoAmounts value={groupEur} onChange={onGroupEurChange} />
       <p>{data
         ? (data.version === null
           ? 'No row version was returned for this company scope; publication status and versioned exports are unknown.'
@@ -431,7 +432,7 @@ function sliceFromRoute(routeSlice) {
   return parsed.company ? { company_code: parsed.company, label: parsed.company } : null;
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('invoice-timing');
   const preferences = useReportNumberPreferences();
   const [data, setData] = useState(null);
@@ -758,7 +759,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   }] : undefined;
 
   return <>
-    <style>{styles}</style>
+    <style>{styles}{eurPartStyles}</style>
     <ReportFrame
       ariaLabel="Invoice Timing report"
       reportTitle="Invoice Timing"
@@ -786,7 +787,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       question="Where are invoices taking longer to process?"
       explanation="Days of lag between an unambiguous goods receipt posting date and the invoice posting date. Ambiguous multi-receipt invoices are unscored and counted separately; missing dates stay unknown, never zero. Counts and days are shown per company against the source invoice denominator, never totalled, averaged across companies or given a currency basis."
       coverage={coverage}
-      scopeBar={<AppliedScope view={view} data={data} />}
+      scopeBar={<AppliedScope view={view} data={data} groupEur={groupEur} onGroupEurChange={onGroupEurChange} />}
       tab={tab}
       onTabChange={changeTab}
       slice={slice}

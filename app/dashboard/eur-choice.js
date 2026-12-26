@@ -4,6 +4,7 @@
 export const EUR_PAGES = Object.freeze([
   'invoiced', 'committed', 'people', 'po-overview', 'paid', 'payables-ageing', 'received', 'intercompany',
   'allocation', 'open-commitment', 'fiscal-trend', 'commitment-ageing', 'supplier-classes',
+  'down-payment-summary', 'dpc-chain-list',
   'invoice-timing', 'po-counts', 'supplier-po-counts',
 ]);
 

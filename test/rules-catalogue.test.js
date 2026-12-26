@@ -23,23 +23,24 @@ await addUser(db, 'tech', 'technical');
 const list = async () => (await call(ACTOR, 'rules/catalogue()')).body.value;
 const idsOf = (rows) => rows.map((row) => row.id);
 
-test('it holds the 127 approved IDs, the eight existing settings among them', () => {
-  assert.equal(DEFINITIONS.length, 127);
-  assert.equal(new Set(idsOf(DEFINITIONS)).size, 127);
+test('it holds the 128 approved IDs, the nine existing settings among them', () => {
+  assert.equal(DEFINITIONS.length, 128);
+  assert.equal(new Set(idsOf(DEFINITIONS)).size, 128);
   // The sorted IDs of the approved register, joined with line feeds. A changed ID set needs a new approval.
   // 127th: currency.eur_rate_type, which the owner asked to have in Administration (decision 37).
+  // 128th: intercompany.migration_document_types, an admin setting by specification 5.6 of the intercompany report.
   assert.equal(createHash('sha256').update(idsOf(DEFINITIONS).sort().join('\n')).digest('hex'),
-    '64845521108032a8fbe69c991ff74297d5d9dde32b35c709fe9b539d4452d900');
+    'bbba8e2d01a4d33563f0d7bcdea34f49c420fb213f5cee39a529f36c20acd837');
   const counts = {};
   for (const rule of DEFINITIONS) counts[rule.class] = (counts[rule.class] ?? 0) + 1;
-  assert.deepEqual(counts, { G: 62, C: 28, L: 27, U: 2, E: 8 });
+  assert.deepEqual(counts, { G: 62, C: 28, L: 27, U: 2, E: 9 });
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.class === 'E')).sort(), REGISTRY.map((def) => def.name).sort());
 });
 
-test('only the five verified settings are editable, and the three unused ones say so', () => {
+test('only the six verified settings are editable, and the three unused ones say so', () => {
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.editable)).sort(), [
-    'currency.eur_rate_type', 'diagnostics.record_detail_roles', 'diagnostics.retention_days', 'people.show_creator',
-    'snapshots.rollback_steps']);
+    'currency.eur_rate_type', 'diagnostics.record_detail_roles', 'diagnostics.retention_days',
+    'intercompany.migration_document_types', 'people.show_creator', 'snapshots.rollback_steps']);
   assert.deepEqual(idsOf(DEFINITIONS.filter((rule) => rule.consumer_status === 'no_active_consumer')).sort(), [
     'committed.categories', 'committed.included_states', 'timing.overdue_tolerance_days']);
   for (const [className, status] of [['G', 'gated'], ['C', 'not_implemented'], ['L', 'verified'], ['U', 'verified']]) {

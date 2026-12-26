@@ -173,7 +173,7 @@ test('Paid keeps exact event classes and currencies, applies month scope, pages 
   await expect(panel.getByText('Data version 9', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Paid', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  await expect(panel.getByText(/Supplier cash payments from cleared payment documents/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/Supplier cash payments from cleared payment documents/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

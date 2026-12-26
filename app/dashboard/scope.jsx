@@ -21,6 +21,8 @@ import { EurSwitch } from './eur-parts.jsx';
 import { EUR_TOOLTIP } from './eur-view.js';
 
 const NOT_IN_EUR_YET = 'Group EUR is not on this page yet. Its figures are in company or document currency.';
+// Project figures are in one currency as SAP stores it, so neither the choice nor "not on this page yet" applies.
+const STORED_IN_EUR = 'These figures are in EUR as SAP stores them. The Group EUR choice does not change them.';
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
 
@@ -177,6 +179,10 @@ export function currencySummary(view, meta, companies = null) {
   const context = meta?.context ?? 'general';
   const modes = meta?.currencyModes ?? ['DOCUMENT', 'LOCAL'];
   if (context === 'report') {
+    // Project totals are stored in one currency by SAP; no choice on this bar changes them.
+    if (meta?.pageId === 'project-costs') {
+      return { value: 'EUR as SAP stores it', note: 'The currency choice does not apply to project figures.' };
+    }
     if (modes.length === 0) {
       return {
         value: 'Not applied — this report has no currency amounts',
@@ -818,7 +824,7 @@ export function FilterBar({
         </button>
         <EurSwitch value={groupEur?.chosen && groupEur.supported ? 'eur' : 'company'} available={Boolean(groupEur?.supported)}
           onChange={(next) => groupEur?.onChange?.(next === 'eur')} />
-        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>}
+        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{meta?.pageId === 'project-costs' ? STORED_IN_EUR : NOT_IN_EUR_YET}</p>}
         {dialog}
       </div>
     );
@@ -866,7 +872,8 @@ export function FilterBar({
         </button>
       </div>
       {/* A page that shows EUR has its own switch; one that does not says so while EUR is chosen. */}
-      {groupEur?.chosen && !groupEur.supported ? <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>
+      {meta?.pageId === 'project-costs' ? groupEur?.chosen && <p className="filter-bar-note" role="note">{STORED_IN_EUR}</p>
+        : groupEur?.chosen && !groupEur.supported ? <p className="filter-bar-note" role="note">{NOT_IN_EUR_YET}</p>
         : !groupEur?.supported && meta?.context !== 'home' && (
           <p className="filter-bar-note">Group EUR unavailable: no approved server-side conversion contract.</p>
         )}

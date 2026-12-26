@@ -118,3 +118,25 @@ test('with no published order statuses the EUR choice says so instead of checkin
   await scope.getByRole('button', { name: 'Show document currency' }).click();
   await expect(page).not.toHaveURL(/currency=EUR/);
 });
+
+test('a refused order statuses EUR export with version changed withholds the figures and refreshes', async ({ page }) => {
+  await mockServices(page);
+  let refuse = true;
+  await page.route(/\/odata\/v4\/lifecycle\/exportStatusesEur/, (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.fulfill({ status: 200, contentType: 'text/csv', body: 'synthetic' })));
+  const panel = await openOverview(page, '#/report/po-overview?currency=EUR');
+  const card = panel.getByRole('region', { name: 'Lifecycle statuses' });
+  await expect(card.getByRole('table', { name: /Order statuses in EUR/ })).toContainText('1,055.20');
+  await panel.locator('.po-overview-export-menu > summary').click();
+  const menu = panel.locator('.po-overview-export-menu');
+  await menu.getByRole('button', { name: 'Export order statuses in EUR CSV' }).click();
+  await expect(card.getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(card.getByRole('table', { name: /Order statuses in EUR/ })).toHaveCount(0);
+  await expect(card).not.toContainText('1,055.20');
+  await expect(menu.getByRole('button', { name: 'Export order statuses in EUR CSV' })).toHaveCount(0);
+  refuse = false;
+  await card.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(card.getByRole('table', { name: /Order statuses in EUR/ })).toContainText('1,055.20');
+  await expect(card.getByRole('button', { name: 'Refresh report' })).toHaveCount(0);
+});

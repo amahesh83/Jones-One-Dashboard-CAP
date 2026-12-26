@@ -94,7 +94,9 @@ test('virtual tables: exactly the tables the loader reads (loader list 14 Dec; a
     // Planner version 5 (intercompany and group currency). Line text has no relation of its own: it is read from BSEG.
     'CABN', 'AUSP', 'KNA1', 'SKAT', 'TCURR', 'TCURV',
     // Read by the People build for creator e-mail addresses (load/creator-names.ts).
-    'USR21', 'ADR6'].map((t) => `SRC_${t}.hdbvirtualtable`);
+    'USR21', 'ADR6',
+    // Planner version 6 (project costs, cost element groups and names).
+    'PROJ', 'PRPS', 'RPSCO', 'SETHEADER', 'SETHEADERT', 'SETNODE', 'SETLEAF', 'CSKU'].map((t) => `SRC_${t}.hdbvirtualtable`);
   assert.deepEqual([...virtualTables].sort(), expected.sort());
 });
 

@@ -69,6 +69,13 @@ const shown = (body) => body.value.map((row) => [row.company_code, row.posting_d
   Number(row.original_amount), row.original_currency, row.eur_status]).sort();
 const failed = async (version) => (await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'received', version, state: 'failed' })));
 
+test('nothing published for the selection is refused, not zero', async () => {
+  for (const url of ["received/totalsEur(companies='all')", "received/Events?companies=all", "received/LinesEur?companies=all"]) {
+    const refused = await call('bob', url);
+    assert.deepEqual([refused.status, refused.body.error?.code], [424, 'SourceNotPublished'], url);
+  }
+});
+
 test('a load without rates gives no EUR figure, and company currency as before', async () => {
   await publish({ rates: [] });
   const eur = await lines('bob');

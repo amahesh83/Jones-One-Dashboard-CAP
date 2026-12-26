@@ -11,9 +11,9 @@ import { useExportRun } from '../../export-run.jsx';
 import { isUnpublishedFailure, isVersionChangedFailure } from '../../service-state.js';
 import { panelStateForFailure } from '../po-overview/procurement-cf.js';
 import {
-  COMMITMENT_NAME, CURRENCY_NOTE, DRAFT_NOTE, EXPORT_NOTE, FILES, GROUP_NOTE, LINE_HEADINGS, LINES_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, ORDERS,
-  SERVICE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes, partNote,
-  percentText, periodNames,
+  COMMITMENT_NAME, COST_LINE_COLUMNS, CURRENCY_NOTE, DRAFT_NOTE, EXPORT_NOTE, FILES, GROUP_NOTE, LINE_HEADINGS, LINES_NOTE, LINES_TITLE,
+  NOT_INCLUDED_NOTE, ORDERS, SERVICE, activityNote, commitmentNote, costHeadings, costLineHeadings, costLinesNote, costLinesScope,
+  costLinesTitle, costLinesToggle, groupTitle, groupsNote, hiddenText, leftOutNotes, noCostLines, partNote, percentText, periodNames,
 } from './logic.js';
 import styles from './styles.js';
 
@@ -117,6 +117,66 @@ function Commitment({ row, year, company, open, setOpen }) {
               <td className="amount"><Money value={row.purchase_order} company={company} label={costHeadings(year).purchase_order} /></td>
             </tr></tbody>
           </Table>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CostLines({ company, project, wbs, wbsNumber, version, year, onRefresh }) {
+  const [open, setOpen] = useState(false);
+  const [marker, setMarker] = useState('');
+  const [state, retry] = useAction('lines', open ? { company, project, wbs, expected_version: version, marker } : null);
+  const title = costLinesTitle(year);
+  const headings = costLineHeadings(year);
+  return (
+    <div className="project-costs-section">
+      <button type="button" className="project-costs-link" aria-expanded={open} onClick={() => setOpen(!open)} title={costLinesNote(year)}>
+        {costLinesToggle(year, open)}
+      </button>
+      {open && (
+        <>
+          <p className="project-costs-note">{costLinesNote(year)}</p>
+          {wbs && wbsNumber && <p className="project-costs-note">{costLinesScope(year, wbsNumber)}</p>}
+          {state.status === 'loading' && <ReportStatePanel state="loading" />}
+          {state.status === 'error' && <Failure error={state.error} onRetry={retry} onRefresh={onRefresh} subject="Cost and revenue lines" />}
+          {state.status === 'ready' && state.body.state === 'WAITING' && (
+            <ReportStatePanel state="error" title="Figures held back"
+              reason="The stored lines and totals of this project do not agree, so no lines are shown." onRetry={retry} />
+          )}
+          {state.status === 'ready' && state.body.state === 'READY' && (
+            <>
+              <h3>{title}</h3>
+              {state.body.rows.length === 0
+                ? <p className="project-costs-note">{noCostLines(year)}</p>
+                : (
+                  <Table label={title}>
+                    <thead><tr>
+                      <th scope="col">WBS element</th><th scope="col">Name</th><th scope="col">Cost group</th><th scope="col">Cost element</th>
+                      {COST_LINE_COLUMNS.map((key) => <th key={key} scope="col" className="amount">{headings[key]}</th>)}
+                    </tr></thead>
+                    <tbody>{state.body.rows.map((row) => (
+                      <tr key={`${row.wbs}|${row.cost_element}|${row.fiscal_year}`}>
+                        <th scope="row">{row.wbs_number ?? row.wbs}</th>
+                        <td>{row.wbs_name}</td>
+                        <td>{groupTitle(row)}</td>
+                        <td>{row.cost_element} {row.name ?? ''}</td>
+                        {COST_LINE_COLUMNS.map((key) => (
+                          <td key={key} className="amount">
+                            <Money value={row[key]} company={company} label={headings[key]} />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}</tbody>
+                  </Table>
+                )}
+              <div className="project-costs-pager">
+                <span>{state.body.total_lines} {state.body.total_lines === 1 ? 'line' : 'lines'} in fiscal year {year}.</span>
+                <button type="button" className="button" disabled={!marker} onClick={() => setMarker('')}>First page</button>
+                <button type="button" className="button" disabled={!state.body.next_marker} onClick={() => setMarker(state.body.next_marker)}>Next page</button>
+              </div>
+            </>
+          )}
         </>
       )}
     </div>
@@ -262,6 +322,8 @@ function ProjectDetail({ company, project, version, onBack }) {
           </Table>
         </section>
       )}
+      <CostLines key={`${wbs}|${body.version}`} company={company} project={project} wbs={wbs} wbsNumber={chosen?.wbs_number}
+        version={body.version} year={year} onRefresh={refresh} />
       {wbs && <OrderLines key={`${wbs}|${body.version}`} company={company} project={project} wbs={wbs} version={body.version} onRefresh={refresh} />}
     </>
   );

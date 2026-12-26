@@ -12,6 +12,12 @@ service RunService {
     problem : String(500);
   }
 
+  // One measure and its plain-English explanation for the run panel's "What it does" column.
+  type MeasureNote {
+    measure : String(20);
+    note    : String(500);
+  }
+
   // Only while a run is going. Percent and time left are estimates; `basis` says what they are measured against.
   type Progress {
     phase       : String(8);    // loading | building
@@ -37,6 +43,8 @@ service RunService {
     problem      : String(500);
     progress     : Progress;
     measures     : many MeasureResult;
+    planned_measures : many String(20); // every measure this run plans to build, in JOBS order
+    measure_notes    : many MeasureNote; // what each measure does, in plain English
   }
 
   // Starts a run and returns at once. 409 RunInProgress while another run holds the lock.

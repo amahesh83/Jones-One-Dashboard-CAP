@@ -56,6 +56,7 @@ entity Runs {
       resumed_from : String(36);           // the interrupted run whose load this run carried on (per-table resume)
       rebuild      : Boolean;              // asked to build again on the newest complete load, no new load (kept on a queued run until a task claims it)
       measures     : String(200);          // the measures asked for (comma separated); empty = every wired measure
+      planned_measures : String(500);      // the effective measures this run will attempt (comma separated, JOBS order); empty = none (canary); null = not recorded (old row)
       owner        : String(100);          // the process that runs it (instance id): a crash handler only fails the runs of its own process
       loading_id   : String(36);           // set before the load writes anything: the RAW rows to remove if the app dies mid-load
       load_id      : String(36);           // set once the load is complete

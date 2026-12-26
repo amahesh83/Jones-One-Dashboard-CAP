@@ -392,13 +392,36 @@ async function takeLock(tx: any, run_id: string, now: string): Promise<void> {
 }
 
 /**
+ * The measures a run will attempt, in JOBS build order. Empty/undefined wanted means every wired
+ * measure. A deployment can narrow this (jod.load.measures) — the caller passes its effective list.
+ */
+export function effectiveMeasures(wanted?: string[]): string[] {
+  const all = JOBS.map((job) => job.measure);
+  if (!wanted?.length) return all;
+  const picked = new Set(wanted);
+  return all.filter((measure) => picked.has(measure));
+}
+
+// The effective plan as stored on the Runs row. `planned` wins when given (including an explicit
+// empty plan for a canary); otherwise it is the effective list for `wanted`. Null when not recorded.
+function plannedText(planned: string[] | undefined, wanted: string[] | undefined): string | null {
+  if (planned !== undefined) {
+    const picked = new Set(planned);
+    return JOBS.map((job) => job.measure).filter((measure) => picked.has(measure)).join(',');
+  }
+  return effectiveMeasures(wanted).join(',');
+}
+
+/**
  * Takes the single run lock and records the run as running. Refuses (409) while another run holds it.
  * With `queue` it only records a request (status `queued`, no lock): a task started by an approved launcher claims it (`claimRun`),
  * so the load runs in its own container instead of in the web process. Refused while a run is going or another request waits.
+ * `measures` keeps the requested subset (used by the task claim); `planned_measures` records the effective plan.
  */
-export async function startRun(db: any, requested_by: string, year: string, options: { queue?: boolean; resume?: boolean; rebuild?: boolean; measures?: string[] } = {}): Promise<string> {
+export async function startRun(db: any, requested_by: string, year: string, options: { queue?: boolean; resume?: boolean; rebuild?: boolean; measures?: string[]; planned_measures?: string[] } = {}): Promise<string> {
   const { SELECT, INSERT } = (cds as any).ql;
   const run_id = randomUUID();
+  const planned_measures = plannedText(options.planned_measures, options.measures);
   await db.tx(async (tx: any) => {
     const now = new Date().toISOString();
     if (options.queue) {
@@ -407,11 +430,11 @@ export async function startRun(db: any, requested_by: string, year: string, opti
       const [heldRun] = held ? await tx.run(SELECT.from('jod.load.Runs').columns('heartbeat_at').where({ run_id: held.run_id })) : [];
       const [waiting] = await tx.run(SELECT.from('jod.load.Runs').columns('run_id').where({ status: 'queued' }));
       if ((held && !isStale(held, heldRun)) || waiting) refuse(409, 'A run is already in progress or waiting to start', 'RunInProgress');
-      await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'queued', resume: options.resume === true, rebuild: options.rebuild === true, measures: options.measures?.join(',') || null }));
+      await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'queued', resume: options.resume === true, rebuild: options.rebuild === true, measures: options.measures?.join(',') || null, planned_measures }));
       return;
     }
     await takeLock(tx, run_id, now);
-    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running', owner: instanceId(), heartbeat_at: now }));
+    await tx.run(INSERT.into('jod.load.Runs').entries({ run_id, started_at: now, requested_by, year, status: 'running', owner: instanceId(), heartbeat_at: now, planned_measures }));
   });
   return run_id;
 }
@@ -468,6 +491,10 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
   logEvent('run.start', { run_id, year, ...memoryMb() });
   const stopped = (): string => (beat.lost() ? 'Stopped: another process took over the run lock (no heartbeat reached the database)' : '');
   try {
+    // Record the effective plan before the load so a live run shows it while loading. A canary builds
+    // nothing; a rebuild's real plan is recorded after its load and planRebuild are known.
+    if (config.load.canaryCompany) await db.run(UPDATE('jod.load.Runs').set({ planned_measures: '' }).where({ run_id }));
+    else if (!config.rebuild) await db.run(UPDATE('jod.load.Runs').set({ planned_measures: effectiveMeasures(config.measures).join(',') }).where({ run_id }));
     let resume: string | undefined;
     if (config.resume) {
       resume = await findResumable(db, { year, client: config.load.client ?? '300', source: config.load.source ?? 'qas-extract' }) ?? undefined;
@@ -503,7 +530,9 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
       await db.run(UPDATE('jod.load.Runs').set({ load_id: load.load_id }).where({ run_id }));
       // A rebuild decides first which measures it builds again (a live one is left alone; a measure and its dependent go together).
       const plan = config.rebuild ? await planRebuild(db, load.load_id, JOBS.map((j) => j.measure), config.measures) : null;
-      for (const job of JOBS.filter((j) => plan ? plan.run.includes(j.measure) : !config.measures?.length || config.measures.includes(j.measure))) {
+      const planned = plan ? plan.run : effectiveMeasures(config.measures);
+      await db.run(UPDATE('jod.load.Runs').set({ planned_measures: planned.join(',') }).where({ run_id }));
+      for (const job of JOBS.filter((j) => planned.includes(j.measure))) {
         if (stopped()) { outcome.problem = stopped(); break; }
         const done: MeasureOutcome = { measure: job.measure, status: 'build-failed', version: null, problem: '' };
         const measureStarted = Date.now();
@@ -563,7 +592,8 @@ export async function executeRun(db: any, run_id: string, config: RunConfig): Pr
 
 /** Start and finish a run in one call (tests, scripts). */
 export async function runNow(db: any, requested_by: string, config: RunConfig): Promise<RunOutcome> {
-  const run_id = await startRun(db, requested_by, config.load.year ?? '2025');
+  const run_id = await startRun(db, requested_by, config.load.year ?? '2025',
+    { planned_measures: config.load.canaryCompany ? [] : (config.measures?.length ? config.measures : undefined) });
   return executeRun(db, run_id, config);
 }
 

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
+import { MEASURE_NOTES } from '../srv/measure-notes.ts';
 
 const started = () => new Date(Date.now() - 12 * 60_000).toISOString();
 const running = (progress) => ({
@@ -110,7 +111,7 @@ test('while a run is going the panel refreshes itself, and a finished run shows 
   state.rows = [{ ...finished, run_id: 'run-2', status: 'published', measures: [{ measure: 'invoiced', status: 'published', version: 4, problem: '' }] }, finished];
   await tick(page, 6);
   await expect(panel.getByText('Published', { exact: true }).first()).toBeVisible();
-  await expect(panel.getByRole('row', { name: /invoiced Published 4/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /invoiced – Published 4/ })).toBeVisible();
   expect(state.polls).toBeGreaterThan(1);
   const before = state.polls;
   await tick(page, 70);
@@ -139,7 +140,7 @@ test('a finished run lists its measures with the reason, and the refused ones ar
   await open(page);
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.getByText('Partly published')).toBeVisible();
-  await expect(panel.getByRole('row', { name: /paid Built, not published .* 2 No totals to check against/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /paid – Built, not published .* 2 No totals to check against/ })).toBeVisible();
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   for (const width of [390, 320]) {
@@ -229,11 +230,11 @@ test('a running run with a partial measures list shows the percentage and each m
   await expect(liveLine).toContainText('Measure progress: 2 of 4 finished (50%). Build phase.');
   await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveAttribute('value', '50');
   await expect(panel.getByText(/Percentage: measures with a final result divided by the measures returned/)).toBeVisible();
-  await expect(panel.getByRole('row', { name: /invoiced Published 3/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /paid Build failed/ }).getByText(`${longProblem.slice(0, 117)}…`)).toBeVisible();
-  await expect(panel.getByRole('row', { name: /paid Build failed/ }).getByText(/Extra tail detail/)).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: /received Running/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /committed Queued/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /invoiced – Published 3/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /paid – Build failed/ }).getByText(`${longProblem.slice(0, 117)}…`)).toBeVisible();
+  await expect(panel.getByRole('row', { name: /paid – Build failed/ }).getByText(/Extra tail detail/)).toHaveCount(0);
+  await expect(panel.getByRole('row', { name: /received – Running/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /committed – Queued/ })).toBeVisible();
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
   for (const width of [680, 320]) {
@@ -254,7 +255,7 @@ test('a running run with a partial measures list shows the percentage and each m
   await tick(page, 12);
   await expect(liveLine).toContainText('Measure progress: 3 of 4 finished (75%).');
   await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveAttribute('value', '75');
-  await expect(panel.getByRole('row', { name: /received Published 2/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /received – Published 2/ })).toBeVisible();
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   expect(await violations(panel)).toEqual([]);
 });
@@ -265,7 +266,7 @@ test('a running run whose payload has no planned total says so instead of invent
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.locator('[aria-live="polite"]')).toContainText(/1 finished so far\. The service does not report how many measures are planned/);
   await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: /invoiced Published 3/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /invoiced – Published 3/ })).toBeVisible();
 });
 
 test('a finished run shows final counts by result alongside the per-measure table', async ({ page }) => {
@@ -284,8 +285,181 @@ test('a finished run shows final counts by result alongside the per-measure tabl
   const panel = page.getByRole('region', { name: 'Run now and progress' });
   await expect(panel.getByText('Final counts: 1 published, 1 build failed, 1 not published, 1 publish refused.')).toBeVisible();
   await expect(panel.locator('[aria-live="polite"]')).toHaveCount(0);
-  await expect(panel.getByRole('row', { name: /paid Build failed .* Build failed while staging/ })).toBeVisible();
-  await expect(panel.getByRole('row', { name: /committed Checked, but the publish step refused it 1 Publish step refused it/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /paid – Build failed .* Build failed while staging/ })).toBeVisible();
+  await expect(panel.getByRole('row', { name: /committed – Checked, but the publish step refused it 1 Publish step refused it/ })).toBeVisible();
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('a live build-phase run shows the measure progress bar, every planned measure and its plain-English note', async ({ page }) => {
+  const planned_measures = Object.keys(MEASURE_NOTES);
+  const measure_notes = planned_measures.map((measure) => ({ measure, note: MEASURE_NOTES[measure] }));
+  const longProblem = `${'Build failed: a required check did not pass. '.repeat(3)}${'Extra tail detail that must be cut off. '.repeat(3)}`;
+  const buildingProgress = { phase: 'building', percent: null, eta_seconds: null, basis: null, rows_loaded: 0, tables_done: 20, tables_total: 20, last_table: null, last_slice: null, last_at: new Date().toISOString() };
+  const row = {
+    ...running(buildingProgress),
+    planned_measures,
+    measure_notes,
+    measures: [
+      { measure: 'invoiced', status: 'published', version: 3, problem: '' },
+      { measure: 'paid', status: 'build-failed', version: null, problem: longProblem },
+    ],
+  };
+  await mockRuns(page, { rows: [row, finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.locator('[aria-live="polite"]')).toContainText(`Measure progress: 2 of ${planned_measures.length} finished (11%). Build phase.`);
+  await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveAttribute('value', '11');
+  await expect(panel.getByText('Percentage: measures with a final result divided by the measures planned for this run.')).toBeVisible();
+  await expect(panel.getByRole('columnheader', { name: 'What it does' })).toBeVisible();
+  const table = panel.getByRole('region', { name: 'Run measures' });
+  await expect(table.locator('tbody tr')).toHaveCount(planned_measures.length);
+  for (const measure of planned_measures) {
+    const tr = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: measure, exact: true }) });
+    await expect(tr).toHaveCount(1);
+    await expect(tr).toContainText(MEASURE_NOTES[measure]);
+    if (measure !== 'invoiced' && measure !== 'paid') {
+      await expect(tr.getByRole('cell').nth(1)).toHaveText('Pending');
+      await expect(tr.getByRole('cell').nth(2)).toHaveText('–');
+      await expect(tr.getByRole('cell').nth(3)).toHaveText('–');
+    }
+  }
+  const invoicedRow = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: 'invoiced', exact: true }) });
+  await expect(invoicedRow.getByRole('cell').nth(1)).toHaveText('Published');
+  await expect(invoicedRow.getByRole('cell').nth(2)).toHaveText('3');
+  await expect(invoicedRow.getByRole('cell').nth(3)).toHaveText('–');
+  const paidRow = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: 'paid', exact: true }) });
+  await expect(paidRow.getByRole('cell').nth(1)).toHaveText('Build failed');
+  await expect(paidRow.getByText(`${longProblem.slice(0, 117)}…`)).toBeVisible();
+  await expect(paidRow.getByText(/Extra tail detail/)).toHaveCount(0);
+  await page.addScriptTag({ content: axe.source });
+  expect(await violations(panel)).toEqual([]);
+  for (const width of [680, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.locator('html').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  expect(await violations(panel)).toEqual([]);
+});
+
+test('a queued run with a planned list shows every measure as Pending and zero percent finished', async ({ page }) => {
+  const planned_measures = ['invoiced', 'paid', 'received'];
+  const queued = {
+    run_id: 'run-4', started_at: new Date(Date.now() - 2 * 60_000).toISOString(), finished_at: null, requested_by: 'admin', year: '2025',
+    status: 'queued', load_id: null, problem: '', measures: [],
+    planned_measures, measure_notes: planned_measures.map((measure) => ({ measure, note: MEASURE_NOTES[measure] })),
+    progress: null,
+  };
+  await mockRuns(page, { rows: [queued, finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.locator('[aria-live="polite"]')).toContainText('Measure progress: 0 of 3 finished (0%).');
+  await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveAttribute('value', '0');
+  const table = panel.getByRole('region', { name: 'Run measures' });
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  for (const measure of planned_measures) {
+    const tr = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: measure, exact: true }) });
+    await expect(tr).toContainText(MEASURE_NOTES[measure]);
+    await expect(tr.getByRole('cell').nth(1)).toHaveText('Pending');
+  }
+});
+
+test('a published run lists every planned measure as Published with its version and plain-English note', async ({ page }) => {
+  const planned_measures = ['invoiced', 'paid', 'received'];
+  const done = {
+    ...finished,
+    run_id: 'run-11',
+    status: 'published',
+    problem: '',
+    planned_measures,
+    measure_notes: planned_measures.map((measure) => ({ measure, note: MEASURE_NOTES[measure] })),
+    measures: [
+      { measure: 'invoiced', status: 'published', version: 5, problem: '' },
+      { measure: 'paid', status: 'published', version: 2, problem: '' },
+      { measure: 'received', status: 'published', version: 1, problem: '' },
+    ],
+  };
+  await mockRuns(page, { rows: [done] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Final counts: 3 published, 0 build failed, 0 not published, 0 publish refused.')).toBeVisible();
+  const table = panel.getByRole('region', { name: 'Run measures' });
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  for (const [measure, version] of [['invoiced', '5'], ['paid', '2'], ['received', '1']]) {
+    const tr = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: measure, exact: true }) });
+    await expect(tr).toContainText(MEASURE_NOTES[measure]);
+    await expect(tr.getByRole('cell').nth(1)).toHaveText('Published');
+    await expect(tr.getByRole('cell').nth(2)).toHaveText(version);
+    await expect(tr.getByRole('cell').nth(3)).toHaveText('–');
+  }
+});
+
+test('a canary run with an empty plan shows no measure progress bar or measures table', async ({ page }) => {
+  const canary = {
+    ...finished,
+    run_id: 'run-13',
+    status: 'canary',
+    finished_at: '2026-12-14T09:05:00Z',
+    problem: 'Canary S001 loaded: 12 rows in 2 tables, 120 MB peak, empty: none. Nothing built or published; the load was discarded.',
+    planned_measures: [],
+    measure_notes: [],
+    measures: [],
+  };
+  await mockRuns(page, { rows: [canary] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Canary (one company, nothing built)', { exact: true })).toBeVisible();
+  await expect(panel.getByText('No measure results have been reported yet.')).toBeVisible();
+  await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Run measures' })).toHaveCount(0);
+  await expect(panel.getByText(/Final counts:/)).toHaveCount(0);
+});
+
+test('a live run with an explicit empty plan shows no measure progress or measures table', async ({ page }) => {
+  const row = {
+    ...running({ phase: 'loading', percent: 10 }),
+    planned_measures: [],
+    measure_notes: [],
+    measures: [],
+  };
+  await mockRuns(page, { rows: [row, finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Load: about 10% done')).toBeVisible();
+  await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Run measures' })).toHaveCount(0);
+  await expect(panel.locator('[aria-live="polite"]')).toHaveCount(0);
+});
+
+test('a finished run keeps a failure problem in Why and shows a planned measure with no result as Not in this run', async ({ page }) => {
+  const planned_measures = ['invoiced', 'paid', 'received'];
+  const done = {
+    ...finished,
+    run_id: 'run-12',
+    status: 'partial',
+    planned_measures,
+    measure_notes: planned_measures.map((measure) => ({ measure, note: MEASURE_NOTES[measure] })),
+    measures: [
+      { measure: 'invoiced', status: 'published', version: 4, problem: '' },
+      { measure: 'paid', status: 'build-failed', version: null, problem: 'Build failed while staging' },
+    ],
+  };
+  await mockRuns(page, { rows: [done] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Final counts: 1 published, 1 build failed, 0 not published, 0 publish refused, 1 not in this run.')).toBeVisible();
+  const table = panel.getByRole('region', { name: 'Run measures' });
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  const paidRow = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: 'paid', exact: true }) });
+  await expect(paidRow).toContainText(MEASURE_NOTES.paid);
+  await expect(paidRow.getByRole('cell').nth(1)).toHaveText('Build failed');
+  await expect(paidRow.getByRole('cell').nth(2)).toHaveText('–');
+  await expect(paidRow.getByRole('cell').nth(3)).toHaveText('Build failed while staging');
+  const receivedRow = table.locator('tbody tr').filter({ has: page.getByRole('rowheader', { name: 'received', exact: true }) });
+  await expect(receivedRow).toContainText(MEASURE_NOTES.received);
+  await expect(receivedRow.getByRole('cell').nth(1)).toHaveText('Not in this run');
+  await expect(receivedRow.getByRole('cell').nth(2)).toHaveText('–');
+  await expect(receivedRow.getByRole('cell').nth(3)).toHaveText('–');
   await page.addScriptTag({ content: axe.source });
   expect(await violations(panel)).toEqual([]);
 });

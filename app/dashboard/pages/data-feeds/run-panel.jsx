@@ -125,26 +125,59 @@ function activityText(run) {
   return '';
 }
 
-// Per-measure detail from `runs()`. What the payload actually carries: `measures` holds one row per
-// measure the server has already persisted, which happens when that measure finishes, and `progress`
-// describes the load/build phase. There is no planned-measures list, no planned total and no
-// current-measure field in RunRow, so a measures percentage is only calculable when the returned
-// list contains not-yet-final rows itself: then its length is the planned total for that payload
-// and done/total is honest. When every returned row is already final (or there are none yet) the
-// planned total is unknown from this payload, so we show the finished count and say so plainly
-// instead of inventing a denominator.
+// Per-measure detail from `runs()`. `planned_measures` is the complete ordered list the run intends
+// to build (present for queued, running and finished runs), so the live progress bar and table can
+// cover every planned measure, not only the ones with a result so far. `measure_notes` carries the
+// server's one plain-English sentence per measure. Older payloads without a planned list fall back
+// to the reported rows and say plainly that no planned total is known. An explicit empty plan with
+// no results (a canary builds nothing) shows no measure progress or table at all.
 function MeasureProgress({ run, live }) {
   const measures = Array.isArray(run.measures) ? run.measures : [];
+  const plannedField = Array.isArray(run.planned_measures);
+  const planned = plannedField
+    ? run.planned_measures.filter((measure) => typeof measure === 'string' && measure)
+    : [];
+  if (plannedField && planned.length === 0 && measures.length === 0) return null;
+  const hasPlan = planned.length > 0;
   const counts = measureCounts(measures);
-  const total = measures.length;
-  const percent = total > 0 && counts.done < total ? Math.round((counts.done / total) * 100) : null;
+  // With a planned list, only planned measures count toward its finished total.
+  const finished = hasPlan
+    ? measures.filter((m) => FINAL_MEASURE_STATUSES.has(m.status) && planned.includes(m.measure)).length
+    : counts.done;
+  const total = hasPlan ? planned.length : measures.length;
+  const percent = hasPlan
+    ? Math.min(100, Math.round((finished / total) * 100))
+    : total > 0 && counts.done < total ? Math.round((counts.done / total) * 100) : null;
   const activity = activityText(run);
-  const liveLine = percent !== null
-    ? `Measure progress: ${counts.done} of ${total} finished (${percent}%).${activity ? ` ${activity}` : ''}`
-    : total > 0 && run.status !== 'published' && run.status !== 'partial' && run.status !== 'failed' && run.status !== 'canary'
-      ? `Measure progress: ${counts.done} finished so far. The service does not report how many measures are planned, so no measure percentage can be calculated from this payload.${activity ? ` ${activity}` : ''}`
-      : `Measure progress: no measures have finished yet.${activity ? ` ${activity}` : ''}`;
-  const finalLine = `Final counts: ${counts.published} published, ${counts.buildFailed} build failed, ${counts.notPublished} not published, ${counts.publishRefused} publish refused${counts.skipped ? `, ${counts.skipped} skipped` : ''}.`;
+  const liveLine = hasPlan
+    ? `Measure progress: ${finished} of ${total} finished (${percent}%).${activity ? ` ${activity}` : ''}`
+    : percent !== null
+      ? `Measure progress: ${counts.done} of ${total} finished (${percent}%).${activity ? ` ${activity}` : ''}`
+      : total > 0 && run.status !== 'published' && run.status !== 'partial' && run.status !== 'failed' && run.status !== 'canary'
+        ? `Measure progress: ${counts.done} finished so far. The service does not report how many measures are planned, so no measure percentage can be calculated from this payload.${activity ? ` ${activity}` : ''}`
+        : `Measure progress: no measures have finished yet.${activity ? ` ${activity}` : ''}`;
+  const reported = new Set(measures.map((m) => m.measure));
+  const missing = hasPlan ? planned.filter((measure) => !reported.has(measure)).length : 0;
+  const finalLine = `Final counts: ${counts.published} published, ${counts.buildFailed} build failed, ${counts.notPublished} not published, ${counts.publishRefused} publish refused${counts.skipped ? `, ${counts.skipped} skipped` : ''}${missing ? `, ${missing} not in this run` : ''}.`;
+  const notes = Object.fromEntries((Array.isArray(run.measure_notes) ? run.measure_notes : [])
+    .filter((entry) => entry && typeof entry.measure === 'string' && typeof entry.note === 'string')
+    .map((entry) => [entry.measure, entry.note]));
+  const byMeasure = new Map(measures.map((m) => [m.measure, m]));
+  const rows = [];
+  const seen = new Set();
+  for (const measure of planned) {
+    if (seen.has(measure)) continue;
+    seen.add(measure);
+    rows.push({ measure, result: byMeasure.get(measure) });
+  }
+  for (const m of measures) {
+    if (seen.has(m.measure)) continue;
+    seen.add(m.measure);
+    rows.push({ measure: m.measure, result: m });
+  }
+  const rowStatus = (result) => (result
+    ? MEASURE_STATUS[result.status] ?? result.status
+    : live ? 'Pending' : 'Not in this run');
   return (
     <>
       {live
@@ -153,18 +186,25 @@ function MeasureProgress({ run, live }) {
       {live && percent !== null && (
         <progress className="run-measure-progress" max="100" value={percent} aria-label="Measure progress">{percent}%</progress>
       )}
-      {live && percent !== null && <p className="run-measure-note">Percentage: measures with a final result divided by the measures returned for this run.</p>}
-      {measures.length > 0 && (
+      {live && percent !== null && (
+        <p className="run-measure-note">
+          {hasPlan
+            ? 'Percentage: measures with a final result divided by the measures planned for this run.'
+            : 'Percentage: measures with a final result divided by the measures returned for this run.'}
+        </p>
+      )}
+      {rows.length > 0 && (
         <div className="run-table-wrap" role="region" aria-label="Run measures" tabIndex="0">
           <table className="run-table">
             <caption className="visually-hidden">{live ? 'Live result for each measure in the latest run' : 'What happened to each measure in the latest run'}</caption>
-            <thead><tr><th scope="col">Measure</th><th scope="col">Result</th><th scope="col">Version</th><th scope="col">Why</th></tr></thead>
-            <tbody>{measures.map((m) => (
-              <tr key={m.measure}>
-                <th scope="row">{m.measure}</th>
-                <td>{MEASURE_STATUS[m.status] ?? m.status}</td>
-                <td>{m.version ?? '–'}</td>
-                <td>{live ? shortProblem(m.problem) : m.problem || '–'}</td>
+            <thead><tr><th scope="col">Measure</th><th scope="col">What it does</th><th scope="col">Result</th><th scope="col">Version</th><th scope="col">Why</th></tr></thead>
+            <tbody>{rows.map(({ measure, result }) => (
+              <tr key={measure}>
+                <th scope="row">{measure}</th>
+                <td>{notes[measure] ?? '–'}</td>
+                <td>{rowStatus(result)}</td>
+                <td>{result?.version ?? '–'}</td>
+                <td>{result ? (live ? shortProblem(result.problem) : result.problem || '–') : '–'}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -350,7 +390,7 @@ function Finished({ run }) {
         <dt>Year</dt><dd>{run.year}</dd>
       </dl>
       {run.problem && <p role="alert" className="run-warn">{run.problem}</p>}
-      {run.measures?.length > 0 && <MeasureProgress run={run} live={false} />}
+      {(run.measures?.length > 0 || run.planned_measures?.length > 0) && <MeasureProgress run={run} live={false} />}
     </>
   );
 }

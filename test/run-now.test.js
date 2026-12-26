@@ -20,6 +20,8 @@ import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { failedCondition, proveLines } from '../srv/open-commitment-detail-check.ts';
 import { startServer } from './server.js';
+import { recentRuns } from '../srv/run-service.ts';
+import { MEASURE_NOTES } from '../srv/measure-notes.ts';
 import { PLANS } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
 import { setSetting } from '../srv/admin-settings.ts';
@@ -345,6 +347,49 @@ await addTotals(appDb);
 cds.env.jod.load = { year: '2026', measures: ['invoiced'], controls: { invoiced: { relation: 'EXP_INV', columns } } };
 const json = { 'content-type': 'application/json' };
 
+test('every measure in JOBS has one non-empty plain-English note, and no note is left over', () => {
+  assert.deepEqual(Object.keys(MEASURE_NOTES).sort(), JOBS.map((j) => j.measure).sort());
+  for (const job of JOBS) {
+    const note = MEASURE_NOTES[job.measure];
+    assert.equal(typeof note, 'string', job.measure);
+    assert.ok(note.length > 20 && note.length <= 200, `${job.measure}: ${note}`);
+    assert.match(note, /\.$/, `${job.measure} ends with a full stop`);
+    assert.doesNotMatch(note, /[{}<>]|undefined|null/, `${job.measure} is plain text`);
+  }
+});
+
+test('recentRuns uses the stored effective plan, and falls back gracefully for old rows without one', async () => {
+  const db = await fresh();
+  const queued_id = await startRun(db, 'admin1', '2026', { queue: true, measures: ['paid', 'fiscal-periods', 'invoiced'] });
+  const running_id = await startRun(db, 'admin2', '2026', { planned_measures: ['received', 'invoiced'] });
+  const legacy_all = randomUUID();
+  const legacy_subset = randomUUID();
+  const stamp = new Date().toISOString();
+  await db.run(cds.ql.INSERT.into('jod.load.Runs').entries([
+    { run_id: legacy_all, started_at: stamp, requested_by: 'old', year: '2026', status: 'failed' },
+    { run_id: legacy_subset, started_at: stamp, requested_by: 'old', year: '2026', status: 'failed', measures: 'paid,invoiced' },
+  ]));
+  const [queuedRow] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: queued_id }));
+  const [runningRow] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: running_id }));
+  assert.equal(queuedRow.planned_measures, 'invoiced,fiscal-periods,paid', 'the effective plan is stored at creation in JOBS order');
+  assert.equal(queuedRow.measures, 'paid,fiscal-periods,invoiced', 'Runs.measures keeps the requested subset for the task claim');
+  assert.equal(runningRow.planned_measures, 'invoiced,received', 'an explicit effective plan is stored as given, in JOBS order');
+  const rows = await recentRuns(db);
+  const queued = rows.find((r) => r.run_id === queued_id);
+  const running = rows.find((r) => r.run_id === running_id);
+  assert.equal(queued.status, 'queued');
+  assert.deepEqual(queued.planned_measures, ['invoiced', 'fiscal-periods', 'paid'], 'requested measures follow JOBS order');
+  assert.equal(running.status, 'running');
+  assert.deepEqual(running.planned_measures, ['invoiced', 'received'], 'the stored effective plan wins');
+  assert.deepEqual(queued.measures, []);
+  assert.deepEqual(rows.find((r) => r.run_id === legacy_all).planned_measures, JOBS.map((j) => j.measure), 'old row with no plan falls back to every wired measure');
+  assert.deepEqual(rows.find((r) => r.run_id === legacy_subset).planned_measures, ['invoiced', 'paid'], 'old row with a requested subset falls back to that subset');
+  for (const row of [queued, running]) {
+    assert.deepEqual(row.measure_notes.map((n) => n.measure), JOBS.map((j) => j.measure));
+    assert.ok(row.measure_notes.every((n) => n.note === MEASURE_NOTES[n.measure]));
+  }
+});
+
 test('runNow takes an optional canary company code and refuses anything else', async () => {
   const bad = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: "S001' OR 1=1" }) });
   assert.equal(bad.status, 400);
@@ -375,9 +420,34 @@ test('only an admin starts a run; it runs in the background and runs() shows the
   }
   assert.deepEqual([row.status, row.requested_by, row.year], ['published', 'admin', '2026']);
   assert.deepEqual(row.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published']]);
+  assert.deepEqual(row.planned_measures, ['invoiced'], 'the deployment-limited effective plan, not all wired measures');
+  assert.deepEqual(row.measure_notes.map((n) => n.measure), JOBS.map((j) => j.measure));
+  assert.ok(row.measure_notes.every((n) => n.note === MEASURE_NOTES[n.measure] && n.note.length > 0));
   const audit = await appDb.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: `run:${run_id}` }));
   assert.equal(audit.length, 1);
   assert.equal((await appDb.run(SELECT.from('jod.raw.Loads'))).every((l) => l.source === 'qas-extract'), true);
+});
+
+test('an inline run with a requested subset stores and reports only the effective plan', async () => {
+  const enabled = cds.env.jod.load.measures;
+  cds.env.jod.load.measures = ['invoiced', 'paid', 'received'];
+  try {
+    const started = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ measures: 'invoiced' }) });
+    assert.equal(started.status, 200);
+    const run_id = started.body.value;
+    let row;
+    for (let i = 0; i < 100 && (!row || row.status === 'running'); i++) {
+      await sleep(100);
+      row = (await call('admin', 'run/runs()')).body.value.find((r) => r.run_id === run_id);
+    }
+    assert.deepEqual(row.planned_measures, ['invoiced'], 'only the requested subset, not the wider deployment list or every wired measure');
+    assert.deepEqual(row.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published']]);
+    const [stored] = await appDb.run(SELECT.from('jod.load.Runs').where({ run_id }));
+    assert.equal(stored.planned_measures, 'invoiced');
+    assert.equal(stored.measures ?? null, null, 'Runs.measures keeps only requested subsets for queued task claims');
+  } finally {
+    cds.env.jod.load.measures = enabled;
+  }
 });
 
 test('with execution = task, run now only queues the request: nothing runs in the web process', async () => {
@@ -1287,6 +1357,10 @@ test('a canary run loads one company, builds nothing, ends as canary and leaves 
   assert.match(result.problem, /^Canary S001 loaded: \d+ rows in \d+ tables, \d+ MB peak, empty: .*Nothing built or published; the load was discarded\.$/);
   const [run] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: result.run_id }));
   assert.equal(run.status, 'canary');
+  assert.equal(run.planned_measures, '', 'a canary builds nothing, so its recorded plan is empty');
+  const recent = (await recentRuns(db)).find((r) => r.run_id === result.run_id);
+  assert.deepEqual(recent.planned_measures, [], 'the run panel shows no planned measures for a canary');
+  assert.deepEqual(recent.measures, []);
   assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 0);
   assert.equal((await db.run(SELECT.from('jod.load.RunLock'))).length, 0, 'the lock is freed');
   // A full run afterwards still works from scratch.
@@ -1805,6 +1879,29 @@ test('a rebuild builds again a measure whose version failed, on the kept load an
   assert.equal((await db.run(SELECT.from('jod.raw.EKBE'))).length, rawBefore, 'RAW unchanged');
   assert.equal((await db.run(SELECT.from('jod.raw.Loads'))).length, 1, 'no second load');
   assert.deepEqual(await lock(db), []);
+});
+
+test('a rebuild records its actual plan, including dependents, and an empty plan when everything asked for is live', async () => {
+  const wrong = TOTALS.map((r) => (r[0] === 'S002' && r[2] === 'DOCUMENT' ? [...r.slice(0, 5), 101] : r));
+  const db = await fresh(wrong);
+  const first = await runNow(db, 'admin1', config());
+  assert.equal(first.measures[0].status, 'not-published');
+  await db.run('DELETE FROM EXP_INV');
+  for (const row of TOTALS) await db.run(`INSERT INTO EXP_INV VALUES (${row.map((v) => (typeof v === 'string' ? `'${v}'` : v)).join(', ')})`);
+  const second = await runNow(db, 'admin2', { ...config(), rebuild: true });
+  assert.deepEqual(second.measures.map((m) => m.measure), ['invoiced', 'fiscal-periods', 'incomplete-origin']);
+  let row = (await recentRuns(db)).find((r) => r.run_id === second.run_id);
+  assert.deepEqual(row.planned_measures, ['invoiced', 'fiscal-periods', 'incomplete-origin'], 'the recorded plan is planRebuild.run, dependents included');
+  const [stored] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: second.run_id }));
+  assert.equal(stored.planned_measures, 'invoiced,fiscal-periods,incomplete-origin');
+
+  // All of these measures are now live on the load: a rebuild asked for invoiced builds nothing.
+  const third = await runNow(db, 'admin3', { ...config(), rebuild: true });
+  assert.deepEqual(third.measures, []);
+  row = (await recentRuns(db)).find((r) => r.run_id === third.run_id);
+  assert.deepEqual(row.planned_measures, [], 'a rebuild with nothing to build records an empty plan, so it cannot show 0% or wait forever');
+  const [storedThird] = await db.run(SELECT.from('jod.load.Runs').where({ run_id: third.run_id }));
+  assert.equal(storedThird.planned_measures, '');
 });
 
 test('a rebuild through the run clears a measure\'s report and writes each listed row once', async () => {

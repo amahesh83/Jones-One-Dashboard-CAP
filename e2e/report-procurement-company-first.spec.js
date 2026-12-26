@@ -401,7 +401,7 @@ test('Received labels movements and reversals, drawer Escape restores focus; Peo
   await applyScope(page, { companies: ['S001', 'S002'], dates: null });
   const people = page.getByRole('region', { name: 'People report' });
   await expect(people).toBeVisible();
-  await expect(people.getByText(/document-date basis \(not a creation date\)/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/document-date basis \(not a creation date\)/);
   await expect(people.getByText(/PR and PO documents are counted separately/)).toBeVisible();
   await expect(people.getByText(/purchasing-group breakdown is not published/i)).toBeVisible();
   await expect(people.getByText(/no individual performance ranking/)).toBeVisible();

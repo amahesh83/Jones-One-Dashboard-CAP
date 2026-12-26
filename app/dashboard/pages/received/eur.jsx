@@ -1,7 +1,7 @@
 // Received in group currency EUR (decision 37): the server's totals by company, its receipt lines, the rate type and date
 // rule, and its reasons when it has none. Nothing is converted or added here, and no other currency stands under a EUR
 // label.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import {
@@ -17,6 +17,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
+import EurLineDrawer from '../../eur-line-detail.jsx';
 import { noStop } from '../../sentence.js';
 import { receivedEventKind } from '../po-overview/procurement-cf.js';
 import styles from './styles.js';
@@ -100,6 +101,7 @@ export default function ReceivedEur({
   frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
+  const [selectedRow, setSelectedRow] = useState(null);
   // A version that changed under the page withholds the EUR figures until the report is refreshed.
   const [stale, setStale] = useState(null);
   const versionChanged = Boolean(stale) && stale === totals.data;
@@ -107,9 +109,10 @@ export default function ReceivedEur({
   // Nothing published for the selection is said as such, not as a failed check.
   const error = totals.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : totals.error;
   const eur = data?.eur;
+  useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);
   const outside = data?.readiness === 'wrong-period';
   const figured = Boolean(data) && !outside;
-  const onVersionChanged = () => setStale(totals.data);
+  const onVersionChanged = () => { setSelectedRow(null); setStale(totals.data); };
   const predicates = view.from && view.to ? [`posting_date ge ${view.from}`, `posting_date le ${view.to}`] : [];
   if (slice?.company_code) predicates.push(`company_code eq ${odataLiteral(slice.company_code)}`);
 
@@ -159,7 +162,12 @@ export default function ReceivedEur({
       paged={paged}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
+      drillLabel="Details"
+      drillAriaLabel={(row) => `View details for PO document ${row.document_key} receipt ${row.receipt_key}`}
+      drillIdentifier={(row) => `${row.document_key} receipt ${row.receipt_key}`}
+      onOpenRow={setSelectedRow}
       onError={(failure) => {
+        setSelectedRow(null);
         if (failure.code === 'RateTypeChanged') onRateChanged();
         else if (failure.code === 'VersionChanged') onVersionChanged();
       }}
@@ -220,6 +228,28 @@ export default function ReceivedEur({
               onVersionChanged={onVersionChanged} />}
           </>
         )}
+        drawer={selectedRow ? (
+          <EurLineDrawer
+            kicker="Received event"
+            title={selectedRow.document_key}
+            facts={[
+              ['Company', selectedRow.company_code ?? '—'],
+              ['Posting date', datedText(selectedRow.posting_date ?? '—')],
+              ['Event type', receivedEventKind({ amount_document: selectedRow.original_amount }).label],
+              ['PO document', selectedRow.document_key ?? '—'],
+              ['PO line', selectedRow.line_key ?? '—'],
+              ['Year', selectedRow.year_key ?? '—'],
+              ['Receipt document', selectedRow.receipt_key ?? '—'],
+              ['Receipt line', selectedRow.receipt_line ?? '—'],
+              ['Account assignment', selectedRow.account_assignment ?? '—'],
+            ]}
+            row={selectedRow}
+            onClose={() => setSelectedRow(null)}
+            note="Values are shown exactly as returned for this receipt event in group currency EUR. The original amount, rate and rate date are shown beside the EUR amount; nothing is converted or totalled here."
+          />
+        ) : null}
+        onCloseDrawer={() => setSelectedRow(null)}
+        drawerLabel="Received event details in EUR"
         footNote={data
           ? <>Source: published receipts · version {data.version} · Read only · subject to reconciliation</>
           : 'Source: published receipts · Read only · subject to reconciliation'}

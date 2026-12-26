@@ -1,4 +1,4 @@
-// `projects` and `project` of the draft project cost and margin report. Every amount of an answer is added up here
+// `projects`, `project` and `orderLines` of the draft project cost and margin report. Every amount of an answer is added up here
 // from what the build stored, for the companies the person holds, so that the screen adds up nothing.
 import cds from '@sap/cds';
 import { recordQuery } from './audit.ts';
@@ -6,7 +6,8 @@ import { checkStillAllowed, noStore } from './export.ts';
 import { addTo } from './group.ts';
 import { addDecimal, compareDecimal, parseDecimal, roundHalfUp, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { commitmentCounts } from './project-costs-build.ts';
-import { chosenCompanies, refuse } from './scope.ts';
+import { orderLines } from './project-costs-order-lines.ts';
+import { chosenCompanies, namesAllowed, refuse } from './scope.ts';
 import { checkVersion, liveVersion } from './summary.ts';
 
 const core = (name: string): string => `jod.core.ProjectCost${name}`;
@@ -175,6 +176,18 @@ async function project(db: any, held: string[], data: any) {
   };
 }
 
+// The element has to be one of this project's, of this company, in the live version.
+async function orderLinesOf(db: any, user: any, held: string[], data: any) {
+  const { SELECT } = (cds as any).ql;
+  const { live, head } = await open(db, [data.company], data.expected_version);
+  const [element] = await db.run(SELECT.from(core('Totals'))
+    .where({ load_id: live.load_id, company_code: data.company, project: data.project, wbs: data.wbs }));
+  if (!element) refuse(404, 'No such project');
+  const found = await orderLines(db, { load_id: live.load_id, wbs: data.wbs, marker: data.marker || null,
+    held: new Set(held), names: namesAllowed(user) });
+  return { version: head.version, published_at: head.published_at, fiscal_year: head.fiscal_year, ...found };
+}
+
 const KEY = /^[A-Za-z0-9]{1,8}$/;
 const COMPANY = /^[A-Za-z0-9]{1,4}$/;
 
@@ -207,6 +220,17 @@ export default class ProjectCostsService extends (cds as any).ApplicationService
       }
       const held = await chosenCompanies(db, req.user.id, company);
       return answer(req, 'project', held, () => project(db, held, req.data), named(req.data, ['wbs']));
+    });
+    (this as any).on('orderLines', async (req: any) => {
+      const db = (cds as any).db;
+      const { company, project: key, wbs, marker = null } = req.data;
+      if (!COMPANY.test(company ?? '') || !KEY.test(key ?? '') || !KEY.test(wbs ?? '') || (marker ?? '').length > 16) {
+        return req.reject(400, 'Give the company, the project and the element');
+      }
+      // The project's company must be held; the orders shown are of every company held.
+      const all = await chosenCompanies(db, req.user.id, 'all');
+      if (!all.includes(company)) return req.reject(403, 'No access to a chosen company');
+      return answer(req, 'orderLines', all, () => orderLinesOf(db, req.user, all, req.data), ['wbs']);
     });
     return super.init();
   }

@@ -1,7 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
-import { ReportNumber } from '../../report-values.jsx';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
   safeServiceMessage,
@@ -21,6 +21,9 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText, searchable } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { isExportBusy } from '../../export-limits.js';
+import DownPaymentEur, { eurTotalsUrl } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DOWN_PAYMENT_SUMMARY_NOTES = notesFor('down-payment-summary');
@@ -412,7 +415,7 @@ function groupSliceToRoute(slice) {
   return serializeSlice({ company: slice.company_code, currency: slice.currency }) || null;
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('down-payment-chains');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -432,6 +435,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const groupSort = parseSortValue(groupSortChoice, GROUP_SORT_OPTIONS, GROUP_DEFAULT_SORT);
   const sortKey = `${sortValue(coverageSort.field, coverageSort.direction)}|${sortValue(groupSort.field, groupSort.direction)}`;
   const sorts = { Coverage: coverageSort, Groups: groupSort };
+  const preferences = useReportNumberPreferences();
+  // Group EUR can be chosen only when the server has it, so document currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurRead = useEurRead(eurTotalsUrl(view), eurReload);
+  // Nothing published for the selection is said as such, not as a failed check.
+  const eurTotals = eurRead.error?.code === 'SourceNotPublished' ? { ...eurRead, error: EUR_NOTHING_PUBLISHED } : eurRead;
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -458,6 +468,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null); setError(null); setErrorScope('load'); setLoading(null);
+    // In Group EUR nothing in document currency is read or shown.
+    if (groupEur) return undefined;
     readSnapshot(view.companies, controller.signal, slice, sorts).then((result) => {
       if (!controller.signal.aborted) setData(result);
     }).catch((failure) => {
@@ -470,7 +482,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, slice, sortKey]);
+  }, [view, reload, slice, sortKey, groupEur]);
 
   function handleError(failure, generation = generationRef.current, scope = 'export') {
     if (generation !== generationRef.current) return;
@@ -738,7 +750,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
           <p className="muted">published company/currency group{data.groups.length === 1 ? '' : 's'} returned. No combined total is calculated.</p>
         </>
       )}
-      <p className="muted">FY2025 activity (1 January to 31 December 2025), not a balance at 31 December 2025. Certified this period and Certified running total are separate; amounts stay separate by company and currency. Group EUR unavailable.</p>
+      <p className="muted">FY2025 activity (1 January to 31 December 2025), not a balance at 31 December 2025. Certified this period and Certified running total are separate; amounts stay separate by company and currency.</p>
     </div>
   ) : null;
 
@@ -757,9 +769,32 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       : []),
   ];
 
+  if (groupEur) {
+    return (
+      <DownPaymentEur
+        view={view}
+        totals={eurTotals}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onExports={() => changeTab('exports')}
+        frame={{
+          ariaLabel: 'Down Payment Chains summary', reportTitle: 'Down Payment Chains', pinned, onTogglePin: togglePinned,
+          backLabel: 'Projects & Margins', backHref: '#/area/projects', eyebrow: 'Projects & subcontracts / report',
+          availableFilters: ['company_code'], dateSemantics: 'none', periodLabel: 'Dates not applied',
+          companyLabel: companyScopeText(view.companies), onOpenCompanyPicker: openScopePicker,
+          question: 'How much certified work is still unpaid?', tab, onTabChange: changeTab,
+          explore: [{ key: 'dpc-chain-list', label: 'Down Payment Chain List', href: '#/report/dpc-chain-list' }],
+        }}
+      />
+    );
+  }
+
   return (
     <>
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Down Payment Chains summary"
         reportTitle="Down Payment Chains"
@@ -773,7 +808,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         definitionDetails={[
           { label: 'Activity window', text: `${DPC_ACTIVITY_LABEL}; ${DPC_NOT_CLOSING}. A closing balance needs a verified SAP opening balance and is out of scope for this report.` },
           { label: 'Coverage windows', text: 'Coverage returns period_from to period_through and running_from to running_through per company; the snapshot version pins Coverage, Groups and exports.' },
-          { label: 'Currency basis', text: 'Document currency only, separate per company and currency. No basis column and no Group EUR.' },
+          { label: 'Currency basis', text: 'Document currency, separate per company and currency; no basis column. Group EUR is converted by the server and has its own view.' },
           { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic summary · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP') },
         ]}
         availableFilters={['company_code', 'currency']}
@@ -783,7 +818,6 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         companyLabel={companyScopeText(view.companies)}
         onOpenCompanyPicker={openScopePicker}
         periodLabel="Dates not applied"
-        currencyModes={['DOCUMENT']}
         question="How much certified work is still unpaid?"
         explanation="FY2025 down payment chain activity (1 January to 31 December 2025), not a closing balance: seven signed period measures by company and document currency (certified this period, awaiting release, released, payable, retention held, paid, still to pay), with the Certified running total reported separately and never added. Dates are not taken from the dashboard; the coverage windows and publication version are shown."
         coverage={coverageInfo}
@@ -794,7 +828,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
             <p>Dashboard dates ({dates}) are not applied. Coverage shows the returned period and Certified running-total windows.</p>
             <p>Certified this period and Certified running total are separate; the running total is not added to the seven period measures. Amounts stay separate by company and currency.</p>
             <p>Applied company scope: <strong>{companies}</strong></p>
-            <p className="dpc-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+            <EurSwitch value="document" available={Boolean(eurTotals.data)} allowCompany={false} allowDocument
+              reason={eurTotals.loading ? 'Checking whether EUR is available' : eurReason(eurTotals.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
           </section>
         )}
         tab={tab}

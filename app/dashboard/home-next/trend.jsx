@@ -1,6 +1,6 @@
 // The monthly trend of the new Home: Invoiced and Paid, or Committed. A month read that fails, whatever the reason,
 // is named; it never takes a measure off the page.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
 import { moneyText } from './money.js';
@@ -32,9 +32,11 @@ export function withoutText(series, companies) {
 // A month in EUR whose lines were not all converted.
 export const isShort = (value) => Boolean(value?.state) && value.state !== 'ready';
 
-export function Trend({ series, companies, exactFirst, preferences, bars, wholeMonths, eur = false }) {
+export function Trend({
+  series, companies, exactFirst, preferences, bars, wholeMonths, eur = false,
+  chosen = null, onChoose, onCurrency,
+}) {
   const [mode, setMode] = useState('paid');
-  const [chosen, setChosen] = useState(null);
   const [active, setActive] = useState(null);
   const [list, setList] = useState(false);
   const flows = series.filter((item) => item.key !== 'committed');
@@ -51,6 +53,10 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
   const view = !loading && drawable.length
     ? chartView(drawable.map((item) => ({ key: item.key, data: item.state.data })), codes, currencyOf, chosen, eur) : null;
   const months = view?.kind === 'months' ? view : null;
+  // The age card follows the currency the trend is showing in company currency.
+  useEffect(() => {
+    if (months?.currency) onCurrency?.(months.currency);
+  }, [months?.currency, onCurrency]);
   const drawn = months ? shownSeries.filter((item) => months.keys.includes(item.key)) : [];
   const scale = months ? scaleOf(months.months.flatMap((month) => months.keys.map((key) => month.values[key]?.total ?? null))) : null;
   const points = months ? months.months.map((month, index) => ({ ...month, x: ((index + 0.5) / months.months.length) * 100 })) : [];
@@ -91,7 +97,7 @@ export function Trend({ series, companies, exactFirst, preferences, bars, wholeM
           <div className="hn-currencies" role="group" aria-label="Currency of the chart">
             {months.currencies.map((currency) => (
               <button type="button" key={currency} aria-pressed={currency === months.currency}
-                onClick={() => setChosen(currency)}>{currency}</button>
+                onClick={() => onChoose?.(currency)}>{currency}</button>
             ))}
           </div>
         )}

@@ -1,13 +1,22 @@
-// The cards of the new Home. Open Commitment by age joins when the server gives it as one answer (step H2); until
-// then the two others share the width.
+// The cards of the new Home: Invoices without a PO, Open Commitment by age and My pinned reports.
+import { datedText } from '../date-format.js';
+import { eurShortfall, usedTypes } from '../eur-figures.jsx';
+import { eurLabel } from '../eur-view.js';
 import { resolveReportValue } from '../report-values.js';
+import { moneyText } from './money.js';
 import { withoutPoHref } from './attention.jsx';
 
 const PINS_SHOWN = 6;
+const AGE_LABEL = 'Open Commitment by age';
+
 // A count in the user's number format.
+function numberText(count, preferences, label) {
+  const result = resolveReportValue(count.toString(), { role: 'count', label, preferences });
+  return result.ok ? result.display : count.toString();
+}
+
 function counted(count, preferences) {
-  const result = resolveReportValue(count.toString(), { role: 'count', label: 'Invoice lines', preferences });
-  return `${result.ok ? result.display : count} ${count.toString() === '1' ? 'line' : 'lines'}`;
+  return `${numberText(count, preferences, 'Invoice lines')} ${count.toString() === '1' ? 'line' : 'lines'}`;
 }
 
 function WithoutPo({ mix, period, onRetry, preferences }) {
@@ -51,6 +60,102 @@ function WithoutPo({ mix, period, onRetry, preferences }) {
   );
 }
 
+function ageSubtitle(age) {
+  const date = age.keyDate ? datedText(age.keyDate) : null;
+  if (age.eurView) {
+    const label = eurLabel({
+      reportId: 'commitment-ageing', rateType: age.rateType, usedTypes: usedTypes(age.eur),
+      postingDateLines: age.eur?.posting_date_lines ?? 0,
+    });
+    if (label) return date ? label.replace('key date', date) : label;
+    return date ? `EUR, ${date}` : 'EUR, key date not returned';
+  }
+  return date ? `${age.currency}, ${date}` : `${age.currency}, key date not returned`;
+}
+
+function BandValue({ age, band, preferences, exactFirst }) {
+  const display = exactFirst ? 'exact' : 'compact';
+  const amount = band.total === null || band.total === undefined ? null
+    : moneyText({ currency: age.eurView ? 'EUR' : age.currency, total: band.total }, preferences, display, 'plain');
+  if (!age.eurView) return <b>{amount ?? '—'}</b>;
+  if (band.state === 'ready') return <b>{amount ?? '—'}</b>;
+  if (band.state === 'incomplete') return <b>{amount ?? '—'} <span className="hn-short">Incomplete</span></b>;
+  if (band.state === 'none') return <b className="hn-short">Incomplete</b>;
+  return <b>—</b>;
+}
+
+function AgeTotal({ age, preferences }) {
+  const currency = age.eurView ? 'EUR' : age.currency;
+  const exact = age.total.total === null || age.total.total === undefined ? null
+    : moneyText({ currency, total: age.total.total }, preferences, 'exact', 'plain');
+  if (!age.eurView || age.total.state === 'ready') return <b>{exact ?? '—'}</b>;
+  const shortfall = eurShortfall({ eur: age.eur, cell: age.total, preferences });
+  if (age.total.state === 'none') {
+    return (
+      <span className="hn-age-total-value">
+        <b className="hn-short">Incomplete</b>
+        {shortfall && <span className="hn-text">{shortfall}</span>}
+      </span>
+    );
+  }
+  return (
+    <span className="hn-age-total-value">
+      <b>{exact ?? '—'}</b> <span className="hn-short">Incomplete</span>
+      {shortfall && <span className="hn-text">{shortfall}</span>}
+    </span>
+  );
+}
+
+function Age({ age, onRetry, preferences, exactFirst }) {
+  const ready = age.kind === 'ready';
+  return (
+    <section className="hn-panel hn-age" aria-label={AGE_LABEL}>
+      <h2>{AGE_LABEL}</h2>
+      {age.kind === 'loading' && <span className="hn-wait" aria-hidden="true" />}
+      {age.kind === 'error' && (
+        <p className="hn-text" role="alert">
+          {AGE_LABEL} could not be loaded{' '}
+          <button type="button" className="hn-link" onClick={onRetry}>Try again</button>
+        </p>
+      )}
+      {age.kind === 'stale' && (
+        <p className="hn-text" role="alert">
+          Data was updated.{' '}
+          <button type="button" className="hn-link" onClick={onRetry}>Refresh</button>
+        </p>
+      )}
+      {age.kind === 'unpublished' && <p className="hn-text">Not published</p>}
+      {age.kind === 'empty' && <p className="hn-text">No amounts in this period</p>}
+      {age.kind === 'eur-refused' && <p className="hn-text">{age.reason}</p>}
+      {ready && (
+        <>
+          <p className="hn-text">{ageSubtitle(age)}</p>
+          <div className="hn-age-bands">
+            {age.bands.map((band) => (
+              <div className="hn-age-band" key={band.key}>
+                <span>{band.label}</span>
+                <span className="hn-age-track" aria-hidden="true"><i style={{ width: `${band.width}%` }} /></span>
+                <BandValue age={age} band={band} preferences={preferences} exactFirst={exactFirst} />
+              </div>
+            ))}
+          </div>
+          <div className="hn-age-total">
+            <span>Open Commitment</span>
+            <AgeTotal age={age} preferences={preferences} />
+          </div>
+          {age.covers && (
+            <p className="hn-text">
+              Covers {numberText(age.covers.included, preferences, 'Ageing lines')} of{' '}
+              {numberText(age.covers.total, preferences, 'Ageing lines')} lines
+            </p>
+          )}
+        </>
+      )}
+      <p className="hn-text">Age counts from the order date. It does not mean late delivery.</p>
+    </section>
+  );
+}
+
 function Pins({ pins, onNavigate }) {
   return (
     <section className="hn-panel" aria-label="My pinned reports">
@@ -77,10 +182,14 @@ function Pins({ pins, onNavigate }) {
   );
 }
 
-export function Cards({ mix, period, onRetryMix, pins, onNavigate, preferences, showMix = true, showPins = true }) {
+export function Cards({
+  mix, age = { kind: 'loading' }, period, onRetryMix, onRetryAge, pins, onNavigate, preferences, exactFirst = false,
+  showMix = true, showAge = true, showPins = true,
+}) {
   return (
     <div className="hn-cards">
       {showMix && <WithoutPo mix={mix} period={period} onRetry={onRetryMix} preferences={preferences} />}
+      {showAge && <Age age={age} onRetry={onRetryAge} preferences={preferences} exactFirst={exactFirst} />}
       {showPins && <Pins pins={pins} onNavigate={onNavigate} />}
     </div>
   );

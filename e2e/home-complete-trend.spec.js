@@ -24,7 +24,7 @@ test('Home charts the whole history when the periods run past one page', async (
     asked.push(decodeURIComponent(route.request().url()));
     return route.fulfill({ json: { version: 7, not_published: [], rows: WHOLE } });
   });
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
@@ -39,7 +39,7 @@ test('Home charts the whole history when the periods run past one page', async (
 });
 
 async function allCompanies(page) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();

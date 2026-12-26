@@ -222,15 +222,19 @@ test('main.jsx wires scoped applied preferences to Settings and display pages wi
   assert.match(MAIN_SOURCE, /onNumberPreferencesChange=\{updateNumberPreferences\}/);
   assert.match(MAIN_SOURCE, /key=\{accessScopeKey\}/);
   // Home, Compare, Area and generic report pages receive the applied preferences.
-  for (const tag of ['HomePage', 'CompareCompaniesPage', 'AreaPage', 'PageComponent']) {
+  for (const tag of ['HomeNextPage', 'HomePage', 'CompareCompaniesPage', 'AreaPage', 'PageComponent']) {
     const start = MAIN_SOURCE.indexOf(`<${tag}`);
     assert.ok(start >= 0, `${tag} renders`);
     const end = MAIN_SOURCE.indexOf('/>', start);
     const element = MAIN_SOURCE.slice(start, end);
     assert.match(element, /numberPreferences=\{numberPreferences\}/, `${tag} receives numberPreferences`);
     // Existing legacy display props remain intact.
-    if (tag === 'HomePage' || tag === 'CompareCompaniesPage') {
+    if (tag === 'HomeNextPage' || tag === 'HomePage' || tag === 'CompareCompaniesPage') {
       assert.match(element, /amountMode=\{amountMode\}/, `${tag} keeps amountMode`);
+    }
+    if (tag === 'HomeNextPage') {
+      assert.match(element, /chartMode=\{chartMode\}/, `${tag} receives chartMode`);
+      assert.match(element, /groupEur=\{groupEur\}/, `${tag} receives groupEur`);
     }
   }
   const settingsStart = MAIN_SOURCE.indexOf('<SettingsPage');

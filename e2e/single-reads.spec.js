@@ -14,7 +14,7 @@ test('no screen reads the company list or the measures twice on a direct load', 
     if (match) seen.push(match[1]);
   });
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();

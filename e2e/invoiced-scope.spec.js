@@ -395,7 +395,7 @@ test('company search filters by code and name and keeps a filtered selection on 
   // Invoiced supports from the server; the browser itself never converts.
   const filters = page.getByRole('region', { name: 'Report filters' });
   await expect(filters).toContainText('Company currency');
-  await filters.getByRole('button', { name: 'Edit filters' }).click();
+  await filters.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(filterDialog).toBeVisible();
   const invoicedGroupEur = filterDialog.getByRole('radio', { name: 'Group EUR' });

@@ -561,10 +561,10 @@ function App({ pages }) {
   const showScope = !isNotFound
     && !['reports', 'admin', 'downloads', 'favourites'].includes(route.name)
     && !selectedPage?.scopeFree && !selectedUpcoming;
-  const inlineFilterRoutes = ['home', 'home-next', 'compare', 'report', 'area', 'needs'];
+  const inlineFilterRoutes = ['home', 'home-classic', 'compare', 'report', 'area', 'needs'];
   const showInlineFilter = showScope && inlineFilterRoutes.includes(route.name);
   const reportEntry = selectedPage?.kind === 'report' ? entryFor(selectedPage.id) : null;
-  const filterMeta = route.name === 'home' || route.name === 'home-next' || route.name === 'compare'
+  const filterMeta = route.name === 'home' || route.name === 'home-classic' || route.name === 'compare'
     ? {
       context: 'home',
       dateSemantics: 'home',
@@ -905,7 +905,7 @@ function App({ pages }) {
   useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
-    if (!['report', 'home-next', 'needs', 'area', 'compare'].includes(route.name)) return;
+    if (!['report', 'home', 'needs', 'area', 'compare'].includes(route.name)) return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
   }, [route, groupEur, eurPage]);
@@ -1184,7 +1184,7 @@ function App({ pages }) {
       const currentId = route.name === 'report' ? route.id
         : route.name === 'information' ? 'information'
           : route.name === 'admin' ? selectedPage?.id : route.name;
-      setUpcomingBack(['reports', 'settings', 'home', 'compare', 'favourites', 'downloads'].includes(currentId) ? currentId
+      setUpcomingBack(['reports', 'settings', 'home', 'home-classic', 'compare', 'favourites', 'downloads'].includes(currentId) ? currentId
         : currentId === destination.parent && destination.admin ? currentId : parent);
       navigateTo({ name: 'upcoming', id }, true);
       return;
@@ -1203,7 +1203,7 @@ function App({ pages }) {
       navigateTo(page.kind === 'admin' ? { name: 'admin', id } : { name: 'report', id }, focusReportHeading ? false : moveFocus);
       return;
     }
-    if (id === 'home' || id === 'compare' || id === 'needs' || id === 'favourites'
+    if (id === 'home' || id === 'home-classic' || id === 'compare' || id === 'needs' || id === 'favourites'
       || id === 'reports' || id === 'downloads' || id === 'settings') {
       navigateTo({ name: id }, moveFocus);
       return;
@@ -1284,7 +1284,7 @@ function App({ pages }) {
     // Home, area and Needs you render the scoped view themselves, so
     // applying a scope there stays on the route instead of jumping to the
     // first report.
-    if (!selectedPage && reportPages[0] && !['home', 'home-next', 'compare', 'area', 'needs', 'reports', 'settings', 'downloads', 'favourites'].includes(route.name)) navigateById(reportPages[0].id);
+    if (!selectedPage && reportPages[0] && !['home', 'home-classic', 'compare', 'area', 'needs', 'reports', 'settings', 'downloads', 'favourites'].includes(route.name)) navigateById(reportPages[0].id);
     // Only the top-bar popover returns focus to the scope button; the modal
     // filter dialog returns focus to its own opener in FilterBar.
     if (fromPopover) requestAnimationFrame(() => scopeButtonRef.current?.focus());
@@ -1434,7 +1434,7 @@ function App({ pages }) {
       'Company and dates',
       ['scope', 'company', 'companies', 'dates', 'filter'],
       () => {
-        if (['home', 'home-next', 'compare'].includes(route.name)) setFilterOpenSignal((value) => value + 1);
+        if (['home', 'home-classic', 'compare'].includes(route.name)) setFilterOpenSignal((value) => value + 1);
         else openScopePopover();
         setPaletteOpen(false);
       },
@@ -1460,7 +1460,7 @@ function App({ pages }) {
       meta={filterMeta}
       openSignal={filterOpenSignal}
       previousCompanies={previousCompanies()}
-      choices={route.name === 'home-next'}
+      choices={route.name === 'home'}
     />
   ) : null;
 
@@ -1602,7 +1602,7 @@ function App({ pages }) {
           </div>
           <div className="topbar-actions actions end">
             {showScope && <div className="scope-control" ref={scopeControlRef}>
-              {!['home', 'home-next', 'compare'].includes(route.name) && (
+              {!['home', 'home-classic', 'compare'].includes(route.name) && (
                 <button ref={scopeButtonRef} className="button scope-summary" type="button" aria-expanded={scopeOpen}
                   aria-controls="scope-popover" onClick={() => (scopeOpen ? closeScopePopover() : openScopePopover())}>
                   <span className={`scope-dot${view ? ' selected' : ''}`} />{scopeLabel}<Icon name="down" />
@@ -1675,7 +1675,7 @@ function App({ pages }) {
             <div className="scope-restore-notice" role="alert" data-scope-restore-error="true">
               <span>{scopeRestoreNotice}</span>
               <button type="button" className="button" onClick={() => {
-                if (['home', 'home-next', 'compare'].includes(route.name)) setFilterOpenSignal((value) => value + 1);
+                if (['home', 'home-classic', 'compare'].includes(route.name)) setFilterOpenSignal((value) => value + 1);
                 else openScopePopover();
               }}>Change scope</button>
             </div>
@@ -1691,7 +1691,7 @@ function App({ pages }) {
             <span className="prompt-action">Choose scope →</span>
           </button>}
 
-          {route.name === 'home-next' && <HomeNextPage view={view} companies={companies} companiesError={error}
+          {route.name === 'home' && <HomeNextPage view={view} companies={companies} companiesError={error}
             filterBar={filterBar}
             groupEur={groupEur}
             onRetryCompanies={loadCompanies}
@@ -1713,7 +1713,7 @@ function App({ pages }) {
             pins={pinnedIds.map((id) => reportPages.find((page) => page.id === id)).filter(Boolean)
               .map((page) => ({ id: page.id, title: page.title }))} />}
 
-          {route.name === 'home' && <HomePage view={view} onNavigate={navigateFromHome}
+          {route.name === 'home-classic' && <HomePage view={view} onNavigate={navigateFromHome}
             filterBar={filterBar}
             onOpenScope={openFilterDialog}
             onSelectCompany={selectCompanyScope}
@@ -1812,7 +1812,7 @@ function App({ pages }) {
           </div>}
 
           {selectedUpcoming && <UpcomingPage entry={selectedUpcoming}
-            backLabel={registered.find((page) => page.id === upcomingBack)?.title || NAV.find((item) => item.id === upcomingBack)?.label || 'Reports'}
+            backLabel={registered.find((page) => page.id === upcomingBack)?.title || NAV.find((item) => item.id === upcomingBack)?.label || (upcomingBack === 'home-classic' ? 'Home' : 'Reports')}
             onBack={() => navigateById(upcomingBack)} />}
 
           {isNotFound && <section className="page-panel panel not-found-panel">

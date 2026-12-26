@@ -61,7 +61,7 @@ async function openFilters(page) {
 }
 
 async function applyHomeScope(page, { codes = [], all = false, from = '', to = '' } = {}) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const { dialog } = await openFilters(page);
   if (all) {

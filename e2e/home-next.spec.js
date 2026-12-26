@@ -1,5 +1,5 @@
 /* global document, window */
-// The new Home at #/home-next, step N1: heading, choices and the four figures. Made-up figures only.
+// The new Home at the default #/home (and its #/home-next alias): heading, choices and the four figures. Made-up figures only.
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
@@ -45,7 +45,7 @@ const figure = (page, key) => page.locator(`[data-figure="${key}"]`);
 const filters = (page) => page.getByRole('dialog', { name: 'Dashboard filters' });
 
 async function open(page, codes = null) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await expect(page.getByRole('heading', { name: 'No company chosen' })).toBeVisible();
   if (!codes) {
     await home(page).getByRole('button', { name: 'Show all companies' }).click();
@@ -58,18 +58,39 @@ async function open(page, codes = null) {
   await expect(filters(page)).toHaveCount(0);
 }
 
-test('the new Home has its own address, is not in the menu and leaves Home as it was', async ({ page }) => {
+test('the new Home is the default Home and #/home-next stays an alias', async ({ page }) => {
   await serve(page);
   await open(page);
   await expect(page.locator('a[href="#/home-next"]')).toHaveCount(0);
-  await expect(page).toHaveURL(/#\/home-next$/);
+  await expect(page).toHaveURL(/#\/home$/);
   await expect(home(page).getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   await expect(home(page).getByText('Company currency, no conversion')).toBeVisible();
   await expect(home(page).getByRole('button', { name: 'Group EUR' })).toHaveAttribute('aria-pressed', 'false');
   await expect(home(page).getByRole('button', { name: 'Company currency' })).toHaveAttribute('aria-pressed', 'true');
-  await page.goto('/#/home');
-  await expect(page.getByRole('region', { name: 'Home', exact: true })).toBeVisible();
-  await expect(page.locator('[data-figure]')).toHaveCount(0);
+  // The preview address still opens the same new Home.
+  await page.goto('/#/home-next');
+  await page.evaluate(() => { globalThis.sessionStorage.clear(); });
+  await page.reload();
+  await expect(home(page).getByRole('heading', { name: 'No company chosen' })).toBeVisible();
+  await home(page).getByRole('button', { name: 'Show all companies' }).click();
+  await expect(page.locator('[data-figure]')).toHaveCount(4);
+});
+
+test('the default empty address renders the new Home with four figures, Customise Home and the age card', async ({ page }) => {
+  await serve(page);
+  await page.route('**/odata/v4/commitment-ageing/summary**', (route) => route.fulfill({ json: {
+    readiness: 'ready', version: 5, key_date: '2025-12-31', not_published: [], bands: [], totals: [],
+    coverage: companies.map((company) => ({ company_code: company.code, included_lines: 2, lines_outside_window: 0, lines_truncated: false })),
+    currency_totals: [{ basis: 'LOCAL', currency: 'DKK', total: '100.00', lines: 2 }],
+    band_totals: ['0-30', '31-60', '61-90', '91+'].map((bucket) => ({ basis: 'LOCAL', currency: 'DKK', bucket, total: '25.00', lines: 1 })),
+  } }));
+  await page.goto('/');
+  await expect(home(page).getByRole('heading', { name: 'No company chosen' })).toBeVisible();
+  await home(page).getByRole('button', { name: 'Show all companies' }).click();
+  await expect(page.locator('[data-figure]')).toHaveCount(4);
+  await expect(home(page).getByRole('button', { name: 'Customise Home' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Open Commitment by age' })).toBeVisible();
+  await expect(home(page).getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 });
 
 test('one company shows its own amounts, and an amount opens the report for the same choice', async ({ page }) => {
@@ -151,7 +172,7 @@ test('figures fit a phone and pass the accessibility rules', async ({ page }) =>
   await open(page);
   await expect(figure(page, 'open')).toContainText('2 currencies');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  for (const button of await home(page).getByRole('group', { name: 'Report filters' }).getByRole('button').all()) {
+  for (const button of await home(page).getByRole('region', { name: 'Report filters' }).getByRole('button').all()) {
     expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(31);
   }
   await page.addScriptTag({ content: axe.source });

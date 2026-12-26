@@ -8,7 +8,7 @@ import {
 } from './v3-fixtures.js';
 
 async function openHome(page) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.locator('#main-content')).toBeVisible();
 }
 
@@ -270,7 +270,7 @@ test('Document: select Document inside Invoiced then return Home; basis, scope a
   await expect(page.getByRole('button', { name: /Export CSV/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Export Excel/i })).toBeVisible();
   // Returning Home restores the dashboard (local) basis; no document basis control on Home.
-  await page.evaluate(() => { globalThis.location.hash = '#/home'; });
+  await page.evaluate(() => { globalThis.location.hash = '#/home-classic'; });
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const homeText = await mainText(page);
   expect(homeText).not.toMatch(/Document currency\s*·/);
@@ -346,7 +346,7 @@ test('Currency precision: tiny signed, reversal, large exact amount and true zer
   // Zero denominator: no reported orders means no rate (dash / explanation), never 0% or 0.0%.
   const emptyPage = await page.context().newPage();
   await installAcceptanceRoutes(emptyPage, { lines: [], companies: ACCEPTANCE_COMPANIES.filter((c) => c.code === 'IE01'), unpublished: [] });
-  await emptyPage.goto('/');
+  await emptyPage.goto('/#/home-classic');
   await expect(emptyPage.locator('#main-content')).toBeVisible();
   await chooseScope(emptyPage, { companies: ['IE01'] });
   await expect.poll(async () => (await emptyPage.locator('#main-content').innerText()).includes('Checking publication'), {

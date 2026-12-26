@@ -60,7 +60,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
 
   // Home has one filter entry: the compact filter bar, not a top-bar trigger.
   const filterBar = page.getByRole('region', { name: 'Report filters' });
-  const editFilters = filterBar.getByRole('button', { name: 'Edit filters' });
+  const editFilters = filterBar.getByRole('button', { name: /^(Edit filters|Companies:)/ });
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(page.locator('.scope-summary')).toHaveCount(0);
   await expect(filterBar).toContainText('Not selected');
@@ -114,7 +114,7 @@ test('shell navigation, explicit scope, theme and responsive menu', async ({ pag
   await expect(filterDialog).toHaveCount(0);
   await expect(editFilters).toBeFocused();
   await expect(filterBar).toContainText('S001');
-  await expect(filterBar).toContainText('All dates (no date range applied)');
+  await expect(filterBar).toContainText('All dates');
   await page.getByRole('button', { name: 'Expand Finance & Payables reports' }).click();
   const scopeButton = page.locator('.scope-summary');
   const scopePopover = page.getByRole('dialog', { name: 'Report scope' });
@@ -248,7 +248,7 @@ test('downloads modal opens from the toolbar and profile, returns focus on Escap
 
   // Apply a company scope so the Invoiced export is available, then request CSV.
   const filterBar = page.getByRole('region', { name: 'Report filters' });
-  await filterBar.getByRole('button', { name: 'Edit filters' }).click();
+  await filterBar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await filterDialog.getByRole('checkbox', { name: 'S001' }).check();
   await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
@@ -611,7 +611,7 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   // The companies error stays in the scope controls, now inside Home's
   // compact filter dialog, opened from the bar's Edit filters button.
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(filterDialog).toBeVisible();
   const filterAlert = filterDialog.getByRole('alert');
@@ -634,7 +634,7 @@ test('admin gate: a companies failure settles the gate denied instead of checkin
   // Retry after the service recovers reloads the companies and access gate.
   await page.evaluate(() => { globalThis.location.hash = '#/home'; });
   await expect(page.getByRole('region', { name: 'Report filters' })).toBeVisible();
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   await expect(filterDialog).toBeVisible();
   await expect(filterDialog.getByRole('alert')).toContainText('The service is temporarily unavailable. Try again.');
   companiesAvailable = true;
@@ -951,7 +951,7 @@ test('a report of loaded data shows its load time beside the title and marks uns
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
   await expect(page.getByRole('heading', { name: 'Invoice Timing', exact: true })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('checkbox', { name: 'S001' }).check();
   await dialog.getByLabel('Period').selectOption('Custom');
@@ -1009,7 +1009,7 @@ test('the load time label says per company when the returned times differ', asyn
   await page.evaluate(() => { globalThis.location.hash = '#/report/invoice-timing'; });
   await expect(page.getByRole('heading', { name: 'Invoice Timing', exact: true })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('checkbox', { name: 'S001' }).check();
   await dialog.getByRole('checkbox', { name: 'S002' }).check();

@@ -139,7 +139,7 @@ const currency = (page) => page.getByRole('group', { name: 'Currency', exact: tr
 const chartCurrencies = (page) => page.getByRole('group', { name: 'Currency of the chart' });
 
 async function openAll(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(card(page)).toBeVisible();
 }

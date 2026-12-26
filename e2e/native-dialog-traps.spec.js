@@ -65,7 +65,7 @@ test('FilterDialog traps initial and boundary Tab/Shift+Tab, closes on Escape an
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
-  const editFilters = bar.getByRole('button', { name: 'Edit filters' });
+  const editFilters = bar.getByRole('button', { name: /^(Edit filters|Companies:)/ });
   await editFilters.click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(dialog).toBeVisible();

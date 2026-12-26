@@ -56,11 +56,14 @@ export function parseHash(hash) {
   switch (head) {
     case 'home':
       return segments.length === 1 ? { name: 'home' } : { name: 'notFound' };
+    // The address the new Home was previewed at; it is the default Home now.
+    case 'home-next':
+      return segments.length === 1 ? { name: 'home' } : { name: 'notFound' };
+    // The previous Home, kept reachable at its own address.
+    case 'home-classic':
+      return segments.length === 1 ? { name: 'home-classic' } : { name: 'notFound' };
     case 'needs':
       return segments.length === 1 ? { name: 'needs' } : { name: 'notFound' };
-    // The new Home while it is built beside the current one. It is not in the menu.
-    case 'home-next':
-      return segments.length === 1 ? { name: 'home-next' } : { name: 'notFound' };
     case 'reports':
       return segments.length === 1 ? { name: 'reports' } : { name: 'notFound' };
     case 'compare':
@@ -111,8 +114,11 @@ export function buildHash(route) {
   switch (route.name) {
     case 'home':
       return '#/home';
+    // Kept only so an older caller still lands on the new Home.
     case 'home-next':
       return '#/home-next';
+    case 'home-classic':
+      return '#/home-classic';
     case 'needs':
       return '#/needs';
     case 'reports':

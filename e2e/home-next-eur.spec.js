@@ -53,17 +53,30 @@ const figure = (page, key) => page.locator(`[data-figure="${key}"]`);
 const currency = (page) => page.getByRole('group', { name: 'Currency', exact: true });
 
 async function open(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await expect(page.getByRole('heading', { name: 'No company chosen' })).toBeVisible();
   await home(page).getByRole('button', { name: 'Show all companies' }).click();
 }
+
+test('the default #/home keeps the Group EUR choice in its address', async ({ page }) => {
+  await serve(page);
+  await page.goto('/#/home?currency=EUR');
+  await expect(page.getByRole('heading', { name: 'No company chosen' })).toBeVisible();
+  await home(page).getByRole('button', { name: 'Show all companies' }).click();
+  await expect(page).toHaveURL(/#\/home\?currency=EUR$/);
+  await expect(home(page).getByText('Group currency EUR', { exact: true })).toBeVisible();
+  await expect(figure(page, 'invoiced')).toContainText('1,234,567.50');
+  await currency(page).getByRole('button', { name: 'Company currency' }).click();
+  await expect(page).not.toHaveURL(/currency=EUR/);
+  await expect(page).toHaveURL(/#\/home$/);
+});
 
 test('Group EUR shows the server figures with rate type and date rule, and a missing rate is never zero', async ({ page }) => {
   const seen = [];
   await serve(page, {}, seen);
   await open(page);
   await currency(page).getByRole('button', { name: 'Group EUR' }).click();
-  await expect(page).toHaveURL(/#\/home-next\?currency=EUR/);
+  await expect(page).toHaveURL(/#\/home\?currency=EUR/);
   await expect(home(page).getByText('Group currency EUR', { exact: true })).toBeVisible();
   await expect(home(page).getByText('Simple sum of the companies. Trade between group companies is not removed.')).toBeVisible();
   await expect(figure(page, 'invoiced')).toContainText('1,234,567.50');

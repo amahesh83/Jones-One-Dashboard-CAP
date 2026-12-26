@@ -37,7 +37,7 @@ async function openOverview(page, hash = '#/report/po-overview') {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   await dialog.getByRole('button', { name: 'Apply filters' }).click();

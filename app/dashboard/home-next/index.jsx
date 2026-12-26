@@ -1,4 +1,4 @@
-// The new Home, step N1, at #/home-next: heading, choices and the four figures. Not in the menu; #/home is unchanged.
+// The default Home at #/home (and its legacy #/home-next alias): heading, choices and the four figures.
 import { useEffect, useRef, useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { CoverageDialog } from '../compare-dialogs.jsx';
@@ -109,6 +109,7 @@ function FigureBody({ figure, result, retry, ...amountProps }) {
   if (kind === 'loading') {
     return <><span className="hn-wait" aria-hidden="true" /><span className="hn-wait small" aria-hidden="true" /></>;
   }
+  if (kind === 'access-denied') return <p className="hn-word" role="alert">Access denied</p>;
   if (kind === 'error' || kind === 'stale') {
     return (
       <>

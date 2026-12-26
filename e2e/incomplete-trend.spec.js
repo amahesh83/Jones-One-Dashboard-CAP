@@ -23,7 +23,7 @@ async function fiscalPages(page) {
 
 test('Home draws no trend until every page of fiscal periods is loaded', async ({ page }) => {
   await fiscalPages(page);
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();

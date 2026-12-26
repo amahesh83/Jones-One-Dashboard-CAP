@@ -34,7 +34,7 @@ async function open(page, quiet, periods) {
     if (decodeURIComponent(route.request().url()).includes("companies='S002'")) return unpublished(route, quiet);
     return route.fulfill({ json: { version: 7, not_published: ['S002'], no_activity: quiet, rows: HISTORY } });
   });
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
@@ -70,7 +70,7 @@ for (const [name, quiet, words] of [
 ]) {
   test(`Home follows a refusal that ${name}`, async ({ page }) => {
     await page.route(/\/odata\/v4\/invoiced\/summary/, (route) => unpublished(route, quiet));
-    await page.goto('/');
+    await page.goto('/#/home-classic');
     await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
     const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
     await dialog.getByRole('radio', { name: 'All companies' }).check();

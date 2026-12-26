@@ -46,7 +46,7 @@ async function openFilters(page) {
 }
 
 async function applyHomeScope(page, { codes = [], all = false, from = '', to = '' } = {}) {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const { dialog } = await openFilters(page);
   if (all) {
@@ -69,7 +69,7 @@ function financeRegion(page) {
 }
 
 test('Home filter keeps company-code currency, offers no Group EUR conversion and explains the limits', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const { bar, dialog } = await openFilters(page);
   await expect(dialog.getByRole('radio', { name: 'Company currency' })).toBeChecked();
@@ -451,7 +451,7 @@ test('All companies groups by ISO currency, reveals companies progressively and 
 });
 
 test('role-based scope reads only granted companies and refuses a forbidden company', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   const { dialog } = await openFilters(page);
   await expect(dialog.getByRole('checkbox')).toHaveCount(2);

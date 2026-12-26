@@ -14,9 +14,21 @@ test('the skip link target is not a not-found route', () => {
   assert.deepEqual(parseHash('#main-content'), { name: 'skip' });
 });
 
+test('#/home-next is an alias of the default Home; #/home-classic keeps the old Home route', () => {
+  assert.deepEqual(parseHash('#/home-next'), { name: 'home' });
+  assert.deepEqual(parseHash('#/home-next?currency=EUR'), { name: 'home' });
+  assert.deepEqual(parseHash('#/home-classic'), { name: 'home-classic' });
+  assert.equal(buildHash({ name: 'home-next' }), '#/home-next');
+  assert.equal(buildHash({ name: 'home-classic' }), '#/home-classic');
+  assert.deepEqual(parseHash(buildHash({ name: 'home-classic' })), { name: 'home-classic' });
+  assert.equal(parseHash('#/home-next/extra').name, 'notFound');
+  assert.equal(parseHash('#/home-classic/extra').name, 'notFound');
+});
+
 test('top-level routes parse and build round-trip', () => {
   const cases = [
     [{ name: 'home' }, '#/home'],
+    [{ name: 'home-classic' }, '#/home-classic'],
     [{ name: 'needs' }, '#/needs'],
     [{ name: 'reports' }, '#/reports'],
     [{ name: 'compare' }, '#/compare'],

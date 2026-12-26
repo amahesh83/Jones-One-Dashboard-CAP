@@ -10,7 +10,7 @@ test('Apply filters waits for the company list, then applies All companies', asy
     await route.continue();
   });
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'All companies' }).check();
   const apply = dialog.getByRole('button', { name: 'Apply filters' });

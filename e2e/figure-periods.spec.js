@@ -24,7 +24,7 @@ async function allCompanies(page) {
 
 test('Home and Compare put each measure’s own dates beside its figures', async ({ page }) => {
   await longerPaid(page);
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await allCompanies(page);
   const overview = page.getByRole('region', { name: 'Company overview' });
   const paid = overview.getByRole('columnheader', { name: /^Sort by Paid|^Paid/ });
@@ -41,7 +41,7 @@ test('Home and Compare put each measure’s own dates beside its figures', async
 
 test('several chosen companies are told the dates are the group’s', async ({ page }) => {
   await longerPaid(page);
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await allCompanies(page);
   await expect(page.getByRole('region', { name: 'Company overview' }).getByText(NOTE)).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/compare'; });
@@ -50,7 +50,7 @@ test('several chosen companies are told the dates are the group’s', async ({ p
 
 test('one chosen company is not told about a group', async ({ page }) => {
   await longerPaid(page);
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await dialog.getByRole('radio', { name: 'Selected companies' }).check();

@@ -814,7 +814,7 @@ export function FilterBar({
   // The new Home's compact layout: the same state, dialog and checks, shown as three choices.
   if (choices) {
     return (
-      <div className="filter-choices" role="group" aria-label="Report filters">
+      <div className="filter-choices" role="region" aria-label="Report filters">
         <button ref={editRef} type="button" className="filter-choice"
           aria-haspopup="dialog" aria-expanded={dialogOpen}
           aria-controls={dialogOpen ? dialogId : undefined}

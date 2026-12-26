@@ -1,6 +1,6 @@
 // Home: the Jones One target Business overview.
 //
-// Wired by the shell at #/home with the same props as before:
+// Wired by the shell at the legacy #/home-classic route with the same props as before:
 //   <HomePage view onNavigate areas needsYouCount filterBar />
 // plus optional onOpenScope/onSelectCompany/pinnedReports for the integration
 // lane. The page keeps every existing service read and version rule, adds only

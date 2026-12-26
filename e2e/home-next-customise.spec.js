@@ -70,7 +70,7 @@ const codes = (page) => table(page).locator('tbody tr').evaluateAll((list) => li
 const layoutKey = (page) => page.evaluate(() => `jones-one:v4:home-layout:${globalThis.location.hostname}`);
 
 async function openAll(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   const showAll = home(page).getByRole('button', { name: 'Show all companies' });
   await expect(page.locator('[data-figure="invoiced"], .home-next h2').first()).toBeVisible();
   if (await showAll.count()) await showAll.click();
@@ -259,7 +259,7 @@ test('returning from a report keeps scroll position, show all and sort', async (
   await page.evaluate(() => document.querySelector('.hn-top a[href^="#/report"]').click());
   await expect(page).toHaveURL(/#\/report\/invoiced\/rows/);
   await page.goBack();
-  await expect(page).toHaveURL(/#\/home-next/);
+  await expect(page).toHaveURL(/#\/home/);
   await expect(table(page).locator('tbody tr')).toHaveCount(11);
   await expect(table(page).getByLabel('Sort companies')).toHaveValue('code');
   await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5000 }).toBe(600);

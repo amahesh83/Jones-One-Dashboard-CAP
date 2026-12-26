@@ -142,7 +142,7 @@ test('area pages carry no "Group EUR unavailable" fallback and the EUR switch is
   }
   assert.equal(areas.includes('consolidated-group-eur'), false);
   assert.match(main, /const eurPage = supportsEur\(route, selectedPage\?\.id \?\? null\)/);
-  assert.match(main, /\['report', 'home-next', 'needs', 'area', 'compare'\]\.includes\(route\.name\)/);
+  assert.match(main, /\['report', 'home', 'needs', 'area', 'compare'\]\.includes\(route\.name\)/);
   assert.match(main, /<AreaPage[^>]*groupEur=\{groupEur\}/s);
   assert.match(areaPage, /<AreaEurDashboard/);
   assert.match(areaPage, /EUR_FETCHERS/);

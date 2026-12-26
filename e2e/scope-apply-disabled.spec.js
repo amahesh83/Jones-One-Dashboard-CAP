@@ -53,7 +53,7 @@ async function mockServices(page) {
 test('scope dialog Apply is disabled without a company or valid dates and cannot bypass the submit guard', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const summaryRequests = await mockServices(page);
-  await page.goto('/');
+  await page.goto('/#/home-classic');
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
   const bar = page.getByRole('region', { name: 'Report filters' });
   await bar.getByRole('button', { name: 'Edit filters' }).click();

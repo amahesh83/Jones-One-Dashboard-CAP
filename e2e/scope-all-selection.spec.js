@@ -6,7 +6,7 @@ test.describe.configure({ timeout: 180_000 });
 test('the specific selection comes back after All companies was applied', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Unaudited management information')).toBeVisible();
-  const edit = page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' });
+  const edit = page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ });
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   const s001 = dialog.getByRole('checkbox', { name: /\bS001\b/ });
   const s002 = dialog.getByRole('checkbox', { name: /\bS002\b/ });

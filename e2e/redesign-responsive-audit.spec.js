@@ -28,7 +28,7 @@ const VIEWPORTS = [
 const AUTHORISED_ROLES = ['DASH_Viewer', 'DASH_Analyst', 'DASH_Technical', 'DASH_Admin'];
 
 const SCREENS = [
-  { hash: '#/home', heading: 'Home', showFilter: true },
+  { hash: '#/home-classic', heading: 'Home', showFilter: true },
   { hash: '#/area/procurement', heading: 'Procurement', showFilter: true },
   { hash: '#/area/payables', heading: 'Finance & Payables', showFilter: true },
   { hash: '#/area/projects', heading: 'Projects & Margins', showFilter: true },
@@ -48,7 +48,7 @@ async function mockAdminAccess(page) {
 }
 
 async function openApp(page) {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/#/home-classic', { waitUntil: 'domcontentloaded' });
   await expect(page.getByText('Unaudited management information')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Home', exact: true, level: 1 })).toBeVisible();
 }
@@ -563,7 +563,7 @@ test('1440x900 at 200% zoom reflow (720x450 CSS px) keeps key screens inside the
   await chooseScope(page, { companies: ['S001'] });
 
   const zoomScreens = SCREENS.filter((screen) => [
-    '#/home', '#/area/payables', '#/reports', '#/report/invoiced', '#/admin/data-feeds',
+    '#/home-classic', '#/area/payables', '#/reports', '#/report/invoiced', '#/admin/data-feeds',
   ].includes(screen.hash));
   for (const theme of ['light', 'dark']) {
     await setTheme(page, theme);
@@ -579,7 +579,7 @@ test('1440x900 at 200% zoom reflow (720x450 CSS px) keeps key screens inside the
   }
 
   // At 720 CSS px the layout is in mobile mode: the drawer opens within the viewport.
-  await openScreen(page, { hash: '#/home', heading: 'Home' });
+  await openScreen(page, { hash: '#/home-classic', heading: 'Home' });
   const menuButton = page.getByRole('button', { name: 'Open navigation' });
   await expect(menuButton).toBeVisible();
   await menuButton.click();

@@ -34,7 +34,7 @@ const trend = (page) => page.getByRole('region', { name: 'Monthly trend' });
 const byMonth = (page) => page.getByRole('region', { name: 'Month by month' });
 
 async function openOne(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await page.getByRole('button', { name: /Test Company One T001/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Test Company One' })).toBeVisible();

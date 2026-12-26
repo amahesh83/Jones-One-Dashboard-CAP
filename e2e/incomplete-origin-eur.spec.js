@@ -94,7 +94,7 @@ async function openScope(page) {
   }
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('checkbox', { name: 'S001', exact: true }).check();

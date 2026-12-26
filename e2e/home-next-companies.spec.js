@@ -36,7 +36,7 @@ const table = (page) => page.getByRole('region', { name: 'Companies', exact: tru
 const codes = (page) => table(page).locator('tbody tr').evaluateAll((list) => list.map((row) => row.dataset.company));
 
 async function open(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(table(page).locator('tbody tr')).toHaveCount(8);
 }

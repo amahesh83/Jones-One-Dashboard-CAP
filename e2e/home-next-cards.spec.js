@@ -34,7 +34,7 @@ const attention = (page) => page.getByRole('region', { name: 'Needs attention' }
 const pins = (page) => page.getByRole('region', { name: 'My pinned reports' });
 
 async function open(page) {
-  await page.goto('/#/home-next');
+  await page.goto('/#/home');
   await page.getByRole('button', { name: 'Show all companies' }).click();
   await expect(card(page)).toContainText('With a PO');
 }
@@ -70,7 +70,7 @@ test('a starred report is listed, and without one the page says how to add it', 
   await page.evaluate(() => { window.location.hash = '#/report/paid'; });
   await page.getByRole('button', { name: /^Pin Paid/ }).click();
   await expect(page.getByRole('button', { name: /^Unpin Paid/ })).toBeVisible();
-  await page.evaluate(() => { window.location.hash = '#/home-next'; });
+  await page.evaluate(() => { window.location.hash = '#/home'; });
   await pins(page).getByRole('button', { name: 'Paid', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Paid' })).toBeVisible();
 });
@@ -121,7 +121,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     await open(page);
     expect(await smallText(page)).toEqual([]);
-    await page.goto('/#/home-next');
+    await page.goto('/#/home');
     await page.getByRole('button', { name: 'Test Company One' }).first().click();
     await expect(page.getByRole('region', { name: 'Month by month' })).toContainText('January 2025');
     expect(await smallText(page)).toEqual([]);

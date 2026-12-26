@@ -92,7 +92,7 @@ export function attentionView({ needs, figures, mix, age, eur = false, preferenc
   const unavailable = needs === 'unavailable'
     || !['ready', 'partial', 'empty', 'loading'].includes(mix.state)
     || (ageKind !== 'loading' && !['ready', 'empty'].includes(ageKind))
-    || figures.some((item) => ['error', 'stale', 'eur-refused'].includes(item.kind));
+    || figures.some((item) => ['error', 'access-denied', 'stale', 'eur-refused'].includes(item.kind));
   const items = [];
   if (needs?.count > 0) items.push({ key: 'origin', count: needs.count });
   const missing = [...new Set(figures.flatMap((item) => item.missing ?? []))].sort();

@@ -13,7 +13,7 @@ test('an export of a withdrawn publication says the values are withheld', async 
     body: JSON.stringify({ error: { code: 'SourceNotPublished', message: 'Not published for this selection' } }),
   }));
   await page.goto('/');
-  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(dialog.locator('.filter-dialog-form')).toHaveCount(1);
   await dialog.getByRole('checkbox', { name: 'S001' }).check();

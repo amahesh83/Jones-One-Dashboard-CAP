@@ -25,7 +25,7 @@ const shown = (page) => page.locator('#main-content .report-number-display, #mai
 test('reports and Home show BHD with three decimals and yen with none once saved', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await saveCurrencyPrecision(page);
-  await open(page, '#/home');
+  await open(page, '#/home-classic');
   await allCompanies(page);
   const money = page.locator('#main-content .jo-moneycards');
   await expect(money).toContainText(/JPY 800(?![.\d])/);

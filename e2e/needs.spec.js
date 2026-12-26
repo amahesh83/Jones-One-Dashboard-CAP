@@ -75,7 +75,7 @@ async function openScope(page) {
   // instead of the top-bar scope popover; both paths set the same shell scope.
   const bar = page.getByRole('region', { name: 'Report filters' });
   await expect(bar).toBeVisible();
-  await bar.getByRole('button', { name: 'Edit filters' }).click();
+  await bar.getByRole('button', { name: /^(Edit filters|Companies:)/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.filter-dialog-form')).toHaveCount(1);
@@ -88,12 +88,12 @@ async function openNeeds(page, { scope = true } = {}) {
     await openScope(page);
     await page.getByRole('checkbox', { name: 'S001', exact: true }).check();
     await page.getByRole('checkbox', { name: 'S002', exact: true }).check();
-    const show = page.getByRole('button', { name: 'Show' });
-    if (await show.count()) {
-      await show.click();
+    const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+    if (await dialog.count()) {
+      await dialog.getByRole('button', { name: 'Apply filters' }).click();
+      await expect(dialog).toHaveCount(0);
     } else {
-      await page.getByRole('button', { name: 'Apply filters' }).click();
-      await expect(page.getByRole('dialog', { name: 'Dashboard filters' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Show' }).click();
     }
   }
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^Action centre\b/ }).click();

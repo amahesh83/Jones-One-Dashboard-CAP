@@ -20,22 +20,44 @@ export const supportsEur = (route, pageId = null) =>
   || (route?.name === 'report' && EUR_PAGES.includes(pageId));
 
 const KEY = 'jod-group-eur';
+// Stored values are explicit choices only: '1' Group EUR, '0' Company currency. No value means no choice yet, and
+// Group EUR is the default for EUR-capable routes.
+export const EUR_CHOICE_VALUES = Object.freeze({ eur: '1', company: '0' });
 const PARAM = 'currency=EUR';
 
 export const eurInAddress = (hash) => String(hash ?? '').split('?')[1]?.split('&').includes(PARAM) ?? false;
 
-export function readEurChoice(storage, hash) {
-  if (eurInAddress(hash)) return true;
+// The saved explicit choice: true, false, or null when nothing (valid) was saved or storage is blocked.
+export function savedEurChoice(storage) {
   try {
-    return storage?.getItem(KEY) === '1';
+    const value = storage?.getItem(KEY);
+    if (value === EUR_CHOICE_VALUES.eur) return true;
+    if (value === EUR_CHOICE_VALUES.company) return false;
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
+// The chosen view and whether the reader (or their address) chose it explicitly. An absent saved choice is the
+// Group EUR default, not an explicit selection, so non-EUR pages stay company currency until EUR is chosen.
+export function readEurChoiceState(storage, hash) {
+  if (eurInAddress(hash)) return { chosen: true, explicit: true, source: 'address' };
+  const saved = savedEurChoice(storage);
+  if (saved === true) return { chosen: true, explicit: true, source: 'saved' };
+  if (saved === false) return { chosen: false, explicit: true, source: 'saved' };
+  return { chosen: true, explicit: false, source: 'default' };
+}
+
+export function readEurChoice(storage, hash) {
+  return readEurChoiceState(storage, hash).chosen;
+}
+
+// `true` stores an explicit Group EUR choice, `false` an explicit Company currency choice; null/undefined clears it.
 export function writeEurChoice(storage, chosen) {
   try {
-    if (chosen) storage?.setItem(KEY, '1');
+    if (chosen === true) storage?.setItem(KEY, EUR_CHOICE_VALUES.eur);
+    else if (chosen === false) storage?.setItem(KEY, EUR_CHOICE_VALUES.company);
     else storage?.removeItem(KEY);
   } catch {
     // Blocked storage: the choice lasts as long as the page is open.

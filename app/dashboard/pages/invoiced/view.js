@@ -4,6 +4,28 @@
 
 import { isSignInFailure } from '../../service-state.js';
 import { datedText } from '../../date-format.js';
+import { EUR_RATE_TYPES } from '../../eur-view.js';
+
+// The extra fields a Home Group EUR month drill adds to the slice: the rate type and version the month came from.
+// They are not part of the general slice vocabulary; this page reads them only to hold the drill to that view.
+export function eurSliceExpectation(routeSlice) {
+  if (typeof routeSlice !== 'string' || routeSlice === '') return null;
+  const values = new Map();
+  for (const pair of routeSlice.split(';')) {
+    const at = pair.indexOf('=');
+    if (at <= 0) continue;
+    values.set(pair.slice(0, at), pair.slice(at + 1));
+  }
+  const rateType = values.get('rateType');
+  const versionText = values.get('version');
+  const version = /^[1-9]\d*$/.test(versionText ?? '') ? Number(versionText) : null;
+  const expectedRateType = EUR_RATE_TYPES.includes(rateType) ? rateType : null;
+  if (!expectedRateType && version === null) return null;
+  return {
+    ...(expectedRateType ? { rateType: expectedRateType } : {}),
+    ...(version !== null ? { version } : {}),
+  };
+}
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',

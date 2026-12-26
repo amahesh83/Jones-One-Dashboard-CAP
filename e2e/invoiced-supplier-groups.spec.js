@@ -4,6 +4,12 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
+// These tests exercise explicit Company currency; save that explicit choice ('0') before the app loads.
+// The fresh-browser Group EUR default is covered by home-next-default-eur.spec.js.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { globalThis.sessionStorage.setItem('jod-group-eur', '0'); });
+});
+
 const groups = Array.from({ length: 14 }, (_, index) => ({
   company_code: `C${String(index + 1).padStart(3, '0')}`,
   basis: index < 10 ? 'LOCAL' : 'DOCUMENT',

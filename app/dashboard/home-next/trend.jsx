@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
+import { invoicedMonthDrillHash } from './drill.js';
 import { moneyText } from './money.js';
 import { chartView, highest, leftOut, monthsMessage, scaleOf } from './trend-model.js';
 
@@ -62,6 +63,21 @@ export function Trend({
   const points = months ? months.months.map((month, index) => ({ ...month, x: ((index + 0.5) / months.months.length) * 100 })) : [];
   const total = (point, key) => point.values[key]?.total ?? null;
   const first = drawn[0];
+  // In Group EUR the month drill carries the same rate type and version as the Invoiced figure above the chart.
+  const invoicedItem = eur ? series.find((item) => item.key === 'invoiced') : null;
+  const invoicedFigure = invoicedItem?.figure?.kind === 'eur' ? invoicedItem.figure : null;
+  const monthHref = (point) => {
+    const company = codes.length > 1 ? '' : codes[0];
+    if (eur) {
+      if (!point.values.invoiced || !invoicedFigure) return null;
+      return invoicedMonthDrillHash({
+        company, month: point.month, eur: true,
+        rateType: invoicedFigure.eur?.rate_type, version: invoicedFigure.version,
+      });
+    }
+    if (total(point, 'invoiced') === null) return null;
+    return invoicedDrillHash({ company, month: point.month, basis: 'LOCAL', currency: months.currency });
+  };
   const shortAt = (point, key) => isShort(point.values[key]);
   // An incomplete month is not ranked among the complete ones.
   const best = first ? highest(points.filter((point) => !shortAt(point, first.key))
@@ -191,19 +207,18 @@ export function Trend({
             {without.map((text) => ` ${text}.`).join('')}
           </p>
           <ul className="hn-months">
-            {points.map((point) => (
-              <li key={point.month}>
-                {eur || total(point, 'invoiced') === null ? <span>{monthLabel(point.month)}</span> : (
-                  <a href={invoicedDrillHash({
-                    company: codes.length > 1 ? '' : codes[0], month: point.month, basis: 'LOCAL', currency: months.currency,
-                  })}>{monthLabel(point.month)}</a>
-                )}
-                <b>{drawn.map((item) => (total(point, item.key) === null && !shortAt(point, item.key)
-                  ? 'No amount' : said(point, item.key))).join(' / ')}</b>
-                <small>{drawn.map((item) => point.values[item.key]?.lines ?? '–').join(' / ')} {
-                  drawn.length === 1 && point.values[drawn[0].key]?.lines === 1 ? 'line' : 'lines'}</small>
-              </li>
-            ))}
+            {points.map((point) => {
+              const href = monthHref(point);
+              return (
+                <li key={point.month}>
+                  {href ? <a href={href}>{monthLabel(point.month)}</a> : <span>{monthLabel(point.month)}</span>}
+                  <b>{drawn.map((item) => (total(point, item.key) === null && !shortAt(point, item.key)
+                    ? 'No amount' : said(point, item.key))).join(' / ')}</b>
+                  <small>{drawn.map((item) => point.values[item.key]?.lines ?? '–').join(' / ')} {
+                    drawn.length === 1 && point.values[drawn[0].key]?.lines === 1 ? 'line' : 'lines'}</small>
+                </li>
+              );
+            })}
           </ul>
         </JoDialog>
       )}

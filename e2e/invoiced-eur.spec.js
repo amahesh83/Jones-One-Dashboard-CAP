@@ -3,6 +3,12 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
+// These tests exercise explicit Company currency; save that explicit choice ('0') before the app loads.
+// The fresh-browser Group EUR default is covered by home-next-default-eur.spec.js.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { globalThis.sessionStorage.setItem('jod-group-eur', '0'); });
+});
+
 const HEAD = { version: 3, readiness: 'ready', covered_from: '2025-01-01', covered_to: '2025-12-31', not_published: [], migration_entries: [] };
 const cell = (state, total, lines, missing = 0) => ({ state, total, lines, lines_without_rate: missing });
 

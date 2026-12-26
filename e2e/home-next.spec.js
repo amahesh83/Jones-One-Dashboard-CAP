@@ -3,6 +3,12 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
+// These tests exercise explicit Company currency; save that explicit choice ('0') before the app loads.
+// The fresh-browser Group EUR default is covered by home-next-default-eur.spec.js.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { globalThis.sessionStorage.setItem('jod-group-eur', '0'); });
+});
+
 const companies = [
   { code: 'T001', name: 'Test Company North With A Deliberately Long Name', currency: 'DKK' },
   { code: 'T002', name: 'Test Company South', currency: 'SEK' },
@@ -100,7 +106,7 @@ test('one company shows its own amounts, and an amount opens the report for the 
   await expect(home(page).getByText('T001, DKK')).toBeVisible();
   await expect(figure(page, 'invoiced')).toContainText('1,234,567.50');
   await expect(figure(page, 'open')).toContainText('9,007,199,254,740,993.12');
-  await expect(figure(page, 'open')).toContainText('No date range applies');
+  await expect(figure(page, 'open')).toContainText('Key date not available');
   await expect(figure(page, 'invoiced')).not.toContainText('of 1 companies');
   expect(calls.invoiced[0]).toContain("companies='T001'");
   await figure(page, 'paid').getByRole('button', { name: 'About Paid' }).click();

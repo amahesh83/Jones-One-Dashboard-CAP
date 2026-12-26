@@ -22,7 +22,7 @@ import {
 } from './shell-preferences.js';
 import { loadPinnedIds, savePinnedIds, togglePinnedId } from './favourites.js';
 import {
-  addressWithEur, eurInAddress, markEntry, readEurChoice, seenEntry, supportsEur, writeEurChoice,
+  addressWithEur, eurInAddress, markEntry, readEurChoiceState, seenEntry, supportsEur, writeEurChoice,
 } from './eur-choice.js';
 import { ADMIN_ROUTE_ALIASES, buildHash, hashForArea, parseHash } from './router.js';
 import { AreaPage } from './area-page.jsx';
@@ -435,7 +435,15 @@ function App({ pages }) {
     return parsed.name === 'skip' ? { name: 'home' } : parsed;
   });
   const [upcomingBack, setUpcomingBack] = useState('reports');
-  const [groupEur, setGroupEur] = useState(() => readEurChoice(browserSessionStorage(), window.location.hash));
+  // UXF-03: an absent saved choice defaults to Group EUR on EUR-capable routes; '1'/'0' are explicit choices.
+  const [eurChoice, setEurChoice] = useState(() => readEurChoiceState(browserSessionStorage(), window.location.hash));
+  const chosenGroupEur = eurChoice.chosen;
+  const eurExplicit = eurChoice.explicit;
+  const chooseGroupEur = useCallback((chosen) => {
+    const next = Boolean(chosen);
+    writeEurChoice(browserSessionStorage(), next);
+    setEurChoice({ chosen: next, explicit: true });
+  }, []);
   const [scopeRun, setScopeRun] = useState(0);
   const [sessionExpired, setSessionExpired] = useState(null);
   const [scopeRestoreNotice, setScopeRestoreNotice] = useState(null);
@@ -542,6 +550,8 @@ function App({ pages }) {
     || (route.name === 'information' && foundPage.id === 'information')
   ) ? foundPage : undefined;
   const eurPage = supportsEur(route, selectedPage?.id ?? null);
+  // The default Group EUR view applies only to EUR-capable routes; an explicit choice keeps its old wording elsewhere.
+  const groupEur = chosenGroupEur && (eurPage || eurExplicit);
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
   const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
@@ -901,14 +911,15 @@ function App({ pages }) {
     setNumberPreferences(normalizeNumberPreferences(next));
   }, []);
 
-  // The Group EUR choice is kept for this tab and written into the address of a page that shows EUR.
-  useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
+  // UXF-03: an explicit Group EUR choice is kept for this tab and written into the address of a page that shows EUR.
+  // The default (no saved choice) is Group EUR but writes neither storage nor the address until the reader chooses.
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
     if (!['report', 'home', 'needs', 'area', 'compare'].includes(route.name)) return;
-    const next = addressWithEur(window.location.hash, groupEur && eurPage);
+    const explicitEur = eurExplicit || eurInAddress(window.location.hash);
+    const next = addressWithEur(window.location.hash, groupEur && eurPage && explicitEur);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
-  }, [route, groupEur, eurPage]);
+  }, [route, groupEur, eurPage, eurExplicit]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -916,7 +927,7 @@ function App({ pages }) {
       if (parsed.name === 'skip') return;
       const canonical = canonicalAdminHash(parsed);
       if (canonical) window.history.replaceState(null, '', canonical);
-      if (eurInAddress(window.location.hash) && !seenEntry(window.history)) setGroupEur(true);
+      if (eurInAddress(window.location.hash) && !seenEntry(window.history)) chooseGroupEur(true);
       markEntry(window.history);
       setRoute(parsed);
       setPaletteOpen(false);
@@ -943,7 +954,7 @@ function App({ pages }) {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [reportIds]);
+  }, [reportIds, chooseGroupEur]);
 
   // A direct visit to a legacy admin hash (for example #/admin/settings-admin)
   // resolves through the router and rewrites the address to the canonical route.
@@ -1451,7 +1462,7 @@ function App({ pages }) {
   const PageComponent = selectedPage?.Page;
   const filterBar = showInlineFilter ? (
     <FilterBar
-      groupEur={{ chosen: groupEur, supported: eurPage, onChange: setGroupEur }}
+      groupEur={{ chosen: groupEur, supported: eurPage, onChange: chooseGroupEur }}
       companies={companies}
       error={error}
       view={view}
@@ -1616,7 +1627,7 @@ function App({ pages }) {
                   {!error.requiresSignIn && <> <button type="button" className="text" onClick={loadCompanies}>Retry</button></>}</p>}
                 {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
                   draft={scopeDraft} onDraftChange={updateScopeDraft} meta={filterMeta}
-                  groupEur={{ chosen: groupEur, supported: eurPage, onChange: setGroupEur }} />
+                  groupEur={{ chosen: groupEur, supported: eurPage, onChange: chooseGroupEur }} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}
@@ -1735,7 +1746,7 @@ function App({ pages }) {
             onAmountModeChange={setAmountMode}
             numberPreferences={numberPreferences}
             groupEur={groupEur}
-            onGroupEurChange={setGroupEur} />}
+            onGroupEurChange={chooseGroupEur} />}
 
           {route.name === 'favourites' && (FavouritesPage
             ? <FavouritesPage pages={registered} onNavigate={navigateById}
@@ -1761,13 +1772,13 @@ function App({ pages }) {
             pinnedIds={pinnedIds} onTogglePin={togglePinned} />}
 
           {route.name === 'needs' && <>{filterBar}<NeedsYouPage view={view} onNavigate={navigateById} roles={roles}
-            groupEur={groupEur} onGroupEurChange={setGroupEur} numberPreferences={numberPreferences} /></>}
+            groupEur={groupEur} onGroupEurChange={chooseGroupEur} numberPreferences={numberPreferences} /></>}
 
           {routeArea && <>{filterBar}<AreaPage areaId={routeArea.id} view={view} reports={areaReports}
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
             numberPreferences={numberPreferences} companies={companies ?? undefined}
-            groupEur={groupEur} onGroupEurChange={setGroupEur}
+            groupEur={groupEur} onGroupEurChange={chooseGroupEur}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}
@@ -1805,7 +1816,7 @@ function App({ pages }) {
                 routeTab={route.name === 'report' ? route.tab ?? null : null}
                 routeSlice={route.name === 'report' ? route.slice ?? null : null}
                 onRouteState={route.name === 'report' ? updateReportRoute : undefined}
-                numberPreferences={numberPreferences} groupEur={groupEur} onGroupEurChange={setGroupEur} />
+                numberPreferences={numberPreferences} groupEur={groupEur} onGroupEurChange={chooseGroupEur} />
               : <div className="empty-state panel"><span className="empty-state-icon" aria-hidden="true">⌖</span><strong>Choose a scope to continue</strong><p>Select one or more company codes, or opt in to all companies, then open this report.</p>
                 <button type="button" className="button button-primary" onClick={openScopePopover}>Choose scope</button></div>}
             </ReportTitleLineContext.Provider>

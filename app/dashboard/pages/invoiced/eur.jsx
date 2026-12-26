@@ -190,20 +190,25 @@ function Exports({ view, summary, onRateChanged, onVersionChanged }) {
 
 export default function InvoicedEur({
   view, summary, reload, onReload, rateChanged, onRateChanged, bounds, outsideMessage, slice, preferences,
-  onGroupEurChange, onMonth, onRows, onExports, frame, stale = false, onVersionChanged,
+  onGroupEurChange, onMonth, onRows, onExports, frame, stale = false, onVersionChanged, drill = null,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
   const [selectedRow, setSelectedRow] = useState(null);
   // A version that changed under the page withholds the EUR figures until the report is refreshed.
   const staleVersion = Boolean(stale);
-  const initialData = staleVersion ? null : summary.data;
+  // A Home month drill is held to the version and rate type it was opened from; another one withholds everything
+  // until the reader refreshes, as a version change already does.
+  const drillChanged = Boolean(drill && summary.data && (
+    (Number.isInteger(drill.version) && summary.data.version !== drill.version)
+    || (drill.rateType && summary.data.eur?.rate_type !== drill.rateType)));
+  const initialData = staleVersion || drillChanged ? null : summary.data;
   const months = useEurRead(pinned('monthly', view, initialData), reload);
   const classes = useEurRead(pinned('supplierSpend', view, initialData), reload);
   const partVersionChanged = isEurVersionChanged(months.error) || isEurVersionChanged(classes.error);
   useEffect(() => {
     if (partVersionChanged) onVersionChanged?.();
   }, [partVersionChanged, onVersionChanged]);
-  const versionChanged = staleVersion || partVersionChanged || isEurVersionChanged(summary.error);
+  const versionChanged = staleVersion || partVersionChanged || isEurVersionChanged(summary.error) || drillChanged;
   const data = versionChanged ? null : summary.data;
   const eur = data?.eur;
   useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);

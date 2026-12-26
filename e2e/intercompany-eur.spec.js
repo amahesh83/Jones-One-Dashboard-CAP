@@ -204,3 +204,28 @@ test('without EUR figures the choice is off, and a EUR address shows no other cu
   await expect(page.getByText('No figure is shown in Group EUR.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pairs of companies' })).toHaveCount(0);
 });
+
+test('the pair table is exported in the currency on screen, and a changed version is told', async ({ page }) => {
+  const files = [];
+  let changed = false;
+  await page.route(/\/intercompany\/exportPairs\(/, (route) => {
+    files.push(decodeURIComponent(route.request().url().split('/').pop()));
+    return changed ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'changed' } } })
+      : route.fulfill({ contentType: 'text/csv', body: 'seller,buyer\r\n' });
+  });
+  await open(page);
+  const buttons = page.getByRole('group', { name: 'Export the pairs' });
+  const download = async (name) => (await Promise.all([page.waitForEvent('download'), buttons.getByRole('button', { name }).click()]))[0];
+  expect((await download('Export pairs CSV')).suggestedFilename()).toBe('jod_intercompany-pairs_v1.csv');
+  await choose(page, 'Group EUR');
+  expect((await download('Export pairs Excel')).suggestedFilename()).toBe('jod_intercompany-pairs-eur_v1.xlsx');
+  expect(files[0]).toContain("companies='S001,S002',format='csv',expected_version=1,currency_view='',expected_rate_type=''");
+  expect(files[1]).toContain("format='xlsx',expected_version=1,currency_view='EUR',expected_rate_type='EURX'");
+
+  changed = true;
+  await buttons.getByRole('button', { name: 'Export pairs CSV' }).click();
+  await expect(buttons.getByRole('alert')).toContainText('The data has changed. Refresh.');
+  await buttons.getByRole('button', { name: 'Refresh' }).click();
+  await expect(buttons.getByRole('button', { name: 'Export pairs CSV' })).toBeVisible();
+  await expect(buttons.getByRole('alert')).toHaveCount(0);
+});

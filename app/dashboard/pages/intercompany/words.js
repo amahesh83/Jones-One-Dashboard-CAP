@@ -162,6 +162,12 @@ export function natureOfLine(row) {
   return `${nature}${direction}${row.nature_proposed ? ' (proposed)' : ''}${from}`;
 }
 
+export function exportErrorWords(error) {
+  if (error?.code === 'TotalsDoNotAgree') return 'The totals do not agree with their lines, so no file was made.';
+  const words = errorWords(error);
+  return words === 'Could not load. Try again.' ? 'The file could not be made. Try again.' : words;
+}
+
 export function errorWords(error) {
   const status = error?.status;
   if (status === 401 || error?.requiresSignIn) return 'Sign in again.';

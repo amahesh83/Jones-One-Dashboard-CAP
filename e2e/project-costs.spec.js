@@ -28,9 +28,24 @@ const DETAIL = {
 const line = (item, more = {}) => ({ company_code: 'S001', document_number: '4500000001', item, document_date: '2025-03-10',
   supplier_code: '0000100001', currency: 'EUR', net: '75.00', received: '10.00', invoiced: '5.00', open: '65.00', shared: false,
   deleted: false, ...more });
+const costLine = (wbs, wbsNumber, wbsName, costElement, name, groupCode, groupName, amounts) => ({
+  wbs, wbs_number: wbsNumber, wbs_name: wbsName, cost_element: costElement, name, group_code: groupCode, group_name: groupName,
+  fiscal_year: '2025', ...amounts,
+});
+const LINES = [
+  costLine('00000011', 'AA12.0034.11', 'Made-up civils', '100000', 'Made-up wages', 'LABOUR', 'Made-up labour',
+    { revenue: '0.00', cost: '500.00', requisition: '0.00', purchase_order: '136.00' }),
+  costLine('00000011', 'AA12.0034.11', 'Made-up civils', '500000', 'Made-up works income', '', null,
+    { revenue: '1000.00', cost: '0.00', requisition: '0.00', purchase_order: '0.00' }),
+  costLine('00000011', 'AA12.0034.11', 'Made-up civils', '900000', 'Made-up other', '', null,
+    { revenue: '0.00', cost: '250.00', requisition: '16.00', purchase_order: '0.00' }),
+  costLine('00000012', 'AA12.0034.12', 'Made-up cladding', '100000', 'Made-up wages', 'LABOUR', 'Made-up labour',
+    { revenue: '0.00', cost: '80.00', requisition: '0.00', purchase_order: '0.00' }),
+];
+const lineKeyOf = (row) => `${row.wbs}|${row.cost_element}`;
 
 // Answers as the service does, the version check included. `publish` stands for a newer load being published.
-async function mockProjects(page, { refuse, waiting } = {}) {
+async function mockProjects(page, { refuse, waiting, costLines = LINES } = {}) {
   const calls = [];
   let version = 5;
   await page.route(/\/odata\/v4\/project-costs\//, async (route) => {
@@ -63,6 +78,14 @@ async function mockProjects(page, { refuse, waiting } = {}) {
     }
     if (action === 'project') {
       return route.fulfill({ json: waiting ? { state: 'WAITING', version, published_at: head.published_at } : { ...head, ...DETAIL } });
+    }
+    if (action === 'lines') {
+      const pool = costLines.filter((row) => !body.wbs || row.wbs === body.wbs);
+      const start = body.marker ? pool.findIndex((row) => lineKeyOf(row) === body.marker) + 1 : 0;
+      const rows = pool.slice(start, start + 2);
+      const next = start + rows.length < pool.length ? lineKeyOf(rows.at(-1)) : '';
+      return route.fulfill({ json: { ...head, company_code: 'S001', project: body.project, project_number: 'AA12.0034',
+        project_name: 'Made-up harbour works', wbs: body.wbs || '', total_lines: pool.length, rows, next_marker: next } });
     }
     const second = body.marker === '4500000001|00010';
     return route.fulfill({ json: { state: 'READY', version, published_at: head.published_at, fiscal_year: '2025', total_lines: 2, hidden_lines: 1,
@@ -133,6 +156,29 @@ test('the list, its next page, a project, its cost groups and an element’s ord
   await expect(spoken.filter({ hasText: /purchase_order|cost_year|requisition:/ })).toHaveCount(0);
   await expect(table(page, 'Revenue by cost element')).toContainText('Made-up works income');
 
+  // The loaded year's stored lines are one read behind their own link, paged by the server's marker.
+  await expect(table(page, 'Cost and revenue lines, fiscal year 2025')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show 2025 lines' }).click();
+  const stored = table(page, 'Cost and revenue lines, fiscal year 2025');
+  await expect(stored).toContainText('Made-up labour');
+  await expect(stored).toContainText('100000 Made-up wages');
+  await expect(stored).toContainText('500.00');
+  await expect(stored).toContainText('1,000.00');
+  await expect(report(page).getByText('4 lines in fiscal year 2025.')).toBeVisible();
+  const linesRead = service.calls.filter((call) => call.action === 'lines');
+  expect(linesRead.at(-1).body).toMatchObject({ company: 'S001', project: '00000001', wbs: '', expected_version: 5, marker: '' });
+  await accessible(page);
+  const linesSection = report(page).locator('.project-costs-section').filter({ has: stored });
+  await linesSection.getByRole('button', { name: 'Next page' }).click();
+  await expect(stored).toContainText('AA12.0034.12');
+  await expect(stored).toContainText('16.00');
+  expect(service.calls.filter((call) => call.action === 'lines').at(-1).body.marker).toBe('00000011|500000');
+  await linesSection.getByRole('button', { name: 'First page' }).click();
+  await expect(stored).toContainText('500.00');
+  await page.getByRole('button', { name: 'Hide 2025 lines' }).click();
+  await expect(report(page).getByRole('table', { name: 'Cost and revenue lines, fiscal year 2025' })).toHaveCount(0);
+  expect(linesRead[0].body.marker).toBe('');
+
   await chooseCivils(page);
   const orders = table(page, 'Order lines dated 2025 for this WBS element');
   await expect(orders).toContainText('This element’s part of the line');
@@ -140,6 +186,14 @@ test('the list, its next page, a project, its cost groups and an element’s ord
   await accessible(page);
   await page.getByRole('button', { name: 'Next page' }).click();
   await expect(orders).toContainText('00020');
+  // The lines link follows the chosen WBS element.
+  await page.getByRole('button', { name: 'Show 2025 lines' }).click();
+  const chosenLines = table(page, 'Cost and revenue lines, fiscal year 2025');
+  await expect(chosenLines).toContainText('AA12.0034.11');
+  await expect(report(page).getByText('Fiscal year 2025 lines of WBS element AA12.0034.11 only.')).toBeVisible();
+  expect(service.calls.filter((call) => call.action === 'lines').at(-1).body).toMatchObject({ wbs: '00000011', expected_version: 5 });
+  await accessible(page);
+  await page.getByRole('button', { name: 'Hide 2025 lines' }).click();
   await fitsNarrow(page);
   await accessible(page);
 });
@@ -177,6 +231,16 @@ test('after a newer publication, Refresh reads again without the old version', a
   await expect(table(page, 'Order lines dated 2025 for this WBS element')).toContainText('00010');
   await expect(changed).toHaveCount(0);
   expect(service.calls.filter((call) => call.action === 'orderLines').at(-1).body.expected_version).toBe(8);
+});
+
+test('with no stored lines for the loaded year, the lines panel says so and shows no table', async ({ page }) => {
+  await mockProjects(page, { costLines: [] });
+  await openReport(page);
+  await openHarbour(page);
+  await page.getByRole('button', { name: 'Show 2025 lines' }).click();
+  await expect(report(page).getByText('No stored cost or revenue lines for fiscal year 2025 in your companies.')).toBeVisible();
+  await expect(report(page).getByRole('table', { name: 'Cost and revenue lines, fiscal year 2025' })).toHaveCount(0);
+  await expect(report(page).getByText('0 lines in fiscal year 2025.')).toBeVisible();
 });
 
 test('a project whose stored figures disagree shows none of them', async ({ page }) => {

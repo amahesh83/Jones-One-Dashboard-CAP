@@ -14,6 +14,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
+import { isVersionChangedFailure } from '../../service-state.js';
 import { noStop } from '../../sentence.js';
 import EurChart from './eur-chart.jsx';
 import OrderItems from './items.jsx';
@@ -24,6 +25,8 @@ const DEFINITION = 'The remaining obligation on each purchase order line after r
 const VALUATION = 'The remaining obligation of each purchase order line, floored at zero and then signed for returns, converted to EUR '
   + 'by the server at the rate of the key date. A line without a rate has no EUR amount and is not counted as zero.';
 const ORDER = ['company_code', 'category'];
+const VERSION_MESSAGE = 'The data version changed while this report was loading, paging, or exporting. '
+  + 'Previous figures are withheld. Refresh the report before exporting again.';
 
 export const eurSummaryUrl = (companies) => `${SERVICE}summary(companies=${text(companies)},currency_view='EUR')`;
 
@@ -43,7 +46,7 @@ const SORT = {
   labels: Object.fromEntries(columns().map(({ key, label }) => [key, label])),
 };
 
-function Exports({ companies, data, onRateChanged }) {
+function Exports({ companies, data, onRateChanged, onVersionChanged }) {
   const exporting = useExportRun();
   const [failure, setFailure] = useState('');
   async function download(format) {
@@ -54,7 +57,9 @@ function Exports({ companies, data, onRateChanged }) {
       await save(response, `jod_open-commitment_eur_v${data.version}.${format}`);
     } catch (error) {
       if (isExportBusy(error)) throw error;
+      // Both refusals are a 409, so the rate type is looked for first.
       if (error.code === 'RateTypeChanged') onRateChanged();
+      else if (isVersionChangedFailure(error)) onVersionChanged?.();
       else setFailure(error.message);
     }
   }
@@ -74,11 +79,13 @@ function Exports({ companies, data, onRateChanged }) {
 }
 
 export default function OpenCommitmentEur({
-  companies, covers, summary, onReload, rateChanged, onRateChanged, slice, preferences, onGroupEurChange,
-  onRows, onExports, onPick, focusItems, onAgeGroup, onBack, frame,
+  companies, covers, summary, stale = false, onReload, onVersionChanged, rateChanged, onRateChanged, slice,
+  preferences, onGroupEurChange, onRows, onExports, onPick, focusItems, onAgeGroup, onBack, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
-  const data = summary.data;
+  // A version that changed under the page withholds the EUR figures, tables, companies and export actions
+  // until the report is refreshed. `stale` resets when the index reads the summary again.
+  const data = stale ? null : summary.data;
   const eur = data?.eur;
   const figured = Boolean(eur?.companies?.length);
   const chosen = companies === 'all' ? 'All accessible companies' : companies.split(',').join(', ');
@@ -88,7 +95,10 @@ export default function OpenCommitmentEur({
   // The server's total and companies are not split by this choice, so it cannot narrow them.
   const narrowed = [slice?.company_code, slice?.category].filter(Boolean).join(' · ');
 
-  const status = summary.error ? (eurRefused(summary.error) ? (
+  const status = stale ? (
+    <ReportStatePanel state="error" title="Version changed" reason={VERSION_MESSAGE}
+      onRetry={onReload} retryLabel="Refresh report" />
+  ) : summary.error ? (eurRefused(summary.error) ? (
     <ReportStatePanel state="unsupported" title={eurReason(summary.error)}
       reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
   ) : (
@@ -132,7 +142,10 @@ export default function OpenCommitmentEur({
       paged={paged}
       emptyMessage="No Open Commitment groups match this selection."
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      onError={(failure) => {
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+        else if (isVersionChangedFailure(failure)) onVersionChanged?.();
+      }}
       onShowAllRows={paged ? undefined : onRows}
     />
   ) : null);
@@ -152,7 +165,7 @@ export default function OpenCommitmentEur({
             {data?.key_date && <p>Open amounts as they stand at {datedText(data.key_date)}, converted at the rate of that day. The dashboard date range does not filter them.</p>}
             <p>Applied company scope: <strong>{chosen}</strong></p>
             {narrowed && <p><strong>Only the rows are narrowed to {narrowed}. The total and the companies cover the whole company scope.</strong></p>}
-            <EurSwitch value="eur" available={Boolean(data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
+            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {eur && <EurLabelLine reportId="open-commitment" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}
             {eur?.companies?.length > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}
@@ -179,7 +192,7 @@ export default function OpenCommitmentEur({
             {figured && (
               <EurChart key={`${companies}|${data.version}|${eur.rate_type}`} companies={companies} version={data.version}
                 rateType={eur.rate_type} preferences={preferences} onReload={onReload} onRateChanged={onRateChanged}
-                onPick={onPick} />
+                onVersionChanged={onVersionChanged} onPick={onPick} />
             )}
             {rows(false)}
           </>
@@ -199,7 +212,7 @@ export default function OpenCommitmentEur({
                 onBack={onBack}
                 onRefresh={() => { onBack(); onReload(); }}
                 focusOnOpen={focusItems}
-                eur={{ rateType: eur.rate_type, preferences, onRateChanged }}
+                eur={{ rateType: eur.rate_type, preferences, onRateChanged, onVersionChanged }}
               />
             )}
           </>
@@ -207,7 +220,8 @@ export default function OpenCommitmentEur({
         exports={(
           <>
             {status}
-            {figured && <Exports companies={companies} data={data} onRateChanged={onRateChanged} />}
+            {figured && <Exports companies={companies} data={data} onRateChanged={onRateChanged}
+              onVersionChanged={onVersionChanged} />}
           </>
         )}
         footNote={data

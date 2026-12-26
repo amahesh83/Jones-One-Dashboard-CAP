@@ -119,7 +119,8 @@ test('a company with down payments alone, and no other, has no EUR figure at all
   await expect(report(page)).not.toContainText('0.00 in EUR');
 });
 
-for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the next load'], ['EurHeldBack', 'EUR is held back: a check failed']]) {
+for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the next load'], ['EurHeldBack', 'EUR is held back: a check failed'],
+  ['SourceNotPublished', 'Nothing is published for this selection, so there is no EUR view.']]) {
   test(`${code} shows no figure and leaves a way back to company currency`, async ({ page }) => {
     await serve(page, { refuse: () => ({ status: 424, json: { error: { code, message: reason } } }) });
     await openAll(page);
@@ -129,6 +130,12 @@ for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the ne
     await page.evaluate(() => { globalThis.location.hash = '#/report/paid?currency=EUR'; });
     await expect(report(page)).toContainText('No figure is shown in Group EUR');
     await expect(page.getByText('Paid, group currency EUR')).toHaveCount(0);
+    await expect(report(page)).not.toContainText('could not be loaded');
+    await expect(report(page)).not.toContainText('EUR could not be checked');
+    await expect(report(page).getByRole('alert')).toHaveCount(0);
+    await expect(report(page).getByText(/0\.00/)).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Paid by company and currency' })).toHaveCount(0);
+    await expect(page.getByText('Net Paid withheld', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Show company currency' }).click();
     await expect(page).toHaveURL(/#\/report\/paid$/);
     await expect(page.getByText('Net Paid withheld', { exact: true })).toBeVisible();

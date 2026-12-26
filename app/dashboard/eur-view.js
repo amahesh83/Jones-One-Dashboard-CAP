@@ -10,6 +10,9 @@ export const EUR_SUM_NOTE = 'Simple sum of the companies. Trade between group co
 export const EUR_NOT_AVAILABLE = 'EUR is available after the next load';
 export const EUR_HELD_BACK = 'EUR is held back: a check failed';
 export const EUR_NO_AMOUNTS = 'No amounts in this report';
+// The reports whose figures are counts or days only: in Group EUR they keep the choice on and say there are no
+// amounts, never a fake zero, a rate or an amount in another currency.
+export const EUR_NO_AMOUNT_REPORTS = Object.freeze(['invoice-timing', 'po-counts', 'supplier-po-counts']);
 export const EUR_NO_LINE_RATE = 'No EUR rate';
 
 const TRANSLATION = 'translation date';
@@ -24,6 +27,7 @@ const DATE_RULES = Object.freeze({
   'invoiced-by-company': TRANSLATION,
   'supplier-classes': TRANSLATION,
   'fiscal-trend': TRANSLATION,
+  'incomplete-origin': TRANSLATION,
   paid: TRANSLATION,
   received: 'posting date',
   committed: ORDER,

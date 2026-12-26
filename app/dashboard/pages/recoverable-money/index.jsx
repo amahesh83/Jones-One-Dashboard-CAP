@@ -11,7 +11,8 @@ import { usePinned } from '../../use-pinned.js';
 import styles from './styles.js';
 import {
   CURRENCY_NOTE, NO_EUR_NOTE, POSSIBLE_LABEL, POSSIBLE_NOTE,
-  asOfText, categoryLabel, countLabel, documentsText, failureInfo, postingRange, recoverableAmount, recoverableCount, valueText,
+  asOfText, categoryLabel, countLabel, coverageAsOf, documentsText, failureInfo, postingRange, recoverableAmount,
+  recoverableCount, valueText,
 } from './present.js';
 
 // Recoverable money (owner decision 43): one page listing possible duplicate supplier invoices and possible unused
@@ -268,8 +269,8 @@ function Page({ view, routeTab = null, onRouteState }) {
   const companies = companyScopeText(view.companies);
   const rows = data?.coverage ?? [];
   const asOfValues = [...new Set(rows.map((row) => row.as_of).filter(Boolean))];
-  const asOfDescription = asOfValues.length === 1 ? asOfValues[0] : 'as-of date per coverage row';
-  const asOf = asOfValues.length === 1 ? asOfValues[0] : undefined;
+  const asOf = coverageAsOf(rows);
+  const asOfDate = asOfValues.length === 1 ? asOfValues[0] : undefined;
   const hasVersion = Boolean(data && data.version !== null);
   const hasCandidates = hasVersion
     && (data.totals.length > 0 || data.duplicates.length > 0 || data.credits.length > 0 || data.advances.length > 0);
@@ -280,7 +281,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       <p>{POSSIBLE_NOTE} {CURRENCY_NOTE} {NO_EUR_NOTE}</p>
       <p className="recoverable-money-synthetic">{originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
       <p>Applied company scope: <strong>{companies}</strong></p>
-      <p>As of: {asOfText(asOfDescription === 'as-of date per coverage row' ? null : asOfDescription)} · duplicate window: inclusive {data?.coverage?.[0]?.duplicate_window_days ?? 'unknown'} days between the first and a later document posting date in a candidate group.</p>
+      <p data-as-of={asOf.frame}>{asOf.display} · duplicate window: inclusive {data?.coverage?.[0]?.duplicate_window_days ?? 'unknown'} days between the first and a later document posting date in a candidate group.</p>
       <p>This is an as-of snapshot; the dashboard date range does not filter it. Possible items only: Finance must check every row before trusting it.</p>
       {data && <p className="recoverable-money-version">{data.version === null
         ? 'No row version was returned for this empty company scope; publication state is unknown.'
@@ -294,7 +295,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       <p className="recoverable-money-figure-value">{hasVersion
         ? `${data.duplicates.length} possible duplicate group${data.duplicates.length === 1 ? '' : 's'} · ${data.credits.length} possible credit item${data.credits.length === 1 ? '' : 's'} · ${data.advances.length} possible advance item${data.advances.length === 1 ? '' : 's'} loaded`
         : 'No publication loaded for this selection'}</p>
-      <p className="muted">As of: {asOfText(asOfDescription === 'as-of date per coverage row' ? null : asOfDescription)}</p>
+      <p className="muted">{asOf.display}{data && data.version !== null ? ` · Data version ${data.version}` : ''}</p>
       <p className="muted">Server totals by company, category and document currency; currencies are never added together. Lists show at most the first {PAGE_SIZE} rows returned for each entity. Possible items only — never confirmed duplicates, credits, advances or savings.</p>
     </div>
   );
@@ -308,28 +309,28 @@ function Page({ view, routeTab = null, onRouteState }) {
             <h2 id="recoverable-money-totals-heading">Possible amounts by company, category and currency</h2>
             <p className="recoverable-money-hint">Server-side totals of the listed possible items only. Different currencies and companies are separate and never added together. Rows counted are duplicate candidate groups for possible duplicates and individual items for credits and advances. {POSSIBLE_LABEL}.</p>
             {data.totals.length
-              ? <TotalsTable rows={data.totals} asOf={asOf} />
+              ? <TotalsTable rows={data.totals} asOf={asOfDate} />
               : <Empty title="No possible amounts listed" reason="No possible duplicate invoice, credit or advance total was returned for this selection. Empty rows do not establish zero." />}
           </section>
           <section className="recoverable-money-section" aria-labelledby="recoverable-money-duplicates-heading">
             <h2 id="recoverable-money-duplicates-heading">Possible duplicate supplier invoices</h2>
             <p className="recoverable-money-hint">Same company, supplier, trimmed invoice reference, currency and exact document amount, with posting dates inside the window. Reversal-linked, reference-less, mixed, net-zero and non-positive documents are excluded. {POSSIBLE_LABEL}.</p>
             {data.duplicates.length
-              ? <DuplicatesTable rows={data.duplicates} asOf={asOf} />
+              ? <DuplicatesTable rows={data.duplicates} asOf={asOfDate} />
               : <Empty title="No possible duplicate invoices listed" reason="No candidate group was returned for this selection. Empty rows do not establish zero or that no duplicate exists." />}
           </section>
           <section className="recoverable-money-section" aria-labelledby="recoverable-money-credits-heading">
             <h2 id="recoverable-money-credits-heading">Possible unused supplier credits</h2>
             <p className="recoverable-money-hint">Open normal supplier debit items (not cleared by the as-of date). They may be credit memos, overpayments, returns or adjustments; this list does not identify one. {POSSIBLE_LABEL}.</p>
             {data.credits.length
-              ? <ItemTable rows={data.credits} asOf={asOf} label="Possible credit amount" tableLabel="Possible unused supplier credits table" caption="Open supplier debit items by company, supplier, document, line, posting date and document currency" />
+              ? <ItemTable rows={data.credits} asOf={asOfDate} label="Possible credit amount" tableLabel="Possible unused supplier credits table" caption="Open supplier debit items by company, supplier, document, line, posting date and document currency" />
               : <Empty title="No possible supplier credits listed" reason="No open supplier debit item was returned for this selection. Empty rows do not establish zero." />}
           </section>
           <section className="recoverable-money-section" aria-labelledby="recoverable-money-advances-heading">
             <h2 id="recoverable-money-advances-heading">Possible unused supplier advances</h2>
             <p className="recoverable-money-hint">Open special G/L down-payment items (UMSKZ A on the debit side). Down-payment requests (F) and other special G/L items are excluded. {POSSIBLE_LABEL}.</p>
             {data.advances.length
-              ? <ItemTable rows={data.advances} asOf={asOf} label="Possible advance amount" tableLabel="Possible unused supplier advances table" caption="Open supplier down-payment items by company, supplier, document, line, posting date and document currency" />
+              ? <ItemTable rows={data.advances} asOf={asOfDate} label="Possible advance amount" tableLabel="Possible unused supplier advances table" caption="Open supplier down-payment items by company, supplier, document, line, posting date and document currency" />
               : <Empty title="No possible supplier advances listed" reason="No open supplier down-payment item was returned for this selection. Empty rows do not establish zero." />}
           </section>
         </>
@@ -357,10 +358,10 @@ function Page({ view, routeTab = null, onRouteState }) {
             <p className="recoverable-money-hint">The same loaded rows as Overview, shown here for checking. No browser total is calculated.</p>
             {hasCandidates
               ? <>
-                {data.totals.length > 0 && <TotalsTable rows={data.totals} asOf={asOf} />}
-                {data.duplicates.length > 0 && <DuplicatesTable rows={data.duplicates} asOf={asOf} />}
-                {data.credits.length > 0 && <ItemTable rows={data.credits} asOf={asOf} label="Possible credit amount" tableLabel="Possible unused supplier credits table" caption="Open supplier debit items by company, supplier, document, line, posting date and document currency" />}
-                {data.advances.length > 0 && <ItemTable rows={data.advances} asOf={asOf} label="Possible advance amount" tableLabel="Possible unused supplier advances table" caption="Open supplier down-payment items by company, supplier, document, line, posting date and document currency" />}
+                {data.totals.length > 0 && <TotalsTable rows={data.totals} asOf={asOfDate} />}
+                {data.duplicates.length > 0 && <DuplicatesTable rows={data.duplicates} asOf={asOfDate} />}
+                {data.credits.length > 0 && <ItemTable rows={data.credits} asOf={asOfDate} label="Possible credit amount" tableLabel="Possible unused supplier credits table" caption="Open supplier debit items by company, supplier, document, line, posting date and document currency" />}
+                {data.advances.length > 0 && <ItemTable rows={data.advances} asOf={asOfDate} label="Possible advance amount" tableLabel="Possible unused supplier advances table" caption="Open supplier down-payment items by company, supplier, document, line, posting date and document currency" />}
               </>
               : <Empty title="No possible items listed" reason="Empty rows do not establish zero." />}
           </section>
@@ -392,13 +393,13 @@ function Page({ view, routeTab = null, onRouteState }) {
         calculation={calculationLines(NOTES)}
         definitionDetails={[
           { label: 'Label', text: POSSIBLE_LABEL },
-          { label: 'As of', text: asOfDescription },
+          { label: 'As of', text: asOf.meta },
           { label: 'Currency basis', text: `${CURRENCY_NOTE} ${NO_EUR_NOTE}` },
           { label: 'Data status', text: originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP') },
         ]}
         availableFilters={['company_code']}
         dateSemantics="as-of"
-        asOf={asOfDescription}
+        asOf={asOf.meta}
         companyLabel={companies}
         onOpenCompanyPicker={openScopePicker}
         currencyModes={['DOCUMENT']}

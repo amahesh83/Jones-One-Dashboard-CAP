@@ -39,6 +39,30 @@ export function asOfText(value) {
   return value ? datedText(value) : 'Not available';
 }
 
+// The top as-of line comes from the published Coverage rows and is never guessed. One date for every row is
+// shown once; differing dates (or a row with no date) are listed per company. With no returned date the page
+// says "As of date not available" plainly. `frame` is the value the shell reads from data-as-of.
+export function coverageAsOf(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const dated = list.map((row) => ({
+    company: clean(row?.company_code),
+    date: clean(row?.as_of),
+  }));
+  const dates = [...new Set(dated.map((row) => row.date).filter(Boolean))];
+  if (dates.length === 0) {
+    return { available: false, display: 'As of date not available', frame: 'date not available', meta: 'date not available' };
+  }
+  if (dates.length === 1 && dated.every((row) => row.date === dates[0])) {
+    const text = asOfText(dates[0]);
+    return { available: true, display: `As of ${text}`, frame: text, meta: text };
+  }
+  const perCompany = dated
+    .map((row) => `${row.company || 'Company'} ${row.date ? asOfText(row.date) : 'date not available'}`)
+    .join('; ');
+  const text = `per company: ${perCompany}`;
+  return { available: true, display: `As of ${text}`, frame: text, meta: text };
+}
+
 export function postingRange(first, last) {
   const from = asOfText(first);
   const to = asOfText(last);

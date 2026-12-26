@@ -40,14 +40,23 @@ export async function measureInfo(db: any): Promise<MeasureInfo[]> {
   });
 }
 
-// Decision 10 and plan step 6.12. The EUR view stays off until the evidence and an owner decision are on main.
+// Decisions 37/38 amended decision 10: Group EUR is a server-converted view for the reports that have one;
+// Information shows the current policy text and never claims unverified rates or coverage.
 export const CURRENCY_POLICY = {
-  eur_view_on: false,
+  eur_view_on: true,
   in_force: 'Amounts are shown in the document currency and in the company local currency, side by side. ' +
-    'They are never added across currencies. Each figure says which one it is.',
-  planned: 'A single group view in EUR is planned (step 6.12) and is switched off. It starts only when exchange-rate ' +
-    'evidence and an owner decision lifting decision 10 are recorded. Planned rules: the rate on the posting date for ' +
-    'invoiced, paid and received; on the PO date for committed; the month-end rate on the as-of date for open commitment ' +
-    'and ageing. Each allocated line is converted and rounded half-up to 2 decimals, then summed; at most 0.01 EUR ' +
-    'difference per group; a missing rate stops the view instead of guessing.',
+    'They are never added across currencies. Each figure says which one it is. Where a report has a Group EUR ' +
+    'view, the server converts and adds at the same published version using the rate type chosen in Administration; ' +
+    'the browser never converts or adds across currencies. Reports without an EUR view keep their own currencies.',
+  planned: 'Group EUR is built on the reports that have an EUR view (for example Invoiced, Paid, Committed, ' +
+    'Open Commitment, Commitment Ageing, Received, Payables Ageing, People, Allocation, Intercompany, Fiscal Trend, ' +
+    'Supplier classes, Down Payment Chains and DPC list). The rate type is set by an administrator ' +
+    '(currency.eur_rate_type, default EURX; M and P are also supported). Each report follows its own rate date: ' +
+    'translation date for Invoiced, Paid, Supplier classes, Fiscal Trend and Incomplete Origin; order date for ' +
+    'Committed, Allocation, People and order status; key date for Open Commitment, Commitment Ageing and Payables ' +
+    'Ageing; period end for Down Payment Chains; posting date for Received. Each line is converted and rounded ' +
+    'half-up to 2 decimals, then totalled; a missing rate is shown as missing and incomplete, never zero or guessed; ' +
+    'a failed reconciliation check holds EUR back for that report. Reports without an EUR view (for example ' +
+    'Recoverable Money and Invoiced by company) stay in company or document currency only; count-only reports show no ' +
+    'amounts in Group EUR.',
 };

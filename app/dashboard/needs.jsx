@@ -38,8 +38,9 @@
 //                          buckets (0-30, 31-60, 61-90, 91+); no unsupported route slice is set.
 //   publication-gaps    -> Information (#/information): authorised publication coverage and
 //                          measure metadata; it is not a data report.
-//   projects-margin     -> no project margin report is registered or published, so no action
-//                          is offered and an explanation is shown (never routed to Invoiced).
+//   projects-margin     -> the draft Project margin report is registered, but forecast
+//                          margin is not published, so no forecast action is offered and an
+//                          explanation is shown (never routed to Invoiced).
 // Unknown/unresolved invoice origin is explained separately from a valid No PO direct invoice.
 import { useEffect, useRef, useState } from 'react';
 import { entryFor, pageReadiness } from './registry.js';
@@ -251,9 +252,9 @@ export const ACTION_CATEGORY_DEFS = [
     id: 'projects-margin', label: 'Projects losing margin', detail: 'Forecast down 2+ percentage points',
     icon: 'layers', tone: 3, roles: ['DASH_Analyst'], reportId: null,
     why: 'A project appears when its forecast margin is at least 2 percentage points below its budget margin.',
-    investigate: 'Project forecast and margin measures are not published and no project margin report is registered yet. Use Projects & Margins for the published down payment chain reports.',
-    unavailable: 'Project forecast and margin measures are not published for this scope yet; no project count is shown.',
-    destinationUnavailable: 'No project margin report is registered or published yet, so no report action is offered for this category.',
+    investigate: 'The draft Project margin report is registered and published, but forecast margin is not published yet. Use Projects & Margins for the draft Project margin report and the published down payment chain reports.',
+    unavailable: 'Project forecast margin is not published for this scope yet; no project count is shown. The draft Project margin report is available separately.',
+    destinationUnavailable: 'Project forecast margin is not published yet; the draft Project margin report exists (Project margin (draft)), but no report action is offered for this category.',
   },
   {
     id: 'unresolved-origin', label: 'Unresolved invoice origins', detail: 'Check the source document',

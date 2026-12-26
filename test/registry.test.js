@@ -111,6 +111,56 @@ test('Fiscal Trend declares its shipped CSV/XLSX exports truthfully', () => {
   assert.doesNotMatch(entry.pagingSort, /no export control/);
 });
 
+test('registry notes state current capabilities and keep only true limitations', () => {
+  const registrySource = readFileSync(new URL('../app/dashboard/registry.js', import.meta.url), 'utf8');
+  assert.match(registrySource, /currency_view=EUR and the administrator rate type/);
+  assert.doesNotMatch(registrySource, /no reporting-currency contract|Group EUR\s*\n\/\/ is never a mode/);
+
+  const withGroupEur = [
+    'invoiced', 'paid', 'invoice-timing', 'payables-ageing', 'committed', 'commitment-ageing', 'open-commitment',
+    'received', 'po-counts', 'po-overview', 'people', 'down-payment-summary', 'dpc-chain-list', 'project-costs',
+    'supplier-classes', 'supplier-po-counts', 'fiscal-trend', 'allocation',
+  ];
+  for (const id of withGroupEur) {
+    assert.doesNotMatch(entryFor(id).coverage, /no Group EUR/i, `${id}: stale no Group EUR claim`);
+  }
+  for (const id of ['invoiced', 'committed', 'open-commitment', 'po-overview', 'po-counts', 'down-payment-summary', 'dpc-chain-list', 'allocation']) {
+    assert.doesNotMatch(entryFor(id).coverage, /deep links not bound/, `${id}: deep links are bound`);
+  }
+  for (const id of ['paid', 'payables-ageing', 'people']) {
+    assert.match(entryFor(id).coverage, /route tab deep links (?:are bound|is bound)/, `${id}: tab binding stated`);
+  }
+  for (const id of ['supplier-classes', 'supplier-po-counts', 'invoiced-by-company']) {
+    assert.doesNotMatch(entryFor(id).coverage, /not wrapped in ReportFrame/, `${id}: page uses ReportFrame`);
+    assert.match(entryFor(id).coverage, /inside ReportFrame|Inside ReportFrame/, `${id}: ReportFrame stated`);
+  }
+  assert.match(entryFor('supplier-classes').pagingSort, /loaded-row search/);
+  assert.doesNotMatch(entryFor('supplier-classes').pagingSort, /No paging or text search/);
+  assert.match(entryFor('supplier-po-counts').pagingSort, /\$top=1000/);
+  assert.doesNotMatch(entryFor('supplier-po-counts').pagingSort, /\$top=200/);
+  assert.match(entryFor('people').pagingSort, /server paging and sort/);
+  assert.doesNotMatch(entryFor('people').pagingSort, /read-all loop/);
+
+  const snapshots = entryFor('snapshots');
+  assert.match(snapshots.coverage, /rollbackMeasure and republishMeasure/);
+  assert.match(snapshots.pagingSort, /rollback and republish/);
+  assert.doesNotMatch(snapshots.coverage, /rollback UI absent|does not call it|blocked, do not touch/);
+
+  const projectCosts = entryFor('project-costs');
+  assert.deepEqual(projectCosts.currencyModes, []);
+  assert.match(projectCosts.coverage, /not a DOCUMENT\/LOCAL currency mode/);
+  assert.match(projectCosts.coverage, /WBS\/element\/year aggregates, not individual postings/);
+
+  const information = entryFor('information');
+  assert.match(information.coverage, /current EUR view policy/);
+  assert.doesNotMatch(information.coverage, /EUR view off/);
+
+  // Honest limitations stay explicit where the capability really is absent.
+  assert.match(entryFor('recoverable-money').coverage, /Group EUR not built/);
+  assert.match(entryFor('invoiced-by-company').coverage, /Group EUR is not exposed on this page/);
+  assert.match(entryFor('po-overview').coverage, /ageing line detail in Group EUR is blocked/);
+});
+
 test('every area is a real id in AREAS, and admin/reference pages have no area', () => {
   const areaIds = new Set(AREAS.map((area) => area.id));
   for (const entry of entries) {

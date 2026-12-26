@@ -9,7 +9,7 @@ import { relationFor } from './loader.ts';
 import { selectRows } from './sql.ts';
 
 export const CHECKS: { table: string; client: string; needed: boolean }[] = [
-  ...['CABN', 'AUSP', 'KNA1', 'SKAT', 'TCURR', 'TCURV'].map((table) => ({ table, client: 'MANDT', needed: true })),
+  ...['CABN', 'AUSP', 'KNA1', 'SKAT', 'TCURR', 'TCURV', 'PROJ', 'PRPS', 'RPSCO', 'SETHEADER', 'SETHEADERT', 'SETNODE', 'SETLEAF', 'CSKU'].map((table) => ({ table, client: 'MANDT', needed: true })),
   { table: 'USR21', client: 'MANDT', needed: false },
   { table: 'ADR6', client: 'CLIENT', needed: false },
 ];

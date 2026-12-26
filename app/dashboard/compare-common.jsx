@@ -191,11 +191,13 @@ export function readinessLabel(data) {
   return summaryReadinessText(data);
 }
 
-export function ScopeBand({ companies, groups, selectedCurrency, view, onOpenHelp, onOpenCoverage }) {
+export function ScopeBand({ companies, groups, selectedCurrency, view, eur = false, onOpenHelp, onOpenCoverage }) {
   const count = Array.isArray(companies) ? companies.length : 0;
   const single = count === 1 ? companies[0] : null;
   let desc;
-  if (single) desc = `${single.code} · ${single.currency || 'currency unavailable'}`;
+  if (eur) {
+    desc = single ? `${single.code} · Group currency EUR` : `${count} companies · Group currency EUR · one scale`;
+  } else if (single) desc = `${single.code} · ${single.currency || 'currency unavailable'}`;
   else if (groups.length === 1 && groups[0].currency !== 'UNSPECIFIED') desc = `${groups[0].currency} · same currency`;
   else if (groups.length > 1) desc = `${groups.length} currencies · amounts kept separate`;
   else desc = 'No company selected';
@@ -208,10 +210,12 @@ export function ScopeBand({ companies, groups, selectedCurrency, view, onOpenHel
           <Icon name="bank" />
           <strong>{desc}</strong>
         </button>
-        <span className="jo-scopeband-meta">Company code currency · Period {period}</span>
+        <span className="jo-scopeband-meta">{eur ? 'Group currency EUR' : 'Company code currency'} · Period {period}</span>
       </div>
       <div className="jo-scopeband-side">
-        <span className="jo-scopeband-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined.</span>
+        <span className="jo-scopeband-note">{eur
+          ? 'Converted and totalled by the server at the administrator’s rate type. The browser never converts or adds amounts.'
+          : 'Company code currencies stay separate; amounts are never converted or combined across currencies.'}</span>
         <button type="button" className="jo-scopeband-btn" onClick={onOpenHelp}>
           <Icon name="info" /> Currency help
         </button>

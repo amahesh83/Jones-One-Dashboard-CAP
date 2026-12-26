@@ -70,6 +70,15 @@ export const REPORT_NOTES = {
       asOf: 'The as-of date and age basis are shown exactly as published on each coverage and group row; neither is defaulted or inferred. When no age basis is published the page shows Finance basis decision pending.',
     },
   },
+  'recoverable-money': {
+    definition: 'Possible duplicate supplier invoices and unused supplier credits and advances, listed for Finance to check; document currency only, indicative and not certified to SAP.',
+    calculation: {
+      valuation: 'Possible duplicate invoice groups compare normal vendor items per accounting document in document currency; possible credits and advances are open debit items with exact amounts. Server totals stay separate by company, category and currency and are never added across currencies or companies.',
+      exclusions: 'Reversal-linked documents, blank invoice references, mixed supplier or currency documents, net-zero or non-positive documents, cleared items, down-payment requests and other special G/L items are excluded and counted in coverage. Items without a supplier are excluded and counted. These are possible items only; nothing is confirmed.',
+      dateRule: 'As-of snapshot: vendor items and accounting documents posted on or before the as-of date; open means not cleared on or before it. A duplicate group needs posting dates within the inclusive window of the group\'s first document',
+      asOf: 'As-of date is shown from the published coverage rows and is never defaulted by the page. The dashboard date range is not applied.',
+    },
+  },
   committed: {
     definition: 'The signed value of purchase order and scheduling agreement lines for the selected purchase order dates, with returns reducing the total and currencies kept separate.',
     calculation: {

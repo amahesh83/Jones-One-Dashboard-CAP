@@ -39,8 +39,8 @@ function entityName(entity) {
 }
 
 // A summary is a function read: summary(companies='...',date_from=...,date_to=...).
-// Only a complete date pair is added; Group EUR and reporting currency have no
-// parameter here.
+// Only a complete date pair is added; this helper adds no currency parameter
+// (a report with a Group EUR view passes currency_view on its own read).
 export function summaryUrl(service, view) {
   if (!view || typeof view.companies !== 'string' || view.companies === '') {
     throw new TypeError('A company scope is required for a summary read');

@@ -287,7 +287,7 @@ function AppliedScope({ view, data }) {
           {view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected'}
         </p>
       )}
-      <p className={`${PREFIX}-scope-group`}>Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+      <p className={`${PREFIX}-scope-group`}>This page shows company and document currency only. Group EUR is converted by the server on the reports that have it; amounts are never converted or combined in the browser.</p>
     </section>
   );
 }
@@ -446,8 +446,8 @@ function Page({ view, routeTab = null, onRouteState }) {
             caption="Exact invoiced amounts and line counts by company, basis, currency and source, for the selected basis and currency" />
           {showEurNote && (
             <p role="note" className={`${PREFIX}-eur-note`}>
-              EUR group view: Coming later. There is no group total in EUR or any other currency;
-              each basis and currency stays separate.
+              Group EUR is converted by the server on the reports that have it; this page shows company and document
+              currency only, and each basis and currency stays separate.
             </p>
           )}
           {needle && combo.rows.length === 0 && (
@@ -523,7 +523,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         {combo.rows.length} company/source row{combo.rows.length === 1 ? '' : 's'} returned in this basis and currency.
         PO and No PO origins stay separate; no company or cross-currency total is shown.
       </p>
-      <p className="muted">Group EUR unavailable; currencies are never converted or combined.</p>
+      <p className="muted">Company and document currency only on this page; Group EUR is converted by the server where a report has it. Currencies are never converted or combined in the browser.</p>
     </div>
   ) : null;
 

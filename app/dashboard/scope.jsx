@@ -454,6 +454,7 @@ function companySummary(view) {
 // the draft and return focus to the trigger.
 function FilterDialog({
   id, companies, error, draft, draftTouched = false, onDraftChange, onApply, onRetry, meta, onClose, initialFocus,
+  groupEur = null,
 }) {
   const dialogRef = useRef(null);
   const searchRef = useRef(null);
@@ -468,6 +469,7 @@ function FilterDialog({
   const applyReasonId = useId();
   const context = meta?.context ?? 'general';
   const allowDocument = context === 'report' && (meta?.currencyModes ?? []).includes('DOCUMENT');
+  const groupSupported = Boolean(groupEur?.supported);
   const chosen = draft.chosen ?? [];
   const all = Boolean(draft.all);
   const from = draft.from ?? '';
@@ -475,7 +477,8 @@ function FilterDialog({
   const period = ['All dates', 'FY2025', 'Custom'].includes(draft.period)
     ? draft.period
     : periodPresetOf(from, to);
-  const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
+  const currency = draft.currency === 'group-eur' && groupSupported ? 'group-eur'
+    : draft.currency === 'document' && allowDocument ? 'document' : 'company';
   const dateError = period === 'Custom' ? dateRangeError(from, to) : '';
   const shownError = dateError || formError;
   const list = Array.isArray(companies) ? companies : [];
@@ -543,6 +546,7 @@ function FilterDialog({
     }
     setFormError('');
     onApply?.(next);
+    if (groupSupported) groupEur?.onChange?.(currency === 'group-eur');
   }
 
   return (
@@ -648,9 +652,11 @@ function FilterDialog({
                     checked={currency === 'company'} onChange={() => update({ currency: 'company' })} />
                   <span>Company currency</span>
                 </label>
-                <label className="scope-option currency-unavailable">
-                  <input type="radio" name="filter-currency" value="group-eur" disabled
-                    aria-describedby={groupReasonId} />
+                <label className={`scope-option${groupSupported ? '' : ' currency-unavailable'}`}>
+                  <input type="radio" name="filter-currency" value="group-eur" checked={currency === 'group-eur'}
+                    disabled={!groupSupported}
+                    aria-describedby={groupSupported ? undefined : groupReasonId}
+                    onChange={() => update({ currency: 'group-eur' })} />
                   <span>Group EUR</span>
                 </label>
                 {allowDocument && (
@@ -662,10 +668,14 @@ function FilterDialog({
                 )}
               </div>
               <p id={groupReasonId} className="filter-hint currency-reason">
-                Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.
+                {groupSupported
+                  ? 'Group EUR is converted and totalled by the server at the administrator’s rate type.'
+                  : 'Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.'}
               </p>
               <p className="filter-hint">
-                Currency is a view choice, not a conversion. No amounts are converted or summed in the browser.
+                {groupSupported
+                  ? 'Group EUR amounts are converted and totalled by the server; the browser never converts or adds amounts.'
+                  : 'Currency is a view choice, not a conversion. No amounts are converted or summed in the browser.'}
               </p>
             </fieldset>
           </div>
@@ -721,12 +731,16 @@ export function FilterBar({
 
   // The palette's "Choose report scope" action opens this same compact dialog
   // on Home, where there is no top-bar scope trigger to compete with the bar.
+  const draftForView = (source, previous = previousCompanies) => {
+    const next = scopeDraftFromView(source, previous);
+    return groupEur?.supported && groupEur?.chosen ? { ...next, currency: 'group-eur' } : next;
+  };
   useEffect(() => {
     if (!openSignal) return;
     openerRef.current = editRef.current;
     setDialogFocus('company');
     if (!dialogOpen) {
-      const next = scopeDraftFromView(view, previousCompanies);
+      const next = draftForView(view);
       setDialogDraft(next);
       setDialogTouched(false);
       if (controlled) onDraftChange?.(next);
@@ -738,7 +752,7 @@ export function FilterBar({
     openerRef.current = event?.currentTarget ?? openerRef.current;
     if (!dialogOpen) {
       // Opening always starts from the applied state, never a stale draft.
-      const next = scopeDraftFromView(view, previousCompanies);
+      const next = draftForView(view);
       setDialogDraft(next);
       setDialogTouched(false);
       if (controlled) onDraftChange?.(next);
@@ -756,7 +770,7 @@ export function FilterBar({
   function closeDialog() {
     setDialogOpen(false);
     setDialogTouched(false);
-    const reset = scopeDraftFromView(view, previousCompanies);
+    const reset = draftForView(view);
     if (controlled) onDraftChange?.(reset);
     else setDialogDraft(reset);
     requestAnimationFrame(() => openerRef.current?.focus());
@@ -764,6 +778,7 @@ export function FilterBar({
 
   function handleApply(next) {
     const nextDraft = scopeDraftFromView(next);
+    if (groupEur?.supported && groupEur?.chosen) nextDraft.currency = 'group-eur';
     setDialogOpen(false);
     setDialogTouched(false);
     if (controlled) onDraftChange?.(nextDraft);
@@ -783,6 +798,7 @@ export function FilterBar({
       onApply={handleApply}
       onRetry={onRetry}
       meta={meta}
+      groupEur={groupEur}
       onClose={closeDialog}
       initialFocus={dialogFocus}
     />

@@ -16,7 +16,7 @@ import {
 } from './compare-model.js';
 import { useOverviewData } from './compare-data.js';
 import {
-  FinancialsPanel, PerformancePanel, SelectionScopeBand, SingleCompanyDetail,
+  CompareEurFinancials, FinancialsPanel, PerformancePanel, SelectionScopeBand, SingleCompanyDetail,
 } from './compare-panels.jsx';
 import { CompareCoverageSummary } from './compare-company-first.jsx';
 import { failureMessageFor } from './service-state.js';
@@ -178,8 +178,9 @@ function OrderVolumeSection({
 export default function CompareCompaniesPage({
   view, onNavigate, filterBar, onOpenScope, onSelectCompany, onBack,
   amountMode, onAmountModeChange, numberPreferences = savedNumberFormat(),
+  groupEur = false, onGroupEurChange,
 }) {
-  const data = useOverviewData(view);
+  const data = useOverviewData(view, { eur: groupEur });
   const prefs = useMemo(() => compareNumberPreferences(numberPreferences), [numberPreferences]);
   const [currency, setCurrency] = useState('');
   const [localExact, setLocalExact] = useState(() => prefs.display !== 'compact');
@@ -195,7 +196,7 @@ export default function CompareCompaniesPage({
   const [coverageFocus, setCoverageFocus] = useState(undefined);
   const [drawerCompany, setDrawerCompany] = useState(null);
 
-  const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
+  const scopeIdentity = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}|${groupEur ? 'EUR' : 'company'}`;
   useEffect(() => {
     // A scope change or revoked selection closes dialogs/drawers so no values
     // from the previous scope can sit under new labels.
@@ -306,6 +307,8 @@ export default function CompareCompaniesPage({
           selectedCurrency={selectedCurrency}
           view={view}
           companyList={data.companies}
+          eur={groupEur}
+          onGroupEurChange={onGroupEurChange}
           onOpenHelp={() => setCurrencyHelpOpen(true)}
           onOpenCoverage={() => setCoverageFocus(null)}
         />
@@ -351,6 +354,8 @@ export default function CompareCompaniesPage({
                   numberPreferences={prefs}
                   sectionLabel="Performance"
                   panelId="performance"
+                  eur={groupEur}
+                  eurMixed={data.eurMixed}
                   onOpen={onOpen}
                   onOpenScope={openScope}
                   onOpenCompany={setDrawerCompany}
@@ -361,7 +366,9 @@ export default function CompareCompaniesPage({
                   rows={performance.rows}
                   limit={0}
                   heading="Performance"
-                  subtitle="Company performance across currencies · denominators and basis shown per company · PO + Invoiced coverage only"
+                  subtitle={groupEur
+                    ? 'Company performance in group currency EUR · denominators and basis shown per company · PO + Invoiced coverage only'
+                    : 'Company performance across currencies · denominators and basis shown per company · PO + Invoiced coverage only'}
                   showCompareAll={false}
                   examineAll
                   showColumnControls
@@ -381,37 +388,57 @@ export default function CompareCompaniesPage({
                 onRefresh={data.refresh}
                 prefs={prefs}
               />
-              <FinancialsPanel
-                view={view}
-                companies={companies}
-                groups={groups}
-                heading="Financials"
-                currency={selectedCurrency}
-                onCurrencyChange={setCurrency}
-                states={states}
-                poState={data.poCompanies}
-                exact={exact}
-                display={display}
-                numberPreferences={prefs}
-                onExactChange={setExact}
-                onOpen={onOpen}
-                onOpenCompany={setDrawerCompany}
-                onOpenScope={openScope}
-                onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
-                onOpenCurrencyHelp={() => setCurrencyHelpOpen(true)}
-                onRefresh={data.refresh}
-                invoicedState={data.invoiced}
-                narrow={data.supplierRange}
-                narrowSuggestion={null}
-                onNarrow={data.narrowSupplier}
-                onClearNarrow={data.clearSupplierNarrow}
-                variant="compare"
-                singleCompany={singleCompany}
-              />
-              <p className="jo-meta">
-                Rates use each company’s own denominator; percentages are never averaged across companies. Illustration
-                thresholds ({THRESHOLDS.overduePct}% overdue, {THRESHOLDS.directPct}% direct invoices, {THRESHOLDS.marginPp} pp
-                margin decline) are not approved policy. No amount is converted or combined across currencies.
+              {groupEur ? (
+                <CompareEurFinancials
+                  view={view}
+                  companies={companies}
+                  states={states}
+                  poState={data.poCompanies}
+                  exact={exact}
+                  display={display}
+                  numberPreferences={prefs}
+                  onExactChange={setExact}
+                  onOpenCompany={setDrawerCompany}
+                  onOpenScope={openScope}
+                  onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                  onOpenCurrencyHelp={() => setCurrencyHelpOpen(true)}
+                  onRefresh={data.refresh}
+                  eurMixed={data.eurMixed}
+                  eurRefreshed={data.eurRefreshed}
+                  singleCompany={singleCompany}
+                />
+              ) : (
+                <FinancialsPanel
+                  view={view}
+                  companies={companies}
+                  groups={groups}
+                  heading="Financials"
+                  currency={selectedCurrency}
+                  onCurrencyChange={setCurrency}
+                  states={states}
+                  poState={data.poCompanies}
+                  exact={exact}
+                  display={display}
+                  numberPreferences={prefs}
+                  onExactChange={setExact}
+                  onOpen={onOpen}
+                  onOpenCompany={setDrawerCompany}
+                  onOpenScope={openScope}
+                  onOpenCoverage={(code) => setCoverageFocus(code ?? null)}
+                  onOpenCurrencyHelp={() => setCurrencyHelpOpen(true)}
+                  onRefresh={data.refresh}
+                  invoicedState={data.invoiced}
+                  narrow={data.supplierRange}
+                  narrowSuggestion={null}
+                  onNarrow={data.narrowSupplier}
+                  onClearNarrow={data.clearSupplierNarrow}
+                  variant="compare"
+                  singleCompany={singleCompany}
+                />
+              )}
+              <p className="jo-meta">{groupEur
+                ? 'Group currency EUR: figures are converted and totalled by the server at the administrator’s rate type; the browser never converts or adds amounts. Rates use each company’s own denominator; percentages are never averaged across companies.'
+                : `Rates use each company’s own denominator; percentages are never averaged across companies. Illustration thresholds (${THRESHOLDS.overduePct}% overdue, ${THRESHOLDS.directPct}% direct invoices, ${THRESHOLDS.marginPp} pp margin decline) are not approved policy. No amount is converted or combined across currencies.`}
               </p>
             </>
           )}
@@ -421,6 +448,7 @@ export default function CompareCompaniesPage({
         {thresholdsOpen && <ThresholdsDialog onClose={() => setThresholdsOpen(false)} />}
         {currencyHelpOpen && (
           <CurrencyHelpDialog
+            eur={groupEur}
             onClose={() => setCurrencyHelpOpen(false)}
             onOpenCoverage={() => { setCurrencyHelpOpen(false); setCoverageFocus(null); }}
           />
@@ -443,6 +471,8 @@ export default function CompareCompaniesPage({
             states={states}
             poCompanies={data.poCompanies}
             numberPreferences={prefs}
+            eur={groupEur}
+            eurMixed={data.eurMixed}
             onClose={() => setDrawerCompany(null)}
             onSelectCompany={handleSelectCompany}
             onOpenScope={openScope}

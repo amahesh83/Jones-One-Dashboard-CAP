@@ -425,6 +425,23 @@ say yes. A "no" for `USR21` or `ADR6` does not stop the load: creator e-mail add
 Then one canary load of one company (inline execution), then the full load. Line text is read from `BSEG` itself, so
 `BSEG_TEXT` has no source relation of its own.
 
+## Recoverable money (owner decision 43, 2026-12-26)
+
+Rules are in `docs/measures/recoverable-money.md`. No new SAP read was made for this slice; these are the existing
+repository fields and recorded evidence, reused as they are.
+
+| Table-field | Source and evidence | Proves | Use in the measure |
+|---|---|---|---|
+| `BKPF` key, `BUDAT`, `STBLG` | TST 300 (`docs/field-evidence.md:49`) | exists | Header join, posting date, reversal link exclusion |
+| `BKPF-XBLNR` | Catalog, planner version 5, 2026-12-24 (`docs/field-evidence.md:407`) | exists (metadata catalog; uniqueness not evidenced) | Possible duplicate invoice reference; blank is excluded and counted |
+| `BSIK` / `BSAK` keys, `SHKZG`, `UMSKZ`, `WAERS` | TST 300 (`docs/field-evidence.md:51`); `SHKZG` S/H meaning recorded for `RSEG` (`:45`) and used with the same payable convention as Payables ageing; `UMSKZ` A down payment / F down-payment request (`:65`) | exists; code meanings as recorded | Open/cleared split, sign, special G/L advance rule, document currency |
+| `BSIK` / `BSAK-LIFNR`, `BUZEI` | Existing RAW load (`db/raw.cds`, `load/plan.ts`); key fields recorded in the old TST DD03L record (`docs/field-evidence.md:51,71`) | existing loaded field; not newly read from SAP | Supplier id and line key; no supplier name stored |
+| `BSIK` / `BSAK-WRBTR` | TST 300 (`docs/field-evidence.md:52`) | exists | Exact document-currency amount |
+| `BSIK` / `BSAK-AUGDT` | Old TST DD03L record (`docs/field-evidence.md:71,218-220`) | exists only; clearing meaning not certified | Open when blank or after the as-of date, following Payables ageing |
+| `TCURX-CURRDEC` | TST 300; QAS 300 (`docs/field-evidence.md:57`) | exists | Currency decimal places |
+| `BKPF-BLDAT` | Recalled only (`docs/field-evidence.md:412`) | not used | Supplier invoice date not used because evidence is only recalled |
+| `ZFBDT`, `ZTERM`, `ZLSPR` | Exist in SAP/pilot copy but not in RAW (`docs/field-evidence.md:354`) | not loaded | Not used; no due-date or payment-block claim |
+
 ## Project cost load, planner version 6 (2026-12-25)
 
 This change did not read SAP. "Reported" means: named by a read-only SAP check reported to the builder on 25 December

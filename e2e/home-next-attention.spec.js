@@ -126,6 +126,7 @@ async function serve(page, options = {}) {
   await page.route(/\/odata\/v4\/incomplete-origin\//, (route) => {
     const url = decodeURIComponent(route.request().url());
     if (url.includes('/Groups?')) return route.fulfill({ json: { value: options.needs ?? [] } });
+    if (url.includes('/GroupsEur?')) return route.fulfill({ json: { value: options.needsEur ?? [] } });
     return route.fulfill({ json: { value: [{
       version: 1, company_code: 'T001', basis: 'LOCAL', currency: 'DKK',
       expected_origins: 'PO,NON_PO', source_rows: 2, source_total_text: '2',

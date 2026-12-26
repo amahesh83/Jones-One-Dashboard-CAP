@@ -19,7 +19,7 @@ export const HOME_FIGURES = Object.freeze([
     url: 'odata/v4/committed/summary',
   },
   {
-    key: 'open', label: 'Open Commitment', report: 'open-commitment', periodic: false, dates: 'No date range applies',
+    key: 'open', label: 'Open Commitment', report: 'open-commitment', periodic: false, dates: 'Key date',
     url: 'odata/v4/open-commitment/summary',
   },
 ]);
@@ -61,6 +61,7 @@ export function figureView(state, codes, eur = false) {
     reporting: total - missing.length,
     missing,
     version: data?.version ?? null,
+    keyDate: data?.key_date ?? null,
     coveredFrom: data?.covered_from ?? null,
     coveredTo: data?.covered_to ?? null,
   };

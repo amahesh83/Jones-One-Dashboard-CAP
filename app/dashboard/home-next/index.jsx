@@ -134,7 +134,7 @@ function FigureBody({ figure, result, retry, ...amountProps }) {
   }
   if (kind === 'several') {
     const { currencies } = result;
-    // Group EUR is off, so the text does not send anyone there.
+    // Different company currencies are never added. Group EUR is its own server view, not a sum made here.
     return (
       <p className="hn-text">
         {currencies === 1 ? '1 currency. No total for several companies yet' : `${currencies} currencies. Different currencies are not added`}
@@ -203,7 +203,7 @@ const AGEING = Object.freeze({ url: 'odata/v4/commitment-ageing/summary', period
 
 function Loaded({
   view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies,
-  needs, pins, eur, order, hidden, homeCompany,
+  needs, pins, eur, order, hidden, homeCompany, onEurRateType,
 }) {
   const [coverage, setCoverage] = useState(false);
   const history = useCompanyHistory(view, onChooseCompanies);
@@ -237,11 +237,14 @@ function Loaded({
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   const answered = HOME_FIGURES.map((figure) => {
     const [state, retry] = reads[figure.key];
-    return { figure, state, retry, result: figureView(state, chosen, eur), when: figure.periodic ? period : figure.dates };
+    const result = figureView(state, chosen, eur);
+    return { figure, state, retry, result, when: whenText(figure, result, period) };
   });
   // Figures at two rate types are never shown together: all are read again, once by itself, then by the reader.
   const types = new Set(answered.flatMap(({ result }) => (result.kind === 'eur' ? [result.eur.rate_type] : [])));
   if (eur && ageState.data?.eur?.rate_type) types.add(ageState.data.eur.rate_type);
+  const soleType = eur && types.size === 1 ? [...types][0] : null;
+  useEffect(() => { onEurRateType?.(soleType); }, [soleType, onEurRateType]);
   const mixed = types.size > 1;
   const [refreshed, setRefreshed] = useState(false);
   const triedFor = useRef(null);
@@ -338,10 +341,21 @@ function Loaded({
   );
 }
 
+// The Open Commitment card shows the server's own key date and version, never a guessed date.
+function whenText(figure, result, period) {
+  if (figure.periodic) return period;
+  if (figure.key !== 'open') return figure.dates;
+  if (result.kind === 'loading') return 'Key date: loading';
+  if (!result.keyDate) return 'Key date not available';
+  const version = Number.isInteger(result.version) ? `, version ${result.version}` : '';
+  return `Key date ${datedText(result.keyDate)}${version}`;
+}
+
 export function HomeNextPage({
   view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onChooseCompanies,
   amountMode, onAmountModeChange, chartMode, onChartModeChange, numberPreferences, needs, pins = [], groupEur = false,
 }) {
+  const [eurRateType, setEurRateType] = useState(null);
   const origin = useDataOrigin(...MEASURES);
   const [keys] = useState(() => {
     const host = currentHostName();
@@ -393,7 +407,7 @@ export function HomeNextPage({
       <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
         onChooseCompanies={onChooseCompanies} needs={needs} pins={pins} eur={groupEur}
-        order={layout.order} hidden={layout.hidden} homeCompany={homeCompany} />
+        order={layout.order} hidden={layout.hidden} homeCompany={homeCompany} onEurRateType={setEurRateType} />
     );
   }
   return (
@@ -411,6 +425,9 @@ export function HomeNextPage({
             <h1>{one ? one.name || one.code : 'Home'}</h1>
             <p>{groupEur ? [one?.code, 'Group currency EUR'].filter(Boolean).join(', ')
               : one ? [one.code, one.currency].filter(Boolean).join(', ') : 'Company currency, no conversion'}</p>
+            {groupEur && eurRateType && (
+              <p className="eur-label">{`EUR, rate type ${eurRateType}, set by the administrator setting currency.eur_rate_type`}</p>
+            )}
           </div>
           {!denied && filterBar}
         </header>

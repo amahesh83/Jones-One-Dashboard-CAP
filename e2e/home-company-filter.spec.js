@@ -1,6 +1,12 @@
 // The quick Home company choice in the shared Companies filter dialog (new Home). Made-up data only.
 import { expect, test } from '@playwright/test';
 
+// These tests exercise explicit Company currency; save that explicit choice ('0') before the app loads.
+// The fresh-browser Group EUR default is covered by home-next-default-eur.spec.js.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { globalThis.sessionStorage.setItem('jod-group-eur', '0'); });
+});
+
 const COMPANIES = [
   { code: 'T001', name: 'Test Company One', currency: 'DKK' },
   { code: 'T002', name: 'Test Company Two', currency: 'DKK' },

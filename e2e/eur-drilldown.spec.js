@@ -3,6 +3,12 @@
 import { expect, test } from '@playwright/test';
 import axe from 'axe-core';
 
+// These tests exercise explicit Company currency; save that explicit choice ('0') before the app loads.
+// The fresh-browser Group EUR default is covered by home-next-default-eur.spec.js.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => { globalThis.sessionStorage.setItem('jod-group-eur', '0'); });
+});
+
 const cell = (state, total, lines, missing = 0) => ({ state, total, lines, lines_without_rate: missing });
 const eurBlock = (rateType, dateRule) => ({
   rate_type: rateType, date_rule: dateRule, posting_date_lines: 0, oldest_rate: '2025-02-01', used_types: [], from_eur: [],

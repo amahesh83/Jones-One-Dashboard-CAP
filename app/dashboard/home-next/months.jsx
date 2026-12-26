@@ -1,5 +1,6 @@
 // One company month by month: Invoiced, Paid and Committed.
 import { invoicedDrillHash, monthLabel } from '../home-company-first.js';
+import { invoicedMonthDrillHash } from './drill.js';
 import { moneyText } from './money.js';
 import { isShort, readSeries } from './trend.jsx';
 import { chartView } from './trend-model.js';
@@ -13,6 +14,19 @@ export function Months({ series, company, canGoBack, onBack, preferences, wholeM
     [company.code], { [company.code]: company.currency }, null, eur) : null;
   const months = view?.kind === 'months' ? view : null;
   const columns = months ? shown.filter((item) => months.keys.includes(item.key)) : [];
+  // A Group EUR month links at the same rate type and version as the figure above, or is not a link at all.
+  const invoicedItem = eur ? shown.find((item) => item.key === 'invoiced') : null;
+  const invoicedFigure = invoicedItem?.figure?.kind === 'eur' ? invoicedItem.figure : null;
+  const monthHref = (month, values) => {
+    if (!values.invoiced) return null;
+    if (eur) {
+      return invoicedFigure ? invoicedMonthDrillHash({
+        company: company.code, month, eur: true,
+        rateType: invoicedFigure.eur?.rate_type, version: invoicedFigure.version,
+      }) : null;
+    }
+    return invoicedDrillHash({ company: company.code, month, basis: 'LOCAL', currency: months.currency });
+  };
   const money = (total) => moneyText({ total, currency: months.currency }, preferences, 'exact');
   // The last line is the server's total for the period, the one the figure above shows; nothing is added here.
   const totalOf = (item) => {
@@ -50,18 +64,17 @@ export function Months({ series, company, canGoBack, onBack, preferences, wholeM
               </tr>
             </thead>
             <tbody>
-              {months.months.map(({ month, values }) => (
-                <tr key={month}>
-                  <th scope="row">
-                    {eur || !values.invoiced ? monthLabel(month) : (
-                      <a href={invoicedDrillHash({ company: company.code, month, basis: 'LOCAL', currency: months.currency })}>
-                        {monthLabel(month)}
-                      </a>
-                    )}
-                  </th>
-                  {columns.map((item) => <td key={item.key}>{values[item.key] ? written(values[item.key]) : 'No amount'}</td>)}
-                </tr>
-              ))}
+              {months.months.map(({ month, values }) => {
+                const href = monthHref(month, values);
+                return (
+                  <tr key={month}>
+                    <th scope="row">
+                      {href ? <a href={href}>{monthLabel(month)}</a> : monthLabel(month)}
+                    </th>
+                    {columns.map((item) => <td key={item.key}>{values[item.key] ? written(values[item.key]) : 'No amount'}</td>)}
+                  </tr>
+                );
+              })}
             </tbody>
             <tfoot>
               <tr>

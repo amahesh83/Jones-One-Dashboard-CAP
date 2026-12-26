@@ -43,6 +43,7 @@ import {
   basisLabel,
   cardEffectiveDates,
   cardValueState,
+  eurSliceExpectation,
   lineColumnsForBasis,
   linesSortFor,
   monthLabel,
@@ -918,6 +919,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
   const [run, setRun] = useState(0);
   const [tab, setTab] = useState(() => routeTabOf(routeTab) ?? 'overview');
   const [slice, setSlice] = useState(() => sliceFromRoute(routeSlice));
+  // A Home Group EUR month drill carries the rate type and version it came from; any other view keeps working as before.
+  const [eurDrill, setEurDrill] = useState(() => eurSliceExpectation(routeSlice));
   const [supplierRange, setSupplierRange] = useState(null);
   const [selectedRow, setSelectedRow] = useState(null);
   const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
@@ -932,17 +935,30 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
   const accessibleTotal = useAccessibleTotal(view.companies);
   const [linesCount, setLinesCount] = useInvoicedLineCount();
   const summaryRequest = useRef(null);
+  // Never silently fall back to company currency for a Home EUR month drill, even before the shell choice catches up.
+  const eurView = groupEur || Boolean(eurDrill);
+  useEffect(() => {
+    if (eurDrill && !groupEur) onGroupEurChange?.(true);
+  }, [eurDrill, groupEur, onGroupEurChange]);
   // Group EUR can be chosen only when the server has it, so company currency asks too.
   const [eurReload, setEurReload] = useState(0);
   const [eurChangedAt, setEurChangedAt] = useState(null);
   const [rateChanged, setRateChanged] = useState(false);
-  const eurUrl = groupEur ? eurSummaryUrl(view) : eurProbeUrl(view);
+  const eurUrl = eurView ? eurSummaryUrl(view) : eurProbeUrl(view);
   const eurAsked = `${eurReload} ${eurUrl}`;
   const eurSummary = useEurRead(eurUrl, eurReload);
   const eurStale = eurChangedAt === eurAsked;
   function refreshEur() {
     setRateChanged(false);
     setEurReload((n) => n + 1);
+  }
+  // Refreshing a Home drill accepts the latest live version rather than keeping the link's version pin.
+  function reloadEur() {
+    if (eurDrill) {
+      setEurDrill(null);
+      updateRoute(tab, slice);
+    }
+    refreshEur();
   }
   function rateTypeChanged() {
     setRateChanged(true);
@@ -970,6 +986,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
     lastRouteRef.current = { tab: nextTab, slice: nextRouteSlice };
     setTab(nextTab ?? 'overview');
     setSlice(sliceFromRoute(nextRouteSlice));
+    setEurDrill(eurSliceExpectation(nextRouteSlice));
     setSelectedRow(null);
   }, [routeTab, routeSlice]);
 
@@ -997,9 +1014,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
   }
   useEffect(() => {
     // In Group EUR nothing in company currency is read or shown.
-    if (!groupEur) load();
+    if (!eurView) load();
     return () => summaryRequest.current?.abort();
-  }, [groupEur]);
+  }, [eurView]);
 
   function updateRoute(nextTab, nextSlice) {
     const normalizedTab = routeTabOf(nextTab);
@@ -1146,7 +1163,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
         </span>
       )}
       {slice?.bucket && (
-        <span className="invoiced-slice-note">{groupEur
+        <span className="invoiced-slice-note">{eurView
           ? 'Supplier class is not a field of the lines, so rows are not filtered by class.'
           : 'Rows are filtered on the server by company and currency. Supplier class is not a Lines field, so rows are not filtered by class.'}</span>
       )}
@@ -1409,7 +1426,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
     { key: 'invoice-timing', label: 'Invoice Timing', href: '#/report/invoice-timing' },
   ];
 
-  if (groupEur) {
+  if (eurView) {
     // Basis and currency belong to company and document currency; the other parts of a slice still apply.
     const eurChips = sliceChips.filter((chip) => ['company_code', 'origin'].includes(chip.key));
     return (
@@ -1418,7 +1435,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
         summary={eurSummary}
         reload={eurReload}
         stale={eurStale}
-        onReload={refreshEur}
+        drill={eurDrill}
+        onReload={reloadEur}
         onVersionChanged={() => setEurChangedAt(eurAsked)}
         rateChanged={rateChanged}
         onRateChanged={rateTypeChanged}

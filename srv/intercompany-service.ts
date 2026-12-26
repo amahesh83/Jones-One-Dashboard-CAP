@@ -2,12 +2,16 @@
 // stored lines of the companies the person holds, and each column of a pair they see must agree with its stored row,
 // or nothing is shown.
 import cds from '@sap/cds';
+import { settingDef } from './admin-settings-registry.ts';
+import { settingValue } from './admin-settings.ts';
 import { recordQuery } from './audit.ts';
 import { checkStillAllowed, exportSheet, noStore, type OwnSheet } from './export.ts';
 import { addTo } from './group.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
 import { pairSheet } from './intercompany-export.ts';
 import { eurView, type EurView } from './intercompany-service-eur.ts';
+import { MIGRATION_SETTING } from './intercompany-build.ts';
+import { migrationListVersion } from './intercompany-list-store.ts';
 import { partnerList, partnerListVersion } from './intercompany-partner-list.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
@@ -176,6 +180,10 @@ async function overview(db: any, held: string[], data: any) {
     state: 'READY', ...head,
     account_list_changed: (build?.account_list_version ?? '') !== listVersion(await accountList(db)),
     partner_list_changed: (build?.partner_list_version ?? '') !== partnerListVersion(await partnerList(db)),
+    migration_list_version: build?.migration_list_version ?? null,
+    // A report built before the version was recorded used the default list.
+    migration_list_changed: (build?.migration_list_version ?? migrationListVersion(settingDef(MIGRATION_SETTING)!.default as string[]))
+      !== migrationListVersion(await settingValue(db, MIGRATION_SETTING) as string[]),
     outside: grouped(taken, { currency: 'currency_code' }, 'amount', 'currency_code', text), // invoices, company currency
     account_groups_set: Boolean(build?.account_groups_set),
     companies: live.published,

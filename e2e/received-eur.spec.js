@@ -152,3 +152,27 @@ test('a rate type changed by the administrator reloads the page at the new one a
   await expect(page.getByRole('status').filter({ hasText: /rate type.*M/i }).first()).toBeVisible();
   expect(asked[0]).toContain("companies='all',format='csv',expected_version=3,expected_rate_type='EURX'");
 });
+
+test('a refused EUR export with version changed withholds the figures and refreshes', async ({ page }) => {
+  await serve(page);
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(page.getByText('Received, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  let refuse = true;
+  await page.route('**/odata/v4/received/exportLinesEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.fulfill({ status: 200, contentType: 'text/csv', body: 'synthetic' })));
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(report(page).getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(page.getByText('Received, group currency EUR')).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Received in EUR by company' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('4,321.00');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Received, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Received in EUR by company' })).toBeVisible();
+});

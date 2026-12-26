@@ -100,7 +100,7 @@ test('Received lists exact synthetic event rows, pins later pages and exports th
   const panel = page.getByRole('region', { name: 'Received report' });
   await expect(panel.getByText('Applied scope: S001 · posting date 1 Jan 2025 to 31 Jan 2025')).toBeVisible();
   await expect(panel.getByText('Data version 7')).toBeVisible();
-  await expect(panel.getByText(/valued at the current purchase order price/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/valued at the current purchase order price/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

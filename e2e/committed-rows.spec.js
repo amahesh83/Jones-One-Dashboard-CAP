@@ -108,7 +108,7 @@ test('Committed shows exact signed rows by inclusive PO document date and versio
   const mock = await mockCommitted(page); await openCommitted(page);
   const panel = page.getByRole('region', { name: 'Committed report' });
   await expect(panel.getByText('Synthetic calculation · Finance approval pending · not reconciled to SAP')).toBeVisible();
-  await expect(panel.getByText(/selected purchase order dates, with returns reducing the total and currencies kept separate/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/selected purchase order dates, with returns reducing the total and currencies kept separate/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText(/^PO document date, including both boundary dates; the range does not filter posting date/)).toBeVisible();

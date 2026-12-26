@@ -396,15 +396,27 @@ async function makeExport(db: any, user: any, data: any, entityName: string, ser
   // Every cell is a string: an unknown value is a blank cell, an amount carries its currency's places, and an
   // amount that has a value but no currency stops the export rather than showing a bare number.
   const shown = (value: unknown) => (value == null ? '' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value));
+  // A plain decimal's column scale fixes how many places the file shows, so that a database answering `25` and one
+  // answering `25.0` write the same cell. A value with more places is never rounded or cut.
+  const plainDecimal = (value: unknown, element: any): string => {
+    const text = shown(value);
+    const scale = Number.isInteger(element?.scale) ? element.scale : 0;
+    if (scale <= 0 || !/^-?\d+(?:\.\d+)?$/.test(text)) return text;
+    const dot = text.indexOf('.');
+    const places = dot === -1 ? 0 : text.length - dot - 1;
+    return places < scale ? `${text}${dot === -1 ? '.' : ''}${'0'.repeat(scale - places)}` : text;
+  };
   const cellsOf = (row: any) => {
     if (periodColumn && (typeof row[periodColumn] !== 'string' || !PERIOD.test(row[periodColumn]))) {
       throw new Error(`${periodColumn} contains a value that is not YYYY-MM`);
     }
     const cells: Record<string, string> = { company_name: names.get(row.company_code) ?? '' };
     for (const name of wanted) {
-      const currencyColumn = entity.elements[name]['@jod.currency'];
+      const element = entity.elements[name];
+      const currencyColumn = element['@jod.currency'];
       if (!currencyColumn || row[name] == null) {
-        cells[name] = shown(row[name]);
+        const plain = element['@jod.number'] && /^cds\.(Decimal|DecimalFloat|Double)$/.test(element.type);
+        cells[name] = plain ? plainDecimal(row[name], element) : shown(row[name]);
       } else if (!/^[A-Z]{3,5}$/.test(String(row[currencyColumn] ?? ''))) {
         // Before anything is written: a value that is no currency code would be rounded and shown as money.
         throw new Error(`${name} has a value but no currency code on a row of ${entityName}`);

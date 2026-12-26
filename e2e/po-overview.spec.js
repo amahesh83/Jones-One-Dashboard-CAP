@@ -125,7 +125,7 @@ test('PO Overview keeps exact service groups separate, scoped, and accessible on
   await page.setViewportSize({ width: 390, height: 844 });
   await openOverview(page); await openDetails(page);
   const panel = page.getByRole('region', { name: 'PO Overview' });
-  await expect(panel.getByText(/Purchase-order counts, open commitment, commitment ageing and lifecycle statuses/)).toBeVisible();
+  await expect(page.locator('.report-title-definition')).toHaveText(/Purchase-order counts, open commitment, commitment ageing and lifecycle statuses/);
   await expect(panel.getByText('How is this calculated?')).toHaveCount(1);
   await panel.getByText('How is this calculated?').click();
   await expect(panel.getByText('Valuation', { exact: true })).toBeVisible();

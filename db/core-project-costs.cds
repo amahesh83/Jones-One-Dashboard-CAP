@@ -28,6 +28,7 @@ entity ProjectCostTotals {
   key project             : String(8);
   key wbs                 : String(8);
       project_id          : String(24);
+      project_number      : String(30); // as SAP shows it, when its coding mask is known
       project_name        : String(40);
       wbs_id              : String(24);
       wbs_name            : String(40);
@@ -37,6 +38,10 @@ entity ProjectCostTotals {
       cost_year           : Decimal(28, 6) not null;
       requisition         : Decimal(28, 6) not null;
       purchase_order      : Decimal(28, 6) not null;
+      margin              : Decimal(28, 6) not null; // revenue less cost
+      margin_year         : Decimal(28, 6) not null;
+      margin_percent      : Decimal(28, 1); // empty when revenue is zero or less
+      margin_percent_year : Decimal(28, 1);
 }
 
 // Each cost element a company's lines use: its name and its cost group. `group_code` is empty when the element is in no

@@ -41,7 +41,7 @@ export const REPORT_DEFINITIONS = {
   'open-commitment': 'The remaining obligation on each purchase order line after received and invoiced progress, with returns negative and currencies kept separate.',
   committed: 'The signed value of purchase order and scheduling agreement lines for the selected purchase order dates, with returns reducing the total and currencies kept separate.',
   'commitment-ageing': 'Open commitment aged by whole days since the purchase order document date, grouped by bucket with document and local currencies kept separate.',
-  people: 'PR and PO documents created in the selected period, grouped by technical, business and unclassified creator; business figures are a floor and amounts stay in document currency.',
+  people: 'PR and PO documents counted separately on the published document-date basis (not a creation date), grouped by company, document kind, creator classification and document currency; business classification figures are a floor and amounts stay in the document currency.',
   invoiced: 'Supplier invoices signed and net of tax, with credit memos and linked reversals netted, by posting date; PO and non-PO origins stay separate.',
   paid: 'Supplier cash payments from cleared payment documents, with reversals on their own dates; non-cash, unclassified and down-payment amounts stay separate.',
   intercompany: 'What the companies of the group booked as bought from and sold to one another, pair by pair; not certified to SAP.',

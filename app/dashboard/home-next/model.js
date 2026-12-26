@@ -1,6 +1,6 @@
 // What each of the four figures on the new Home may show. Pure, so Node tests can read it. It never converts
 // or adds amounts: a figure over several companies comes from the server or is not shown.
-import { compareDescThenCode, isUnpublishedError } from '../compare-model.js';
+import { compareDescThenCode, exactBarWidth, formatRatioDisplay, isUnpublishedError, parseExact } from '../compare-model.js';
 import { EUR_HELD_BACK, EUR_NOT_AVAILABLE } from '../eur-view.js';
 
 const EUR_REFUSED = Object.freeze({ EurNotAvailable: EUR_NOT_AVAILABLE, EurHeldBack: EUR_HELD_BACK });
@@ -94,6 +94,29 @@ export function figureView(state, codes, eur = false) {
 
 // Companies without an amount come last: no amounts in the period, then no invoices, then not published.
 const RANK = { amounts: 0, loading: 1, error: 1, stale: 1, 'no-amounts': 2, 'no-invoices': 3, unpublished: 4 };
+
+// A company's share of a server total, as an exact ratio text. Null when an amount is missing or the total is
+// zero or negative: a share is never invented.
+export function shareRatio(value, total) {
+  const top = parseExact(value);
+  const bottom = parseExact(total);
+  if (!top || !bottom || bottom.negative || bottom.magnitude === 0n) return null;
+  const scale = Math.max(top.scale, bottom.scale);
+  const numerator = top.magnitude * 10n ** BigInt(scale - top.scale);
+  const denominator = bottom.magnitude * 10n ** BigInt(scale - bottom.scale);
+  const fourths = (numerator * 10000n + denominator / 2n) / denominator;
+  const sign = top.negative && fourths !== 0n ? '-' : '';
+  return `${sign}${fourths / 10000n}.${String(fourths % 10000n).padStart(4, '0')}`;
+}
+
+// Share text in the user's number format, and a bar width that never draws a negative share to the right.
+export function shareOf(value, total, preferences) {
+  const ratio = shareRatio(value, total);
+  if (!ratio) return null;
+  const text = formatRatioDisplay(ratio, preferences);
+  if (!text) return null;
+  return { ratio, text, width: ratio.startsWith('-') ? '0.00' : exactBarWidth(value, total) };
+}
 
 // Group currency EUR: every amount compares, highest first. A company with lines without a rate is not ranked among
 // the complete ones.

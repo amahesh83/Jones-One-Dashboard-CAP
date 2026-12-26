@@ -1,3 +1,4 @@
+/* global document */
 // The new Home in group currency EUR (decision 37). The answers are made up and shaped as the four services give them:
 // the server alone converts and adds.
 import { expect, test } from '@playwright/test';
@@ -151,6 +152,7 @@ const ranked = () => ({
 test('the trend and the companies are in EUR; an incomplete month or company is said and not ranked', async ({ page }) => {
   await serve(page, { invoiced: ranked });
   await serveMonths(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
   await currency(page).getByRole('button', { name: 'Group EUR' }).click();
   const trend = home(page).getByRole('region', { name: 'Monthly trend' });
@@ -159,15 +161,69 @@ test('the trend and the companies are in EUR; an incomplete month or company is 
   // March is the larger amount, but it is not complete.
   await expect(trend.getByText(/^Highest: February 2025/)).toBeVisible();
   await expect(trend.getByRole('button', { name: 'Apr 2025: incomplete invoiced, incomplete paid' })).toBeVisible();
-  const rows = home(page).getByRole('region', { name: 'Companies' }).locator('tbody tr');
+  const table = home(page).getByRole('region', { name: 'Companies' });
+  const rows = table.locator('tbody tr');
   // T002 has the larger converted part and still comes after the complete company.
   await expect(rows.first()).toHaveAttribute('data-company', 'T001');
   await expect(rows.nth(1)).toContainText('Incomplete');
   await expect(rows.nth(1)).toContainText('Not converted: NOK 900.00 (1 line)');
   await expect(rows.first()).not.toContainText('DKK');
+  await expect(table.getByRole('columnheader', { name: 'Share of Invoiced' })).toBeVisible();
+  // The overall Invoiced figure is incomplete, so no share and no 100% last line are invented.
+  await expect(table.locator('tbody .hn-share-wrap')).toHaveCount(0);
+  const footer = table.locator('tfoot');
+  await expect(footer).toContainText('All 2 companies in EUR');
+  await expect(footer).toContainText('Incomplete');
+  await expect(footer).not.toContainText('100.0%');
   await page.addScriptTag({ content: axe.source });
   const violations = await home(page).evaluate(async (element) => (await element.ownerDocument.defaultView.axe.run(element)).violations.map((v) => v.id));
   expect(violations).toEqual([]);
+});
+
+test('the companies table in EUR shows shares from server totals and an all-companies last line; the share hides on a small screen', async ({ page }) => {
+  const complete = (version, total, a, b) => ({
+    readiness: 'ready', version, covered_from: '2025-01-01', covered_to: '2025-12-31', not_published: [], totals: [], down_payments_only: [],
+    eur: {
+      rate_type: 'EURX', ...cell('ready', total, 4), used_types: [], from_eur: [], not_converted: [],
+      companies: [{ company_code: 'T001', ...cell('ready', a, 2) }, { company_code: 'T002', ...cell('ready', b, 2) }],
+    },
+  });
+  await serve(page, {
+    invoiced: () => complete(41, '400.00', '100.00', '300.00'),
+    paid: () => complete(42, '200.00', '50.00', '150.00'),
+    committed: () => complete(43, '100.00', '40.00', '60.00'),
+    open: () => complete(44, '80.00', '30.00', '50.00'),
+  });
+  await serveMonths(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  await currency(page).getByRole('button', { name: 'Group EUR' }).click();
+  const table = home(page).getByRole('region', { name: 'Companies' });
+  const rows = table.locator('tbody tr');
+  await expect(table.getByRole('columnheader', { name: 'Share of Invoiced' })).toBeVisible();
+  await expect(rows.first()).toHaveAttribute('data-company', 'T002');
+  await expect(rows.first()).toContainText('75.0%');
+  await expect(rows.nth(1)).toContainText('25.0%');
+  await expect(rows.first().locator('.hn-share-track i')).toHaveAttribute('style', /width: 75/);
+  const footer = table.locator('tfoot');
+  await expect(footer).toContainText('All 2 companies in EUR');
+  await expect(footer).toContainText('400.00');
+  await expect(footer).toContainText('200.00');
+  await expect(footer).toContainText('100.00');
+  await expect(footer).toContainText('80.00');
+  await expect(footer).toContainText('100.0%');
+  // 768: the table stays, without its share column, and the page does not scroll sideways.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(table.getByRole('columnheader', { name: 'Share of Invoiced' })).toBeHidden();
+  await expect(table.locator('tbody .hn-share-wrap').first()).toBeHidden();
+  await expect(footer).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
+  // 390: cards and a total card, still without the share column or sideways scrolling.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(rows.first()).toBeVisible();
+  await expect(table.locator('tbody .hn-share-wrap').first()).toBeHidden();
+  await expect(footer).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test('one company month by month in EUR reads Incomplete, never zero', async ({ page }) => {

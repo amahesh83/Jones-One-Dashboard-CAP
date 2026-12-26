@@ -50,6 +50,12 @@ ${eurPartStyles}
 .hn-table thead th { font-weight: 600; }
 .hn-table thead small { display: block; color: var(--jo-sub); font-weight: 400; font-size: .76rem; }
 .hn-table tbody tr { height: 60px; }
+.hn-table tfoot :is(th, td) { border-top: 2px solid var(--jo-line); border-bottom: 0; font-weight: 700; }
+.hn-share-col { width: 13%; }
+.hn-share-wrap { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100%; white-space: nowrap; }
+.hn-share-track { display: inline-block; width: 42px; height: 6px; border-radius: 3px; background: var(--jo-mist); overflow: hidden; }
+.hn-share-track i { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--jo-blue); }
+.hn-share-value { font-variant-numeric: tabular-nums; }
 .hn-column { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: right; cursor: pointer; }
 .hn-column:hover { text-decoration: underline; }
 .hn-company { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: var(--jo-ink); font: inherit; text-align: left; cursor: pointer; }
@@ -59,6 +65,8 @@ ${eurPartStyles}
 .hn-table .hn-wait { margin-left: auto; }
 .hn-companies .hn-text { margin-top: 10px; }
 @media (pointer: coarse) { .hn-column, .hn-company, .hn-sort select { min-height: 44px; } }
+/* A tablet table has no room for the share column; on a phone the share stays out of the cards too. */
+@container (max-width: 1000px) { .hn-table .hn-share-col { display: none; } }
 /* A phone shows one card for each company; the Sort list is then the only way to sort. */
 @container (max-width: 700px) {
   .hn-table, .hn-table tbody, .hn-table tbody tr, .hn-table tbody :is(th, td) { display: block; width: auto; }
@@ -70,6 +78,11 @@ ${eurPartStyles}
   .hn-table tbody td { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; }
   .hn-table tbody td::before { content: attr(data-label); color: var(--jo-sub); }
   .hn-table tbody th { padding: 2px 0 6px; border: 0; }
+  .hn-table tfoot { display: block; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--jo-line); border-radius: 12px; background: var(--jo-mist); }
+  .hn-table tfoot tr { display: block; }
+  .hn-table tfoot th { display: block; width: auto; padding: 0 0 6px; border: 0; text-align: left; }
+  .hn-table tfoot td { display: flex; justify-content: space-between; gap: 12px; width: auto; padding: 4px 0; border: 0; text-align: right; }
+  .hn-table tfoot td::before { content: attr(data-label); color: var(--jo-sub); font-weight: 400; }
 }
 .hn-currencies { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .hn-currencies button { min-height: 32px; padding: 2px 10px; border: 1px solid var(--jo-line); border-radius: 9px; background: var(--jo-paper); color: var(--jo-ink); font: inherit; cursor: pointer; }

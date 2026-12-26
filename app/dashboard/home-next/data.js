@@ -5,17 +5,17 @@ import { dated, text } from '../api.js';
 import { read } from '../compare-data.js';
 import { isVersionError } from '../compare-model.js';
 
-export function measureUrl(figure, view) {
+export function measureUrl(figure, view, eur = false) {
   if (!view?.companies) return null;
-  return `${figure.url}(companies=${text(view.companies)}${figure.periodic ? dated(view) : ''})`;
+  return `${figure.url}(companies=${text(view.companies)}${figure.periodic ? dated(view) : ''}${eur ? ",currency_view='EUR'" : ''})`;
 }
 
 const LOADING = { loading: true, data: null, error: null };
 
 // `view` is part of the key on purpose: applying the same choice again reads again, so withdrawn access never
 // leaves earlier figures on screen.
-export function useMeasure(figure, view) {
-  const url = measureUrl(figure, view);
+export function useMeasure(figure, view, eur = false) {
+  const url = measureUrl(figure, view, eur);
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState({ view: null, url: null, attempt: 0, state: LOADING });
   useEffect(() => {

@@ -175,6 +175,43 @@ test('a euro line that does not show its own amount holds EUR back at staging', 
   assert.deepEqual([state.state, state.reason], ['failed', 'check E1']);
 });
 
+test('the amounts taken out are in EUR from their document amounts, checked at staging, and a missing rate is told', async () => {
+  // A load is staged once, so the damaged case has its own database.
+  const built = async () => {
+    const db = await database();
+    await db.run(cds.ql.UPDATE('jod.raw.LFA1').set({ VBUND: 'SS0001' }).where({ LIFNR: 'OTHER1' }));
+    // A yen invoice of the same outside supplier: there is no yen rate.
+    await db.run(INSERT.into('jod.raw.BKPF').entries({ load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000007',
+      GJAHR: '2025', BLART: 'KR', BUDAT: '20250113', WAERS: 'JPY', AWTYP: 'BKPF', WWERT: '20250113' }));
+    await db.run(INSERT.into('jod.raw.BSIK').entries({ load_id, source: 'synthetic', MANDT: M, BUKRS: 'BB01', BELNR: '1900000007',
+      GJAHR: '2025', BUZEI: '001', BSCHL: '31', SHKZG: 'H', WRBTR: '50.00', DMBTR: '30.00', WAERS: 'JPY', LIFNR: 'OTHER1' }));
+    await replacePartnerList(db, 'admin', 'side,number,company,state\nSUPPLIER,OTHER1,,OUTSIDE');
+    await buildIntercompany(db, load_id);
+    return db;
+  };
+  const staged = async (db) => {
+    const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }));
+    const { version } = await stageIntercompany(db, load_id, intercompanyTotals(lines.map((line) => ({ ...line, currency: line.currency_code }))));
+    const [status] = await db.run(SELECT.from('jod.mart.EurStatus').where({ measure: 'intercompany', version, rate_type: 'EURX' }));
+    return status;
+  };
+  const db = await built();
+  const taken = await db.run(SELECT.from('jod.core.IntercompanyExcluded').where({ load_id, reason: 'OUTSIDE_BY_LIST' }));
+  const of = (number) => taken.find((row) => row.document_number === number);
+  // 7.00 pounds at 1.2, not the books amount of 8.00.
+  const pounds = of('1900000003');
+  assert.deepEqual([pounds.document_currency, Number(pounds.document_amount), Number(pounds.amount), Number(pounds.eur_eurx), pounds.eur_date],
+    ['GBP', 7, 8, 8.4, '2025-01-12']);
+  const yen = of('1900000007');
+  assert.deepEqual([Number(yen.document_amount), yen.eur_eurx, Boolean(yen.eur_eurx_reason)], [5000, null, true]);
+
+  assert.notEqual((await staged(db)).state, 'failed');
+  const damaged = await built();
+  await damaged.run(cds.ql.UPDATE('jod.core.IntercompanyExcluded').set({ eur_eurx: '9.60' }).where({ load_id, document_number: '1900000003' }));
+  const status = await staged(damaged);
+  assert.deepEqual([status.state, status.reason], ['failed', 'check E4']);
+});
+
 test('the group partner list is read by the build: a number is kept without a company, or taken out with its amount told', async () => {
   const of = (db, entity) => db.run(SELECT.from(`jod.core.${entity}`).where({ load_id }));
   // An outside supplier that carries a group company's trading partner.

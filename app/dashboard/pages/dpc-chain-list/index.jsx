@@ -5,7 +5,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { RowPartPager, useRowPart } from '../../row-parts.jsx';
-import { ReportNumber } from '../../report-values.jsx';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 import { parseSlice, routeTabToHashPart, serializeSlice } from '../../report-slice.js';
 import {
   classifyServiceFailure, failureMessageFor, isUnpublishedFailure, isVersionChangedFailure,
@@ -23,6 +23,9 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText, listText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { isExportBusy } from '../../export-limits.js';
+import ChainListEur, { eurTotalsUrl } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 
 const SERVICE = 'odata/v4/down-payment-chains/';
 const DPC_CHAIN_LIST_NOTES = notesFor('dpc-chain-list');
@@ -348,7 +351,7 @@ function groupSliceToRoute(slice) {
   return serializeSlice({ company: slice.company_code, currency: slice.currency }) || null;
 }
 
-function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
+function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('down-payment-chains');
   const [data, setData] = useState(null);
   const [failure, setFailure] = useState(null);
@@ -365,6 +368,13 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
   const generationRef = useRef(0);
   const sort = parseSortValue(sortChoice, SORT_OPTIONS, DEFAULT_SORT);
   const sortKey = sortValue(sort.field, sort.direction);
+  const preferences = useReportNumberPreferences();
+  // Group EUR can be chosen only when the server has it, so document currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurRead = useEurRead(eurTotalsUrl(view), eurReload);
+  // Nothing published for the selection is said as such, not as a failed check.
+  const eurTotals = eurRead.error?.code === 'SourceNotPublished' ? { ...eurRead, error: EUR_NOTHING_PUBLISHED } : eurRead;
 
   useEffect(() => {
     const next = routeTabOf(routeTab);
@@ -391,6 +401,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
     const controller = new AbortController();
     controllerRef.current = controller;
     setData(null); setFailure(null); setIdentity(null); setLoadingMore(false);
+    // In Group EUR nothing in document currency is read or shown.
+    if (groupEur) return undefined;
     readPage(view.companies, 0, null, controller.signal, slice, sort).then((result) => {
       if (controller.signal.aborted) return;
       setIdentity(identityProblems(result.rows));
@@ -405,7 +417,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       controller.abort();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [view, reload, slice, sortKey]);
+  }, [view, reload, slice, sortKey, groupEur]);
 
   // A conflict or an unpublished source withdraws the loaded rows and the exports. Any other export failure keeps
   // the rows that were loaded from this version, so a failed download cannot hide a valid list.
@@ -621,7 +633,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       <p className="muted">
         {searchActive ? `of ${data.rows.length} loaded chain rows matching the search` : 'published chain rows loaded in this version; not a total'}
       </p>
-      <p className="muted">Certified figures stay with each chain row. Certified this period and Certified running total are separate; Group EUR unavailable.</p>
+      <p className="muted">Certified figures stay with each chain row. Certified this period and Certified running total are separate.</p>
     </div>
   ) : null;
 
@@ -641,9 +653,36 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
       : []),
   ];
 
+  if (groupEur) {
+    return (
+      <ChainListEur
+        view={view}
+        totals={eurTotals}
+        reload={eurReload}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        onExports={() => changeTab('exports')}
+        frame={{
+          ariaLabel: 'Down Payment Chain List', reportTitle: 'Down Payment Chain List', pinned, onTogglePin: togglePinned,
+          backLabel: 'Projects & Margins', backHref: '#/area/projects', eyebrow: 'Projects & subcontracts / report',
+          availableFilters: ['company_code'], dateSemantics: 'none', periodLabel: 'Dates not applied',
+          companyLabel: companyScopeText(view.companies), onOpenCompanyPicker: openScopePicker,
+          question: 'Which contracts explain the balance?', tab, onTabChange: changeTab,
+          explore: [
+            { key: 'down-payment-summary', label: 'Down Payment Chains', href: '#/report/down-payment-summary' },
+            { key: 'committed', label: 'Committed', href: '#/report/committed' },
+          ],
+        }}
+      />
+    );
+  }
+
   return (
     <>
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Down Payment Chain List"
         reportTitle="Down Payment Chain List"
@@ -656,7 +695,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         calculation={calculation}
         definitionDetails={[
           { label: 'Chain identity', text: 'Rows are keyed by company_code, currency and chain_id; missing or non-unique identities are flagged and still shown.' },
-          { label: 'Dates and currency', text: 'No date applies to the dashboard range. Document currency only, separate per company and currency; no Group EUR.' },
+          { label: 'Dates and currency', text: 'No date applies to the dashboard range. Document currency, separate per company and currency. Group EUR is converted by the server and has its own view.' },
           { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic list · source mapping unverified · not reconciled or certified to SAP', 'Source mapping unverified · not reconciled or certified to SAP') },
         ]}
         availableFilters={['company_code', 'currency']}
@@ -666,7 +705,6 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
         companyLabel={companyScopeText(view.companies)}
         onOpenCompanyPicker={openScopePicker}
         periodLabel="Dates not applied"
-        currencyModes={['DOCUMENT']}
         question="Which contracts explain the balance?"
         explanation="One row per published down payment chain with its seven period measures, separate Certified running total, flags and contributing keys. Rows are keyed by full chain identity; missing fields stay marked rather than inferred."
         coverage={coverageInfo}
@@ -677,7 +715,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState }) {
               period measures; the Certified running total is shown separately and is not added to them.</p>
             <p>Supplier codes are shown. Supplier and company names follow the role rule and are not requested by this list.</p>
             <p>Applied company scope: <strong>{companies}</strong></p>
-            <p className="dpcl-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+            <EurSwitch value="document" available={Boolean(eurTotals.data)} allowCompany={false} allowDocument
+              reason={eurTotals.loading ? 'Checking whether EUR is available' : eurReason(eurTotals.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
           </section>
         )}
         tab={tab}

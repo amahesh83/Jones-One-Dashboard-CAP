@@ -1,7 +1,7 @@
 import { ReportFrame } from '../../report-frame.jsx';
 import { calculationLines, notesFor, SUPPLIER_CLASS_ORIGIN_NOTE } from '../../report-notes.js';
 import { ReportStatePanel } from '../../report-status.jsx';
-import { ReportNumber } from '../../report-values.jsx';
+import { ReportNumber, useReportNumberPreferences } from '../../report-values.jsx';
 // Spend by supplier class inside ReportFrame: the applied scope, the selected
 // group (chips, class bars and exact table) with its concise figure on
 // Overview, the same exact class rows grouped and labelled on Rows, and an
@@ -28,6 +28,9 @@ import { originText, useDataOrigin } from '../../data-origin.js';
 import { isSignInFailure } from '../../service-state.js';
 import { datedText } from '../../date-format.js';
 import { noStop } from '../../sentence.js';
+import SupplierClassesEur, { eurSummaryUrl } from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 
 const SERVICE = 'odata/v4/invoiced/';
 const SUPPLIER_CLASSES_NOTES = notesFor('supplier-classes');
@@ -302,7 +305,6 @@ function AppliedScope({ view, summary, coverage }) {
         </p>
       )}
       <p className="supplier-classes-synthetic" role="note">{originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP')}</p>
-      <p className="supplier-classes-group-note">Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
     </section>
   );
 }
@@ -318,7 +320,7 @@ function groupMatchesSearch(group, needle) {
 
 const EMPTY_STATE = { summary: null, spend: null, spendError: null, error: null };
 
-function Page({ view, routeTab = null, onRouteState }) {
+function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('invoiced');
   const [state, setState] = useState({ ...EMPTY_STATE, loading: true });
   const [selected, setSelected] = useState(null);
@@ -338,6 +340,13 @@ function Page({ view, routeTab = null, onRouteState }) {
   const activeLocal = localRange?.scope === scopeKey ? localRange : null;
   const windowRange = supplierWindow(view, activeLocal);
   const scopeRef = useRef(scopeKey);
+  const preferences = useReportNumberPreferences();
+  // Group EUR can be chosen only when the server has it, so company currency asks too.
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  const eurRead = useEurRead(eurSummaryUrl(view), eurReload);
+  // Nothing published for the selection is said as such, not as a failed check.
+  const eurSummary = eurRead.error?.code === 'SourceNotPublished' ? { ...eurRead, error: EUR_NOTHING_PUBLISHED } : eurRead;
 
   useEffect(() => {
     if (scopeRef.current === scopeKey) return;
@@ -390,6 +399,11 @@ function Page({ view, routeTab = null, onRouteState }) {
   }
 
   useEffect(() => {
+    // In Group EUR nothing in company or document currency is read or shown.
+    if (groupEur) {
+      setState({ ...EMPTY_STATE, loading: true });
+      return undefined;
+    }
     if (!windowRange.valid) {
       setState({
         ...EMPTY_STATE,
@@ -433,7 +447,7 @@ function Page({ view, routeTab = null, onRouteState }) {
     };
     load();
     return () => { active = false; controller.abort(); };
-  }, [view, reload, windowRange.from, windowRange.to]);
+  }, [view, reload, windowRange.from, windowRange.to, groupEur]);
 
   const refresh = () => setReload((value) => value + 1);
   const { summary, spend, spendError, error, loading } = state;
@@ -560,8 +574,7 @@ function Page({ view, routeTab = null, onRouteState }) {
       {originNote}
       {!loading && !error && summary && !spendError && groups.length > 0 && (
         <p role="note" className="supplier-classes-hint">
-          EUR group view: Coming later. There is no group total in EUR or any other currency;
-          each company, basis and currency stays separate.
+          Each company, basis and currency stays separate here. Group EUR is converted by the server and has its own view.
         </p>
       )}
       {!loading && !error && summary && !spendError && groups.length > 0 && visibleGroups.length === 0 && (
@@ -654,7 +667,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         {basisLabel(selectedGroup.basis)} basis in {selectedGroup.currency} for {selectedGroup.company_code},
         shown exactly as returned for this group.
       </p>
-      <p className="muted">One company, basis and currency at a time; no total is combined across currencies or groups. Group EUR unavailable.</p>
+      <p className="muted">One company, basis and currency at a time; no total is combined across currencies or groups.</p>
     </div>
   ) : null;
 
@@ -732,9 +745,63 @@ function Page({ view, routeTab = null, onRouteState }) {
       : `${allRowCount} supplier class row${allRowCount === 1 ? '' : 's'} in ${groups.length} group${groups.length === 1 ? '' : 's'} loaded`)
     : null;
 
+  const windowControls = (unchangedText) => (
+    <SupplierSpendWindowControls
+      view={view}
+      localRange={activeLocal}
+      windowRange={windowRange}
+      formOpen={formOpen}
+      draftFrom={draftFrom}
+      draftTo={draftTo}
+      formError={formError}
+      onOpen={openForm}
+      onChangeFrom={setDraftFrom}
+      onChangeTo={setDraftTo}
+      onApply={applyDates}
+      onCancel={cancelForm}
+      onRestore={restoreFullRange}
+      idPrefix="supplier-classes"
+      unchangedText={unchangedText}
+    />
+  );
+
+  if (groupEur) {
+    return (
+      <SupplierClassesEur
+        view={view}
+        summary={eurSummary}
+        reload={eurReload}
+        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        rateChanged={rateChanged}
+        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        windowRange={windowRange}
+        windowError={windowRange.valid ? '' : supplierWindowError(windowRange.error, view)}
+        windowControls={windowControls('The dashboard scope is unchanged.')}
+        sortControl={(
+          <SortByControl idPrefix="supplier-classes-buckets" label="Sort supplier classes by"
+            options={BUCKET_SORT_OPTIONS} value={bucketSort} onChange={setBucketSort} />
+        )}
+        bucketsOf={(group) => sortedBuckets(group, bucketSort)}
+        preferences={preferences}
+        onGroupEurChange={onGroupEurChange}
+        frame={{
+          ariaLabel: 'Spend by supplier class', reportTitle: 'Spend by supplier class', pinned, onTogglePin: togglePinned,
+          backLabel: 'Suppliers', backHref: '#/area/suppliers', eyebrow: 'Suppliers / report',
+          availableFilters: ['company_code', 'posting_date'], dateSemantics: 'posting-date', from: view.from ?? '', to: view.to ?? '',
+          companyLabel: companyScopeText(view.companies), onOpenCompanyPicker: openScopePicker,
+          question: 'Which supplier groups account for spend?', tab, onTabChange: changeTab,
+          explore: [
+            { key: 'supplier-po-counts', label: 'Suppliers by PO count', href: '#/report/supplier-po-counts' },
+            { key: 'invoiced', label: 'Invoiced', href: '#/report/invoiced' },
+          ],
+        }}
+      />
+    );
+  }
+
   return (
     <div className="supplier-classes">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Spend by supplier class"
         reportTitle="Spend by supplier class"
@@ -768,23 +835,10 @@ function Page({ view, routeTab = null, onRouteState }) {
         scopeBar={(
           <>
             <AppliedScope view={view} summary={summary} coverage={coverage} />
-            <SupplierSpendWindowControls
-              view={view}
-              localRange={activeLocal}
-              windowRange={windowRange}
-              formOpen={formOpen}
-              draftFrom={draftFrom}
-              draftTo={draftTo}
-              formError={formError}
-              onOpen={openForm}
-              onChangeFrom={setDraftFrom}
-              onChangeTo={setDraftTo}
-              onApply={applyDates}
-              onCancel={cancelForm}
-              onRestore={restoreFullRange}
-              idPrefix="supplier-classes"
-              unchangedText="The dashboard scope and Invoiced summary still cover the full selection."
-            />
+            <EurSwitch value="company" available={Boolean(eurSummary.data)}
+              reason={eurSummary.loading ? 'Checking whether EUR is available' : eurReason(eurSummary.error)}
+              onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+            {windowControls('The dashboard scope and Invoiced summary still cover the full selection.')}
           </>
         )}
         tab={tab}

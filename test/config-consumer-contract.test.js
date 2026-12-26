@@ -19,6 +19,7 @@
 //          enforcement (#429) and its direct API set/reset regression tests land on the
 //          platform lane; this file does not mutate setting state through the API.
 //   currency.eur_rate_type (decision 37): read on every EUR request (test/eur-invoiced.test.js).
+//   intercompany.migration_document_types: read at every Intercompany build (test/intercompany-build.test.js).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { REGISTRY, settingDef } from '../srv/admin-settings-registry.ts';
@@ -32,6 +33,7 @@ const EXPECTED = [
   { name: 'snapshots.rollback_steps', default: 2 },
   { name: 'people.show_creator', default: false },
   { name: 'currency.eur_rate_type', default: 'EURX' },
+  { name: 'intercompany.migration_document_types', default: ['ZZ'] },
 ];
 
 const labelOf = (value) => {
@@ -44,8 +46,8 @@ const rejects = (def, value) => {
   assert.throws(() => def.check(value), `${def.name} must reject ${labelOf(value)}`);
 };
 
-test('the registry is the exact eight settings with their approved defaults', () => {
-  assert.equal(REGISTRY.length, 8);
+test('the registry is the exact nine settings with their approved defaults', () => {
+  assert.equal(REGISTRY.length, 9);
   assert.deepEqual(REGISTRY.map((def) => def.name), EXPECTED.map((item) => item.name));
   for (const [index, expected] of EXPECTED.entries()) {
     const def = REGISTRY[index];
@@ -141,4 +143,14 @@ test('currency.eur_rate_type accepts only the three rate types', () => {
   const def = settingDef('currency.eur_rate_type');
   for (const value of ['EURX', 'M', 'P']) assert.equal(def.check(value), value, value);
   for (const value of ['eurx', 'B', '', ['M'], 1, true, null, undefined, {}]) rejects(def, value);
+});
+
+test('intercompany.migration_document_types takes two-character types, none twice, and may be empty', () => {
+  const def = settingDef('intercompany.migration_document_types');
+  assert.deepEqual(def.check([]), []);
+  assert.deepEqual(def.check(['ZZ']), ['ZZ']);
+  assert.deepEqual(def.check(['zz', 'A1']), ['A1', 'ZZ']);
+  for (const value of [['Z'], ['ZZZ'], ['Z '], ['Z-'], ['ZZ', 'zz'], [''], [1], 'ZZ', null, undefined, {}, true]) {
+    rejects(def, value);
+  }
 });

@@ -35,7 +35,7 @@ import {
 import styles from './area-page-styles.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { TREND_WITHHELD_REASON, TREND_WITHHELD_TITLE } from './fiscal-complete.js';
-import { forgetMeasures, isPublished, originText, useDataOrigin } from './data-origin.js';
+import { forgetMeasures, isPublished, originText, useDataOrigin, useIsPublished } from './data-origin.js';
 import { useChosenCodes, useCompanyPeriods } from './area-trend.js';
 import { companyBasisFirst, companyCurrency, newestYearFirst, openingCurrency, scopeCurrency } from './area-currency.js';
 import { noInvoicesText, quietCodes } from './no-invoices.js';
@@ -46,7 +46,7 @@ import { AREA_MEASURES } from './data-dates-pages.js';
 import { AreaEurDashboard, AreaEurScope } from './area-eur.jsx';
 import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, useEurProbe } from './eur-figures.jsx';
 import { IncompleteOriginEurControl, OriginEurTable } from './incomplete-origin-eur.jsx';
-import { originEurProbeUrl, readOriginEur } from './incomplete-origin-eur.js';
+import { originEurProbeRequest, readOriginEur } from './incomplete-origin-eur.js';
 import {
   allocationSummaryEurUrl, commitmentAgeingCoverageUrl, commitmentAgeingGroupsEurUrl,
   commitmentAgeingSummaryEurUrl, committedSummaryEurUrl, dpcCoverageUrl, dpcTotalsEurUrl,
@@ -2892,7 +2892,19 @@ export function AreaPage({
   const [rateChanged, setRateChanged] = useState(false);
   const [eurRateType, setEurRateType] = useState(null);
   const eurRateTypeRef = useRef(null);
-  const payablesProbe = useEurProbe(areaId === 'payables' && view?.companies ? originEurProbeUrl(view.companies) : null);
+  // AUD-57: the EUR probe is asked only for a scoped payables area once incomplete-origin is published.
+  const originPublished = useIsPublished(
+    areaId === 'payables' && view?.companies ? 'incomplete-origin' : null,
+    reload,
+  );
+  const payablesProbeRequest = originEurProbeRequest(
+    areaId === 'payables' ? view?.companies : null,
+    originPublished,
+  );
+  const payablesProbe = useEurProbe(
+    payablesProbeRequest.url,
+    payablesProbeRequest.unpublished ? EUR_NOTHING_PUBLISHED : null,
+  );
   const payablesProbeReloadRef = useRef(null);
   payablesProbeReloadRef.current = payablesProbe.onRateChanged;
   const probeKey = areaId === 'payables' && groupEur ? `${payablesProbe.loading}|${payablesProbe.rateType ?? ''}` : '';

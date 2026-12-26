@@ -47,7 +47,8 @@ import styles from './needs-styles.js';
 import { noStop } from './sentence.js';
 import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, useEurProbe } from './eur-figures.jsx';
 import { IncompleteOriginEurControl, OriginEurAmount } from './incomplete-origin-eur.jsx';
-import { originEurProbeUrl, readOriginEur } from './incomplete-origin-eur.js';
+import { originEurProbeRequest, readOriginEur } from './incomplete-origin-eur.js';
+import { useIsPublished } from './data-origin.js';
 
 const SERVICE = 'odata/v4/incomplete-origin/';
 const PAGE_SIZE = 200;
@@ -501,7 +502,10 @@ export function NeedsYouPage({
   const [rateChanged, setRateChanged] = useState(false);
   const expectedRateTypeRef = useRef(null);
   const density = useDensityPreference(densityProp);
-  const eurProbe = useEurProbe(view?.companies ? originEurProbeUrl(view.companies) : null);
+  // AUD-57: nothing is asked of the check or its EUR probe while incomplete-origin has no published data.
+  const originPublished = useIsPublished(view?.companies ? 'incomplete-origin' : null, reload);
+  const probeRequest = originEurProbeRequest(view?.companies, originPublished);
+  const eurProbe = useEurProbe(probeRequest.url, probeRequest.unpublished ? EUR_NOTHING_PUBLISHED : null);
   const probeReloadRef = useRef(null);
   probeReloadRef.current = eurProbe.onRateChanged;
   const probeKey = groupEur ? `${eurProbe.loading}|${eurProbe.rateType ?? ''}` : 'company';
@@ -511,6 +515,17 @@ export function NeedsYouPage({
 
   useEffect(() => {
     if (!view?.companies) {
+      setResult(null);
+      setError(null);
+      return undefined;
+    }
+    // AUD-57: wait for publication; when unpublished show the honest state and ask nothing.
+    if (originPublished === null) {
+      setResult(undefined);
+      setError(null);
+      return undefined;
+    }
+    if (!originPublished) {
       setResult(null);
       setError(null);
       return undefined;
@@ -541,7 +556,7 @@ export function NeedsYouPage({
     });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, reload, groupEur, probeKey]);
+  }, [view, reload, groupEur, probeKey, originPublished]);
 
   const refresh = () => { setRateChanged(false); setReload((value) => value + 1); };
   const chosen = Boolean(view?.companies);

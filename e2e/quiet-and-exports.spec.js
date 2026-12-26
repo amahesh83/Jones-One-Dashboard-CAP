@@ -25,6 +25,56 @@ test('pages do not ask for the incomplete-origin check while it is not published
   expect(seen).toEqual([]);
 });
 
+test('Action centre and Finance & Payables ask nothing of incomplete-origin while it is not published', async ({ page }) => {
+  const seen = originReads(page);
+  await page.goto('/#/report/po-counts');
+  await chooseCompany(page);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/needs'; });
+  const needs = page.getByRole('region', { name: 'Action centre' });
+  await expect(needs).toBeVisible();
+  await expect(needs.getByText('No published exception check is available yet')).toBeVisible();
+  await expect(needs.getByText(/has not been published for this company scope/)).toBeVisible();
+  await expect(needs.getByRole('group', { name: 'Currency', exact: true })
+    .getByRole('button', { name: 'Group EUR', exact: true })).toBeDisabled();
+  await expect(needs.getByRole('table')).toHaveCount(0);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/area/payables'; });
+  const origin = page.getByRole('region', { name: 'Invoice origin' });
+  await expect(origin).toBeVisible();
+  await expect(origin.getByText('— Not published yet.').first()).toBeVisible();
+  await expect(origin.getByRole('group', { name: 'Currency', exact: true })
+    .getByRole('button', { name: 'Group EUR', exact: true })).toBeDisabled();
+  await expect(origin.getByRole('table')).toHaveCount(0);
+
+  await page.waitForLoadState('networkidle');
+  expect(seen).toEqual([]);
+});
+
+test('Action centre and Finance & Payables probe Group EUR once incomplete-origin is published', async ({ page }) => {
+  await page.route(/\/odata\/v4\/information\/measures\(\)/, (route) => route.fulfill({
+    json: { value: [{ measure: 'incomplete-origin', sheet: 'incomplete-origin', live_version: 1, source: 'synthetic' }] },
+  }));
+  const probes = [];
+  page.on('request', (request) => {
+    const url = request.url();
+    if (/\/odata\/v4\/incomplete-origin\/GroupsEur\?/.test(url) && /\$select=version,rate_type&\$top=1$/.test(url)) {
+      probes.push(url);
+    }
+  });
+  await page.goto('/#/report/po-counts');
+  await chooseCompany(page);
+
+  await page.evaluate(() => { globalThis.location.hash = '#/needs'; });
+  await expect(page.getByRole('region', { name: 'Action centre' })).toBeVisible();
+  await expect.poll(() => probes.some((url) => url.includes('companies=S001'))).toBe(true);
+
+  probes.length = 0;
+  await page.evaluate(() => { globalThis.location.hash = '#/area/payables'; });
+  await expect(page.getByRole('region', { name: 'Invoice origin' })).toBeVisible();
+  await expect.poll(() => probes.some((url) => url.includes('companies=S001'))).toBe(true);
+});
+
 test('pages ask for the check once it is published', async ({ page }) => {
   await page.route(/\/odata\/v4\/information\/measures\(\)/, (route) => route.fulfill({
     json: { value: [{ measure: 'incomplete-origin', sheet: 'incomplete-origin', live_version: 1, source: 'synthetic' }] },

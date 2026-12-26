@@ -126,9 +126,9 @@ service ProjectCostsService {
   // The report as files, of every project of the companies asked for. The rows are not read as entities.
   @readonly entity ProjectFile as projection on mart.ProjectCostProjects;
   @readonly entity LineFile as projection on mart.ProjectCostLineRows;
-  function exportProjects(companies : String, format : String, expected_version : Integer)
+  function exportProjectFile(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
-  function exportLines(companies : String, format : String, expected_version : Integer)
+  function exportLineFile(companies : String, format : String, expected_version : Integer)
     returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }
 

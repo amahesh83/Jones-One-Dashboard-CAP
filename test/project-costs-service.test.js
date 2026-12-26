@@ -203,8 +203,8 @@ test('a part of an amount is exact, halves away from zero', () => {
 
 test('the margin percentage has one decimal, halves away from zero, and project numbers take the SAP form', () => {
   const percent = (margin, revenue) => marginPercent(parseDecimal(margin), parseDecimal(revenue));
-  assert.deepEqual([percent('1', '3'), percent('2', '3'), percent('0.5', '1000'), percent('-0.5', '1000'), percent('5', '0'), percent('5', '-10')],
-    ['33.3', '66.7', '0.1', '-0.1', null, null]);
+  assert.deepEqual([percent('1', '3'), percent('2', '3'), percent('1', '4'), percent('0', '100'), percent('0.5', '1000'), percent('-0.5', '1000'),
+    percent('5', '0'), percent('5', '-10')], ['33.3', '66.7', '25.0', '0.0', '0.1', '-0.1', null, null]);
   assert.deepEqual(['AA1200340000', 'AA1200340001', 'SHORT1', null].map(projectNumber), ['AA12.0034', 'AA1200340001', 'SHORT1', null]);
 });
 
@@ -223,15 +223,19 @@ const rowsOf = (text, columns) => {
 
 test('the files hold the figures of the screen, for the companies held, and are recorded', async () => {
   const figures = ['company_code', 'project_number', 'currency', 'revenue', 'cost', 'margin', 'margin_percent', 'requisition', 'purchase_order'];
-  const projects = await file('both', 'exportProjects');
+  const projects = await file('both', 'exportProjectFile');
   assert.equal(projects.status, 200, projects.text);
   const screen = (await list('both')).rows;
-  assert.deepEqual(rowsOf(projects.text, figures).rows.map((row) => [row[0], row[1], row[3], row[4], row[5], row[7], row[8]]).sort(),
-    screen.map((row) => [row.company_code, row.project_number, row.revenue, row.cost, row.margin, row.requisition, row.purchase_order]).sort());
+  const projectRows = rowsOf(projects.text, figures).rows;
+  assert.deepEqual(projectRows.map((row) => [row[0], row[1], row[3], row[4], row[5], row[6], row[7], row[8]]).sort(),
+    screen.map((row) => [row.company_code, row.project_number, row.revenue, row.cost, row.margin, row.margin_percent ?? '',
+      row.requisition, row.purchase_order]).sort());
+  assert.deepEqual(Object.fromEntries(projectRows.map((row) => [row[1], row[6]])),
+    { 'AA12.0034': '47.5', 'AA12.0005': '', SHORT1: '-40.0' }, 'margin % keeps one decimal and is blank without revenue');
   assert.ok(!rowsOf(projects.text, figures).head.includes('project_name'), 'no names without a role that may see them');
   assert.match(projects.text, /Not a consolidated margin/);
 
-  const lines = await file('one', 'exportLines');
+  const lines = await file('one', 'exportLineFile');
   const read = rowsOf(lines.text, ['company_code', 'wbs_number', 'cost_element', 'fiscal_year', 'purchase_order']);
   assert.deepEqual([...new Set(read.rows.map((row) => row[0]))], ['C1'], 'only the company the person holds');
   assert.ok(read.rows.some((row) => row[3] === '2024' && row[4] === '999.00'), 'every loaded year, the element and the year on each row');
@@ -240,17 +244,17 @@ test('the files hold the figures of the screen, for the companies held, and are 
 });
 
 test('a file is refused for an older version, for companies not held, and the rows are not read as entities', async () => {
-  assert.equal((await file('both', 'exportProjects', { expected_version: staged.version + 1 })).status, 409);
-  assert.equal((await file('outsider', 'exportProjects')).status, 424);
-  assert.equal((await file('one', 'exportLines', { companies: "'C2'" })).status, 403);
-  assert.equal((await file('nobody', 'exportProjects')).status, 403);
+  assert.equal((await file('both', 'exportProjectFile', { expected_version: staged.version + 1 })).status, 409);
+  assert.equal((await file('outsider', 'exportProjectFile')).status, 424);
+  assert.equal((await file('one', 'exportLineFile', { companies: "'C2'" })).status, 403);
+  assert.equal((await file('nobody', 'exportProjectFile')).status, 403);
   for (const entity of ['ProjectFile', 'LineFile']) {
     assert.equal((await call('both', `project-costs/${entity}?companies=all`)).status, 405, entity);
   }
 });
 
 test('a role that may see names has them in the files, each cost element with its group', async () => {
-  const lines = await file('named', 'exportLines');
+  const lines = await file('named', 'exportLineFile');
   assert.equal(lines.status, 200, lines.text);
   const read = rowsOf(lines.text, ['project_name', 'wbs_name', 'cost_element', 'cost_element_name', 'cost_group_name', 'fiscal_year']);
   assert.ok(read.rows.some((row) => row.join() === 'Made-up harbour,Made-up element 11,100000,Made-up wages,Made-up labour,2025'), lines.text);

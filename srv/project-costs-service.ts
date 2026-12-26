@@ -225,7 +225,7 @@ export default class ProjectCostsService extends (cds as any).ApplicationService
     // The two entities are what the files are made from; the screen reads through the actions, which check what a
     // read of an entity would not.
     (this as any).before('READ', ['ProjectFile', 'LineFile'], (req: any) => req.reject(405, 'Download these rows as a file'));
-    for (const [name, entity] of [['exportProjects', 'ProjectFile'], ['exportLines', 'LineFile']] as const) {
+    for (const [name, entity] of [['exportProjectFile', 'ProjectFile'], ['exportLineFile', 'LineFile']] as const) {
       (this as any).on(name, (req: any) => exportRows((cds as any).db, req.user, req.data, `ProjectCostsService.${entity}`, this as any));
     }
     return super.init();

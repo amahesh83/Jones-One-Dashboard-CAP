@@ -378,10 +378,10 @@ export const entries = [
     currencyModes: [],
     snapshot: true,
     grain: 'One row per project and company; a project opens its WBS elements, cost groups and cost elements, and a WBS element its order lines of the loaded year.',
-    pagingSort: 'Projects 50 per page with First and Next, sorted by company and number, cost, revenue or margin; search by project number or name; order lines 50 per page.',
-    coverage: 'Sources: project-costs/projects, project, orderLines (ProjectCostsService; docs/measures/project-costs.md). Draft: the definition is not confirmed by Finance and the figures are not reconciled to SAP. EUR only, as SAP stores it. Not consolidated: sales between group companies are included. Controls: company scope, one snapshot version pins the project and its order lines, 409 VersionChanged, 424 SourceNotPublished, audit per answer. Gaps: no export, no budget or forecast, no WBS tree, no total across companies.',
+    pagingSort: 'Projects 50 per page with First and Next, sorted by company and number, cost, revenue or margin; search by project number or name; order lines 50 per page; the export files cover every project of the chosen companies, not only the displayed page or search.',
+    coverage: 'Sources: project-costs/projects, project, orderLines, exportProjectFile, exportLineFile (ProjectCostsService; docs/measures/project-costs.md). Draft: the definition is not confirmed by Finance and the figures are not reconciled to SAP. EUR only, as SAP stores it. Not consolidated: sales between group companies are included. Controls: company scope, one snapshot version pins the project, its order lines and exports, 409 VersionChanged, 424 SourceNotPublished, audit per answer and per export; names in a file only for roles that may see names; exports capped at 500,000 rows for CSV and 5,000 for a workbook. Gaps: no budget or forecast, no WBS tree, no total across companies.',
     drill: { overview: false, chart: false, rowDetail: true },
-    exportFormats: [],
+    exportFormats: ['csv', 'xlsx'],
   },
   {
     id: 'supplier-classes',

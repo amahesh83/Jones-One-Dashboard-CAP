@@ -33,8 +33,8 @@ export const EXPORT_NOTE = 'Each file covers every project of the chosen compani
   + 'Names are in a file only for roles that may see names.';
 /** The two files: the call that makes each, and the start of its name. */
 export const FILES = [
-  { call: 'exportProjects', file: 'jod_project-margin', label: 'Projects', note: 'One row per project and company, with the figures of the list.' },
-  { call: 'exportLines', file: 'jod_project-margin-lines', label: 'Cost and revenue lines',
+  { call: 'exportProjectFile', file: 'jod_project-margin', label: 'Projects', note: 'One row per project and company, with the figures of the list.' },
+  { call: 'exportLineFile', file: 'jod_project-margin-lines', label: 'Cost and revenue lines',
     note: 'One row per WBS element, cost element and fiscal year.' },
 ];
 export const CURRENCY_NOTE = 'EUR as SAP stores it for each posting. The exchange rate setting of this app does not apply.';

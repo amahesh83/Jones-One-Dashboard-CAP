@@ -222,7 +222,7 @@ test('the Exports tab downloads both files of the version it names, and reads ag
     await group.getByRole('button', { name: button }).click();
     expect((await download).suggestedFilename()).toBe(name);
   }
-  expect(service.calls.find((call) => call.action === 'exportProjects').body.asked).toContain("companies='S001,S002',format='csv'");
+  expect(service.calls.find((call) => call.action === 'exportProjectFile').body.asked).toContain("companies='S001,S002',format='csv'");
   await accessible(page);
   await fitsNarrow(page);
 

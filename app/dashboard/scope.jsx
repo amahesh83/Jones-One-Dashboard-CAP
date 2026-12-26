@@ -15,6 +15,7 @@ import {
   validIsoDate,
 } from './contracts.js';
 import { reportingSummaryLabel } from './company-first/model.js';
+import { savedHomeCompany } from './home-next/layout.js';
 import { resolveTabTarget } from './focus-trap.js';
 import { datedText } from './date-format.js';
 import { EurSwitch } from './eur-parts.jsx';
@@ -25,6 +26,22 @@ const NOT_IN_EUR_YET = 'Group EUR is not on this page yet. Its figures are in co
 const STORED_IN_EUR = 'These figures are in EUR as SAP stores them. The Group EUR choice does not change them.';
 const FY2025_FROM = '2025-01-01';
 const FY2025_TO = '2025-12-31';
+
+function browserLocalStorage() {
+  try {
+    return globalThis.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function currentHostName() {
+  try {
+    return globalThis.location?.hostname || 'local';
+  } catch {
+    return 'local';
+  }
+}
 
 export function periodPresetDates(period) {
   if (period === 'FY2025') return { from: FY2025_FROM, to: FY2025_TO };
@@ -489,6 +506,8 @@ function FilterDialog({
   const dateError = period === 'Custom' ? dateRangeError(from, to) : '';
   const shownError = dateError || formError;
   const list = Array.isArray(companies) ? companies : [];
+  // Quick Home company choice: only a saved home company still in the authorised list; none or lost access hides it.
+  const homeCompany = savedHomeCompany(browserLocalStorage(), currentHostName(), list);
   // AUD-43: nothing can be checked against a list that has not arrived, so Apply
   // waits for it and says so instead of refusing the choice.
   let waiting = '';
@@ -595,6 +614,10 @@ function FilterDialog({
                     </span>
                     {!all && chosen.length > 0 && (
                       <button type="button" className="btn ghost sm" onClick={() => update({ chosen: [] })}>Clear</button>
+                    )}
+                    {homeCompany && (
+                      <button type="button" className="btn ghost sm"
+                        onClick={() => update({ all: false, chosen: [homeCompany] })}>Home company</button>
                     )}
                   </div>
                   <label className="filter-dialog-search">

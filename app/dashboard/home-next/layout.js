@@ -190,3 +190,10 @@ export function effectiveHomeCompany(code, companies) {
   if (!wanted || !Array.isArray(companies)) return '';
   return companies.some((company) => company?.code === wanted) ? wanted : '';
 }
+
+// The saved home company for the shared company filter's quick choice: only while the user can still see it.
+// No saved home company, a corrupt layout, blocked storage or lost access gives ''.
+export function savedHomeCompany(storage, host, companies) {
+  const loaded = loadHomeLayout(storage, homeLayoutKey(host), oldHomeOrderKey(host));
+  return effectiveHomeCompany(loaded.layout.homeCompany, companies);
+}

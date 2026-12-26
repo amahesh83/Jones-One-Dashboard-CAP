@@ -24,7 +24,7 @@ import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { isExportBusy } from '../../export-limits.js';
 import PaidEur, { eurSummaryUrl } from './eur.jsx';
-import { eurReason, useEurRead } from '../../eur-figures.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, useEurRead } from '../../eur-figures.jsx';
 import { EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 
 // The Paid page inside ReportFrame: the applied scope, the chart and concise
@@ -409,7 +409,10 @@ function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEu
   // Group EUR can be chosen only when the server has it, so company currency asks too.
   const [eurReload, setEurReload] = useState(0);
   const [rateChanged, setRateChanged] = useState(false);
-  const eurSummary = useEurRead(period?.invalid ? null : eurSummaryUrl(view), eurReload);
+  const eurRead = useEurRead(period?.invalid ? null : eurSummaryUrl(view), eurReload);
+  // Nothing published for the selection is said as such, not as a failed check.
+  const eurSummary = eurRead.error?.code === 'SourceNotPublished'
+    ? { ...eurRead, error: EUR_NOTHING_PUBLISHED } : eurRead;
   const scopeKey = `${view.companies}|${view.from ?? ''}|${view.to ?? ''}`;
   const lastScopeRef = useRef(scopeKey);
 

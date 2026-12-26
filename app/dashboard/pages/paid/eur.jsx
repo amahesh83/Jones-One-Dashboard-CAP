@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import {
-  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCompanies, EurFigure, eurAmountColumns, eurReason, eurRefused, eurTableStyles,
-  usedTypes,
+  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EUR_NOTHING_PUBLISHED, EurCompanies, EurFigure, eurAmountColumns, eurReason,
+  eurRefused, eurTableStyles, usedTypes,
 } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
@@ -94,6 +94,8 @@ export default function PaidEur({
   const invalid = Boolean(period?.invalid);
   const versionChanged = Boolean(stale) && stale === summary.data;
   const data = invalid || versionChanged ? null : summary.data;
+  // Nothing published for the selection is said as such, not as a failed check.
+  const error = summary.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : summary.error;
   const eur = data?.eur;
   useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);
   const onVersionChanged = () => { setSelectedRow(null); setStale(summary.data); };
@@ -111,11 +113,11 @@ export default function PaidEur({
       <ReportStatePanel state="error" title="Version changed"
         reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
         onRetry={onReload} retryLabel="Refresh report" />
-    ) : summary.error ? (eurRefused(summary.error) ? (
-      <ReportStatePanel state="unsupported" title={eurReason(summary.error)}
+    ) : error ? (eurRefused(error) ? (
+      <ReportStatePanel state="unsupported" title={eurReason(error)}
         reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
     ) : (
-      <ReportStatePanel state="error" reason={`Paid in EUR could not be loaded: ${noStop(summary.error.message)}.`}
+      <ReportStatePanel state="error" reason={`Paid in EUR could not be loaded: ${noStop(error.message)}.`}
         onRetry={onReload} retryLabel="Refresh" />
     )) : !data ? <ReportStatePanel state="loading" skeleton="panel" />
       : outside ? (
@@ -182,7 +184,7 @@ export default function PaidEur({
         scopeBar={(
           <div className="eur-scope">
             <p>Event months: <strong>{period && !invalid ? `${datedText(period.from)} to ${datedText(period.to)}` : invalid ? 'Invalid date range' : 'All months'}</strong></p>
-            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(summary.error)}
+            <EurSwitch value="eur" available={Boolean(summary.data)} reason={summary.loading ? 'Checking whether EUR is available' : eurReason(error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
             {!summary.data && !summary.loading && (

@@ -10,12 +10,18 @@ import {
 import { ReportStatePanel } from '../../report-status.jsx';
 import {
   BOOTSTRAP_PAGE_SIZE, COVERAGE_COLUMNS, EXPORT_ENTITIES,
-  GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS, LINE_SORT,
+  EUR_EXPORT_ENTITIES, GROUP_COLUMNS, GROUP_FIELDS, GROUP_SORT, LINE_COLUMNS, LINE_FIELDS, LINE_SORT,
   allocationConservationNote, allocationCoverageInfo, allocationFilterFields, companyScopeText,
   dataQualityNotes, exportDisclosure, exportFileName, presentAllocationCell, readAllocation,
   resolveNumberPreferences,
 } from './logic.js';
 import styles from './styles.js';
+import {
+  EUR_DEFINITION, EUR_EXPLANATION, EurFigureBlock, EurOverview, EurRows, EurStatus, eurCalculation, eurSummaryUrl,
+} from './eur.jsx';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, eurTableStyles, usedTypes, useEurRead } from '../../eur-figures.jsx';
+import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
+import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
 import { originText, useDataOrigin } from '../../data-origin.js';
 import { datedText } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
@@ -159,10 +165,10 @@ function QualityNotes({ notes, conservationNote, totalsConservationNote }) {
   );
 }
 
-function DownloadButtons({ onRequestExport, running }) {
+function DownloadButtons({ entities, onRequestExport, running }) {
   return (
     <div className="allocation-exports">
-      {EXPORT_ENTITIES.map(({ entity, label }) => (
+      {entities.map(({ entity, label }) => (
         <div className="allocation-export-group" role="group" aria-label={`Export Allocation ${label.toLowerCase()}`} key={entity}>
           <span>{label}</span>
           <div className="allocation-export-actions">
@@ -237,7 +243,7 @@ function ExportDialog({ disclosure, onCancel, onConfirm, returnFocusRef }) {
   );
 }
 
-function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
+function Page({ view, routeTab = null, onRouteState, numberPreferences, groupEur = false, onGroupEurChange }) {
   const [pinned, togglePinned] = usePinned('allocation');
   const origin = useDataOrigin('allocation');
   const preferences = resolveNumberPreferences(numberPreferences);
@@ -250,6 +256,11 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   const exportTriggerRef = useRef(null);
   const exporting = useExportRun();
   const generationRef = useRef(0);
+  const [eurReload, setEurReload] = useState(0);
+  const [rateChanged, setRateChanged] = useState(false);
+  // Read in company currency too: Group EUR can be chosen only when the server has it.
+  const eurSummary = useEurRead(eurSummaryUrl(view.companies), eurReload);
+  const entities = groupEur ? EUR_EXPORT_ENTITIES : EXPORT_ENTITIES;
   const lastRouteRef = useRef(routeTabOf(routeTab));
 
   useEffect(() => {
@@ -281,15 +292,30 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
     });
     return () => controller.abort();
   }, [view, reload]);
+  // A file asked for in one currency is not downloaded in the other.
+  useEffect(() => { setPendingExport(null); setExportError(null); }, [groupEur]);
   useEffect(() => () => { generationRef.current += 1; }, []);
 
   function refreshReport() {
     generationRef.current += 1;
     setReload((value) => value + 1);
+    setRateChanged(false);
+    setEurReload((value) => value + 1);
+  }
+
+  // The administrator chose another rate type: the figures are read again at it.
+  function rateTypeChanged() {
+    generationRef.current += 1;
+    setRateChanged(true);
+    setEurReload((value) => value + 1);
   }
 
   function handleError(failure, startedGeneration = generationRef.current) {
     if (startedGeneration !== generationRef.current) return;
+    if (failure.code === 'RateTypeChanged') {
+      rateTypeChanged();
+      return;
+    }
     if (isVersionChangedFailure(failure)) {
       generationRef.current += 1;
       setData(null);
@@ -300,11 +326,13 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   }
 
   async function runExport(entity, format) {
-    const version = data?.version;
+    const version = shown?.version;
     if (version === null || version === undefined) return;
     const startedGeneration = generationRef.current;
+    // The EUR files are held to the rate type on screen.
+    const rateType = entity.endsWith('Eur') ? `,expected_rate_type=${text(shown.eur.rate_type)}` : '';
     try {
-      const response = await request(`${SERVICE}export${entity}(companies=${text(view.companies)},format='${format}',expected_version=${version})`);
+      const response = await request(`${SERVICE}export${entity}(companies=${text(view.companies)},format='${format}',expected_version=${version}${rateType})`);
       if (generationRef.current !== startedGeneration) return;
       const blob = await response.blob();
       if (generationRef.current !== startedGeneration) return;
@@ -321,7 +349,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   }
 
   function requestExport(entity, format, trigger) {
-    if (!EXPORT_ENTITIES.some((item) => item.entity === entity)) return;
+    if (!entities.some((item) => item.entity === entity)) return;
     if (format !== 'csv' && format !== 'xlsx') return;
     exportTriggerRef.current = trigger ?? null;
     setExportError(null);
@@ -336,8 +364,13 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   }
 
   const companies = companyScopeText(view.companies);
-  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const versionChanged = isVersionChangedFailure(error);
+  // A version that changed under the page withholds the EUR figures too, until the report is refreshed.
+  const eurData = versionChanged ? null : eurSummary.data;
+  // What is on screen: the EUR answer in Group EUR, the company currency read otherwise.
+  const shown = groupEur ? eurData : data;
+  const eur = groupEur ? eurData?.eur : null;
+  const dashboardDates = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'none selected';
   const failureKind = error ? classifyServiceFailure(error) : null;
   const status = isUnpublishedFailure(error) ? (
     <UnpublishedState
@@ -360,6 +393,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
           : null)}
     </p>
   ) : null;
+  const eurStatus = versionChanged ? status : <EurStatus summary={eurSummary} companies={companies} onRetry={refreshReport} />;
   const loadingStatus = !data && !error
     ? <p role="status" className="allocation-status">Loading Allocation publication…</p>
     : null;
@@ -381,11 +415,25 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         Applied company scope: <strong>{companies}</strong>
         {' · '}Scope change applies here and to every tab and export below; the global dashboard date range ({dashboardDates}) does not filter this publication.
       </p>
-      {data && (
-        <p className="allocation-version">{data.version === null
+      {shown && (
+        <p className="allocation-version">{shown.version === null
           ? 'No data version was returned for this company scope.'
-          : `Data version ${data.version}`}</p>
+          : `Data version ${shown.version}`}</p>
       )}
+      <div className="eur-scope">
+        <EurSwitch value={groupEur ? 'eur' : 'company'} available={Boolean(eurSummary.data)}
+          reason={eurSummary.loading ? 'Checking whether EUR is available'
+            // A EUR refusal gives its own reason; any other "not published" means there is nothing to show in EUR.
+            : eurReason(!eurRefused(eurSummary.error) && isUnpublishedFailure(eurSummary.error)
+              ? EUR_NOTHING_PUBLISHED : eurSummary.error)}
+          onChange={(next) => onGroupEurChange?.(next === 'eur')} />
+        {eur && <EurLabelLine reportId="allocation" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}
+        {(eur?.companies.length ?? 0) > 1 && <p className="eur-label">{EUR_SUM_NOTE}</p>}
+        {groupEur && rateChanged && eur && <p role="status">{eurRateTypeChanged(eur.rate_type)}</p>}
+        {groupEur && eurData?.not_published.length > 0 && (
+          <p className="eur-label">Not published, so not in these figures: {eurData.not_published.join(', ')}.</p>
+        )}
+      </div>
     </section>
   );
 
@@ -407,7 +455,33 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   const groupColumns = columnsWithRenderer(GROUP_COLUMNS, preferences);
   const lineColumns = columnsWithRenderer(LINE_COLUMNS, preferences);
 
-  const overview = (
+  const coverageSection = data && data.version !== null && (
+    <section className="allocation-section" aria-label="Coverage by company">
+      <h2>Coverage by company</h2>
+      <p className="allocation-section-note">
+        Source planned PO lines and account rows counted per company as published. Counts only.
+      </p>
+      <SimpleTable columns={COVERAGE_COLUMNS} rows={data.coverage}
+        preferences={preferences}
+        label="Allocation coverage table"
+        caption="Allocation coverage by company with source line and account row counts"
+        rowKey={(row) => row.company_code}
+        emptyMessage="No coverage rows were returned for this company scope. Empty does not mean zero." />
+    </section>
+  );
+  const eurRows = {
+    companies: view.companies, summary: eurData, preferences, reload: eurReload, filterFields,
+    onRefresh: refreshReport, onRateChanged: rateTypeChanged,
+  };
+
+  const overview = groupEur ? (
+    <>
+      {eurStatus}
+      {/* Counts only, so it stands in either currency; not where it is from another version than the figures. */}
+      {data?.version === eurSummary.data?.version && coverageSection}
+      <EurOverview {...eurRows} />
+    </>
+  ) : (
     <>
       {status}
       {loadingStatus}
@@ -418,18 +492,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
       )}
       {data && data.version !== null && (
         <>
-          <section className="allocation-section" aria-label="Coverage by company">
-            <h2>Coverage by company</h2>
-            <p className="allocation-section-note">
-              Source planned PO lines and account rows counted per company as published. Counts only.
-            </p>
-            <SimpleTable columns={COVERAGE_COLUMNS} rows={data.coverage}
-              preferences={preferences}
-              label="Allocation coverage table"
-              caption="Allocation coverage by company with source line and account row counts"
-              rowKey={(row) => row.company_code}
-              emptyMessage="No coverage rows were returned for this company scope. Empty does not mean zero." />
-          </section>
+          {coverageSection}
           <section className="allocation-section" aria-label="Totals by company, basis and currency">
             <h2>Totals by company, basis and currency</h2>
             <p className="allocation-section-note">
@@ -468,7 +531,12 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
   const lineParams = [['companies', view.companies], ['$select', LINE_FIELDS.join(',')]];
   if (data?.version !== null && data?.version !== undefined) lineParams.push(['expected_version', data.version]);
 
-  const rowsPanel = (
+  const rowsPanel = groupEur ? (
+    <>
+      {eurStatus}
+      <EurRows {...eurRows} lineColumns={lineColumns} />
+    </>
+  ) : (
     <>
       {status}
       {loadingStatus}
@@ -552,32 +620,46 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
 
   const exportsPanel = (
     <>
-      {status}
+      {groupEur ? eurStatus : status}
       {exportStatus}
-      {loadingStatus}
-      {data && data.version !== null && (
+      {!groupEur && loadingStatus}
+      {shown && shown.version !== null && (
         <>
           <p className="allocation-section-note">
             Exports cover the full applied company scope and the displayed live version. Filters, sort and loaded-row search do not change the export.
             {EXPORT_LIMIT_TEXT}
           </p>
-          <DownloadButtons companies={view.companies} version={data.version} onRequestExport={requestExport} running={exporting.running} />
+          <DownloadButtons entities={entities} onRequestExport={requestExport} running={exporting.running} />
           {exporting.status}
         </>
       )}
-      {data && data.version === null && (
+      {shown && shown.version === null && (
         <p role="status" className="allocation-status">Exports are available when a publication version is returned for this scope.</p>
       )}
     </>
   );
 
-  const pendingDisclosure = pendingExport && data && data.version !== null
-    ? exportDisclosure({ ...pendingExport, companies: view.companies, version: data.version })
+  const pendingDisclosure = pendingExport && shown && shown.version !== null
+    ? exportDisclosure({ ...pendingExport, companies: view.companies, version: shown.version })
     : null;
+
+  // Where the frame says something else in Group EUR: these stand in place of the props of company currency below.
+  const eurFrame = {
+    definition: EUR_DEFINITION,
+    calculation: eurCalculation(ALLOCATION_NOTES),
+    availableFilters: ['company_code', 'category'],
+    currencyModes: undefined,
+    explanation: EUR_EXPLANATION,
+    figure: eur ? <EurFigureBlock eur={eur} preferences={preferences} /> : null,
+    serviceState: shown && shown.version !== null ? 'ready' : undefined,
+    dataVersion: shown?.version ?? undefined,
+    // The reporting count comes from the company currency read: not shown beside figures of another version.
+    coverage: data?.version === shown?.version ? coverageInfo : null,
+  };
 
   return (
     <div className="allocation">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}{eurTableStyles}</style>
       <ReportFrame
         ariaLabel="Allocation report"
         pinned={pinned}
@@ -598,6 +680,7 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         companyLabel={companies}
         onOpenCompanyPicker={openScopePicker}
         currencyModes={['DOCUMENT', 'LOCAL']}
+        basisNote="Company and document currencies stay separate. The currency button also offers Group EUR, converted by the server, where it has it."
         question="Which account assignments receive each planned order?"
         explanation="Selected planned purchase order lines split once across their planned account lines. Amounts and assignment keys are shown as published; currencies, companies and bases stay separate, and no browser total is calculated."
         scopeBar={scopeBar}
@@ -606,9 +689,10 @@ function Page({ view, routeTab = null, onRouteState, numberPreferences }) {
         overview={overview}
         rows={rowsPanel}
         exports={exportsPanel}
-        footNote={data && data.version !== null
-          ? <>Source: published allocation · Coverage: the applied company scope · Version {data.version} · Read only · {originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}</>
+        footNote={shown && shown.version !== null
+          ? <>Source: published allocation · Coverage: the applied company scope · Version {shown.version} · Read only · {originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}</>
           : `Source: published allocation · Coverage: the applied company scope · Read only · ${originText(origin, 'synthetic calculation not reconciled to SAP', 'not reconciled to SAP')}`}
+        {...(groupEur ? eurFrame : null)}
       />
       {pendingDisclosure && (
         <ExportDialog

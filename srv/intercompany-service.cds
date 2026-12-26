@@ -203,4 +203,8 @@ service IntercompanyService {
   action document(seller : String, buyer : String, currency : String, state : String, figure : String, nature : String,
     reason : String, direction : String, line_no : Integer, expected_version : Integer,
     currency_view : String, expected_rate_type : String) returns Document;
+
+  // The pair table of the overview as a file (CSV or Excel). A function, as every export is: it names no document.
+  function exportPairs(companies : String, format : String, expected_version : Integer, currency_view : String,
+    expected_rate_type : String) returns @Core.MediaType: 'application/octet-stream' LargeBinary;
 }

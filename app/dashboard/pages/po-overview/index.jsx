@@ -1037,6 +1037,9 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   const [sorts, setSorts] = useState(() => Object.fromEntries(Object.keys(ROW_TABLES)
     .map((name) => [name, normalizeSort(null, ROW_SORTS[name])])));
   const [reload, setReload] = useState(0);
+  // A version that changed under an EUR export withholds the EUR order statuses until the report is refreshed.
+  const [eurStale, setEurStale] = useState(null);
+  const eurVersionChanged = eurStale !== null && eurStale === states.lifecycle.data;
   const [tab, setTab] = useState(initialTab);
   const [slice, setSlice] = useState(() => (initialRoute.company
     ? { company_code: initialRoute.company, label: `Company ${initialRoute.company}` }
@@ -1297,6 +1300,12 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
     setReload((value) => value + 1);
   }
 
+  function refreshAfterVersionChanged() {
+    setEurStale(null);
+    eur.reload();
+    retry();
+  }
+
   function applySlice(companyCode) {
     setSlice({ company_code: companyCode, label: `Company ${companyCode}` });
     setTab('rows');
@@ -1383,15 +1392,24 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
         canView={!groupEur} />}
     {makeMore('ageing', 'Groups', data, 'groups')}
   </>;
+  const eurVersionNotice = groupEur && eurVersionChanged ? (
+    <ReportStatePanel state="error" title="Version changed"
+      reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
+      onRetry={refreshAfterVersionChanged} retryLabel="Refresh report" />
+  ) : null;
   const lifecycleContent = (data) => (!groupEur ? rowsFor('lifecycle', data.version) : <>
-    <OrderStatusesEur eur={eur} companies={view.companies} version={data.version} filters={companyFilters(slice)}
-      filterFields={COMPANY_FILTER_FIELDS} paged={paged} preferences={numberPreferences} onRefresh={retry}
-      onShowAllRows={() => changeTab('rows')} />
+    {eurVersionChanged ? eurVersionNotice : (
+      <OrderStatusesEur eur={eur} companies={view.companies} version={data.version} filters={companyFilters(slice)}
+        filterFields={COMPANY_FILTER_FIELDS} paged={paged} preferences={numberPreferences} onRefresh={refreshAfterVersionChanged}
+        onVersionChanged={() => setEurStale(states.lifecycle.data)}
+        onShowAllRows={() => changeTab('rows')} />
+    )}
     <h3>Payment statuses, document currency</h3>
     {rowsFor('lifecycle', data.version, PAYMENT_ONLY)}
   </>);
-  const eurExport = groupEur && eur.ready && eur.rateType && lifecycleVersion !== null
-    ? <OrderStatusesEurExport eur={eur} companies={view.companies} version={lifecycleVersion} /> : null;
+  const eurExport = groupEur && !eurVersionChanged && eur.ready && eur.rateType && lifecycleVersion !== null
+    ? <OrderStatusesEurExport eur={eur} companies={view.companies} version={lifecycleVersion}
+      onVersionChanged={() => setEurStale(states.lifecycle.data)} /> : null;
   const otherCurrencies = groupEur ? ' Company and document currency here; not in EUR on this page yet.' : '';
 
   const orderedSection = (
@@ -1496,6 +1514,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
     <section aria-label="Exports">
       <h2>Exports</h2>
       <p className="po-overview-exports-note">Exports cover the company scope in the scope bar above and keep each service at the version its card shows. Rows filters, sort and slice do not change any export. For each service, {EXPORT_LIMIT_TEXT}</p>
+      {eurVersionNotice}
       <div className="po-overview-grid">
         {exportSection({ name: 'PO count coverage', exportName: 'PO count coverage', keyName: 'counts' })}
         {exportSection({ name: 'Open Commitment groups', exportName: 'Open Commitment groups', keyName: 'commitment' })}

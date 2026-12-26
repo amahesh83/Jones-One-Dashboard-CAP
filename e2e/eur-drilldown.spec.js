@@ -130,6 +130,57 @@ test('Paid EUR row details show the rate beside the EUR amount, and a missing ra
   await expect(fact(missing, 'Original amount')).toContainText(/NOK\s?900\.00/);
 });
 
+test('a refused export with version changed closes an open line detail and withholds the figures', async ({ page }) => {
+  const LINE = { version: 3, month: '2025-02', entry_class: 'VENDOR_PAYMENT', source_year: '2025', line_key: '001',
+    rate_type: 'EURX', currency: 'EUR', company_code: 'S001', payment_key: 'PAY-TEST-1', event_key: 'EV-1',
+    amount_eur: '1234.50', eur_status: 'converted', original_amount: '9200.00', original_currency: 'DKK',
+    eur_date: '2025-02-02', rate: '0.13420', rate_valid_from: '2025-02-01', rate_type_used: 'EURX',
+    rate_direction: 'wanted', rate_factor_from: 1, rate_factor_to: 1 };
+  const HEAD = { version: 3, readiness: 'ready', covered_from: '2025-02', covered_to: '2025-12', not_published: [],
+    down_payments_only: [], totals: [], eur: eurBlock('EURX', 'translation date') };
+  await page.route('**/odata/v4/paid/**', (route) => {
+    const url = decodeURIComponent(route.request().url());
+    if (url.includes('/LinesEur?')) return route.fulfill({ json: { value: [LINE], '@odata.count': '1' } });
+    if (url.includes("currency_view='EUR'")) return route.fulfill({ json: HEAD });
+    return route.continue();
+  });
+  await openAll(page, '/#/report/paid');
+  await chooseEur(page);
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const filters = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await filters.getByLabel('Period', { exact: true }).selectOption('Custom');
+  await filters.getByLabel('Posted from').fill('2025-01-01');
+  await filters.getByLabel('Posted to').fill('2025-12-31');
+  await filters.getByRole('button', { name: 'Apply filters' }).click();
+  let exportAsked;
+  const asked = new Promise((resolve) => { exportAsked = resolve; });
+  let releaseExport;
+  const refused = new Promise((resolve) => { releaseExport = resolve; });
+  await page.route('**/odata/v4/paid/exportLinesEur**', async (route) => {
+    exportAsked();
+    await refused;
+    return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } });
+  });
+  const report = page.getByRole('region', { name: 'Paid report', exact: true });
+  await report.getByRole('tab', { name: 'Exports' }).click();
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await asked;
+  await report.getByRole('tab', { name: 'Overview' }).click();
+  const rows = page.getByRole('region', { name: 'Rows' }).first();
+  await rows.getByRole('button', { name: 'View details for payment PAY-TEST-1 line 001' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Paid line details in EUR' });
+  await expect(drawer).toBeVisible();
+  releaseExport();
+  await expect(drawer).toHaveCount(0);
+  await expect(report.getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(report.getByRole('region', { name: 'Paid in EUR by company' })).toHaveCount(0);
+  await expect(page.getByText('Paid, group currency EUR')).toHaveCount(0);
+  await report.getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Paid, group currency EUR')).toBeVisible();
+  await expect(report.getByRole('region', { name: 'Paid in EUR by company' })).toBeVisible();
+  await expect(drawer).toHaveCount(0);
+});
+
 test('Received EUR row details keep the event facts and rate, and close back to the same row', async ({ page }) => {
   const LINE = { version: 3, line_key: '00010', year_key: '2025', receipt_line: '000001', account_assignment: '00',
     rate_type: 'EURX', currency: 'EUR' };

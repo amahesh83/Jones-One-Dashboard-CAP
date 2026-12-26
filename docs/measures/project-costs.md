@@ -43,6 +43,7 @@ companies are included."
 | 6 | A project belongs to the company of its WBS element (`PBUKR`). A person sees only the companies they hold | none |
 | 7 | Cost groups are the sets directly under the set the deployment names (`jod.load.costGroups`). An element in two groups is shown as in both and counted once; an element in none keeps its own name | none |
 | 8 | What is in no figure is counted and kept for the report: WBS elements with no company, actual postings marked neither cost nor revenue (by company, with their amount) and totals whose WBS element is not in the load | none |
+| 9 | Order lines of a WBS element are the loaded year's only and do not add up to the project's figures. A line's part on the element is that of the app's allocation, and order lines are shown only when a checked allocation of the same load exists; received, invoiced and open are split in the same proportion. A line of a company the person does not hold is only counted | none |
 
 ## Sign and currency basis
 

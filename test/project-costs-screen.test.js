@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  COMMITMENT_NAME, DRAFT_NOTE, FILES, GROUP_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, activityNote, commitmentNote, costHeadings, groupTitle, groupsNote, hiddenText, leftOutNotes,
-  partNote, percentText, periodNames,
+  COMMITMENT_NAME, COST_LINE_COLUMNS, DRAFT_NOTE, FILES, GROUP_NOTE, LINES_TITLE, NOT_INCLUDED_NOTE, activityNote, commitmentNote,
+  costHeadings, costLineHeadings, costLinesNote, costLinesScope, costLinesTitle, costLinesToggle, groupTitle, groupsNote, hiddenText,
+  leftOutNotes, noCostLines, partNote, percentText, periodNames,
 } from '../app/dashboard/pages/project-costs/logic.js';
 
 const page = readFileSync(new URL('../app/dashboard/pages/project-costs/index.jsx', import.meta.url), 'utf8');
@@ -66,4 +67,21 @@ test('requisitions and orders are two figures on the screen, never one sum', () 
 
 test('the screen adds up, rounds and converts nothing', () => {
   assert.ok(!/parseFloat|Number\(|toFixed|\.reduce\(/.test(page));
+});
+
+test('the loaded year’s lines panel says what is stored, what is not, and pages only with the server’s marker', () => {
+  assert.equal(costLinesTitle('2025'), 'Cost and revenue lines, fiscal year 2025');
+  assert.equal(costLinesToggle('2025', false), 'Show 2025 lines');
+  assert.equal(costLinesToggle('2025', true), 'Hide 2025 lines');
+  assert.ok(costLinesNote('2025').includes('Individual SAP postings and monthly periods are not kept'));
+  assert.ok(costLinesNote('2025').includes('of 2025 only, not the project commitment dated up to 2025'));
+  assert.equal(costLinesScope('2025', 'AA12.0034.11'), 'Fiscal year 2025 lines of WBS element AA12.0034.11 only.');
+  assert.equal(noCostLines('2025'), 'No stored cost or revenue lines for fiscal year 2025 in your companies.');
+  assert.deepEqual(COST_LINE_COLUMNS, ['revenue', 'cost', 'requisition', 'purchase_order']);
+  assert.deepEqual(Object.values(costLineHeadings('2025')),
+    ['Revenue, 2025', 'Actual cost, 2025', 'Requisitions dated 2025', 'Purchase orders dated 2025']);
+  assert.match(page, /useAction\('lines'/);
+  assert.match(page, /expected_version: version/);
+  assert.match(page, /\{costLinesNote\(year\)\}/);
+  assert.match(page, /state\.body\.next_marker/);
 });

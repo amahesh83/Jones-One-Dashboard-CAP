@@ -51,6 +51,7 @@ async function open(db: any, held: string[], expected: unknown) {
 }
 
 const SIZES = [50, 100, 200];
+export const COST_LINE_PAGE = 50;
 const ORDERS: Record<string, ((a: Amounts) => Decimal) | null> = {
   PROJECT: null, COST: (a) => a.cost, REVENUE: (a) => a.revenue, MARGIN: (a) => subtractDecimal(a.revenue, a.cost),
   MARGIN_LOW: (a) => subtractDecimal(a.cost, a.revenue),
@@ -113,6 +114,12 @@ const only = (amounts: Amounts, names: ReadonlyArray<typeof STORED[number]>): Am
   ({ ...noAmounts(), ...Object.fromEntries(names.map((name) => [name, amounts[name]])) });
 // Groups as the set orders them, then those in several, then those in none.
 const place = (group: any): number => (group.group_code === '' ? 2 : group.group_code === 'SEVERAL' ? 1 : 0);
+// The stored lines of a project must add up to its stored totals, element by element, or nothing is shown.
+const agrees = (whole: any, elements: any[], lines: any[], year: string): boolean => {
+  const stored = amountsOf(whole);
+  const same = (other: Amounts): boolean => STORED.every((name) => compareDecimal(stored[name], other[name]) === 0);
+  return same(sum(lines.map((line) => lineAmounts(line, year)))) && same(sum(elements.map(amountsOf)));
+};
 
 async function project(db: any, held: string[], data: any) {
   const { SELECT } = (cds as any).ql;
@@ -125,9 +132,7 @@ async function project(db: any, held: string[], data: any) {
   const elements = totals.filter((row) => row.wbs !== '');
 
   // The stored totals and the lines below them must say the same, or nothing is shown.
-  const stored = amountsOf(whole);
-  const same = (other: Amounts): boolean => STORED.every((name) => compareDecimal(stored[name], other[name]) === 0);
-  if (!same(sum(lines.map((line) => lineAmounts(line, head.fiscal_year)))) || !same(sum(elements.map(amountsOf)))) {
+  if (!agrees(whole, elements, lines, head.fiscal_year)) {
     return { state: 'WAITING', version: head.version, published_at: head.published_at };
   }
 
@@ -159,10 +164,93 @@ async function project(db: any, held: string[], data: any) {
 
   return {
     ...head, company_code: data.company, project: data.project, project_number: projectNumber(whole.project_id), project_name: whole.project_name,
-    total: figures(stored),
+    total: figures(amountsOf(whole)),
     wbs: elements.map((row) => ({ wbs: row.wbs, wbs_number: row.wbs_id, wbs_name: row.wbs_name, ...figures(amountsOf(row)) })),
     cost_groups,
     revenue_elements: found.filter((one) => nonZero(one.amounts, REVENUE_SIDE)).map((one) => elementRow(one, only(one.amounts, REVENUE_SIDE))),
+  };
+}
+
+// The stored lines of the loaded fiscal year for one project, optionally one WBS element, of the project's company.
+// The lines are the report's own build, checked here by database sums against the stored totals; individual SAP
+// postings and periods are not stored, so none are invented here. Pages read at most COST_LINE_PAGE + 1 rows.
+async function linesOf(db: any, held: string[], data: any) {
+  const { SELECT } = (cds as any).ql;
+  const { live, head } = await open(db, held, data.expected_version);
+  const at = { load_id: live.load_id, company_code: data.company, project: data.project };
+  const wbs = data.wbs || '';
+  const [whole] = await db.run(SELECT.from(core('Totals')).where({ ...at, wbs: '' }));
+  if (!whole) refuse(404, 'No such project');
+  if (wbs) {
+    const [element] = await db.run(SELECT.from(core('Totals')).columns('wbs').where({ ...at, wbs }));
+    if (!element) refuse(404, 'No such project');
+  }
+
+  // The stored lines must add up to the stored totals, element by element, or nothing is shown.
+  const amountCast = { type: 'cds.Decimal', precision: 28, scale: 6 };
+  const summed = (column: string) => ({ func: 'sum', args: [{ ref: [column] }], as: column, cast: amountCast });
+  const [all] = await db.run(SELECT.from(core('Lines')).where(at)
+    .columns(...['revenue', 'cost', 'requisition', 'purchase_order'].map(summed)));
+  const [year] = await db.run(SELECT.from(core('Lines')).where({ ...at, fiscal_year: head.fiscal_year })
+    .columns(...['revenue', 'cost'].map(summed)));
+  const [committed] = await db.run(SELECT.from(core('Lines')).where({ ...at, fiscal_year: { '<=': head.fiscal_year } })
+    .columns(...['requisition', 'purchase_order'].map(summed)));
+  const [elements] = await db.run(SELECT.from(core('Totals')).where({ ...at, wbs: { '!=': '' } }).columns(...STORED.map(summed)));
+  const decimalOf = (value: unknown): Decimal => parseDecimal(value === null || value === undefined ? '0'
+    : typeof value === 'number' ? value.toFixed(6) : String(value));
+  const same = (left: unknown, right: unknown): boolean => compareDecimal(decimalOf(left), decimalOf(right)) === 0;
+  const agreed = same(whole.revenue, all?.revenue) && same(whole.cost, all?.cost)
+    && same(whole.revenue_year, year?.revenue) && same(whole.cost_year, year?.cost)
+    && same(whole.requisition, committed?.requisition) && same(whole.purchase_order, committed?.purchase_order)
+    && STORED.every((name) => same(whole[name], elements?.[name]));
+  if (!agreed) return { state: 'WAITING', version: head.version, published_at: head.published_at };
+
+  const base = { ...at, fiscal_year: head.fiscal_year, ...(wbs ? { wbs } : {}) };
+  const mark = (line: any): string => `${line.wbs}|${line.cost_element}`;
+  const [counted] = await db.run(SELECT.from(core('Lines')).where(base)
+    .columns({ func: 'count', args: [{ val: 1 }], as: 'all' }));
+  const query = SELECT.from(core('Lines')).columns('wbs', 'cost_element', 'fiscal_year', 'revenue', 'cost', 'requisition', 'purchase_order').where(base);
+  if (data.marker) {
+    const parts = String(data.marker).split('|');
+    const [markerWbs, markerElement] = parts;
+    if (parts.length !== 2 || !KEY.test(markerWbs ?? '') || !/^[^\s|]{0,24}$/.test(markerElement ?? '')) refuse(400, 'No such page');
+    const [there] = await db.run(SELECT.from(core('Lines')).columns('wbs')
+      .where({ ...base, wbs: markerWbs, cost_element: markerElement }));
+    if (!there) refuse(400, 'No such page');
+    // Keyset after the previous page's last line, in the list's (wbs, cost_element) order.
+    query.where([{ ref: ['wbs'] }, '>', { val: markerWbs }, 'or',
+      { xpr: [{ ref: ['wbs'] }, '=', { val: markerWbs }, 'and', { ref: ['cost_element'] }, '>', { val: markerElement }] }]);
+  }
+  const read: any[] = await db.run(query.orderBy('wbs', 'cost_element').limit(COST_LINE_PAGE + 1));
+  const page = read.slice(0, COST_LINE_PAGE);
+
+  const known = new Map<string, any>();
+  const byWbs = new Map<string, any>();
+  if (page.length) {
+    for (const row of await db.run(SELECT.from(core('Elements')).where({ load_id: live.load_id, company_code: data.company,
+      cost_element: { in: [...new Set(page.map((line) => line.cost_element))] } }))) {
+      known.set(String(row.cost_element), row);
+    }
+    for (const row of await db.run(SELECT.from(core('Totals')).where({ ...at, wbs: { in: [...new Set(page.map((line) => line.wbs))] } }))) {
+      byWbs.set(String(row.wbs), row);
+    }
+  }
+  const value = (line: any, name: string): string => money(parseDecimal(String(line[name])));
+  return {
+    state: 'READY', version: head.version, published_at: head.published_at, fiscal_year: head.fiscal_year,
+    company_code: data.company, project: data.project, project_number: projectNumber(whole.project_id), project_name: whole.project_name,
+    wbs, total_lines: Number(counted?.all ?? 0),
+    rows: page.map((line) => {
+      const element = byWbs.get(String(line.wbs));
+      const meta = known.get(String(line.cost_element));
+      return {
+        wbs: line.wbs, wbs_number: element?.wbs_id ?? null, wbs_name: element?.wbs_name ?? null,
+        cost_element: line.cost_element, name: meta?.name ?? null, group_code: meta?.group_code ?? '', group_name: meta?.group_name ?? null,
+        fiscal_year: line.fiscal_year, revenue: value(line, 'revenue'), cost: value(line, 'cost'),
+        requisition: value(line, 'requisition'), purchase_order: value(line, 'purchase_order'),
+      };
+    }),
+    next_marker: read.length > COST_LINE_PAGE && page.length ? mark(page[page.length - 1]!) : '',
   };
 }
 
@@ -210,6 +298,15 @@ export default class ProjectCostsService extends (cds as any).ApplicationService
       }
       const held = await chosenCompanies(db, req.user.id, company);
       return answer(req, 'project', held, () => project(db, held, req.data), named(req.data, ['wbs']));
+    });
+    (this as any).on('lines', async (req: any) => {
+      const db = (cds as any).db;
+      const { company, project: key, wbs = null, marker = null } = req.data;
+      if (!COMPANY.test(company ?? '') || !KEY.test(key ?? '') || !(wbs === null || wbs === '' || KEY.test(wbs)) || (marker ?? '').length > 33) {
+        return req.reject(400, 'Give the company, the project and the element');
+      }
+      const held = await chosenCompanies(db, req.user.id, company);
+      return answer(req, 'lines', held, () => linesOf(db, held, req.data), named(req.data, ['wbs']));
     });
     (this as any).on('orderLines', async (req: any) => {
       const db = (cds as any).db;

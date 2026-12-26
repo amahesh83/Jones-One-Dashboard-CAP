@@ -4,6 +4,7 @@ import test from 'node:test';
 import cds from '@sap/cds';
 import { loadSynthetic } from '../load/synthetic.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
+import { parseDecimal, parseDecimalLoose, toFixedDecimal } from '../srv/measures/decimal.ts';
 
 const model = await cds.load('db');
 const db = await cds.deploy(model).to({ kind: 'sqlite', credentials: { url: ':memory:' } });
@@ -81,6 +82,39 @@ test('a total is exact, or refused, never rounded', async () => {
   const refused = /cannot hold this amount exactly/;
   await assert.rejects(total('G', ['999999999999.999', '999999999999.999']), refused);
   await assert.rejects(total('H', ['123456789012.345', '987654321098.765', '0.001']), refused);
+});
+
+test('scientific decimal text is read exactly, without floating point', () => {
+  const cases = [
+    ['1e+2', 100n, 0, '100'],
+    ['9.99e+9', 9990000000n, 0, '9990000000'],
+    ['-1.23e+11', -123000000000n, 0, '-123000000000'],
+    ['-1.5e-2', -15n, 3, '-0.015'],
+    ['1.234E+3', 1234n, 0, '1234'],
+    ['1e2', 100n, 0, '100'],
+    ['1.5E-2', 15n, 3, '0.015'],
+    ['0e+10', 0n, 0, '0'],
+  ];
+  for (const [text, coefficient, scale, plain] of cases) {
+    const value = parseDecimalLoose(text);
+    assert.deepEqual(value, { coefficient, scale }, text);
+    assert.equal(toFixedDecimal(value, scale), plain, text);
+  }
+  // Plain text keeps its exact value and scale.
+  assert.deepEqual(parseDecimalLoose('12.50'), { coefficient: 1250n, scale: 2 });
+  assert.deepEqual(parseDecimalLoose('-7'), { coefficient: -7n, scale: 0 });
+  // The strict parser used by every other measure still refuses scientific text.
+  assert.throws(() => parseDecimal('1e+2'), /finite plain decimal/);
+});
+
+test('loose decimal parsing still refuses everything that is not a finite decimal', () => {
+  for (const text of ['', ' ', 'NaN', 'Infinity', '-Infinity', '1e', '1e+', 'e+2', '1.2.3', '.5e2',
+    ' 100', '100 ', '0x10', '1,000', '1e1e1', '1e+129', '1e+64', '1e+999']) {
+    assert.throws(() => parseDecimalLoose(text), /finite decimal text|precision|plain decimal/, JSON.stringify(text));
+  }
+  for (const value of [null, undefined, 123, {}]) {
+    assert.throws(() => parseDecimalLoose(value), /finite decimal text/, String(value));
+  }
 });
 
 test('amounts are still numbers to the database', async () => {

@@ -50,6 +50,23 @@ async function database(totals) {
   return db;
 }
 
+// Make the database answer SQL-text SUM amounts the way HANA can, in scientific notation (9.99e+9), while CQN queries stay as they are.
+function scientificSums(db) {
+  const original = db.run;
+  db.run = async function (...args) {
+    const result = await original.apply(this, args);
+    const sql = args[0];
+    if (typeof sql !== 'string' || !/^\s*SELECT\s/i.test(sql) || !Array.isArray(result)) return result;
+    const columns = ['amount', 'revenue', 'cost', 'commitment'].filter((name) => sql.includes(`"${name}"`));
+    if (!columns.length) return result;
+    return result.map((row) => (row && typeof row === 'object'
+      ? Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
+        columns.includes(key) && value !== null && value !== undefined ? Number(value).toExponential() : value]))
+      : row));
+  };
+  return db;
+}
+
 const TOTALS = [
   // Project 1: revenue, cost and commitment in the year and before it.
   total('PR00000011', '500000', '-1000.00', { BELTP: '2' }), total('PR00000011', '500000', '-200.10', { BELTP: '2', GJAHR: '2024' }),
@@ -95,6 +112,33 @@ test('lines keep the year, and totals run to the end of the load year with the y
   assert.deepEqual(expected.filter((c) => Number(c.total)).map((c) => `${c.company_code} ${c.period} ${c.basis} ${Number(c.total)}`).sort(), [
     'C1 2023 COST 100', 'C1 2024 COMMIT 999', 'C1 2024 REVENUE 200.1', 'C1 2025 COMMIT 37', 'C1 2025 COST 695.28', 'C1 2025 REVENUE 1000', 'C2 2025 COMMIT 12',
   ]);
+});
+
+test('a SUM answered in scientific notation, as HANA can, builds and checks the same exact figures', async () => {
+  const db = scientificSums(await database([
+    total('PR00000011', '100000', '9990000000.00'), // cost: SUM is 9.99e+9
+    total('PR00000011', '500000', '-123000000000.00', { BELTP: '2' }), // revenue: SUM is -1.23e+11
+    total('PR00000011', '100000', '1.50', { BELTP: '' }), // another posting: 1.5e+0
+    total('PR00000011', '100000', '7.00', { WRTTP: '21' }),
+    total('PR00000011', '100000', '2000000000.00', { WRTTP: '22' }),
+    total('PR00000021', '100000', '0.01'), // cost: SUM is 1e-2
+  ]));
+  assert.equal((await db.run('SELECT 1 AS "amount"'))[0].amount, '1e+0', 'the test database answers in scientific notation');
+  const { expected } = await buildProjectCosts(db, load_id, { year: '2025', costGroups: GROUPS });
+  const totals = await rows(db, 'ProjectCostTotals');
+  const project = totals.find((t) => t.project === '00000001' && t.wbs === '');
+  assert.deepEqual([String(project.revenue), String(project.cost), String(project.margin)],
+    ['123000000000.000000', '9990000000.000000', '113010000000.000000']);
+  assert.deepEqual([String(project.requisition), String(project.purchase_order)], ['7.000000', '2000000000.000000']);
+  assert.deepEqual([project.margin_percent, project.margin_percent_year], ['91.9', '91.9']);
+  const small = totals.find((t) => t.project === '00000002' && t.wbs === '');
+  assert.deepEqual([String(small.cost), String(small.margin), small.margin_percent], ['0.010000', '-0.010000', null]);
+  const other = await rows(db, 'ProjectCostOtherPostings');
+  assert.deepEqual(other.map((row) => [row.company_code, row.postings, String(row.amount)]), [['C1', 1, '1.500000']]);
+  const controls = expected.map((c) => `${c.company_code} ${c.period} ${c.basis} ${c.total}`).sort();
+  assert.deepEqual(controls, ['C1 2025 COMMIT 2000000007', 'C1 2025 COST 9990000000', 'C1 2025 REVENUE 123000000000',
+    'C2 2025 COMMIT 0', 'C2 2025 COST 0.01', 'C2 2025 REVENUE 0']);
+  assert.equal((await stageProjectCosts(db, load_id, expected)).status, 'checked');
 });
 
 test('margin and margin percent are stored beside the totals, one decimal, blank without revenue', async () => {

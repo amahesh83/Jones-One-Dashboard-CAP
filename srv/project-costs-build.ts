@@ -6,7 +6,7 @@ import { selectQuoted } from '../load/sql.ts';
 import type { ControlTotal } from './invoiced.ts';
 import { accountKey, costGroups, shortAccount, type CostGroupSetting } from './measures/costGroups.ts';
 import { marginPercent, projectNumber } from './measures/projectFigures.ts';
-import { addDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
+import { addDecimal, parseDecimal, parseDecimalLoose, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
 import { addTo } from './group.ts';
 
 const CHUNK = 1000;
@@ -21,9 +21,10 @@ const ZERO = parseDecimal('0');
  */
 export const commitmentCounts = (fiscalYear: string, loadYear: string): boolean => fiscalYear <= loadYear;
 
-// An amount as the database answers it: decimal text on HANA, a number on SQLite. SAP's amounts have two places.
+// An amount as the database answers it: decimal text on HANA (a SUM may be scientific notation), a number on SQLite.
+// SAP's amounts have two places.
 const amountOf = (value: unknown): Decimal => (value === null || value === undefined ? ZERO
-  : parseDecimal(typeof value === 'number' ? value.toFixed(2) : String(value)));
+  : parseDecimalLoose(typeof value === 'number' ? value.toFixed(2) : String(value)));
 const exact = (value: Decimal): string => toFixedDecimal(value, value.scale);
 
 // A load id has dashes, which `lit` refuses; it is checked for its own shape.

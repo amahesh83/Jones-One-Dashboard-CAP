@@ -6,7 +6,7 @@ import { JOBS } from '../load/run-now.ts';
 import { clearUnpublished } from '../load/rebuild.ts';
 import { buildInvoiced } from '../srv/core-invoiced.ts';
 import { buildCommitted } from '../srv/core-committed.ts';
-import { activeVersion, publishInvoiced, publishMeasure, rollbackInvoiced, stageCommitted, stageInvoiced } from '../srv/publish.ts';
+import { activeVersion, publishInvoiced, publishMeasure, rollbackInvoiced, stageCommitted, stageInvoiced, stageMeasure } from '../srv/publish.ts';
 
 const model = await cds.load('db');
 const { SELECT } = cds.ql;
@@ -64,6 +64,20 @@ test('a load that matches its control totals goes live only when published', asy
   assert.equal(await activeVersion(db), 1);
   assert.equal(await count(db, 'InvoiceLines', { version: 1 }), 5);
   assert.equal(await count(db, 'ControlTotals', { version: 1 }), 4);
+});
+
+test('staging rejects a control-total basis longer than the ControlTotals column', async () => {
+  const db = await database();
+  const load_id = 'long-basis';
+  await db.run(cds.ql.INSERT.into('jod.raw.Loads').entries({ load_id, source: 'synthetic', client: '300', loaded_at: new Date().toISOString() }));
+  const good = { company_code: 'S001', period: '2026-01', basis: 'DOCUMENT', currency: 'EUR', lines: 1, total: '1.00' };
+  const long = { ...good, basis: 'SPECIAL_GL' }; // 10 characters: the column holds 8
+  await assert.rejects(stageMeasure(db, 'invoiced', load_id, [long], async () => [good]),
+    /control total basis is at most 8 characters: 'SPECIAL_GL'/);
+  await assert.rejects(stageMeasure(db, 'invoiced', load_id, [good], async () => [long]),
+    /control total basis is at most 8 characters: 'SPECIAL_GL'/);
+  assert.equal(await count(db, 'Versions'), 0, 'nothing is staged on a refusal');
+  assert.equal(await count(db, 'ControlTotals'), 0, 'no control total is written');
 });
 
 test('a failed batch never goes live and the last good version stays', async () => {

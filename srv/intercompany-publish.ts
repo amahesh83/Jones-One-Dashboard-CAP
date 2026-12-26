@@ -10,13 +10,20 @@ import { addDecimal, parseDecimal, toFixedDecimal } from './measures/decimal.ts'
 
 interface Row { company_code: string; month: string; figure: string; currency: string; amount: unknown }
 
+// ControlTotals.basis is a String(8) column (db/mart.cds) and HANA rejects a longer value. Three figure names
+// already fit (BOUGHT, SOLD, PAID); the other two are 10 characters, so they are written under these stable
+// short basis codes. Only the control-total basis changes: lines and the report keep the full figure names.
+const BASIS_CODES: Record<string, string> = { ON_ACCOUNT: 'ON_ACCT', SPECIAL_GL: 'SPEC_GL' };
+export const intercompanyBasis = (figure: string): string => BASIS_CODES[figure] ?? figure;
+
 export function intercompanyTotals(rows: Row[]): ControlTotal[] {
   const groups = new Map<string, { company_code: string; period: string; basis: string; currency: string; lines: number; total: ReturnType<typeof parseDecimal> }>();
   for (const row of rows) {
-    const key = [row.company_code, row.month, row.figure, row.currency].join('|');
+    const basis = intercompanyBasis(row.figure);
+    const key = [row.company_code, row.month, basis, row.currency].join('|');
     let group = groups.get(key);
     if (!group) {
-      group = { company_code: row.company_code, period: row.month, basis: row.figure, currency: row.currency, lines: 0, total: parseDecimal('0') };
+      group = { company_code: row.company_code, period: row.month, basis, currency: row.currency, lines: 0, total: parseDecimal('0') };
       groups.set(key, group);
     }
     group.lines += 1;
@@ -27,8 +34,10 @@ export function intercompanyTotals(rows: Row[]): ControlTotal[] {
 
 export async function stageIntercompany(db: any, load_id: string, calculated: ControlTotal[]): Promise<Staged> {
   const { SELECT } = (cds as any).ql;
+  // Expected and stored totals use the same basis codes, whichever shape the caller handed in.
+  const expected = calculated.map((total) => ({ ...total, basis: intercompanyBasis(String(total.basis)) })) as unknown as ControlTotal[];
   // A load with no group company gives a report with no line, which is what it is.
-  const staged = await stageMeasure(db, 'intercompany', load_id, calculated,
+  const staged = await stageMeasure(db, 'intercompany', load_id, expected,
     async () => intercompanyTotals(await db.run(SELECT.from('jod.core.IntercompanyLines')
       .columns('company_code', 'month', 'figure', { ref: ['currency_code'], as: 'currency' }, 'amount').where({ load_id }))),
     { empty_explained: calculated.length === 0 });

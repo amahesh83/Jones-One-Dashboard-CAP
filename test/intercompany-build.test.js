@@ -6,7 +6,7 @@ import cds from '@sap/cds';
 import { buildIntercompany, intercompanyInput } from '../srv/intercompany-build.ts';
 import { listVersion, replaceList } from '../srv/intercompany-account-list.ts';
 import { stagePaid } from '../srv/paid-publish.ts';
-import { intercompanyTotals, stageIntercompany } from '../srv/intercompany-publish.ts';
+import { intercompanyTotals, publishIntercompany, stageIntercompany } from '../srv/intercompany-publish.ts';
 import { partnerListVersion, replacePartnerList } from '../srv/intercompany-partner-list.ts';
 import { migrationListVersion } from '../srv/intercompany-list-store.ts';
 
@@ -312,4 +312,26 @@ test('a Paid figure its check refused is not built on, although its lines stay s
   const classes = await database('stored');
   await assert.rejects(checkPaid(classes, '100', '999'), /Paid class/);
   await refused(classes, /needs a checked Paid figure/);
+});
+
+test('ON_ACCOUNT and SPECIAL_GL control totals are stored under short basis codes and published', async () => {
+  const db = await database();
+  await buildIntercompany(db, load_id);
+  const lines = await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id }).orderBy('line_no'));
+  const bought = lines.find((line) => line.figure === 'BOUGHT');
+  const sold = lines.find((line) => line.figure === 'SOLD');
+  await db.run(cds.ql.UPDATE('jod.core.IntercompanyLines').set({ figure: 'ON_ACCOUNT' }).where({ load_id, line_no: bought.line_no }));
+  await db.run(cds.ql.UPDATE('jod.core.IntercompanyLines').set({ figure: 'SPECIAL_GL' }).where({ load_id, line_no: sold.line_no }));
+  const rows = (await db.run(SELECT.from('jod.core.IntercompanyLines').where({ load_id })))
+    .map((line) => ({ ...line, company_code: line.company_code, currency: line.currency_code }));
+  const totals = intercompanyTotals(rows);
+  assert.ok(totals.every((total) => total.basis.length <= 8), 'every basis fits ControlTotals.basis String(8)');
+  assert.deepEqual(totals.map((total) => total.basis).filter((basis) => basis !== 'BOUGHT' && basis !== 'PAID').sort(),
+    ['ON_ACCT', 'SPEC_GL']);
+  const staged = await stageIntercompany(db, load_id, totals);
+  assert.equal(staged.status, 'checked');
+  await publishIntercompany(db, staged.version);
+  const stored = await db.run(SELECT.from('jod.mart.ControlTotals').where({ measure: 'intercompany', version: staged.version }));
+  assert.ok(stored.every((row) => row.basis.length <= 8));
+  assert.deepEqual(stored.map((row) => row.basis).sort(), ['BOUGHT', 'ON_ACCT', 'PAID', 'SPEC_GL']);
 });

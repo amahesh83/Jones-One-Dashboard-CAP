@@ -35,8 +35,18 @@ export async function checkNewTables(
   return { lines, ready };
 }
 
+// Development has db/ sources; the packaged production app (gen/srv) has srv/csn.json and no db/ folder.
+async function loadModel(): Promise<any> {
+  try {
+    return await (cds as any).load('db');
+  } catch (error) {
+    if ((error as any)?.code !== 'MODEL_NOT_FOUND') throw error;
+    return await (cds as any).load('srv');
+  }
+}
+
 export async function main(): Promise<number> {
-  (cds as any).model = (cds as any).compile.for.nodejs(await (cds as any).load('db'));
+  (cds as any).model = (cds as any).compile.for.nodejs(await loadModel());
   const db = await (cds as any).connect.to('db');
   const { runConfig } = await import('../srv/run-service.ts');
   const { client, relations, schema } = runConfig().load;

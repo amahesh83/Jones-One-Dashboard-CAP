@@ -47,3 +47,4 @@ in a one-page ADR in `docs/adr/`.
 | 41 | 2026-12-26 | Contract value and projected cost are not known yet: Finance has not said where they are kept today, and SAP QAS has none after 2013. Until this is answered, no forecast margin is built. | Owner (chat, 26 Dec 2026) |
 | 42 | 2026-12-26 | Build the short explanation lines under report titles, as proposed on 24 December 2026. | Owner (chat, 26 Dec 2026) |
 | 43 | 2026-12-26 | Build the "Recoverable money" page; before this it was an idea only. | Owner (chat, 26 Dec 2026) |
+| 44 | 2026-12-26 | Final-audit mechanics that the audit plan treats as human-gated are approved: an administrator may switch the EUR rate type on shared DEV while both auditors watch, as the plan describes; and the first sign-in-failure check (AUD-32) may use a fresh sign-out and sign-in. Both happen only during the final audit on the frozen version, and nothing else in the plan's approval scope changes. | Owner (chat, 26 Dec 2026) |

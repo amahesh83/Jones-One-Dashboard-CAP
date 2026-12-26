@@ -4,18 +4,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import cds from '@sap/cds';
 import { commitmentAgeingEur } from '../srv/commitment-ageing-eur.ts';
-import { eurLineGroups } from '../srv/eur-groups.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
+import { openCommitmentEur } from '../srv/open-commitment-eur.ts';
 import { forgetProofs } from '../srv/open-commitment-detail-check.ts';
-import { BUSINESS_DATE, ORDERS, published } from './detail-fixture.js';
+import { BUSINESS_DATE, LOCAL, ORDERS, published } from './detail-fixture.js';
 import { grant, startServer } from './server.js';
 
 const { INSERT, SELECT, UPDATE, DELETE } = cds.ql;
 // The books are in GBP and the orders in USD and EUR: the order currency is a third one. No M rate for USD.
 const RATES = [['EURX', 'USD', '0.5'], ['P', 'USD', '0.7']];
 const gdatu = String(99_999_999 - 20250101);
+const SETTINGS = { metric_revision: 'committed-v1', categories: ['PO'], included_states: ['ACTIVE'] };
+const DECIMALS = { USD: 2, EUR: 2, GBP: 2, JPY: 0 };
 
 /** The EUR columns, groups, rates and status of a published pair, made by the build's own functions. */
-async function inEur(db, load_id, version) {
+async function inEur(db, load_id, version, orders = ORDERS) {
   for (const [KURST, FCURR, UKURS] of RATES) {
     await db.run(INSERT.into('jod.raw.TCURR').entries({ load_id, source: 'synthetic', MANDT: '300', KURST, FCURR, TCURR: 'EUR',
       GDATU: gdatu, UKURS, FFACT: 1, TFACT: 1 }));
@@ -28,9 +31,46 @@ async function inEur(db, load_id, version) {
       .where({ load_id, company_code: line.company_code, document_key: line.document_key, line_key: line.line_key }));
   }
   await db.run(INSERT.into('jod.core.CommitmentAgeingGroupsEur').entries(eur.groups));
-  await db.run(INSERT.into('jod.core.EurRatesUsed').entries(eur.used));
-  await db.run(INSERT.into('jod.core.OpenCommitmentGroupsEur')
-    .entries(eurLineGroups(lines, eur.lines, ['company_code', 'category'], load_id, 'open_commitment')));
+
+  // Open Commitment over the same lines: its build writes EUR lines, groups and used rates too, and
+  // the EUR summary reads those lines. Without them the summary says no lines while the groups hold rows.
+  const lineOf = (order) => order.line_key ?? '00010';
+  const net = (order) => Math.abs(order.net ?? order.open);
+  const openDocument = (order) => (order.invoiced === undefined ? order.open : 0);
+  const openLocal = (order) => (order.invoiced === undefined ? order.open * 2 : net(order) * 2 - order.invoiced);
+  const stored = orders.filter((order) => openDocument(order) !== 0 || openLocal(order) !== 0);
+  const rows = stored.map((order) => ({
+    company_code: order.company_code, document_key: order.document_key, line_key: lineOf(order),
+    document_date: order.document_date, document_category: 'PO',
+    item_state: 'ACTIVE', return_item: order.open < 0 ? 'Y' : '',
+    net_document: String(net(order)), currency_document: order.currency,
+    net_local: String(net(order) * 2), currency_local: LOCAL,
+    consumed_document: '0', consumed_local: '0', delivery_completed: '', final_invoice: '', invoice_expected: '',
+    received_document: '0', received_local: '0',
+    invoiced_document: order.invoiced === undefined ? '0' : String(net(order)),
+    invoiced_local: order.invoiced === undefined ? '0' : String(order.invoiced),
+  }));
+  const groups = [];
+  for (const [basis, currencyOf, amountOf] of [
+    ['DOCUMENT', (order) => order.currency, openDocument],
+    ['LOCAL', () => LOCAL, openLocal],
+  ]) {
+    const byCompany = new Map();
+    for (const order of stored) {
+      const currency = currencyOf(order);
+      const key = `${order.company_code}\0${currency}`;
+      const group = byCompany.get(key) ?? { basis, company_code: order.company_code,
+        currency, category: 'PO', total: '0', row_keys: [] };
+      group.row_keys.push([order.document_key, lineOf(order)]);
+      group.total = toFixedDecimal(addDecimal(parseDecimal(group.total), parseDecimal(String(amountOf(order)))), 2);
+      byCompany.set(key, group);
+    }
+    groups.push(...byCompany.values());
+  }
+  const eurOpen = await openCommitmentEur(db, load_id, BUSINESS_DATE, rows, groups, SETTINGS, DECIMALS);
+  await db.run(INSERT.into('jod.core.OpenCommitmentEurLines').entries(eurOpen.lines));
+  await db.run(INSERT.into('jod.core.OpenCommitmentGroupsEur').entries(eurOpen.groups));
+  await db.run(INSERT.into('jod.core.EurRatesUsed').entries([...eur.used, ...eurOpen.used]));
   await db.run(INSERT.into('jod.mart.EurStatus').entries(['open-commitment', 'commitment-ageing'].flatMap((measure) =>
     [['EURX', 'ready'], ['M', 'incomplete'], ['P', 'ready']].map(([rate_type, state]) => ({ measure, version, rate_type, state, reason: '' })))));
 }
@@ -44,7 +84,7 @@ async function server(t, orders = ORDERS) {
   await grant(app.db, 'other', 'S002');
   const load = await published(orders, app.db);
   const version = load.clicked.open.version;
-  await inEur(app.db, load.load_id, version);
+  await inEur(app.db, load.load_id, version, orders);
   const post = (action) => (over = {}, user = 'viewer') => app.call(user, `open-commitment-detail/${action}`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ companies: 'all', company_code: 'S001', category: 'PO', currency_view: 'EUR',
@@ -123,6 +163,23 @@ test('the company a reader may not see, a missing rate type on a later page and 
   assert.deepEqual([body.state, body.parent_total, body.rows, body.ties], ['WAITING', '1.00', [], false]);
   await app.db.run(DELETE.from('jod.mart.EurStatus').where({ measure: 'commitment-ageing' }));
   assert.equal((await explore()).status, 424);
+});
+
+test('the Open Commitment summary in EUR reads the same lines as the drill-down pair', async (t) => {
+  const { app, version } = await server(t);
+  const { status, body } = await app.call('viewer', "open-commitment/summary(companies='all',currency_view='EUR')");
+  assert.equal(status, 200, JSON.stringify(body));
+  // S001: 100 + 100 - 40 + 40 + 70 USD at 0.5, and 100 EUR as it is; S002: 100 USD at 0.5.
+  assert.deepEqual([body.readiness, body.version, body.key_date, body.eur.rate_type, body.eur.date_rule, body.eur.state,
+    body.eur.total, body.eur.lines, body.eur.lines_without_rate],
+  ['ready', version, BUSINESS_DATE, 'EURX', 'rate at key date', 'ready', '285.00', 7, 0]);
+  assert.deepEqual(body.eur.companies.map((row) => [row.company_code, row.state, row.total, row.lines, row.lines_without_rate]),
+    [['S001', 'ready', '235.00', 6, 0], ['S002', 'ready', '50.00', 1, 0]]);
+  assert.deepEqual(body.totals.map((row) => [row.company_code, row.basis, row.currency, row.total, row.lines]),
+    [['S001', 'EUR', 'EUR', '235.00', 6], ['S002', 'EUR', 'EUR', '50.00', 1]]);
+  const groups = (await app.call('viewer', 'open-commitment/GroupsEur?companies=all')).body.value;
+  assert.deepEqual(groups.map((row) => `${row.company_code} ${row.category} ${row.rate_type} ${row.amount_eur} ${row.lines} ${row.eur_status}`).sort(),
+    ['S001 PO EURX 235.000000 6 ready', 'S002 PO EURX 50.000000 1 ready']);
 });
 
 test('one line and its history in EUR', async (t) => {

@@ -906,7 +906,7 @@ function App({ pages }) {
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
     if (route.name === 'area' && route.id !== 'payables') return;
-    if (!['report', 'home-next', 'needs', 'area'].includes(route.name)) return;
+    if (!['report', 'home-next', 'needs', 'area', 'compare'].includes(route.name)) return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
   }, [route, groupEur, eurPage]);
@@ -1731,7 +1731,9 @@ function App({ pages }) {
             onBack={() => navigateTo({ name: 'home' }, true)}
             amountMode={amountMode}
             onAmountModeChange={setAmountMode}
-            numberPreferences={numberPreferences} />}
+            numberPreferences={numberPreferences}
+            groupEur={groupEur}
+            onGroupEurChange={setGroupEur} />}
 
           {route.name === 'favourites' && (FavouritesPage
             ? <FavouritesPage pages={registered} onNavigate={navigateById}

@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { dated, text } from './api.js';
 import { readMyCompanies } from './my-companies.js';
-import { isUnpublishedError, isVersionError, supplierRankUrl } from './compare-model.js';
+import { isUnpublishedError, isVersionError, supplierRankUrl, eurRateTypes } from './compare-model.js';
 import { sanitizeServiceError } from './service-state.js';
 
 const INVOICED = 'odata/v4/invoiced/';
@@ -83,6 +83,25 @@ async function readCompanies(fresh) {
 
 const EMPTY_SUMMARY = { loading: true, data: null, error: null, scope: null };
 
+// The summary URLs of Compare. Group EUR asks the server for its own EUR figures: the browser never converts.
+export function overviewSummaryUrls(view, { eur = false } = {}) {
+  const eurArg = eur ? ",currency_view='EUR'" : '';
+  const scope = `companies=${text(view.companies)}${dated(view)}`;
+  return {
+    invoiced: `${INVOICED}summary(${scope}${eurArg})`,
+    paid: `${PAID}summary(${scope}${eurArg})`,
+    committed: `${COMMITTED}summary(${scope}${eurArg})`,
+    open: `${OPEN_COMMITMENT}summary(companies=${text(view.companies)}${eurArg})`,
+  };
+}
+
+export function supplierSpendUrl({ companies, from, to }, version, { eur = false, rateType = null } = {}) {
+  const eurArgs = eur
+    ? `,currency_view='EUR'${rateType ? `,expected_rate_type=${text(rateType)}` : ''}` : '';
+  return `${INVOICED}supplierSpend(companies=${text(companies)}${dated({ from, to })},`
+    + `expected_version=${version}${eurArgs})`;
+}
+
 // A state tagged with an older scope is never rendered as current data: it is
 // treated as still loading for the new scope, so an old response can never sit
 // under new labels even for a frame.
@@ -91,7 +110,7 @@ function forScope(state, scope, loadingFields = {}) {
   return { ...EMPTY_SUMMARY, ...loadingFields, scope };
 }
 
-export function useOverviewData(view) {
+export function useOverviewData(view, { eur = false } = {}) {
   const [reload, setReload] = useState(0);
   const [companies, setCompanies] = useState({ loading: true, rows: [], error: null });
   const [invoiced, setInvoiced] = useState({ loading: true, data: null, spend: null, spendError: null, error: null, scope: null });
@@ -102,13 +121,15 @@ export function useOverviewData(view) {
   const [poCompanies, setPoCompanies] = useState({ loading: true, data: null, error: null, scope: null });
   const [poVendors, setPoVendors] = useState({ loading: true, data: null, error: null, scope: null });
   const [supplierRange, setSupplierRange] = useState(null);
+  const [eurRefreshed, setEurRefreshed] = useState(false);
+  const eurTriedRef = useRef(null);
   const fiscalController = useRef(null);
 
   const companiesList = view?.companies ?? '';
   const hasScope = Boolean(companiesList);
   const from = typeof view?.from === 'string' ? view.from : '';
   const to = typeof view?.to === 'string' ? view.to : '';
-  const scopeKey = `${companiesList}|${from}|${to}`;
+  const scopeKey = `${companiesList}|${from}|${to}|${eur ? 'EUR' : 'company'}`;
   const activeSupplierRange = supplierRange?.scope === scopeKey ? supplierRange : null;
   const supplierFrom = activeSupplierRange ? activeSupplierRange.from : from;
   const supplierTo = activeSupplierRange ? activeSupplierRange.to : to;
@@ -133,6 +154,27 @@ export function useOverviewData(view) {
     if (supplierRange && supplierRange.scope !== scopeKey) setSupplierRange(null);
   }, [scopeKey, supplierRange]);
 
+  // EUR answers at two rate types are never shown together: read every measure again, once per scope.
+  const eurTypes = eur ? eurRateTypes({
+    invoiced: invoiced.scope === invoicedScope ? invoiced : null,
+    paid: paid.scope === scopeKey ? paid : null,
+    committed: committed.scope === scopeKey ? committed : null,
+    open: open.scope === scopeKey ? open : null,
+  }) : [];
+  const spendRateChanged = eur && invoiced.scope === invoicedScope
+    && invoiced.spendError?.code === 'RateTypeChanged';
+  const eurMixed = eur && (eurTypes.length > 1 || spendRateChanged);
+  useEffect(() => {
+    setEurRefreshed(false);
+    eurTriedRef.current = null;
+  }, [eur, scopeKey]);
+  useEffect(() => {
+    if (!eur || !eurMixed || eurTriedRef.current === scopeKey) return;
+    eurTriedRef.current = scopeKey;
+    setEurRefreshed(true);
+    setReload((value) => value + 1);
+  }, [eur, eurMixed, scopeKey]);
+
   // Invoiced summary and its supplier-class breakdown pinned to that summary
   // version. A version conflict withholds both; TooManyRows keeps the summary.
   useEffect(() => {
@@ -142,12 +184,14 @@ export function useOverviewData(view) {
     setInvoiced({ loading: true, data: null, spend: null, spendError: null, error: null, scope: invoicedScope });
     (async () => {
       try {
-        const summary = await read(`${INVOICED}summary(companies=${text(companiesList)}${dated(scopeView)})`, controller.signal);
+        const summary = await read(overviewSummaryUrls(scopeView, { eur }).invoiced, controller.signal);
         let spend = null;
         let spendError = null;
         const supplierView = { from: supplierFrom, to: supplierTo };
         try {
-          spend = await read(`${INVOICED}supplierSpend(companies=${text(companiesList)}${dated(supplierView)},expected_version=${summary.version})`, controller.signal);
+          const spendUrl = supplierSpendUrl({ companies: companiesList, ...supplierView }, summary.version,
+            { eur, rateType: eur ? summary.eur?.rate_type ?? null : null });
+          spend = await read(spendUrl, controller.signal);
         } catch (error) {
           if (isVersionError(error)) throw Object.assign(error, { code: 'VersionChanged' });
           spendError = error;
@@ -161,7 +205,7 @@ export function useOverviewData(view) {
       }
     })();
     return () => { active = false; controller.abort(); };
-  }, [hasScope, companiesList, from, to, reload, supplierFrom, supplierTo, invoicedScope]);
+  }, [hasScope, companiesList, from, to, reload, supplierFrom, supplierTo, invoicedScope, eur]);
 
   // Paid, Committed and Open Commitment are independent measures on their own
   // versions. Open Commitment takes no dates (its summary is date-free).
@@ -178,11 +222,12 @@ export function useOverviewData(view) {
         if (active && !controller.signal.aborted) setter({ loading: false, data: null, error, scope: scopeKey });
       }
     };
-    load(setPaid, `${PAID}summary(companies=${text(companiesList)}${dated(scopeView)})`);
-    load(setCommitted, `${COMMITTED}summary(companies=${text(companiesList)}${dated(scopeView)})`);
-    load(setOpen, `${OPEN_COMMITMENT}summary(companies=${text(companiesList)})`);
+    const invoiceUrl = overviewSummaryUrls(scopeView, { eur });
+    load(setPaid, invoiceUrl.paid);
+    load(setCommitted, invoiceUrl.committed);
+    load(setOpen, invoiceUrl.open);
     return () => { active = false; controller.abort(); };
-  }, [hasScope, companiesList, from, to, reload, scopeKey]);
+  }, [hasScope, companiesList, from, to, reload, scopeKey, eur]);
 
   useEffect(() => {
     if (!hasScope) return undefined;
@@ -280,6 +325,9 @@ export function useOverviewData(view) {
     narrowSupplier,
     clearSupplierNarrow,
     loadMoreFiscal,
+    eurMixed,
+    eurRateTypes: eurTypes,
+    eurRefreshed,
     isUnpublishedError,
   };
 }

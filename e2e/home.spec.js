@@ -655,6 +655,22 @@ test('Fixed destinations and area links preserve working navigation', async ({ p
   await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible();
 });
 
+test('AUD-203: the old Home at #/home-classic says it is the old Home and links to the current Home', async ({ page }) => {
+  await routes(page);
+  await page.goto('/#/home-classic');
+  const notice = page.getByRole('note', { name: 'Old Home notice' });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('This is the old Home.');
+  await expect(notice).toContainText('The current Home is at');
+  const link = notice.getByRole('link', { name: /current Home/i });
+  await expect(link).toHaveAttribute('href', '#/home');
+  await link.click();
+  await expect(page).toHaveURL(/#\/home$/);
+  await expect(page.getByRole('note', { name: 'Old Home notice' })).toHaveCount(0);
+  await page.goto('/#/home-next');
+  await expect(page.getByRole('note', { name: 'Old Home notice' })).toHaveCount(0);
+});
+
 test('Customise Home reorders sections with Save, restores defaults, announces moves and does not refetch', async ({ page }) => {
   await routes(page);
   await openHome(page);

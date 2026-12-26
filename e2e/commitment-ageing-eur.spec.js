@@ -215,6 +215,46 @@ for (const [code, reason] of [['EurNotAvailable', 'EUR is available after the ne
   });
 }
 
+test('AUD-201: Commitment Ageing fits a 390px phone in company currency and Group EUR, with wide EUR tables scrolling inside their regions', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await serve(page);
+  await openAll(page);
+  await expect(report(page)).toContainText('9,200.00');
+  const overflow = () => page.evaluate(() => ({
+    viewport: globalThis.innerWidth,
+    document: globalThis.document.documentElement.scrollWidth,
+    body: globalThis.document.body.scrollWidth,
+  }));
+  const company = await overflow();
+  expect(company.document, 'company currency fits 390px').toBeLessThanOrEqual(company.viewport);
+  expect(company.body, 'company currency body fits 390px').toBeLessThanOrEqual(company.viewport);
+
+  await choose(page, 'Group EUR');
+  await expect(eurGroups(page)).toBeVisible();
+  const eur = await overflow();
+  expect(eur.document, 'Group EUR fits 390px').toBeLessThanOrEqual(eur.viewport);
+  expect(eur.body, 'Group EUR body fits 390px').toBeLessThanOrEqual(eur.viewport);
+
+  for (const name of ['Open commitment in EUR by company', 'Open commitment in EUR by age band', 'Lines counted by company']) {
+    const region = page.getByRole('region', { name });
+    await expect(region).toBeVisible();
+    await expect(region).toHaveAttribute('tabindex', '0');
+    const style = await region.evaluate((el) => globalThis.getComputedStyle(el).overflowX);
+    expect(['auto', 'scroll'], `${name} scrolls sideways`).toContain(style);
+  }
+  const coverage = page.getByRole('region', { name: 'Lines counted by company' });
+  const dims = await coverage.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+  expect(dims.scrollWidth, 'wide EUR table overflows its region, not the page').toBeGreaterThan(dims.clientWidth);
+  await coverage.evaluate((el) => { el.scrollLeft = 0; });
+  await coverage.focus();
+  await expect(coverage).toBeFocused();
+  await coverage.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  expect(await coverage.evaluate((el) => el.scrollLeft), 'table can be scrolled into view').toBeGreaterThan(0);
+  expect((await overflow()).document, 'scrolling the table does not widen the page').toBeLessThanOrEqual(390);
+  await page.getByRole('region', { name: 'Open commitment in EUR by age band' }).scrollIntoViewIfNeeded();
+  await expect(report(page)).toBeVisible();
+});
+
 test('a rate type changed by the administrator reloads the figures at the new one and says so', async ({ page }) => {
   let rateType = 'EURX';
   await serve(page, {

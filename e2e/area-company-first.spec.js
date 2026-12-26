@@ -219,3 +219,55 @@ test('partial data shows one concise warning with Review coverage, and all five 
   }
   expect(AREAS.map((area) => area.id)).toEqual(['procurement', 'payables', 'projects', 'suppliers', 'group-finance']);
 });
+
+test('AUD-202: all five areas fit a 390px phone in company currency and Group EUR, with the head and scope band inside the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installAcceptanceRoutes(page);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await chooseScope(page, { companies: ['IE01', 'AE01', 'EU02', 'EU03'] });
+  const areas = [
+    ['procurement', 'Procurement'],
+    ['payables', 'Finance & Payables'],
+    ['projects', 'Projects & Margins'],
+    ['suppliers', 'Suppliers'],
+    ['group-finance', 'Group finance'],
+  ];
+  for (const [id, title] of areas) {
+    await page.evaluate((hash) => { globalThis.location.hash = hash; }, `#/area/${id}`);
+    await expect(page.getByRole('heading', { level: 1, name: title, exact: true })).toBeVisible();
+    await waitSettled(page);
+    for (const currency of ['Company currency', 'Group EUR']) {
+      if (currency === 'Group EUR') {
+        const eurButton = page.locator('.area-scope-eur').getByRole('button', { name: 'Group EUR' });
+        await expect(eurButton).toBeEnabled();
+        await eurButton.click();
+        await waitSettled(page);
+      }
+      const dims = await page.evaluate(() => {
+        const root = globalThis.document.documentElement;
+        const box = (selector) => {
+          const el = globalThis.document.querySelector(selector);
+          const rect = el.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth };
+        };
+        return {
+          viewport: globalThis.innerWidth,
+          document: root.scrollWidth,
+          body: globalThis.document.body.scrollWidth,
+          head: box('.area-head'),
+          band: box('.area-scope-band'),
+        };
+      });
+      expect(dims.document, `${id} ${currency} page overflow at 390px`).toBeLessThanOrEqual(dims.viewport);
+      expect(dims.body, `${id} ${currency} body overflow at 390px`).toBeLessThanOrEqual(dims.viewport);
+      for (const [name, part] of [['head', dims.head], ['scope band', dims.band]]) {
+        expect(part.left, `${id} ${currency} ${name} starts inside the viewport`).toBeGreaterThanOrEqual(-1);
+        expect(part.right, `${id} ${currency} ${name} ends inside the viewport`).toBeLessThanOrEqual(dims.viewport + 1);
+        expect(part.scrollWidth, `${id} ${currency} ${name} wraps without clipping`).toBeLessThanOrEqual(part.clientWidth + 1);
+      }
+    }
+    await page.locator('.area-scope-eur').getByRole('button', { name: 'Company currency' }).click();
+    await waitSettled(page);
+  }
+});

@@ -81,5 +81,6 @@ test('the Action centre and Finance & Payables area routes support the EUR addre
   assert.equal(supportsEur({ name: 'area', id: 'payables' }), true);
   assert.equal(supportsEur({ name: 'area', id: 'procurement' }), false);
   assert.equal(supportsEur({ name: 'report' }, 'invoiced'), true);
-  assert.equal(supportsEur({ name: 'report' }, 'po-counts'), false);
+  assert.equal(supportsEur({ name: 'report' }, 'po-counts'), true);
+  assert.equal(supportsEur({ name: 'report' }, 'project-costs'), false);
 });

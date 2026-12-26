@@ -512,14 +512,21 @@ export const EXPORT_ENTITIES = Object.freeze([
   Object.freeze({ entity: 'Lines', label: 'Share lines', description: 'Share lines with carried account-assignment keys' }),
 ]);
 
+// The same in group currency EUR; the coverage file holds counts only and serves both.
+export const EUR_EXPORT_ENTITIES = Object.freeze([
+  EXPORT_ENTITIES[0],
+  Object.freeze({ entity: 'GroupsEur', label: 'Groups in EUR', description: 'Groups per company and category in EUR' }),
+  Object.freeze({ entity: 'LinesEur', label: 'Share lines in EUR', description: 'Share lines in EUR with the rate used' }),
+]);
+
 export function exportFileName(entity, version, format) {
-  return `jod_allocation-${String(entity).toLowerCase()}_v${version}.${format}`;
+  return `jod_allocation-${String(entity).replace(/Eur$/, '-eur').toLowerCase()}_v${version}.${format}`;
 }
 
 // What the export dialog names before any download starts: real entity, format,
 // applied company scope, displayed live version, exactness and the service row cap.
 export function exportDisclosure({ entity, format, companies, version }) {
-  const spec = EXPORT_ENTITIES.find((item) => item.entity === entity);
+  const spec = [...EXPORT_ENTITIES, ...EUR_EXPORT_ENTITIES].find((item) => item.entity === entity);
   const formatLabel = format === 'xlsx' ? 'Excel' : String(format ?? '').toUpperCase();
   return {
     entity: String(entity ?? ''),

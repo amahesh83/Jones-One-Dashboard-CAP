@@ -23,4 +23,10 @@ export default `
 /* ReportNumber visually-hidden text is positioned; keep it clipped by the scroll wrapper. */
 .received-page .report-rows-table-wrap, .received-page .people-table-wrap, .received-page .po-overview-table-wrap { position: relative; }
 .received-page { min-width: 0; max-width: 100%; }
+.received-figure { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.received-figure p { margin: 0; font-size: 12px; line-height: 1.5; }
+.received-figure .received-figure-title { color: var(--muted); font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.received-figure .received-figure-big { font-size: 26px; font-weight: 700; line-height: 1.15; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.eur-panel { min-width: 0; margin-bottom: 12px; padding: 16px; }
+.eur-panel h2 { margin: 0 0 8px; }
 `;

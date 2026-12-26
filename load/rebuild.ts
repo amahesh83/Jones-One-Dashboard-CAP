@@ -20,7 +20,8 @@ export const CORE_TABLES: Record<string, string[]> = {
   'paid': ['PaidLines'],
   'intercompany': ['IntercompanyLines', 'IntercompanyAccounts', 'IntercompanyLinks', 'IntercompanyPairs', 'IntercompanyPoints',
     'IntercompanyExcluded', 'IntercompanyPartners', 'IntercompanyBuilds'],
-  'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope'],
+  'incomplete-origin': ['IncompleteOriginGroups', 'IncompleteOriginDetails', 'IncompleteOriginCoverage', 'IncompleteOriginScope',
+    'IncompleteOriginGroupsEur'],
   'payables-ageing': ['PayablesAgeGroups', 'PayablesAgeCoverage', 'PayablesAgeEurLines', 'PayablesAgeGroupsEur'],
   'people': ['PeopleGroups', 'PeopleEurLines', 'PeopleGroupsEur', 'PeopleCreatorGroupsEur', 'PeopleCreatorGroups', 'PeopleCreatorNames', 'PeopleCreatorEmails', 'PeopleCoverage'],
 };
@@ -28,7 +29,7 @@ export const CORE_TABLES: Record<string, string[]> = {
 export const SHARED_CORE_TABLES = ['LedgerNotes', 'DataNotes', 'EurRatesUsed', 'EurGaps'];
 
 /** Measures built from another measure's CORE rows of the same load: they are rebuilt together with it, so their totals stay in step. */
-export const DEPENDENTS: Record<string, string[]> = { invoiced: ['fiscal-periods'], paid: ['intercompany'] };
+export const DEPENDENTS: Record<string, string[]> = { invoiced: ['fiscal-periods', 'incomplete-origin'], paid: ['intercompany'] };
 
 export interface Cleared { cleared: boolean; reason: string }
 

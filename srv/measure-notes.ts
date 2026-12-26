@@ -13,11 +13,11 @@ export const MEASURE_NOTES: Readonly<Record<string, string>> = {
   allocation: 'Builds the Allocation report: splits purchase order amounts across the cost centres, accounts and projects they were charged to.',
   lifecycle: 'Builds the Lifecycle report: whether each purchase order line has been delivered or invoiced.',
   'invoice-timing': "Builds the Invoice timing report: how many days pass between receiving goods and receiving the supplier's invoice.",
-  'down-payment-chains': 'Builds the Down payment chains report: follows money paid to a supplier in advance through to the invoice and final payment.',
+  'down-payment-chains': 'Builds the Down payment chains report: loaded-year activity on supplier subcontract chains (certified, awaiting release, released, payable, retention held, paid, still to pay), not a year-end balance.',
   paid: 'Builds the Paid report: supplier payments and clearings in the loaded year, with reversals deducted.',
   intercompany: 'Builds the Intercompany report: what group companies bought from, sold to and paid each other in the loaded year.',
   'project-costs': 'Builds the Project costs report: revenue, actual cost, margin and commitment for each project in the loaded year.',
-  people: 'Builds the People report: purchase order activity by company and buyer where known, for the loaded year.',
+  people: 'Builds the People report: counts purchase orders per company for the loaded year (by document date); buyer and creator breakdowns are not available yet.',
   'payables-ageing': 'Builds the Payables ageing report: supplier invoices still open at the year end, aged by how long they have been open.',
   'recoverable-money': 'Builds the Recoverable money report: possible duplicate supplier invoices and unused credits or advances, for Finance to check.',
 };

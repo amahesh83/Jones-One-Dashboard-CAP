@@ -394,6 +394,43 @@ test('a published run lists every planned measure as Published with its version 
   }
 });
 
+test('a canary run with an empty plan shows no measure progress bar or measures table', async ({ page }) => {
+  const canary = {
+    ...finished,
+    run_id: 'run-13',
+    status: 'canary',
+    finished_at: '2026-12-14T09:05:00Z',
+    problem: 'Canary S001 loaded: 12 rows in 2 tables, 120 MB peak, empty: none. Nothing built or published; the load was discarded.',
+    planned_measures: [],
+    measure_notes: [],
+    measures: [],
+  };
+  await mockRuns(page, { rows: [canary] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Canary (one company, nothing built)', { exact: true })).toBeVisible();
+  await expect(panel.getByText('No measure results have been reported yet.')).toBeVisible();
+  await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Run measures' })).toHaveCount(0);
+  await expect(panel.getByText(/Final counts:/)).toHaveCount(0);
+});
+
+test('a live run with an explicit empty plan shows no measure progress or measures table', async ({ page }) => {
+  const row = {
+    ...running({ phase: 'loading', percent: 10 }),
+    planned_measures: [],
+    measure_notes: [],
+    measures: [],
+  };
+  await mockRuns(page, { rows: [row, finished] });
+  await open(page);
+  const panel = page.getByRole('region', { name: 'Run now and progress' });
+  await expect(panel.getByText('Load: about 10% done')).toBeVisible();
+  await expect(panel.getByRole('progressbar', { name: 'Measure progress' })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Run measures' })).toHaveCount(0);
+  await expect(panel.locator('[aria-live="polite"]')).toHaveCount(0);
+});
+
 test('a finished run keeps a failure problem in Why and shows a planned measure with no result as Not in this run', async ({ page }) => {
   const planned_measures = ['invoiced', 'paid', 'received'];
   const done = {

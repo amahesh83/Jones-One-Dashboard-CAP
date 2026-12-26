@@ -129,12 +129,15 @@ function activityText(run) {
 // to build (present for queued, running and finished runs), so the live progress bar and table can
 // cover every planned measure, not only the ones with a result so far. `measure_notes` carries the
 // server's one plain-English sentence per measure. Older payloads without a planned list fall back
-// to the reported rows and say plainly that no planned total is known.
+// to the reported rows and say plainly that no planned total is known. An explicit empty plan with
+// no results (a canary builds nothing) shows no measure progress or table at all.
 function MeasureProgress({ run, live }) {
   const measures = Array.isArray(run.measures) ? run.measures : [];
-  const planned = Array.isArray(run.planned_measures)
+  const plannedField = Array.isArray(run.planned_measures);
+  const planned = plannedField
     ? run.planned_measures.filter((measure) => typeof measure === 'string' && measure)
     : [];
+  if (plannedField && planned.length === 0 && measures.length === 0) return null;
   const hasPlan = planned.length > 0;
   const counts = measureCounts(measures);
   // With a planned list, only planned measures count toward its finished total.

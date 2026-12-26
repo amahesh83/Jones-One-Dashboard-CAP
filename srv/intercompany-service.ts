@@ -5,9 +5,10 @@ import cds from '@sap/cds';
 import { settingDef } from './admin-settings-registry.ts';
 import { settingValue } from './admin-settings.ts';
 import { recordQuery } from './audit.ts';
-import { checkStillAllowed, noStore } from './export.ts';
+import { checkStillAllowed, exportSheet, noStore, type OwnSheet } from './export.ts';
 import { addTo } from './group.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
+import { pairSheet } from './intercompany-export.ts';
 import { eurView, type EurView } from './intercompany-service-eur.ts';
 import { MIGRATION_SETTING } from './intercompany-build.ts';
 import { migrationListVersion } from './intercompany-list-store.ts';
@@ -208,6 +209,29 @@ async function overview(db: any, held: string[], data: any) {
   };
 }
 
+// The overview's pair table as a file: what the screen gets for the same companies, version and currency.
+async function pairsFile(db: any, user: any, data: any): Promise<OwnSheet> {
+  const { format, expected_version } = data;
+  if (format !== 'csv' && format !== 'xlsx') refuse(400, 'format must be csv or xlsx');
+  if (!Number.isInteger(expected_version) || expected_version < 1) refuse(400, 'expected_version is required: the version shown on screen');
+  const held = await chosenCompanies(db, user.id, data.companies);
+  const answer: any = await overview(db, held, data);
+  if (answer.state !== 'READY') refuse(422, 'The totals do not agree with their lines, so no file is made', 'TotalsDoNotAgree');
+  const live = await liveVersion(db, held, 'intercompany');
+  // A version published since the answer was made would give the file its name, audit row and countries.
+  if (live.version !== answer.version) {
+    refuse(409, 'The data changed while the file was being made; refresh and export again', 'VersionChanged');
+  }
+  const companies: any[] = await db.run((cds as any).ql.SELECT.from('jod.raw.T001').columns('BUKRS', 'LAND1')
+    .where({ load_id: live.load_id }));
+  const countries = new Map(companies.map((row) => [row.BUKRS, row.LAND1 ?? '']));
+  return {
+    sheet: pairSheet(answer, live.missing, countries, user.id), format, version: live.version, held,
+    file: answer.group_eur ? 'intercompany-pairs-eur' : 'intercompany-pairs',
+    filter: { companies: live.published.join(','), currency: answer.group_eur ? 'EUR' : 'document', format },
+  };
+}
+
 async function pair(db: any, held: string[], seller: string, buyer: string, data: any) {
   const { live, published_at, lines, text, eur } = await open(db, held, data);
   const companies = new Set(live.published);
@@ -393,6 +417,8 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       const named = Object.entries({ currency, state, figure: name, nature, reason, direction }).filter(([, value]) => value).map(([key]) => key);
       return answer(req, action, held, () => read(db, req.user, held, at, req.data), [...named, ...viewed(req)]);
     });
+    (this as any).on('exportPairs', (req: any) => exportSheet((cds as any).db, req.user, 'IntercompanyService.Pairs',
+      () => pairsFile((cds as any).db, req.user, req.data)));
     figure('lines', linesOf);
     figure('document', documentOf);
     return super.init();

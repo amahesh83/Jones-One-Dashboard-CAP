@@ -38,6 +38,7 @@ export const REPORT_QUESTIONS = {
   'invoiced-by-company': 'How much was invoiced in each company?',
   'fiscal-trend': 'How did spend change through the year?',
   allocation: 'Which account assignments receive each planned order?',
+  'project-costs': 'Which projects are losing margin?',
 };
 
 export const AREAS = [
@@ -109,11 +110,11 @@ export const AREAS = [
     title: 'Projects & Margins',
     icon: '▦',
     svgIcon: 'layers',
-    blurb: 'Subcontract down payment chain payments and the chains behind them.',
+    blurb: 'Project margin (draft), and subcontract down payment chain payments with the chains behind them.',
     question: 'Which projects are losing margin, and how much certified work is still unpaid?',
     dateBasis: 'Down Payment Chains has no dashboard date filter; its published Coverage period and running-total windows apply, and Paid is posted money kept separate from chain requests.',
     order: 3,
-    reportIds: ['down-payment-summary', 'dpc-chain-list'],
+    reportIds: ['down-payment-summary', 'dpc-chain-list', 'project-costs'],
     reads: [
       { call: 'dpc-groups', label: 'Down payment chains' },
     ],

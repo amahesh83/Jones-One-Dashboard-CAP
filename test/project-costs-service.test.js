@@ -5,15 +5,17 @@ import test, { after } from 'node:test';
 import cds from '@sap/cds';
 import { parseDecimal } from '../srv/measures/decimal.ts';
 import { buildProjectCosts } from '../srv/project-costs-build.ts';
+import { portion } from '../srv/project-costs-order-lines.ts';
 import { publishProjectCosts, stageProjectCosts } from '../srv/project-costs-publish.ts';
 import { marginPercent, projectNumber } from '../srv/project-costs-service.ts';
 import { grant, startServer } from './server.js';
 
 const viewer = { roles: ['DASH_Viewer'] };
-const { db, call, stop } = await startServer({ both: viewer, one: viewer, outsider: viewer, nobody: viewer });
+const named = { roles: ['DASH_Viewer', 'DASH_Admin'] };
+const { db, call, stop } = await startServer({ both: viewer, one: viewer, outsider: viewer, nobody: viewer, named });
 after(stop);
 const { SELECT, INSERT, UPDATE } = cds.ql;
-const load_id = 'made-up-load';
+const load_id = '00000000-0000-4000-8000-000000000001'; // the order ledger takes only a real load key
 const M = '300';
 
 const put = (table, rows) => db.run(INSERT.into(`jod.raw.${table}`).entries(rows.map((row) => ({ load_id, source: 'synthetic', MANDT: M, ...row }))));
@@ -52,6 +54,7 @@ assert.equal(staged.problem, '');
 await publishProjectCosts(db, staged.version);
 await grant(db, 'both', 'C1', 'C2');
 await grant(db, 'one', 'C1');
+await grant(db, 'named', 'C1');
 await grant(db, 'outsider', 'QQ01');
 
 const act = (user, action, data) => call(user, `project-costs/${action}`, {
@@ -146,9 +149,113 @@ test('stored totals that no longer agree with the lines show nothing', async () 
   assert.equal(body.total ?? null, null);
 });
 
+const lines = async (user, data = {}) => act(user, 'orderLines', { company: 'C1', project: '00000001', wbs: '00000012', ...data });
+
+test('the order lines of an element show its part of each line, and only the companies held', async () => {
+  assert.equal((await lines('one')).body.state, 'NOT_AVAILABLE', 'no allocation was built for this load');
+  const share = (company_code, document_key, line_key, account_line, wbs_element, amount) => ({ load_id, company_code, document_key,
+    line_key, basis: 'DOCUMENT', account_line, category: 'PO', currency: 'EUR', cost_center: '', wbs_element, gl_account: '', amount });
+  await db.run(INSERT.into('jod.core.AllocationCoverage').entries({ load_id, company_code: 'C1', source_line_count: 3, account_row_count: 4 }));
+  // A line of 100 split 75 and 25 over two elements, one of this element alone, and one of another company.
+  await db.run(INSERT.into('jod.core.AllocationLines').entries(
+    share('C1', '4500000001', '00010', '01', '00000012', '75.00'), share('C1', '4500000001', '00010', '02', '00000011', '25.00'),
+    share('C1', '4500000001', '00020', '01', '00000012', '40.00'), share('C2', '4500000002', '00010', '01', '00000012', '9.00')));
+  // Built rows are not enough: the allocation of this load has to have passed its checks.
+  const version = (number, status) => db.run(INSERT.into('jod.mart.Versions')
+    .entries({ measure: 'allocation', version: number, load_id, status, problem: '', staged_at: new Date().toISOString() }));
+  assert.equal((await lines('one')).body.state, 'NOT_AVAILABLE', 'no version');
+  await version(1, 'failed');
+  assert.equal((await lines('one')).body.state, 'NOT_AVAILABLE', 'a failed version');
+  await db.run(UPDATE('jod.mart.Versions').set({ status: 'checked' }).where({ measure: 'allocation', load_id }));
+  const order = (EBELN, BUKRS) => ({ EBELN, BUKRS, LIFNR: '0000100001', BSTYP: 'F', BSART: 'NB', WAERS: 'EUR', BEDAT: '20250310', WKURS: '1', FRGRL: '' });
+  await put('EKKO', [order('4500000001', 'C1'), order('4500000002', 'C2')]);
+  const item = (EBELN, EBELP, NETWR) => ({ EBELN, EBELP, NETWR, NETPR: NETWR, PEINH: 1, MENGE: 1, LOEKZ: '', RETPO: '', ELIKZ: '', EREKZ: '', REPOS: 'X', WEPOS: 'X', VRTKZ: '' });
+  await put('EKPO', [item('4500000001', '00010', '100.00'), item('4500000001', '00020', '40.00'), item('4500000002', '00010', '9.00')]);
+  await put('LFA1', [{ LIFNR: '0000100001', NAME1: 'Made-up supplier' }]);
+  // The order ledger needs the currency tables of a load.
+  await put('TCURF', [{ KURST: 'M', FCURR: 'GBP', TCURR: 'EUR', GDATU: '79999999', FFACT: 1, TFACT: 1 }]);
+  await db.run(INSERT.into('jod.raw.TCURX').entries({ load_id, source: 'synthetic', CURRKEY: 'EUR', CURRDEC: 2 }));
+  const event = (VGABE, BELNR, WRBTR, MENGE) => ({ EBELN: '4500000001', EBELP: '00010', ZEKKN: '01', VGABE, GJAHR: '2025', BELNR, BUZEI: '000001',
+    BUDAT: '20250401', SHKZG: 'S', WAERS: 'EUR', WRBTR, DMBTR: WRBTR, HSWAE: 'EUR', BPMNG: MENGE, MENGE });
+  await put('EKBE', [event('1', '5000000001', '80.00', 0.8), event('2', '5100000001', '60.00', 0.6)]); // received is valued by quantity
+
+  const body = (await lines('one')).body;
+  assert.deepEqual([body.state, body.fiscal_year, body.total_lines, body.hidden_lines, body.next_marker], ['READY', '2025', 2, 1, '']);
+  assert.deepEqual(body.rows.map((row) => [row.document_number, row.item, row.net, row.received, row.invoiced, row.open, row.shared]), [
+    ['4500000001', '00010', '75.00', '60.00', '45.00', '30.00', true],
+    ['4500000001', '00020', '40.00', '0.00', '0.00', '40.00', false],
+  ]);
+  assert.equal(body.rows[0].supplier_code, '0000100001');
+  assert.equal(body.rows[0].supplier_name ?? null, null, 'names only to the roles that may see them');
+  assert.ok(!/4500000002|"C2"/.test(JSON.stringify(body)));
+  const all = (await lines('both')).body;
+  assert.deepEqual([all.total_lines, all.hidden_lines, all.rows.at(-1).company_code], [3, 0, 'C2']);
+  // The element has to be this project's, and the project's company one the person holds.
+  assert.equal((await lines('one', { wbs: '00000021' })).status, 404);
+  assert.equal((await lines('one', { company: 'C2', project: '00000003', wbs: '00000031' })).status, 403);
+  assert.equal((await lines('one', { marker: 'nothing' })).status, 400);
+});
+
+test('a part of an amount is exact, halves away from zero', () => {
+  const of = (value, part, whole) => { const found = portion(parseDecimal(value), parseDecimal(part), parseDecimal(whole), 2); return Number(found.coefficient); };
+  assert.deepEqual([of('100', '1', '3'), of('0.01', '1', '2'), of('-0.01', '1', '2'), of('80.00', '75.00', '100.00'), of('10', '-1', '-4')], [3333, 1, -1, 6000, 250]);
+});
+
 test('the margin percentage has one decimal, halves away from zero, and project numbers take the SAP form', () => {
   const percent = (margin, revenue) => marginPercent(parseDecimal(margin), parseDecimal(revenue));
-  assert.deepEqual([percent('1', '3'), percent('2', '3'), percent('0.5', '1000'), percent('-0.5', '1000'), percent('5', '0'), percent('5', '-10')],
-    ['33.3', '66.7', '0.1', '-0.1', null, null]);
+  assert.deepEqual([percent('1', '3'), percent('2', '3'), percent('1', '4'), percent('0', '100'), percent('0.5', '1000'), percent('-0.5', '1000'),
+    percent('5', '0'), percent('5', '-10')], ['33.3', '66.7', '25.0', '0.0', '0.1', '-0.1', null, null]);
   assert.deepEqual(['AA1200340000', 'AA1200340001', 'SHORT1', null].map(projectNumber), ['AA12.0034', 'AA1200340001', 'SHORT1', null]);
+});
+
+const file = async (user, name, data = {}) => {
+  const query = Object.entries({ companies: "'all'", format: "'csv'", expected_version: staged.version, ...data })
+    .map(([key, value]) => `${key}=${value}`).join(',');
+  const response = await call(user, `project-costs/${name}(${query})`);
+  return { status: response.status, text: String(typeof response.body === 'string' ? response.body : JSON.stringify(response.body)) };
+};
+const rowsOf = (text, columns) => {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.split(','));
+  const at = lines.findIndex((line) => line[0] === 'company_code');
+  return { head: lines[at], rows: lines.slice(at + 1).filter((line) => line.length > 1)
+    .map((line) => columns.map((name) => line[lines[at].indexOf(name)])) };
+};
+
+test('the files hold the figures of the screen, for the companies held, and are recorded', async () => {
+  const figures = ['company_code', 'project_number', 'currency', 'revenue', 'cost', 'margin', 'margin_percent', 'requisition', 'purchase_order'];
+  const projects = await file('both', 'exportProjectFile');
+  assert.equal(projects.status, 200, projects.text);
+  const screen = (await list('both')).rows;
+  const projectRows = rowsOf(projects.text, figures).rows;
+  assert.deepEqual(projectRows.map((row) => [row[0], row[1], row[3], row[4], row[5], row[6], row[7], row[8]]).sort(),
+    screen.map((row) => [row.company_code, row.project_number, row.revenue, row.cost, row.margin, row.margin_percent ?? '',
+      row.requisition, row.purchase_order]).sort());
+  assert.deepEqual(Object.fromEntries(projectRows.map((row) => [row[1], row[6]])),
+    { 'AA12.0034': '47.5', 'AA12.0005': '', SHORT1: '-40.0' }, 'margin % keeps one decimal and is blank without revenue');
+  assert.ok(!rowsOf(projects.text, figures).head.includes('project_name'), 'no names without a role that may see them');
+  assert.match(projects.text, /Not a consolidated margin/);
+
+  const lines = await file('one', 'exportLineFile');
+  const read = rowsOf(lines.text, ['company_code', 'wbs_number', 'cost_element', 'fiscal_year', 'purchase_order']);
+  assert.deepEqual([...new Set(read.rows.map((row) => row[0]))], ['C1'], 'only the company the person holds');
+  assert.ok(read.rows.some((row) => row[3] === '2024' && row[4] === '999.00'), 'every loaded year, the element and the year on each row');
+  const [recorded] = await db.run(SELECT.from('jod.audit.Events').where({ user_id: 'one', action: 'export' }));
+  assert.ok(recorded, 'the download is recorded');
+});
+
+test('a file is refused for an older version, for companies not held, and the rows are not read as entities', async () => {
+  assert.equal((await file('both', 'exportProjectFile', { expected_version: staged.version + 1 })).status, 409);
+  assert.equal((await file('outsider', 'exportProjectFile')).status, 424);
+  assert.equal((await file('one', 'exportLineFile', { companies: "'C2'" })).status, 403);
+  assert.equal((await file('nobody', 'exportProjectFile')).status, 403);
+  for (const entity of ['ProjectFile', 'LineFile']) {
+    assert.equal((await call('both', `project-costs/${entity}?companies=all`)).status, 405, entity);
+  }
+});
+
+test('a role that may see names has them in the files, each cost element with its group', async () => {
+  const lines = await file('named', 'exportLineFile');
+  assert.equal(lines.status, 200, lines.text);
+  const read = rowsOf(lines.text, ['project_name', 'wbs_name', 'cost_element', 'cost_element_name', 'cost_group_name', 'fiscal_year']);
+  assert.ok(read.rows.some((row) => row.join() === 'Made-up harbour,Made-up element 11,100000,Made-up wages,Made-up labour,2025'), lines.text);
 });

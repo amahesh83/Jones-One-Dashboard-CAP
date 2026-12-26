@@ -97,14 +97,14 @@ async function expectNoPageOverflow(page, label) {
     .toBeLessThanOrEqual(1);
 }
 
-test('Company First inventory: all 19 registered reports (including Allocation and Intercompany) open by direct hash with one h1', async ({ page }) => {
+test('Company First inventory: all 20 registered reports (including Allocation and Intercompany) open by direct hash with one h1', async ({ page }) => {
   await installAcceptanceRoutes(page, { handle: allocationHandler });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
 
   const reports = entries.filter((entry) => entry.kind === 'report');
-  expect(reports).toHaveLength(19);
+  expect(reports).toHaveLength(20);
   expect(reports.map((entry) => entry.id)).toContain('allocation');
 
   for (const entry of reports) {
@@ -114,7 +114,7 @@ test('Company First inventory: all 19 registered reports (including Allocation a
     await expect(page.getByRole('heading', { level: 1 }), `${entry.id}: single h1`).toHaveCount(1);
   }
 
-  // Allocation (the 18th report) exposes its synthetic state, totals, filters
+  // Allocation exposes its synthetic state, totals, filters
   // tab and export controls from the same route.
   const allocation = page.locator('#main-content');
   await expect(allocation).toContainText('Applied company scope: IE01');

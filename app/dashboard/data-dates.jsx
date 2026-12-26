@@ -13,7 +13,7 @@ const MEASURE_NAMES = {
   invoiced: 'Invoiced', paid: 'Paid', committed: 'Committed', received: 'Received', people: 'People',
   'invoice-timing': 'Invoice timing', 'payables-ageing': 'Payables ageing',
   'commitment-ageing': 'Commitment ageing', 'open-commitment': 'Open commitment', 'po-counts': 'PO counts',
-  lifecycle: 'PO lifecycle', 'down-payment-chains': 'Down payments', 'fiscal-periods': 'Monthly periods',
+  lifecycle: 'PO lifecycle', 'down-payment-chains': 'Down payments', 'project-costs': 'Project figures', 'fiscal-periods': 'Monthly periods',
   allocation: 'Allocation', 'incomplete-origin': 'Invoices missing an origin', intercompany: 'Intercompany',
 };
 

@@ -72,11 +72,13 @@
 // slice: serializeSlice(next) || null }) (helpers in report-slice.js). Pages
 // that do not pass those route props keep local tab/slice state unchanged.
 //
-// `title`, when passed, is rendered as the page's single <h1>. Reports mounted
-// under the shell pass no title by design: the shell renders the report title
-// as its <h1>, and the eyebrow and definition below are never headings. A
-// report passes `title` here only when it owns the page heading itself.
-import { useEffect, useId, useRef, useState } from 'react';
+// `title`, when passed, is rendered as the page's single <h1>, with the
+// one-line definition below it. Reports mounted under the shell pass no title
+// by design: the shell renders the report title as its <h1> and the shared
+// definition sentence under it (ReportTitleLineContext), so the frame omits a
+// second copy of that same paragraph. The eyebrow and definition are never
+// headings. A report passes `title` here only when it owns the page heading.
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { resolveTabTarget } from './focus-trap.js';
 import {
   GROUP_EUR_NOTE,
@@ -90,6 +92,13 @@ import { CoverageList, ReportStatePanel } from './report-status.jsx';
 import { captureDetailReturn, planDetailRestore, safeReportHref } from './report-slice.js';
 import { REPORT_NUMBER_STYLES, ReportNumberProvider } from './report-values.jsx';
 import { datedText } from './date-format.js';
+
+// The shared shell renders each report's one-line definition under its <h1>.
+// The frame reads that line so it does not print the same definition a second
+// time when the page is mounted under the shell. A page-specific override
+// (for example the group currency EUR wording) differs from the shell line and
+// still renders below the frame heading.
+export const ReportTitleLineContext = createContext(null);
 
 export const REPORT_TABS = [
   ['overview', 'Overview'],
@@ -106,6 +115,7 @@ const FRAME_STYLES = `
 .report-frame-back { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .report-frame-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .report-frame-title-row > div:first-child { min-width: 0; }
+.report-frame-title-definition { max-width: 80ch; overflow-wrap: anywhere; }
 .report-frame-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 5px 0 0; font-size: 12px; line-height: 1.5; color: var(--sub, var(--muted)); }
 .report-frame-controls { display: flex; align-items: center; justify-content: flex-end; gap: 9px; flex-wrap: wrap; min-width: 0; }
 .report-frame-star { color: inherit; }
@@ -601,6 +611,7 @@ export function ReportFrame({
   tabs,
 }) {
   const base = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const shellTitleLine = useContext(ReportTitleLineContext);
   const [internalTab, setInternalTab] = useState(defaultTab);
   const tabProp = tab ?? internalTab;
   const requestedTabs = Array.isArray(tabs) && tabs.length > 0 ? tabs : REPORT_TABS;
@@ -808,6 +819,10 @@ export function ReportFrame({
   const metaParts = [];
   if (dateSummary) metaParts.push(dateSummary.text);
   if (stateInfo) metaParts.push(stateInfo.text);
+  const ownsTitle = typeof title === 'string' && title.trim() !== '';
+  const shellLine = typeof shellTitleLine === 'string' ? shellTitleLine.trim() : '';
+  const showHeadDefinition = Boolean(definition)
+    && !(!ownsTitle && shellLine !== '' && shellLine === String(definition).trim());
 
   const showDefinitionButton = Boolean(
     definition
@@ -935,7 +950,7 @@ export function ReportFrame({
             {metaParts.length > 0 && (
               <p className="report-frame-meta muted">{datedText(metaParts.join(' · '))}</p>
             )}
-            {definition && <p>{definition}</p>}
+            {showHeadDefinition && <p className="report-frame-title-definition">{definition}</p>}
           </div>
           {showControls && (
             <div className="report-frame-controls">

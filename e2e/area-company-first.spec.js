@@ -48,7 +48,8 @@ test('Procurement Company First reference: table, coverage dates, all seven link
   await expect(scopeBand).toContainText('Reporting:');
   await expect(scopeBand).toContainText('Company currency');
   await expect(page.locator('.area-scope-band .area-scope-eur')).toHaveCount(1);
-  await expect(page.locator('.area-scope-band .area-scope-eur')).toContainText('Group EUR unavailable');
+  await expect(page.locator('.area-scope-band .area-scope-eur')).not.toContainText('Group EUR unavailable');
+  await expect(page.locator('.area-scope-eur').getByRole('button', { name: 'Group EUR' })).toBeEnabled();
 
   // Reference table: Company, Currency, PO count, Committed, Open commitment, Coverage.
   await expect(page.getByRole('heading', { level: 2, name: 'Purchase commitments' })).toBeVisible();
@@ -127,7 +128,8 @@ test('all five areas show title, question, applied summary, Company First surfac
   await page.evaluate(() => { globalThis.location.hash = '#/area/suppliers'; });
   await expect(page.getByRole('group', { name: 'Top three suppliers: Unavailable' })).toBeVisible();
   await page.evaluate(() => { globalThis.location.hash = '#/area/group-finance'; });
-  await expect(page.getByRole('group', { name: 'Consolidated Group EUR: Unavailable' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Consolidated Group EUR: Unavailable' })).toHaveCount(0);
+  await expect(page.locator('.area-scope-eur').getByRole('button', { name: 'Group EUR' })).toBeEnabled();
 });
 
 test('Group finance Live Allocation reads summary and Coverage, handles unavailable states and links to the report', async ({ page }) => {

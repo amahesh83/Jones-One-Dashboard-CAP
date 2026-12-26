@@ -20,7 +20,7 @@ export const eurPartStyles = `
 `;
 
 // `value` is 'eur', 'company' or 'document'. Group EUR can be chosen only when the caller says the server has it.
-export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT_AVAILABLE, allowDocument = false, allowCompany = true, companyText = 'Company currency' }) {
+export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT_AVAILABLE, allowDocument = false, allowCompany = true, companyText = 'Company currency', label = 'Currency' }) {
   const reasonId = useId();
   const options = [
     ['eur', 'Group EUR', !available],
@@ -29,7 +29,7 @@ export function EurSwitch({ value, onChange, available = false, reason = EUR_NOT
   ];
   return (
     <div className="eur-choice">
-      <div className="eur-switch" role="group" aria-label="Currency">
+      <div className="eur-switch" role="group" aria-label={label}>
         {options.map(([key, text, off]) => (
           <button type="button" key={key} disabled={off} aria-pressed={value === key}
             aria-describedby={off ? reasonId : undefined}

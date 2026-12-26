@@ -539,7 +539,8 @@ function App({ pages }) {
       && (gateLoading || access.error || adminPageAllowed(foundPage.id, roles)))
     || (route.name === 'information' && foundPage.id === 'information')
   ) ? foundPage : undefined;
-  const eurPage = route.name === 'home-next' || (route.name === 'report' && EUR_PAGES.includes(selectedPage?.id));
+  const eurPage = route.name === 'home-next' || route.name === 'area'
+    || (route.name === 'report' && EUR_PAGES.includes(selectedPage?.id));
   const routeArea = route.name === 'area' ? areaById.get(route.id) ?? null : null;
   const selectedUpcoming = route.name === 'upcoming' ? upcoming.find((entry) => entry.id === route.id) : undefined;
   const publicUpcoming = upcoming.filter((entry) => !entry.admin);
@@ -898,7 +899,7 @@ function App({ pages }) {
   useEffect(() => { writeEurChoice(browserSessionStorage(), groupEur); }, [groupEur]);
   useEffect(() => { markEntry(window.history); }, []);
   useEffect(() => {
-    if (route.name !== 'report' && route.name !== 'home-next') return;
+    if (route.name !== 'report' && route.name !== 'home-next' && route.name !== 'area') return;
     const next = addressWithEur(window.location.hash, groupEur && eurPage);
     if (next !== window.location.hash) window.history.replaceState(window.history.state, '', next);
   }, [route, groupEur, eurPage]);
@@ -1608,7 +1609,8 @@ function App({ pages }) {
                 {error && <p role="alert" className="inline-error">{error.message}
                   {!error.requiresSignIn && <> <button type="button" className="text" onClick={loadCompanies}>Retry</button></>}</p>}
                 {companies ? <CompanyPicker companies={companies} view={view} onApply={applyScope}
-                  draft={scopeDraft} onDraftChange={updateScopeDraft} meta={filterMeta} />
+                  draft={scopeDraft} onDraftChange={updateScopeDraft} meta={filterMeta}
+                  groupEur={{ chosen: groupEur, supported: eurPage, onChange: setGroupEur }} />
                   : !error && <p role="status" className="muted">Loading company codes…</p>}
               </div>}
             </div>}
@@ -1754,6 +1756,7 @@ function App({ pages }) {
             comingLater={areaComingLater} onNavigate={navigateById}
             favouriteIds={pinnedIds} onToggleFavourite={togglePinned}
             numberPreferences={numberPreferences} companies={companies ?? undefined}
+            groupEur={groupEur} onGroupEurChange={setGroupEur}
             needsYou={needsYouPublished ? { count: needsYouPublished.count } : undefined} /></>}
 
           {route.name === 'settings' && <SettingsPage key={accessScopeKey} section={route.section} theme={theme}

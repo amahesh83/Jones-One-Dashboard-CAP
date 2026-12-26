@@ -295,7 +295,7 @@ export function periodSummary(view, meta) {
 // passes draft/onDraftChange, the inline bar and popover edit one shared draft
 // separate from the applied view.
 export function CompanyPicker({
-  companies, view, onApply, draft: draftProp, onDraftChange, meta,
+  companies, view, onApply, draft: draftProp, onDraftChange, meta, groupEur = null,
 }) {
   const [internal, setInternal] = useState(() => scopeDraftFromView(view));
   const [query, setQuery] = useState('');
@@ -315,6 +315,9 @@ export function CompanyPicker({
   const dateError = formError || rangeError;
   const blockedReason = applyBlockReason({ all, chosen, dateError: rangeError });
   const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
+  // Group EUR is chosen through the shell's one currency choice, on pages that support it (the area pages here).
+  const groupSupported = context === 'area' && Boolean(groupEur?.supported);
+  const groupChosen = groupSupported && Boolean(groupEur?.chosen);
   const visible = companies.filter((company) => companyMatches(company, query));
   const currencyText = currencyCountText(companies, chosen, all);
 
@@ -393,25 +396,29 @@ export function CompanyPicker({
         <legend>Currency</legend>
         <div className="currency-list">
           <label className="scope-option">
-            <input type="radio" name="scope-currency" value="company" checked={currency === 'company'}
-              onChange={() => update({ currency: 'company' })} />
+            <input type="radio" name="scope-currency" value="company" checked={currency === 'company' && !groupChosen}
+              onChange={() => { update({ currency: 'company' }); if (groupSupported) groupEur?.onChange?.(false); }} />
             <span>Company currency</span>
           </label>
-          <label className="scope-option currency-unavailable">
-            <input type="radio" name="scope-currency" value="group-eur" disabled
-              aria-describedby={groupReasonId} />
+          <label className={`scope-option${groupSupported ? '' : ' currency-unavailable'}`}>
+            <input type="radio" name="scope-currency" value="group-eur" disabled={!groupSupported}
+              checked={groupChosen}
+              aria-describedby={!groupSupported ? groupReasonId : undefined}
+              onChange={() => { if (groupSupported) { update({ currency: 'company' }); groupEur?.onChange?.(true); } }} />
             <span>Group EUR</span>
           </label>
           {allowDocument && (
             <label className="scope-option">
-              <input type="radio" name="scope-currency" value="document" checked={currency === 'document'}
-                onChange={() => update({ currency: 'document' })} />
+              <input type="radio" name="scope-currency" value="document" checked={currency === 'document' && !groupChosen}
+                onChange={() => { update({ currency: 'document' }); if (groupSupported) groupEur?.onChange?.(false); }} />
               <span>Document currency</span>
             </label>
           )}
         </div>
         <p id={groupReasonId} className="filter-hint currency-reason">
-          Group EUR unavailable: no approved server-side conversion contract.
+          {groupSupported
+            ? 'Group EUR shows every amount in EUR from the server’s converted figures. No amounts are converted or summed in the browser.'
+            : 'Group EUR unavailable: no approved server-side conversion contract.'}
         </p>
       </fieldset>
       <button className="button button-primary apply-scope" type="submit"
@@ -448,6 +455,7 @@ function companySummary(view) {
 // the draft and return focus to the trigger.
 function FilterDialog({
   id, companies, error, draft, draftTouched = false, onDraftChange, onApply, onRetry, meta, onClose, initialFocus,
+  groupEur = null,
 }) {
   const dialogRef = useRef(null);
   const searchRef = useRef(null);
@@ -470,6 +478,8 @@ function FilterDialog({
     ? draft.period
     : periodPresetOf(from, to);
   const currency = draft.currency === 'document' && allowDocument ? 'document' : 'company';
+  const groupSupported = context === 'area' && Boolean(groupEur?.supported);
+  const groupChosen = groupSupported && Boolean(groupEur?.chosen);
   const dateError = period === 'Custom' ? dateRangeError(from, to) : '';
   const shownError = dateError || formError;
   const list = Array.isArray(companies) ? companies : [];
@@ -639,24 +649,30 @@ function FilterDialog({
               <div className="currency-list">
                 <label className="scope-option">
                   <input ref={currencyRef} type="radio" name="filter-currency" value="company"
-                    checked={currency === 'company'} onChange={() => update({ currency: 'company' })} />
+                    checked={currency === 'company' && !groupChosen}
+                    onChange={() => { update({ currency: 'company' }); if (groupSupported) groupEur?.onChange?.(false); }} />
                   <span>Company currency</span>
                 </label>
-                <label className="scope-option currency-unavailable">
-                  <input type="radio" name="filter-currency" value="group-eur" disabled
-                    aria-describedby={groupReasonId} />
+                <label className={`scope-option${groupSupported ? '' : ' currency-unavailable'}`}>
+                  <input type="radio" name="filter-currency" value="group-eur" disabled={!groupSupported}
+                    checked={groupChosen}
+                    aria-describedby={!groupSupported ? groupReasonId : undefined}
+                    onChange={() => { if (groupSupported) { update({ currency: 'company' }); groupEur?.onChange?.(true); } }} />
                   <span>Group EUR</span>
                 </label>
                 {allowDocument && (
                   <label className="scope-option">
                     <input type="radio" name="filter-currency" value="document"
-                      checked={currency === 'document'} onChange={() => update({ currency: 'document' })} />
+                      checked={currency === 'document' && !groupChosen}
+                      onChange={() => { update({ currency: 'document' }); if (groupSupported) groupEur?.onChange?.(false); }} />
                     <span>Document currency</span>
                   </label>
                 )}
               </div>
               <p id={groupReasonId} className="filter-hint currency-reason">
-                Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.
+                {groupSupported
+                  ? 'Group EUR shows every amount in EUR from the server’s converted figures. No amounts are converted or summed in the browser.'
+                  : 'Group EUR unavailable: no approved server-side conversion contract is available; amounts are never converted or combined.'}
               </p>
               <p className="filter-hint">
                 Currency is a view choice, not a conversion. No amounts are converted or summed in the browser.
@@ -779,6 +795,7 @@ export function FilterBar({
       meta={meta}
       onClose={closeDialog}
       initialFocus={dialogFocus}
+      groupEur={groupEur}
     />
   );
 

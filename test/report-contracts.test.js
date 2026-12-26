@@ -25,10 +25,12 @@ import {
   versionsMatch,
 } from '../app/dashboard/contracts.js';
 
-test('money bases are Document and Local only; Group EUR is unavailable with a reason', () => {
+test('money bases are Document and Local on the client; Group EUR is converted by the server, never in the browser', () => {
   assert.deepEqual([...MONEY_BASES], ['DOCUMENT', 'LOCAL']);
-  assert.equal(GROUP_EUR.code, 'GROUP_EUR_UNAVAILABLE');
-  assert.match(GROUP_EUR.reason, /no approved server-side conversion contract.*never converted or combined/);
+  assert.equal(GROUP_EUR.code, 'GROUP_EUR_SERVER_CONVERTED');
+  assert.match(GROUP_EUR.reason, /Group EUR is converted by the server where a report has it/);
+  assert.match(GROUP_EUR.reason, /never converted or combined in the browser/);
+  assert.doesNotMatch(GROUP_EUR.reason, /unavailable|no approved/i);
 });
 
 test('exact decimal strings keep their scale and sign; numbers, exponents and gaps return null', () => {

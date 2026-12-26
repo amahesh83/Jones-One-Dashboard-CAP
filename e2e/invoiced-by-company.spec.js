@@ -212,7 +212,13 @@ test('currency chips isolate each basis and currency, with no combined total', a
   await expect(table.getByRole('row', { name: /^S001 · basis, currency and origin children only; no mixed or cross-currency total$/ })).toHaveCount(2);
   await expect(table.getByRole('row', { name: /JPY/ })).toHaveCount(0);
   await expect(table.getByRole('row', { name: /EUR/ })).toHaveCount(0);
-  await expect(panel.getByText(/EUR group view: Coming later/)).toBeVisible();
+  await expect(panel.locator('.invoiced-by-company-scope-group')).toContainText('This page shows company and document currency only. Group EUR is converted by the server on the reports that have it; amounts are never converted or combined in the browser.');
+  await expect(panel.locator('.invoiced-by-company-scope-group')).not.toContainText('Group EUR unavailable');
+  await expect(panel.locator('.invoiced-by-company-figure .muted').last()).toContainText('Company and document currency only on this page; Group EUR is converted by the server where a report has it. Currencies are never converted or combined in the browser.');
+  await expect(panel.locator('.invoiced-by-company-figure .muted').last()).not.toContainText('Group EUR unavailable');
+  await expect(panel.getByRole('note').filter({ hasText: /Group EUR is converted by the server on the reports that have it; this page shows company and document currency only/ })).toBeVisible();
+  await expect(panel).not.toContainText(/EUR group view: Coming later/);
+  await expect(panel).not.toContainText(/Group EUR unavailable/);
   await expect(panel.locator('tfoot')).toHaveCount(0);
   await expect(panel.getByText('0.001')).toHaveCount(0);
 

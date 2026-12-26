@@ -204,3 +204,16 @@ test('a selection with no lines says so and shows no amount', async ({ page }) =
   await expect(report(page)).not.toContainText('0.00');
   await expect(report(page).getByRole('button', { name: 'Export', exact: true })).toHaveCount(0);
 });
+
+test('a second large export in EUR is told to wait, in the words every export uses', async ({ page }) => {
+  await serve(page, {});
+  await page.route('**/odata/v4/invoiced/exportLinesEur**', (route) => route.fulfill({ status: 429,
+    json: { error: { code: 'ExportBusy', message: 'Synthetic raw refusal' } } }));
+  await openAll(page);
+  await page.getByRole('button', { name: 'Group EUR' }).click();
+  await page.getByRole('tab', { name: 'Exports' }).click();
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const report = page.getByRole('region', { name: 'Invoiced', exact: true });
+  await expect(report.getByText('Another large export is running', { exact: false })).toBeVisible();
+  await expect(report).not.toContainText('Synthetic raw refusal');
+});

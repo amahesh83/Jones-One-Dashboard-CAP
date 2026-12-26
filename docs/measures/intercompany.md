@@ -211,6 +211,10 @@ list version it used.
 - No partner document is looked for: they are left out of every matching rule ("Migration entry, not
   matched"), since an equal reference or amount can be chance here.
 
+The list is the admin setting `intercompany.migration_document_types` (`ZZ` to start with; each value two letters or
+digits; it may be empty). A change is audited and acts at the next build. The report keeps the version of the list it
+used and says when the setting has changed since. Payables Ageing keeps its own fixed list.
+
 ## Pair
 
 Seller, buyer, document currency and state. Only **goods and services** are compared: Bought in the
@@ -290,6 +294,14 @@ belongs to no line, so it is counted only for a person who holds every company o
 Exact decimal strings. Decimal places come from TCURX, as for the other measures. Each figure exists
 in document currency and in company currency; company-currency totals are shown for one company
 currency at a time. No conversion, no total across currencies.
+
+## Export
+
+The overview's pair table can be taken as CSV or Excel, from the same answer the screen gets: the same companies,
+version and currency, and a book the person does not hold is empty. Each company's country (`T001-LAND1`) is added
+where the load holds it. In group EUR an amount that is not complete is empty and the row names it under
+`incomplete`. The file's notes say what the group partner list left out. The export is audited before it is sent.
+There is no country table, on screen or as a file.
 
 ## Parity cases
 

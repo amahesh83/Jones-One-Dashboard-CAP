@@ -4,13 +4,14 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { actionWithCsrf } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import { ReportRows } from '../../report-rows.jsx';
+import { Eur, EurValue, eurLineColumns } from './eur.jsx';
 import { Answer, Money, Refresh, SERVICE, useAction } from './shared.jsx';
 import { NO_ACCESS, accountWords, errorWords, figureWords, matchWords, natureOfLine, routeWords } from './words.js';
 
 const day = (value) => (value ? datedText(value) : '—');
 
-function columns(named) {
-  return [
+function columns(named, eur) {
+  const shown = [
     { key: 'posting_date', label: 'Date', render: (row) => day(row.posting_date) },
     { key: 'document_number', label: 'Document', render: (row) => `${row.company_code} ${row.document_number}/${row.item}` },
     { key: 'document_type', label: 'Type' },
@@ -23,11 +24,12 @@ function columns(named) {
       render: (row) => <Money value={row.amount} currency={row.currency} label="Amount" /> },
     { key: 'match_label', label: 'Partner document', render: (row) => (row.match_label ? matchWords(row.match_label) : '—') },
     { key: 'clearing_document', label: 'Cleared by', render: (row) => row.clearing_document ?? 'Open' },
-  ].map((column) => ({ ...column, sortable: false }));
+  ];
+  return (eur ? eurLineColumns(shown, eur) : shown).map((column) => ({ ...column, sortable: false }));
 }
 
 function DocumentTable({ label, rows }) {
-  const shown = columns(rows.some((row) => 'reference_text' in row));
+  const shown = columns(rows.some((row) => 'reference_text' in row), useContext(Eur));
   return (
     <div className="intercompany-table-wrap" role="region" aria-label={label} tabIndex="0">
       <table className="plain-table">
@@ -40,10 +42,11 @@ function DocumentTable({ label, rows }) {
   );
 }
 
-function Document({ at, version, line, onBack }) {
+function Document({ at, version, currency, line, onBack }) {
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
-  const result = useAction('document', { ...at, line_no: line, expected_version: version }, String(line));
+  const result = useAction('document', { ...at, line_no: line, expected_version: version, ...currency },
+    `${line} ${currency.expected_rate_type ?? ''}`);
   return (
     <section aria-label="Document">
       <button type="button" className="linkish" onClick={onBack}>Back to the lines</button>
@@ -75,7 +78,8 @@ function Document({ at, version, line, onBack }) {
 }
 
 /** `at` is the figure that was opened: the pair, currency, state, figure and, for a block row, nature and reason. */
-export default function Items({ at, version, onBack }) {
+export default function Items({ at, version, currency, onBack }) {
+  const eur = useContext(Eur);
   const [line, setLine] = useState(null);
   const [total, setTotal] = useState(null);
   const [named, setNamed] = useState(false);
@@ -86,12 +90,12 @@ export default function Items({ at, version, onBack }) {
   useEffect(() => { if (line === null) heading.current?.focus(); }, [line]);
 
   const source = {
-    key: JSON.stringify([at, version]),
+    key: JSON.stringify([at, version, currency]),
     errorText: errorWords,
     async load({ marker, pageSize, signal }) {
       setTotal(null);
       const response = await actionWithCsrf(SERVICE, `${SERVICE}lines`,
-        { ...at, expected_version: version, top: pageSize, ...(marker ? { marker } : {}) }, { signal })
+        { ...at, expected_version: version, top: pageSize, ...(marker ? { marker } : {}), ...currency }, { signal })
         .catch((error) => {
           // The rows table then offers Refresh in place of Retry.
           if (error.status === 409) error.code = 'VersionChanged';
@@ -102,7 +106,7 @@ export default function Items({ at, version, onBack }) {
       if (data.state !== 'READY') {
         return { rows: [], notice: 'The totals do not agree with their lines, so nothing is shown.' };
       }
-      setTotal({ amount: data.total, lines: data.total_lines });
+      setTotal({ amount: data.total, eur: data.eur, lines: data.total_lines });
       setNamed(data.rows.some((row) => 'reference_text' in row));
       return { rows: data.rows, total: data.total_lines, nextMarker: data.next_marker };
     },
@@ -111,17 +115,18 @@ export default function Items({ at, version, onBack }) {
   // The lines stay in place under an open document, so that coming back shows the same page of them.
   return (
     <>
-    {line !== null && <Document at={at} version={version} line={line} onBack={() => setLine(null)} />}
+    {line !== null && <Document at={at} version={version} currency={currency} line={line} onBack={() => setLine(null)} />}
     <section aria-label="Lines" hidden={line !== null}>
       <button type="button" className="linkish" onClick={onBack}>Back to the pair</button>
       <h3 ref={heading} tabIndex={-1}>{title}</h3>
-      {total && <p>Total <strong><Money value={total.amount} currency={at.currency} label="Total of these lines" /></strong>,
+      {total && <p>Total <strong>{eur ? <EurValue part={total.eur} />
+        : <Money value={total.amount} currency={at.currency} label="Total of these lines" />}</strong>,
         {' '}{total.lines} {total.lines === 1 ? 'line' : 'lines'}.</p>}
       <ReportRows
         ariaLabel="Lines of the figure"
         heading=""
         tableLabel={title}
-        columns={columns(named)}
+        columns={columns(named, eur)}
         rowKey={(row) => row.line_no}
         source={source}
         paged

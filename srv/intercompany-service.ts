@@ -2,11 +2,16 @@
 // stored lines of the companies the person holds, and each column of a pair they see must agree with its stored row,
 // or nothing is shown.
 import cds from '@sap/cds';
+import { settingDef } from './admin-settings-registry.ts';
+import { settingValue } from './admin-settings.ts';
 import { recordQuery } from './audit.ts';
-import { checkStillAllowed, noStore } from './export.ts';
+import { checkStillAllowed, exportSheet, noStore, type OwnSheet } from './export.ts';
 import { addTo } from './group.ts';
 import { accountList, listVersion } from './intercompany-account-list.ts';
+import { pairSheet } from './intercompany-export.ts';
 import { eurView, type EurView } from './intercompany-service-eur.ts';
+import { MIGRATION_SETTING } from './intercompany-build.ts';
+import { migrationListVersion } from './intercompany-list-store.ts';
 import { partnerList, partnerListVersion } from './intercompany-partner-list.ts';
 import { formatAmount } from './invoiced.ts';
 import { addDecimal, compareDecimal, parseDecimal, subtractDecimal, toFixedDecimal, type Decimal } from './measures/decimal.ts';
@@ -175,6 +180,10 @@ async function overview(db: any, held: string[], data: any) {
     state: 'READY', ...head,
     account_list_changed: (build?.account_list_version ?? '') !== listVersion(await accountList(db)),
     partner_list_changed: (build?.partner_list_version ?? '') !== partnerListVersion(await partnerList(db)),
+    migration_list_version: build?.migration_list_version ?? null,
+    // A report built before the version was recorded used the default list.
+    migration_list_changed: (build?.migration_list_version ?? migrationListVersion(settingDef(MIGRATION_SETTING)!.default as string[]))
+      !== migrationListVersion(await settingValue(db, MIGRATION_SETTING) as string[]),
     outside: grouped(taken, { currency: 'currency_code' }, 'amount', 'currency_code', text), // invoices, company currency
     account_groups_set: Boolean(build?.account_groups_set),
     companies: live.published,
@@ -197,6 +206,29 @@ async function overview(db: any, held: string[], data: any) {
     ...(eur ? {
       group_eur: eur.head([...lines, ...takenLines]), eur_totals: eurTotals(invoices(lines), eur), outside_eur: eur.part(takenLines),
     } : {}),
+  };
+}
+
+// The overview's pair table as a file: what the screen gets for the same companies, version and currency.
+async function pairsFile(db: any, user: any, data: any): Promise<OwnSheet> {
+  const { format, expected_version } = data;
+  if (format !== 'csv' && format !== 'xlsx') refuse(400, 'format must be csv or xlsx');
+  if (!Number.isInteger(expected_version) || expected_version < 1) refuse(400, 'expected_version is required: the version shown on screen');
+  const held = await chosenCompanies(db, user.id, data.companies);
+  const answer: any = await overview(db, held, data);
+  if (answer.state !== 'READY') refuse(422, 'The totals do not agree with their lines, so no file is made', 'TotalsDoNotAgree');
+  const live = await liveVersion(db, held, 'intercompany');
+  // A version published since the answer was made would give the file its name, audit row and countries.
+  if (live.version !== answer.version) {
+    refuse(409, 'The data changed while the file was being made; refresh and export again', 'VersionChanged');
+  }
+  const companies: any[] = await db.run((cds as any).ql.SELECT.from('jod.raw.T001').columns('BUKRS', 'LAND1')
+    .where({ load_id: live.load_id }));
+  const countries = new Map(companies.map((row) => [row.BUKRS, row.LAND1 ?? '']));
+  return {
+    sheet: pairSheet(answer, live.missing, countries, user.id), format, version: live.version, held,
+    file: answer.group_eur ? 'intercompany-pairs-eur' : 'intercompany-pairs',
+    filter: { companies: live.published.join(','), currency: answer.group_eur ? 'EUR' : 'document', format },
   };
 }
 
@@ -385,6 +417,8 @@ export default class IntercompanyService extends (cds as any).ApplicationService
       const named = Object.entries({ currency, state, figure: name, nature, reason, direction }).filter(([, value]) => value).map(([key]) => key);
       return answer(req, action, held, () => read(db, req.user, held, at, req.data), [...named, ...viewed(req)]);
     });
+    (this as any).on('exportPairs', (req: any) => exportSheet((cds as any).db, req.user, 'IntercompanyService.Pairs',
+      () => pairsFile((cds as any).db, req.user, req.data)));
     figure('lines', linesOf);
     figure('document', documentOf);
     return super.init();

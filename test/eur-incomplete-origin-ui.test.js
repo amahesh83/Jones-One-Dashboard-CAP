@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  ORIGIN_EUR_GROUP_COLUMNS, originEurCoverageUrl, originEurField, originEurGroupsUrl, originEurProbeUrl,
-  originEurRateNote, readOriginEur,
+  ORIGIN_EUR_GROUP_COLUMNS, originEurCoverageUrl, originEurField, originEurGroupsUrl, originEurProbeRequest,
+  originEurProbeUrl, originEurRateNote, readOriginEur,
 } from '../app/dashboard/incomplete-origin-eur.js';
 import { supportsEur } from '../app/dashboard/eur-choice.js';
 
@@ -23,6 +23,17 @@ test('EUR URLs name GroupsEur, pin coverage version and shown rate type, and nev
   assert.deepEqual(ORIGIN_EUR_GROUP_COLUMNS.includes('currency'), true);
   assert.match(originEurCoverageUrl('S001', 0, 17), /Coverage\?companies=S001&expected_version=17/);
   assert.match(originEurProbeUrl('S001'), /GroupsEur\?companies=S001&\$select=version,rate_type&\$top=1$/);
+});
+
+test('AUD-57: the EUR probe is not requested while incomplete-origin is unpublished or unknown', () => {
+  assert.deepEqual(originEurProbeRequest('S001', false), { url: null, unpublished: true });
+  assert.deepEqual(originEurProbeRequest('S001', null), { url: null, unpublished: false });
+  assert.deepEqual(originEurProbeRequest('S001', true), {
+    url: 'odata/v4/incomplete-origin/GroupsEur?companies=S001&$select=version,rate_type&$top=1',
+    unpublished: false,
+  });
+  assert.deepEqual(originEurProbeRequest(null, false), { url: null, unpublished: false });
+  assert.deepEqual(originEurProbeRequest(null, true), { url: null, unpublished: false });
 });
 
 test('a missing origin has no amount and a present origin with a missing rate is incomplete, never zero', () => {

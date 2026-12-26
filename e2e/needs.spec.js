@@ -122,7 +122,7 @@ test('without a scope, Action centre asks for a scope and checks nothing', async
   expect(await navButtonText(page)).not.toMatch(/\d/);
 });
 
-test('an unpublished check (424) is plainly unavailable: no zero, no badge bait', async ({ page }) => {
+test('an unpublished check is plainly unavailable: no zero, no badge bait, nothing asked', async ({ page }) => {
   const mock = await mockIncompleteOrigin(page, { unpublished: true });
   const panel = await openNeeds(page);
   await expect(panel.getByText('No published exception check is available yet')).toBeVisible();
@@ -132,11 +132,7 @@ test('an unpublished check (424) is plainly unavailable: no zero, no badge bait'
   await expect(panel.getByRole('table')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toHaveCount(0);
   expect(await navButtonText(page)).not.toMatch(/\d/);
-  const coverageReads = mock.requests.filter(({ path }) => path.endsWith('/Coverage'));
-  expect(coverageReads.length).toBeGreaterThan(0);
-  expect(coverageReads[0].query.get('companies')).toBe('S001,S002');
-  expect(coverageReads[0].query.get('expected_version')).toBeNull();
-  expect(mock.requests.filter(({ path }) => path.endsWith('/Groups'))).toHaveLength(0);
+  expect(mock.requests.filter(({ path }) => path.includes('incomplete-origin'))).toHaveLength(0);
 });
 
 test('mixed versions withhold the count and ask for a refresh', async ({ page }) => {

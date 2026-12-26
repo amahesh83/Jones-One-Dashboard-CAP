@@ -61,6 +61,24 @@ export async function isPublished(measure) {
   }
 }
 
+// AUD-57: the same publication answer for a screen part that must wait for it. `null` until the
+// list has answered, so callers do not ask a service that can only refuse. A changed `refresh`
+// key (for example Retry after forgetMeasures) reads the list again.
+export function useIsPublished(measure, refresh = 0) {
+  const [published, setPublished] = useState(null);
+  useEffect(() => {
+    if (!measure) {
+      setPublished(null);
+      return undefined;
+    }
+    let active = true;
+    setPublished(null);
+    isPublished(measure).then((value) => { if (active) setPublished(value); });
+    return () => { active = false; };
+  }, [measure, refresh]);
+  return published;
+}
+
 // AUD-72: the published data behind each report in the menu. A report not named here reads the measure of its
 // own name.
 const REPORT_MEASURES = {

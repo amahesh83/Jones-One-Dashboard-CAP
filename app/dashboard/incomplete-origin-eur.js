@@ -32,6 +32,15 @@ export function originEurProbeUrl(companies) {
   return `${ORIGIN_EUR_SERVICE}GroupsEur?companies=${encoded(companies)}&$select=version,rate_type&$top=1`;
 }
 
+// AUD-57: nothing is asked of the EUR probe while incomplete-origin has no published data. `published`
+// is null until the measures list answers, so the probe waits rather than asking early; `unpublished`
+// lets the control say why Group EUR is unavailable without a request.
+export function originEurProbeRequest(companies, published) {
+  if (!companies) return { url: null, unpublished: false };
+  if (published === true) return { url: originEurProbeUrl(companies), unpublished: false };
+  return { url: null, unpublished: published === false };
+}
+
 async function readJson(fetchImpl, url, signal) {
   const response = await fetchImpl(url, { signal });
   if (!response.ok) {

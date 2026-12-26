@@ -160,3 +160,33 @@ test('a rate type changed by the administrator reloads the page at the new one a
   await expect(page.getByRole('status').filter({ hasText: /rate type.*M/i }).first()).toBeVisible();
   expect(asked[0]).toContain("date_from='2025-01',date_to='2025-12',format='csv',expected_version=3,expected_rate_type='EURX'");
 });
+
+test('a refused EUR export with version changed withholds the figures and refreshes', async ({ page }) => {
+  await serve(page);
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await page.getByRole('region', { name: 'Report filters' }).getByRole('button', { name: 'Edit filters' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dashboard filters' });
+  await dialog.getByLabel('Period', { exact: true }).selectOption('Custom');
+  await dialog.getByLabel('Posted from').fill('2025-01-01');
+  await dialog.getByLabel('Posted to').fill('2025-12-31');
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByText('Paid, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  let refuse = true;
+  await page.route('**/odata/v4/paid/exportLinesEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.fulfill({ status: 200, contentType: 'text/csv', body: 'synthetic' })));
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(report(page).getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(page.getByText('Paid, group currency EUR')).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Paid in EUR by company' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('4,321.00');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Paid, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Paid in EUR by company' })).toBeVisible();
+});

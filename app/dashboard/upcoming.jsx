@@ -20,7 +20,7 @@ const groups = [
     ['concentration', 'Supplier concentration', 'The ranked supplier-spend measures needed for concentration are not available yet.'],
   ]],
   ['projects', 'Projects', [
-    ['project-cost', 'Project and WBS costs', 'Project and work breakdown cost measures are not available yet.'],
+    ['project-cost', 'Project and WBS costs', 'A draft is under Project margin (draft). Confirmed project cost measures are not available yet.'],
     ['wbs-margin', 'WBS margin', 'The margin definition and supporting measures are still pending.'],
     ['cost-centres', 'Cost centre analysis', 'The account-assignment and actual-line measures are not available yet.'],
   ]],

@@ -10,12 +10,15 @@ const WORDS = {
 
 // Why there are no months to show, and what the reader can do. No message while the answer is still on its way.
 export function monthsMessage(figure, state) {
+  if (figure.kind === 'eur-refused') return { message: figure.reason };
   if (figure.kind === 'unpublished' || figure.kind === 'no-invoices') return { message: WORDS[figure.kind] };
   if (state.loading || figure.kind === 'loading') return { message: null };
   if (state.error) return { message: 'The monthly amounts could not be loaded', action: 'retry' };
   // The months have to add up to the figure above them, so two versions are never shown together.
   const version = figure.version ?? null;
   if (version !== null && state.data.version !== version) return { message: 'Data was updated.', action: 'reload' };
+  // In EUR they also have to be at the figure's rate type.
+  if (figure.eur && state.data.eur?.rate_type !== figure.eur.rate_type) return { message: 'Data was updated.', action: 'reload' };
   return { message: null };
 }
 
@@ -32,16 +35,24 @@ function calendar(months) {
 }
 
 // The rows one answer may show: a company's own, or the server's sums for several. Null: several without sums.
-function shownRows(data, codes) {
+// In EUR a month also says whether every line was converted; a month with none has no amount.
+function shownRows(data, codes, eur) {
   const several = codes.length > 1;
+  if (eur) {
+    const rows = several ? data?.eur?.months
+      : data?.months?.filter((row) => row.basis === 'EUR' && codes.includes(row.company_code));
+    return (rows ?? []).filter((row) => MONTH.test(row.month)).map((row) => ({
+      month: row.month, currency: 'EUR', total: row.state === 'none' ? null : row.total, lines: row.lines, state: row.state,
+    }));
+  }
   if (several && !Array.isArray(data?.month_totals)) return null;
   return ((several ? data.month_totals : data?.months) ?? []).filter((row) => row.basis === 'LOCAL'
     && MONTH.test(row.month) && (several || codes.includes(row.company_code)));
 }
 
 // One currency at a time for all the series drawn together, month by month.
-export function chartView(series, codes, currencies, chosen) {
-  const read = series.map(({ key, data }) => ({ key, rows: shownRows(data, codes) })).filter((item) => item.rows);
+export function chartView(series, codes, currencies, chosen, eur = false) {
+  const read = series.map(({ key, data }) => ({ key, rows: shownRows(data, codes, eur) })).filter((item) => item.rows);
   if (!read.length) return { kind: 'one-company-only' };
   const rows = read.flatMap((item) => item.rows);
   if (!rows.length) return { kind: 'no-amounts' };
@@ -58,7 +69,7 @@ export function chartView(series, codes, currencies, chosen) {
     month,
     values: Object.fromEntries(own.map((item) => {
       const row = item.byMonth.get(month);
-      return [item.key, row ? { total: row.total, lines: row.lines } : null];
+      return [item.key, row ? { total: row.total, lines: row.lines, ...(eur ? { state: row.state } : null) } : null];
     })),
   }));
   return { kind: 'months', currency, currencies: offered, keys: own.map((item) => item.key), months };

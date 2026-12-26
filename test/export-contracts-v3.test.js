@@ -201,6 +201,7 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     OpenCommitmentService: ['exportGroups', 'exportGroupsEur'],
     PaidService: ['exportLines', 'exportLinesEur'],
     PoCountsService: ['exportCompanies', 'exportVendors'],
+    ProjectCostsService: ['exportLineFile', 'exportProjectFile'],
     ReceivedService: ['exportEvents', 'exportLinesEur'],
     TimingService: ['exportCoverage', 'exportGroups'],
   });
@@ -243,6 +244,8 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     'PaidService.LinesEur',
     'PoCountsService.Companies',
     'PoCountsService.Vendors',
+    'ProjectCostsService.LineFile',
+    'ProjectCostsService.ProjectFile',
     'ReceivedService.Events',
     'ReceivedService.LinesEur',
     'TimingService.Coverage',

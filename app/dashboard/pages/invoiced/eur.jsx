@@ -1,7 +1,7 @@
 // Invoiced in group currency EUR (decision 37): the server's total, companies, months, supplier classes and lines,
 // with the rate type and date rule, and its reasons when it has none. Nothing is converted or added here, and no
 // other currency stands under a EUR label.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { dated, request, save, text } from '../../api.js';
 import {
   EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCell, EurCompanies, EurFigure, eurAmountColumns, eurReason, eurRefused,
@@ -18,6 +18,7 @@ import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
 import { datedText } from '../../date-format.js';
+import EurLineDrawer from '../../eur-line-detail.jsx';
 import { noStop } from '../../sentence.js';
 import styles from './styles.js';
 import { isKnownOrigin, monthLabel, originLabel, readinessInfo } from './view.js';
@@ -190,8 +191,10 @@ export default function InvoicedEur({
   onGroupEurChange, onMonth, onRows, onExports, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
+  const [selectedRow, setSelectedRow] = useState(null);
   const data = summary.data;
   const eur = data?.eur;
+  useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);
   const months = useEurRead(pinned('monthly', view, data), reload);
   const classes = useEurRead(pinned('supplierSpend', view, data), reload);
   const several = (eur?.companies.length ?? 0) > 1;
@@ -235,7 +238,14 @@ export default function InvoicedEur({
       blockedMessage={outsideMessage}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      drillLabel="Details"
+      drillAriaLabel={(row) => `View details for document ${row.document_key} line ${row.line_key}`}
+      drillIdentifier={(row) => `${row.document_key} line ${row.line_key}`}
+      onOpenRow={setSelectedRow}
+      onError={(failure) => {
+        setSelectedRow(null);
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+      }}
       onShowAllRows={paged ? undefined : onRows}
     />
   ) : data ? <ReportStatePanel state="empty" title="No matching data" reason={NO_LINES} /> : null);
@@ -296,6 +306,25 @@ export default function InvoicedEur({
             {data && !hasLines && <ReportStatePanel state="unsupported" title="Export not available" reason={NO_LINES} />}
           </>
         )}
+        drawer={selectedRow ? (
+          <EurLineDrawer
+            kicker="Invoiced line"
+            title={selectedRow.document_key}
+            facts={[
+              ['Company', selectedRow.company_code ?? '—'],
+              ['Posting date', datedText(selectedRow.posting_date ?? '—')],
+              ['Document', selectedRow.document_key ?? '—'],
+              ['Line', selectedRow.line_key ?? '—'],
+              ['Source', selectedRow.origin ? originLabel(selectedRow.origin) : '—'],
+              ['Event kind', selectedRow.event_kind ?? '—'],
+            ]}
+            row={selectedRow}
+            onClose={() => setSelectedRow(null)}
+            note="Values are shown exactly as returned for this line in group currency EUR. The original amount, rate and rate date are shown beside the EUR amount; nothing is converted or totalled here."
+          />
+        ) : null}
+        onCloseDrawer={() => setSelectedRow(null)}
+        drawerLabel="Invoice line details in EUR"
         footNote={data
           ? <>Source: published invoices · Data version {data.version} · Read only · subject to reconciliation</>
           : 'Source: published invoices · Read only · subject to reconciliation'}

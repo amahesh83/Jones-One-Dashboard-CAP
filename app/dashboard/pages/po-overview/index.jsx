@@ -634,7 +634,7 @@ function sortedAgeGroups(rows, version, sort) {
   return entries;
 }
 
-function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, onSort, page, onPage }) {
+function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, onSort, page, onPage, canView = true }) {
   const entries = sortedAgeGroups(rows, version, sort);
   const total = entries.length;
   const pageCount = Math.max(1, Math.ceil(total / AGE_PAGE_SIZE));
@@ -682,10 +682,11 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
               <td>{valueText(row.category)}</td><td>{valueText(row.bucket)}</td>
               <td className="po-overview-number"><ReportNumber value={row.open_commitment === null || row.open_commitment === undefined ? null : String(row.open_commitment)} role="amount" iso={row.currency} company={row.company_code} basis={row.basis} label="Exact open commitment" /></td>
               <td className="po-overview-number"><ReportNumber value={row.lines === null || row.lines === undefined ? null : String(row.lines)} role="count" company={row.company_code} label="Lines" /></td>
-              <td>{key ? <button type="button" className="po-overview-age-view"
+              <td>{key ? (canView ? <button type="button" className="po-overview-age-view"
                 aria-label={`View those POs for ${label}`}
                 data-focus-id={`po-age-view:${key}`}
                 onClick={(event) => onView(row, key, event)}>View those POs</button>
+                : <span className="po-overview-hint">Line detail not available in Group EUR yet</span>)
                 : <span className="po-overview-hint">Group identity unavailable</span>}</td>
             </tr>
             {expanded && <tr className="po-overview-age-facts-row">
@@ -698,7 +699,9 @@ function AgeingGroups({ rows, version, expandedGroup, onToggle, onView, sort, on
                     <ReportNumber value={row.open_commitment === null || row.open_commitment === undefined ? null : String(row.open_commitment)} role="amount" iso={row.currency} company={row.company_code} basis={row.basis} label="Open commitment" />
                     {' '}on {valueText(row.basis)} basis.
                   </p>
-                  <p>Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart.</p>
+                  <p>{canView
+                    ? 'Detail shows the matching published line list for this company. PO item text, supplier, quantities and invoice/receipt history are not published in this mart.'
+                    : 'Line detail for this ageing group is not available in Group EUR yet because the published line list holds only document and company currency amounts. Choose Company currency to open those lines.'}</p>
                 </div>
               </td>
             </tr>}
@@ -1111,7 +1114,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   // One group detail page fetch, pinned to the group key's version. A 409 keeps
   // the last-good lines on screen and never silently switches to newer numbers.
   useEffect(() => {
-    if (!ageGroupRaw) {
+    if (!ageGroupRaw || groupEur) {
       detailController.current?.abort();
       setDetail({ key: null, group: null, page: 0, dataPage: 0, loading: false, data: null, error: null });
       return undefined;
@@ -1176,13 +1179,22 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
       }));
     });
     return () => { controller.abort(); };
-  }, [ageGroupRaw, view.companies, detailReload, detailPage]);
+  }, [ageGroupRaw, view.companies, detailReload, detailPage, groupEur]);
 
   useEffect(() => {
-    if (!ageGroupRaw) return undefined;
+    if (!ageGroupRaw || groupEur) return undefined;
     const frame = requestAnimationFrame(() => detailHeadingRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [ageGroupRaw]);
+  }, [ageGroupRaw, groupEur]);
+
+  // Company-currency ageing lines have no Group EUR view yet: leave an open ageing detail when EUR is chosen.
+  useEffect(() => {
+    if (!groupEur || ageGroupRaw === null) return;
+    setAgeGroupRaw(null);
+    setDetailPage(0);
+    setDetail({ key: null, group: null, page: 0, dataPage: 0, loading: false, data: null, error: null });
+    onRouteState?.({ tab: tab === 'overview' ? null : tab, slice: sliceText(slice?.company_code ?? null, null) });
+  }, [groupEur]);
 
   // After returning to the list, restore the saved scroll position and focus
   // target once the list rows (including the shared ageing coverage table) are
@@ -1304,6 +1316,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   }
 
   function openGroup(row, key, event) {
+    if (groupEur) return;
     const focusTarget = event?.currentTarget?.getAttribute?.('data-focus-id') ?? null;
     writeListState(view, {
       filters: slice ? { company_code: slice.company_code, label: slice.label } : null,
@@ -1358,6 +1371,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   const commitmentContent = (data) => rowsFor('commitment', data.version);
   const ageingContent = (data) => <>
     <p className="po-overview-hint">Outside-window lines may be older or future-dated. Amounts and counts remain separate by company, basis, currency, category, and bucket. Each group can open its matching published PO lines; the line list is the published per-company line list, not the full PO line record.</p>
+    {groupEur && <p className="po-overview-hint" role="note">Line detail for an ageing group is not available in Group EUR yet because the published line list holds only document and company currency amounts. Choose Company currency to open those lines.</p>}
     <h3>Snapshot coverage</h3>
     {rowsFor('ageingCoverage', data.version)}
     <h3>Open commitment by age bucket</h3>
@@ -1365,7 +1379,8 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
       ? <p role="status" className="po-overview-status">No rows were returned. Publication status and measures are unknown; an empty result does not mean zero.</p>
       : <AgeingGroups rows={data.groups.rows} version={data.version} expandedGroup={expandedGroup}
         onToggle={setExpandedGroup} onView={openGroup} sort={ageSort}
-        onSort={(next) => { setAgeSort(next); setAgePage(0); }} page={agePage} onPage={setAgePage} />}
+        onSort={(next) => { setAgeSort(next); setAgePage(0); }} page={agePage} onPage={setAgePage}
+        canView={!groupEur} />}
     {makeMore('ageing', 'Groups', data, 'groups')}
   </>;
   const lifecycleContent = (data) => (!groupEur ? rowsFor('lifecycle', data.version) : <>
@@ -1423,7 +1438,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
   </Card>;
 
   const ageingCard = <Card name="Age of open POs" title="Age of open POs" level={3}
-    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.${otherCurrencies}`}
+    note={`${DEFINITIONS.commitmentAgeing} Age is measured from the PO document date, not the promised delivery date. Each group opens its matching published PO lines from the per-company line list. Unknown or other buckets stay visible and sort last; in-window bucket amounts tie to Open Commitment on the same company, basis and currency.${otherCurrencies}${groupEur ? ' Line detail for an ageing group is not available in Group EUR yet because the published line list holds only document and company currency amounts.' : ''}`}
     asOf={ageingAsOf} calculation={CALC.ageing} state={states.ageing} retry={retry}
     preview={(data) => `Coverage: ${firstPage(data.coverage.rows, 'company row', 'company rows')} Groups: ${firstPage(data.groups.rows, 'age group', 'age groups')}`}
     rowCounts={(data) => data.coverage.rows.length + data.groups.rows.length} slice={slice}>
@@ -1702,7 +1717,7 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, numberPr
       </dl>
     </figure>
   );
-  if (ageGroupRaw !== null) {
+  if (ageGroupRaw !== null && !groupEur) {
     return <div className="po-overview-page"><style>{styles}</style>{renderDetail()}</div>;
   }
 

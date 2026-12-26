@@ -1,6 +1,6 @@
 // Paid in group currency EUR (decision 37): the server's total, companies and lines, with the rate type and date rule,
 // and its reasons when it has none. Nothing is converted or added here, and no other currency stands under a EUR label.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import {
@@ -16,6 +16,7 @@ import { ReportFrame } from '../../report-frame.jsx';
 import { ReportRows } from '../../report-rows.jsx';
 import { normalizeSort, odataLiteral } from '../../report-rows.js';
 import { ReportStatePanel } from '../../report-status.jsx';
+import EurLineDrawer from '../../eur-line-detail.jsx';
 import { noStop } from '../../sentence.js';
 import styles from './styles.js';
 
@@ -86,9 +87,11 @@ export default function PaidEur({
   onRows, onExports, frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
+  const [selectedRow, setSelectedRow] = useState(null);
   const invalid = Boolean(period?.invalid);
   const data = invalid ? null : summary.data;
   const eur = data?.eur;
+  useEffect(() => { setSelectedRow(null); }, [reload, eur?.rate_type, view.companies, view.from, view.to]);
   const outside = data?.readiness === 'wrong-period';
   const companies = eur?.companies ?? [];
   const figured = Boolean(data) && !outside && companies.length > 0;
@@ -142,7 +145,14 @@ export default function PaidEur({
       paged={paged}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      drillLabel="Details"
+      drillAriaLabel={(row) => `View details for payment ${row.payment_key} line ${row.line_key}`}
+      drillIdentifier={(row) => `${row.payment_key} line ${row.line_key}`}
+      onOpenRow={setSelectedRow}
+      onError={(failure) => {
+        setSelectedRow(null);
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+      }}
       onShowAllRows={paged ? undefined : onRows}
     />
   ) : null);
@@ -202,6 +212,26 @@ export default function PaidEur({
             {data && !outside && !period && <p className="paid-export-note">Select a dashboard date range to enable month-scoped CSV and Excel exports.</p>}
           </>
         )}
+        drawer={selectedRow ? (
+          <EurLineDrawer
+            kicker="Paid line"
+            title={selectedRow.payment_key}
+            facts={[
+              ['Company', selectedRow.company_code ?? '—'],
+              ['Month', datedText(selectedRow.month ?? '—')],
+              ['Entry class', selectedRow.entry_class ?? '—'],
+              ['Source year', selectedRow.source_year ?? '—'],
+              ['Payment key', selectedRow.payment_key ?? '—'],
+              ['Line key', selectedRow.line_key ?? '—'],
+              ['Event key', selectedRow.event_key ?? '—'],
+            ]}
+            row={selectedRow}
+            onClose={() => setSelectedRow(null)}
+            note="Values are shown exactly as returned for this line in group currency EUR. The original amount, rate and rate date are shown beside the EUR amount; nothing is converted or totalled here."
+          />
+        ) : null}
+        onCloseDrawer={() => setSelectedRow(null)}
+        drawerLabel="Paid line details in EUR"
         footNote={data
           ? <>Source: published payments · version {data.version} · Read only · subject to reconciliation</>
           : 'Source: published payments · Read only · subject to reconciliation'}

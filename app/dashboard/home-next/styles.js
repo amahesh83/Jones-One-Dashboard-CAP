@@ -137,6 +137,10 @@ ${eurPartStyles}
 .hn-attention li > :is(a, button), .hn-pins button { display: block; width: 100%; min-height: 44px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--jo-line); background: none; color: var(--jo-ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .hn-attention li > :is(a, button):hover b, .hn-pins button:hover { text-decoration: underline; }
 .hn-attention li span { display: block; color: var(--jo-sub); font-size: .86rem; overflow-wrap: anywhere; }
+.hn-why h3 { margin: 12px 0 4px; font-size: .95rem; }
+.hn-why section:first-child h3 { margin-top: 0; }
+.hn-why ul { margin: 4px 0; padding-left: 20px; font-variant-numeric: tabular-nums; }
+.hn-why li, .hn-why p { font-size: .9rem; }
 .hn-share { display: flex; height: 10px; margin: 12px 0; overflow: hidden; border-radius: 6px; background: var(--jo-line); }
 .hn-share i:first-child { background: var(--jo-blue); }
 .hn-share i:last-child { background: color-mix(in srgb, var(--jo-blue) 45%, var(--jo-paper)); }

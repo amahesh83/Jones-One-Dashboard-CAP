@@ -97,15 +97,17 @@ async function expectNoPageOverflow(page, label) {
     .toBeLessThanOrEqual(1);
 }
 
-test('Company First inventory: all 20 registered reports (including Allocation and Intercompany) open by direct hash with one h1', async ({ page }) => {
+test('Company First inventory: all 21 registered reports (including Allocation, Intercompany, Recoverable money and Project margin draft) open by direct hash with one h1', async ({ page }) => {
   await installAcceptanceRoutes(page, { handle: allocationHandler });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
   await chooseScope(page, { companies: ['IE01'], from: '2026-01-01', to: '2026-02-28' });
 
   const reports = entries.filter((entry) => entry.kind === 'report');
-  expect(reports).toHaveLength(20);
-  expect(reports.map((entry) => entry.id)).toContain('allocation');
+  expect(reports).toHaveLength(21);
+  expect(reports.map((entry) => entry.id)).toEqual(expect.arrayContaining([
+    'allocation', 'intercompany', 'recoverable-money', 'project-costs',
+  ]));
 
   for (const entry of reports) {
     await page.evaluate((hash) => { globalThis.location.hash = hash; }, entry.path);

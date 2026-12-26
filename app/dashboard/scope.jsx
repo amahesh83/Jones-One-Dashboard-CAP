@@ -807,7 +807,7 @@ export function FilterBar({
         </button>
         <EurSwitch value={groupEur?.chosen && groupEur.supported ? 'eur' : 'company'} available={Boolean(groupEur?.supported)}
           onChange={(next) => groupEur?.onChange?.(next === 'eur')} />
-        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{meta?.pageId === 'project-costs' ? STORED_IN_EUR : NOT_IN_EUR_YET}</p>
+        {groupEur?.chosen && !groupEur.supported && <p className="filter-bar-note" role="note">{meta?.pageId === 'project-costs' ? STORED_IN_EUR : NOT_IN_EUR_YET}</p>}
         {dialog}
       </div>
     );

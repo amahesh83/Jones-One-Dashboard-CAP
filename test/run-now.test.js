@@ -20,6 +20,8 @@ import { poLedger } from '../srv/po-ledger.ts';
 import { activeVersion } from '../srv/publish.ts';
 import { failedCondition, proveLines } from '../srv/open-commitment-detail-check.ts';
 import { startServer } from './server.js';
+import { recentRuns } from '../srv/run-service.ts';
+import { MEASURE_NOTES } from '../srv/measure-notes.ts';
 import { PLANS } from '../load/plan.ts';
 import { hanaCase, hanaCaseOn } from './hana-case.js';
 import { setSetting } from '../srv/admin-settings.ts';
@@ -345,6 +347,35 @@ await addTotals(appDb);
 cds.env.jod.load = { year: '2026', measures: ['invoiced'], controls: { invoiced: { relation: 'EXP_INV', columns } } };
 const json = { 'content-type': 'application/json' };
 
+test('every measure in JOBS has one non-empty plain-English note, and no note is left over', () => {
+  assert.deepEqual(Object.keys(MEASURE_NOTES).sort(), JOBS.map((j) => j.measure).sort());
+  for (const job of JOBS) {
+    const note = MEASURE_NOTES[job.measure];
+    assert.equal(typeof note, 'string', job.measure);
+    assert.ok(note.length > 20 && note.length <= 200, `${job.measure}: ${note}`);
+    assert.match(note, /\.$/, `${job.measure} ends with a full stop`);
+    assert.doesNotMatch(note, /[{}<>]|undefined|null/, `${job.measure} is plain text`);
+  }
+});
+
+test('recentRuns plans the requested subset in JOBS order, or every wired measure when none was asked for', async () => {
+  const db = await fresh();
+  const queued_id = await startRun(db, 'admin1', '2026', { queue: true, measures: ['paid', 'fiscal-periods', 'invoiced'] });
+  const running_id = await startRun(db, 'admin2', '2026');
+  const rows = await recentRuns(db);
+  const queued = rows.find((r) => r.run_id === queued_id);
+  const running = rows.find((r) => r.run_id === running_id);
+  assert.equal(queued.status, 'queued');
+  assert.deepEqual(queued.planned_measures, ['invoiced', 'fiscal-periods', 'paid'], 'requested measures follow JOBS order');
+  assert.equal(running.status, 'running');
+  assert.deepEqual(running.planned_measures, JOBS.map((j) => j.measure), 'no requested subset means every wired measure');
+  assert.deepEqual(queued.measures, []);
+  for (const row of [queued, running]) {
+    assert.deepEqual(row.measure_notes.map((n) => n.measure), JOBS.map((j) => j.measure));
+    assert.ok(row.measure_notes.every((n) => n.note === MEASURE_NOTES[n.measure]));
+  }
+});
+
 test('runNow takes an optional canary company code and refuses anything else', async () => {
   const bad = await call('admin', 'run/runNow', { method: 'POST', headers: json, body: JSON.stringify({ canary: "S001' OR 1=1" }) });
   assert.equal(bad.status, 400);
@@ -375,6 +406,9 @@ test('only an admin starts a run; it runs in the background and runs() shows the
   }
   assert.deepEqual([row.status, row.requested_by, row.year], ['published', 'admin', '2026']);
   assert.deepEqual(row.measures.map((m) => [m.measure, m.status]), [['invoiced', 'published']]);
+  assert.deepEqual(row.planned_measures, JOBS.map((j) => j.measure), 'every wired measure is planned when none was asked for');
+  assert.deepEqual(row.measure_notes.map((n) => n.measure), JOBS.map((j) => j.measure));
+  assert.ok(row.measure_notes.every((n) => n.note === MEASURE_NOTES[n.measure] && n.note.length > 0));
   const audit = await appDb.run(SELECT.from('jod.audit.Events').where({ action: 'config', subject: `run:${run_id}` }));
   assert.equal(audit.length, 1);
   assert.equal((await appDb.run(SELECT.from('jod.raw.Loads'))).every((l) => l.source === 'qas-extract'), true);

@@ -3,6 +3,20 @@ import { configuredControls } from '../load/controls.ts';
 import { runProgress } from '../load/progress.ts';
 import { executeRun, JOBS, startRun, type RunConfig } from '../load/run-now.ts';
 import { recordAdminChange } from './audit.ts';
+import { measureNotes } from './measure-notes.ts';
+
+const JOB_ORDER = JOBS.map((job) => job.measure);
+
+// The measures a run plans to build: the requested subset kept in the Runs row, in JOBS order
+// where possible, or every wired measure when none was asked for.
+function plannedMeasures(requested: unknown): string[] {
+  const asked = String(requested ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+  if (!asked.length) return [...JOB_ORDER];
+  const wanted = new Set(asked);
+  const ordered = JOB_ORDER.filter((m) => wanted.has(m));
+  const extra = [...new Set(asked)].filter((m) => !JOB_ORDER.includes(m));
+  return [...ordered, ...extra];
+}
 
 // What a run loads and checks against is a deployment setting (`jod.load`), so the caller cannot widen it.
 /** `inline`: the run goes on in this web process (default). `task`: the request is only queued; a task started by an approved launcher claims it (load/task.ts). */
@@ -29,8 +43,16 @@ export async function recentRuns(db: any) {
   const done: any[] = await db.run(SELECT.from('jod.load.RunMeasures'));
   const out: any[] = [];
   for (const { loading_id, ...run } of runs) {
-    out.push({ ...run, progress: await runProgress(db, { ...run, loading_id }), measures: done.filter((m) => m.run_id === run.run_id)
-      .map(({ measure, status, version, problem }) => ({ measure, status, version, problem })) });
+    // Read the requested subset from the Runs row before `measures` below becomes the reported results.
+    const planned_measures = plannedMeasures(run.measures);
+    out.push({
+      ...run,
+      progress: await runProgress(db, { ...run, loading_id }),
+      planned_measures,
+      measure_notes: measureNotes(),
+      measures: done.filter((m) => m.run_id === run.run_id)
+        .map(({ measure, status, version, problem }) => ({ measure, status, version, problem })),
+    });
   }
   return out;
 }

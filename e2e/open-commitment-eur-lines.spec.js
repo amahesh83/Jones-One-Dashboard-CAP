@@ -151,22 +151,28 @@ test('another rate type reads the EUR figures and the order lines again', async 
   await expect(report(page)).not.toContainText('SYNTHETIC SERVER TEXT');
 });
 
-test('a version change under the order lines withholds them and offers a refresh', async ({ page }) => {
-  await serve(page, { reply: () => [409, 'VersionChanged'] });
+test('a version change under the order lines withholds the EUR figures and offers Refresh report', async ({ page }) => {
+  let refuse = true;
+  await serve(page, { reply: () => (refuse ? [409, 'VersionChanged'] : explored('EURX')) });
   await openEur(page);
   await report(page).getByRole('tab', { name: 'Rows' }).click();
   await viewItems(page).click();
-  await expect(list(page).getByRole('alert')).toContainText('The data has changed. Refresh.');
-  await expect(list(page).getByRole('table')).toHaveCount(0);
-  await list(page).getByRole('button', { name: 'Refresh' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
   await expect(list(page)).toHaveCount(0);
-  await expect(viewItems(page)).toBeVisible();
+  await expect(report(page).getByRole('table', { name: 'Open Commitment groups in EUR table' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('150.00');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(list(page).getByRole('table', { name: 'Order lines S001 · EUR' })).toBeVisible();
+  await expect(list(page).getByRole('row', { name: /SYNORDER1/ })).toBeVisible();
 });
 
-test('a chart that cannot be read says so and is never drawn from another version', async ({ page }) => {
+test('a chart that finds a newer version withholds the figures and offers Refresh report', async ({ page }) => {
   await serve(page, { chart: () => ({ json: { value: [{ ...GROUPS[0], version: 6 }] } }) });
   await openEur(page);
-  await expect(report(page).getByText('The chart in EUR could not be drawn: The data version changed.')).toBeVisible();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
   await expect(chartOf(page)).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Open commitment in EUR by company' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('150.00');
   await expect(report(page).getByRole('button', { name: 'Refresh report' })).toBeVisible();
 });

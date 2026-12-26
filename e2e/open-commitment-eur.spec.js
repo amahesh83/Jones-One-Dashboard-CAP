@@ -29,11 +29,14 @@ const GROUPS = [
 
 const LOCAL = [{ version: 5, company_code: 'S001', category: 'PO', basis: 'LOCAL', currency: 'DKK', open_commitment: '9200.000000', line_count: 3 }];
 
-async function serve(page, { rateType = () => 'EURX', exported, refused, seen = [] } = {}) {
+async function serve(page, { rateType = () => 'EURX', exported, refused, seen = [], refuseGroups } = {}) {
   await page.route('**/odata/v4/open-commitment/**', (route) => {
     const url = decodeURIComponent(route.request().url());
     if (url.includes('/GroupsEur?')) {
       seen.push(url);
+      if (refuseGroups?.()) {
+        return route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } });
+      }
       return route.fulfill({ json: { value: GROUPS, '@odata.count': '2' } });
     }
     if (url.includes('/exportGroupsEur(') && exported) return route.fulfill(exported);
@@ -123,4 +126,55 @@ test('a company chosen in company currency is said to narrow the rows only', asy
   await expect(report(page).getByText('Only the rows are narrowed to S001. The total and the companies cover the whole company scope.')).toBeVisible();
   await expect.poll(() => seen.join(' ')).toContain("company_code eq 'S001'");
   expect(seen.join(' ')).not.toContain('DKK');
+});
+
+test('a refused EUR export with version changed withholds the figures and refreshes', async ({ page }) => {
+  await serve(page);
+  await openAll(page);
+  await currency(page).getByRole('button', { name: 'Group EUR', exact: true }).click();
+  await expect(report(page).getByText('Open commitment, group currency EUR').locator('..')).toContainText(/EUR\s?1,234\.50/);
+  await expect(report(page).getByRole('region', { name: 'Open commitment in EUR by company' })).toBeVisible();
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  let refuse = true;
+  await page.route('**/odata/v4/open-commitment/exportGroupsEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.fulfill({ status: 200, contentType: 'text/csv', body: 'synthetic' })));
+  await report(page).getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(report(page).getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(report(page).getByRole('region', { name: 'Open commitment in EUR by company' })).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Open commitment chart in EUR', exact: true })).toHaveCount(0);
+  await expect(report(page).getByRole('table', { name: 'Open Commitment groups in EUR table' })).toHaveCount(0);
+  await expect(report(page).getByRole('button', { name: 'Export', exact: true })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('1,234.50');
+  await expect(report(page)).not.toContainText('S001');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(report(page).getByText('Open commitment, group currency EUR').locator('..')).toContainText(/EUR\s?1,234\.50/);
+  await expect(report(page).getByRole('region', { name: 'Open commitment in EUR by company' })).toBeVisible();
+  await expect(report(page).getByRole('table', { name: 'Open Commitment groups in EUR table' })).toBeVisible();
+  await expect(report(page).getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+});
+
+test('a version changed under the EUR rows withholds the figures and refreshes', async ({ page }) => {
+  let refuse = false;
+  await serve(page, { refuseGroups: () => refuse });
+  await openAll(page);
+  await currency(page).getByRole('button', { name: 'Group EUR', exact: true }).click();
+  await expect(report(page).getByRole('table', { name: 'Open Commitment groups in EUR table' })).toBeVisible();
+  refuse = true;
+  await report(page).getByRole('tab', { name: 'Rows' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures are withheld');
+  await expect(report(page).getByRole('button', { name: 'Refresh report' })).toBeVisible();
+  await expect(report(page).getByRole('table', { name: 'Open Commitment groups in EUR table' })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('region', { name: 'Open commitment in EUR by company' })).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Open commitment chart in EUR', exact: true })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('1,234.50');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(report(page).getByRole('region', { name: 'Open commitment in EUR by company' })).toBeVisible();
+  await expect(report(page).getByRole('table', { name: 'Open Commitment groups in EUR table' })).toBeVisible();
 });

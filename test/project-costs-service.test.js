@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test, { after } from 'node:test';
 import cds from '@sap/cds';
-import { parseDecimal } from '../srv/measures/decimal.ts';
+import { addDecimal, parseDecimal, toFixedDecimal } from '../srv/measures/decimal.ts';
 import { buildProjectCosts } from '../srv/project-costs-build.ts';
 import { portion } from '../srv/project-costs-order-lines.ts';
 import { publishProjectCosts, stageProjectCosts } from '../srv/project-costs-publish.ts';
@@ -132,14 +132,71 @@ test('a project shows its elements and its cost by group and cost element, reven
   assert.equal((await act('one', 'project', { company: 'C1', project: '00000001', wbs: '00000031' })).status, 404);
 });
 
+const storedLines = async (user, data = {}) => (await act(user, 'lines', { company: 'C1', project: '00000001', ...data })).body;
+
+test('the loaded year’s stored lines show the element, cost group and cost element, and add up to the year figures', async () => {
+  const body = await storedLines('one');
+  assert.deepEqual([body.state, body.version, body.fiscal_year, body.company_code, body.project, body.wbs, body.project_number, body.project_name],
+    ['READY', staged.version, '2025', 'C1', '00000001', '', 'AA12.0034', 'Made-up harbour']);
+  assert.equal(body.total_lines, 5);
+  assert.equal(body.next_marker, '');
+  assert.deepEqual(body.rows.map((row) => [row.wbs, row.wbs_number, row.wbs_name, row.cost_element, row.name,
+    row.group_code, row.group_name, row.fiscal_year, row.revenue, row.cost, row.requisition, row.purchase_order]), [
+    ['00000011', 'E-11', 'Made-up element 11', '100000', 'Made-up wages', 'LABOUR', 'Made-up labour', '2025', '0.00', '300.00', '0.00', '0.00'],
+    ['00000011', 'E-11', 'Made-up element 11', '500000', null, '', null, '2025', '900.00', '0.00', '0.00', '0.00'],
+    ['00000012', 'E-12', 'Made-up element 12', '100000', 'Made-up wages', 'LABOUR', 'Made-up labour', '2025', '0.00', '0.00', '10.00', '40.00'],
+    ['00000012', 'E-12', 'Made-up element 12', '200000', null, 'MATERIAL', 'Made-up material', '2025', '0.00', '150.00', '0.00', '0.00'],
+    ['00000012', 'E-12', 'Made-up element 12', '900000', null, '', null, '2025', '0.00', '25.00', '0.00', '0.00'],
+  ]);
+  const sumOf = (name) => toFixedDecimal(body.rows.reduce((total, row) => addDecimal(total, parseDecimal(row[name])), parseDecimal('0')), 2);
+  const project = await one('one');
+  assert.deepEqual([sumOf('revenue'), sumOf('cost'), project.total.revenue_year, project.total.cost_year], ['900.00', '475.00', '900.00', '475.00']);
+  // The earlier year's line is stored but is not a 2025 line.
+  const earlier = await db.run(SELECT.from('jod.core.ProjectCostLines').where({ load_id, company_code: 'C1', project: '00000001', fiscal_year: '2024' }));
+  assert.ok(earlier.length > 0);
+  assert.ok(!JSON.stringify(body).includes('999.00'), 'a 2024 order is not in the 2025 lines');
+});
+
+test('the loaded year’s lines can be narrowed to one WBS element and paged by their stored key', async () => {
+  const element = await storedLines('one', { wbs: '00000012' });
+  assert.deepEqual([element.wbs, element.total_lines, element.rows.map((row) => row.cost_element), element.next_marker],
+    ['00000012', 3, ['100000', '200000', '900000'], '']);
+  const after = await storedLines('one', { marker: '00000011|500000' });
+  assert.deepEqual([after.total_lines, after.rows.map((row) => `${row.wbs}|${row.cost_element}`), after.next_marker],
+    [5, ['00000012|100000', '00000012|200000', '00000012|900000'], '']);
+  assert.equal((await act('one', 'lines', { company: 'C1', project: '00000001', wbs: '00000031' })).status, 404);
+  assert.equal((await act('one', 'lines', { company: 'C1', project: '00000001', marker: 'nothing' })).status, 400);
+  assert.equal((await act('one', 'lines', { company: 'C1', project: '00000001', marker: 'x'.repeat(34) })).status, 400);
+  assert.equal((await act('one', 'lines', { company: 'C2', project: '00000003' })).status, 403);
+  assert.equal((await act('one', 'lines', { company: 'C1', project: '00000003' })).status, 404);
+  assert.equal((await act('one', 'lines', { company: 'C1', project: '00000001', expected_version: staged.version + 1 })).status, 409);
+  assert.equal((await act('nobody', 'lines', { company: 'C1', project: '00000001' })).status, 403);
+
+  // Zero-amount stored lines still belong to the list: the page stops at 50 and the marker reads the next page.
+  const extra = Array.from({ length: 50 }, (_, index) => ({ load_id, company_code: 'C1', project: '00000001', wbs: '00000012',
+    cost_element: `Z${String(index + 1).padStart(5, '0')}`, fiscal_year: '2025', revenue: '0.00', cost: '0.00', requisition: '0.00', purchase_order: '0.00' }));
+  await db.run(INSERT.into('jod.core.ProjectCostLines').entries(extra));
+  try {
+    const first = await storedLines('one');
+    assert.deepEqual([first.total_lines, first.rows.length, first.next_marker], [55, 50, '00000012|Z00045']);
+    const second = await storedLines('one', { marker: first.next_marker });
+    assert.deepEqual([second.rows.length, second.rows.map((row) => row.cost_element), second.next_marker],
+      [5, ['Z00046', 'Z00047', 'Z00048', 'Z00049', 'Z00050'], '']);
+  } finally {
+    await db.run(cds.ql.DELETE.from('jod.core.ProjectCostLines').where({ load_id, cost_element: { in: extra.map((row) => row.cost_element) } }));
+  }
+});
+
 test('each answer leaves an audit row with no amount, number or name', async () => {
   await db.run('DELETE FROM jod_audit_Events');
   await list('one', { search: 'harbour' });
   await one('one', { wbs: '00000012' });
+  await storedLines('one', { wbs: '00000012' });
   const rows = await db.run(SELECT.from('jod.audit.Events').orderBy('at'));
-  assert.deepEqual(rows.map((row) => row.subject), ['ProjectCostsService.projects', 'ProjectCostsService.project']);
+  assert.deepEqual(rows.map((row) => row.subject), ['ProjectCostsService.projects', 'ProjectCostsService.project', 'ProjectCostsService.lines']);
   assert.deepEqual(rows.map((row) => JSON.parse(row.filter)), [
-    { companies: ['C1'], expected_version: null, filters: ['search'] }, { companies: ['C1'], expected_version: null, filters: ['wbs'] }]);
+    { companies: ['C1'], expected_version: null, filters: ['search'] }, { companies: ['C1'], expected_version: null, filters: ['wbs'] },
+    { companies: ['C1'], expected_version: null, filters: ['wbs'] }]);
 });
 
 test('stored totals that no longer agree with the lines show nothing', async () => {
@@ -147,6 +204,9 @@ test('stored totals that no longer agree with the lines show nothing', async () 
   const body = await one('one');
   assert.equal(body.state, 'WAITING');
   assert.equal(body.total ?? null, null);
+  const lines = await storedLines('one');
+  assert.equal(lines.state, 'WAITING');
+  assert.equal(lines.rows ?? null, null);
 });
 
 const lines = async (user, data = {}) => act(user, 'orderLines', { company: 'C1', project: '00000001', wbs: '00000012', ...data });

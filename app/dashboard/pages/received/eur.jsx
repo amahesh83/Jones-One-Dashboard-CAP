@@ -5,8 +5,8 @@ import { useState } from 'react';
 import { request, save, text } from '../../api.js';
 import { datedText } from '../../date-format.js';
 import {
-  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EurCompanies, EurFigure, eurAmountColumns, eurReason, eurRefused, eurTableStyles,
-  usedTypes,
+  EUR_AMOUNT_FIELDS, EUR_FIELD_TYPES, EUR_NOTHING_PUBLISHED, EurCompanies, EurFigure, eurAmountColumns, eurReason,
+  eurRefused, eurTableStyles, usedTypes,
 } from '../../eur-figures.jsx';
 import { EurLabelLine, EurSwitch, eurPartStyles } from '../../eur-parts.jsx';
 import { EUR_SUM_NOTE, eurRateTypeChanged } from '../../eur-view.js';
@@ -104,6 +104,8 @@ export default function ReceivedEur({
   const [stale, setStale] = useState(null);
   const versionChanged = Boolean(stale) && stale === totals.data;
   const data = versionChanged ? null : totals.data;
+  // Nothing published for the selection is said as such, not as a failed check.
+  const error = totals.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : totals.error;
   const eur = data?.eur;
   const outside = data?.readiness === 'wrong-period';
   const figured = Boolean(data) && !outside;
@@ -115,11 +117,11 @@ export default function ReceivedEur({
     <ReportStatePanel state="error" title="Version changed"
       reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
       onRetry={onReload} retryLabel="Refresh report" />
-  ) : totals.error ? (eurRefused(totals.error) ? (
-    <ReportStatePanel state="unsupported" title={eurReason(totals.error)}
+  ) : error ? (eurRefused(error) ? (
+    <ReportStatePanel state="unsupported" title={eurReason(error)}
       reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
   ) : (
-    <ReportStatePanel state="error" reason={`Received in EUR could not be loaded: ${noStop(totals.error.message)}.`}
+    <ReportStatePanel state="error" reason={`Received in EUR could not be loaded: ${noStop(error.message)}.`}
       onRetry={onReload} retryLabel="Refresh" />
   )) : !data ? <ReportStatePanel state="loading" skeleton="panel" />
     : outside ? (
@@ -179,7 +181,7 @@ export default function ReceivedEur({
         scopeBar={(
           <div className="eur-scope">
             <p>Posting dates: <strong>{view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}</strong></p>
-            <EurSwitch value="eur" available={Boolean(totals.data)} reason={totals.loading ? 'Checking whether EUR is available' : eurReason(totals.error)}
+            <EurSwitch value="eur" available={Boolean(totals.data)} reason={totals.loading ? 'Checking whether EUR is available' : eurReason(error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
             {!totals.data && !totals.loading && (

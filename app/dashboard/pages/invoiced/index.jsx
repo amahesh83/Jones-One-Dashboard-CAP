@@ -934,8 +934,20 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
   const summaryRequest = useRef(null);
   // Group EUR can be chosen only when the server has it, so company currency asks too.
   const [eurReload, setEurReload] = useState(0);
+  const [eurChangedAt, setEurChangedAt] = useState(null);
   const [rateChanged, setRateChanged] = useState(false);
-  const eurSummary = useEurRead(groupEur ? eurSummaryUrl(view) : eurProbeUrl(view), eurReload);
+  const eurUrl = groupEur ? eurSummaryUrl(view) : eurProbeUrl(view);
+  const eurAsked = `${eurReload} ${eurUrl}`;
+  const eurSummary = useEurRead(eurUrl, eurReload);
+  const eurStale = eurChangedAt === eurAsked;
+  function refreshEur() {
+    setRateChanged(false);
+    setEurReload((n) => n + 1);
+  }
+  function rateTypeChanged() {
+    setRateChanged(true);
+    setEurReload((n) => n + 1);
+  }
   // Document currency selected in the shell filters is applied as the Document
   // basis; a slice basis chosen on the report takes precedence. With Company
   // currency (the default view) both returned bases stay separate, as before.
@@ -1405,9 +1417,11 @@ function Page({ view, routeTab = null, routeSlice = null, onRouteState, groupEur
         view={view}
         summary={eurSummary}
         reload={eurReload}
-        onReload={() => { setRateChanged(false); setEurReload((n) => n + 1); }}
+        stale={eurStale}
+        onReload={refreshEur}
+        onVersionChanged={() => setEurChangedAt(eurAsked)}
         rateChanged={rateChanged}
-        onRateChanged={() => { setRateChanged(true); setEurReload((n) => n + 1); }}
+        onRateChanged={rateTypeChanged}
         bounds={bounds}
         outsideMessage={outsideMessage}
         slice={slice}

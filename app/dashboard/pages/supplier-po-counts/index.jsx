@@ -15,6 +15,7 @@ import { datedText, searchable } from '../../date-format.js';
 import { useExportRun } from '../../export-run.jsx';
 import { EXPORT_LIMIT_TEXT, isExportBusy } from '../../export-limits.js';
 import { noStop } from '../../sentence.js';
+import { EurNoAmounts, eurPartStyles } from '../../eur-parts.jsx';
 
 const SERVICE = 'odata/v4/po-counts/';
 const SUPPLIER_PO_COUNTS_NOTES = notesFor('supplier-po-counts');
@@ -324,7 +325,7 @@ function Exports({ companies, version, onError }) {
   );
 }
 
-function AppliedScope({ view, data }) {
+function AppliedScope({ view, data, groupEur, onGroupEurChange }) {
   const origin = useDataOrigin('po-counts');
   const appliedCompanies = view.companies === 'all' ? 'All accessible companies' : view.companies.split(',').join(', ');
   return (
@@ -340,7 +341,8 @@ function AppliedScope({ view, data }) {
             : `Data version ${data.version}`}
         </p>
       )}
-      <p className="supplier-po-group-note">Currency does not apply to these counts. Group EUR unavailable: no approved server-side conversion contract; amounts are never converted or combined in the browser.</p>
+      <p className="supplier-po-group-note">Currency does not apply to these counts.</p>
+      <EurNoAmounts value={groupEur} onChange={onGroupEurChange} />
     </section>
   );
 }
@@ -375,7 +377,7 @@ function Headline({ data, selectedCurrency, filteredRows }) {
   );
 }
 
-function Page({ view, routeTab = null, onRouteState }) {
+function Page({ view, routeTab = null, onRouteState, groupEur = false, onGroupEurChange }) {
   const origin = useDataOrigin('po-counts');
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -602,7 +604,7 @@ function Page({ view, routeTab = null, onRouteState }) {
 
   return (
     <div className="supplier-po-counts">
-      <style>{styles}</style>
+      <style>{styles}{eurPartStyles}</style>
       <ReportFrame
         ariaLabel="Suppliers by PO count"
         reportTitle="Suppliers by PO count"
@@ -615,7 +617,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         calculation={calculation}
         definitionDetails={[
           { label: 'Service coverage', text: 'date_from to date_to per returned vendor row; the dashboard date range is not applied.' },
-          { label: 'Currency', text: 'Counts only. Currency does not apply and no amount is calculated; Group EUR unavailable.' },
+          { label: 'Currency', text: 'Counts only. Currency does not apply and no amount is calculated.' },
           { label: 'Supplier names', text: 'Supplier names are shown only where your role allows.' },
           { label: originText(origin, 'Synthetic status', 'Data status'), text: originText(origin, 'Synthetic calculation · not certified or reconciled to SAP', 'Not certified or reconciled to SAP') },
         ]}
@@ -630,7 +632,7 @@ function Page({ view, routeTab = null, onRouteState }) {
         question="Which suppliers receive the most orders?"
         explanation="Distinct ORDERED purchase orders counted separately for each company, supplier and currency, with publication coverage shown per row. Counts are not spend and are never added into a total; supplier names are shown only where the service returns them."
         coverage={coverageInfo}
-        scopeBar={<AppliedScope view={view} data={data} />}
+        scopeBar={<AppliedScope view={view} data={data} groupEur={groupEur} onGroupEurChange={onGroupEurChange} />}
         tab={tab}
         onTabChange={changeTab}
         filterBar={filterBar}

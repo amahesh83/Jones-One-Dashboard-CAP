@@ -54,6 +54,12 @@ async function serve(page, { layout } = {}) {
     }));
   }
   await page.route('**/odata/v4/incomplete-origin/**', (route) => route.fulfill({ json: { value: [] } }));
+  await page.route('**/odata/v4/commitment-ageing/summary**', (route) => route.fulfill({ json: {
+    readiness: 'ready', version: 5, key_date: '2025-12-31', not_published: [], bands: [], totals: [],
+    coverage: companies.map((company) => ({ company_code: company.code, included_lines: 2, lines_outside_window: 0, lines_truncated: false })),
+    currency_totals: [{ basis: 'LOCAL', currency: 'DKK', total: '100.00', lines: 22 }],
+    band_totals: ['0-30', '31-60', '61-90', '91+'].map((bucket) => ({ basis: 'LOCAL', currency: 'DKK', bucket, total: '25.00', lines: 5 })),
+  } }));
 }
 
 const home = (page) => page.getByRole('region', { name: 'Home', exact: true });
@@ -89,8 +95,8 @@ test('Customise Home moves rows, hides parts, chooses a home company and saves a
   await expect(customise.getByRole('button', { name: 'Move Trend and attention up' })).toBeDisabled();
   await expect(customise.getByRole('button', { name: 'Move Cards down' })).toBeDisabled();
   await expect(customise.getByRole('status')).toHaveText('Changes apply only after Save layout.');
-  // All four existing parts can be shown or hidden; the four figures stay on top.
-  for (const name of ['Monthly trend', 'Needs attention', 'Invoices without a PO', 'My pinned reports']) {
+  // All five parts can be shown or hidden; the four figures stay on top.
+  for (const name of ['Monthly trend', 'Needs attention', 'Invoices without a PO', 'Open Commitment by age', 'My pinned reports']) {
     await expect(customise.getByRole('checkbox', { name })).toBeChecked();
   }
   await customise.getByRole('button', { name: 'Move Companies or months up' }).click();
@@ -101,6 +107,7 @@ test('Customise Home moves rows, hides parts, chooses a home company and saves a
   await expect(customise.getByRole('button', { name: 'Move Companies or months up' })).toBeDisabled();
   await customise.getByRole('checkbox', { name: 'Needs attention' }).uncheck();
   await customise.getByRole('checkbox', { name: 'Invoices without a PO' }).uncheck();
+  await customise.getByRole('checkbox', { name: 'Open Commitment by age' }).uncheck();
   await customise.getByLabel('My home company').selectOption('T009');
   // Nothing on the page has moved or changed yet.
   await expect.poll(() => rowIds(page)).toEqual(['trend', 'companies', 'cards']);
@@ -110,6 +117,7 @@ test('Customise Home moves rows, hides parts, chooses a home company and saves a
   await expect.poll(() => rowIds(page)).toEqual(['companies', 'trend', 'cards']);
   await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Invoices without a PO' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Open Commitment by age' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Monthly trend' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'My pinned reports' })).toBeVisible();
   // The four figures are still above every row.
@@ -126,13 +134,14 @@ test('Customise Home moves rows, hides parts, chooses a home company and saves a
   const key = await layoutKey(page);
   const stored = await page.evaluate((name) => JSON.parse(globalThis.localStorage.getItem(name)), key);
   expect(stored).toMatchObject({
-    order: ['companies', 'trend', 'cards'], hidden: ['attention', 'mix'], homeCompany: 'T009',
+    order: ['companies', 'trend', 'cards'], hidden: ['attention', 'mix', 'age'], homeCompany: 'T009',
   });
   await page.reload();
   await openAll(page);
   await expect.poll(() => rowIds(page)).toEqual(['companies', 'trend', 'cards']);
   await expect(page.getByRole('region', { name: 'Needs attention' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Invoices without a PO' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Open Commitment by age' })).toHaveCount(0);
   await expect.poll(async () => (await codes(page))[0]).toBe('T009');
   // Cancel discards the draft; Restore defaults changes only the draft until Save.
   await home(page).getByRole('button', { name: 'Customise Home' }).click();
@@ -147,9 +156,11 @@ test('Customise Home moves rows, hides parts, chooses a home company and saves a
   await expect(defaults.getByRole('status')).toHaveText('Default order restored in the draft.');
   await expect(defaults.getByLabel('My home company')).toHaveValue('');
   await expect(defaults.getByRole('checkbox', { name: 'Needs attention' })).toBeChecked();
+  await expect(defaults.getByRole('checkbox', { name: 'Open Commitment by age' })).toBeChecked();
   await defaults.getByRole('button', { name: 'Save layout' }).click();
   await expect.poll(() => rowIds(page)).toEqual(['trend', 'companies', 'cards']);
   await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Open Commitment by age' })).toBeVisible();
   await expect.poll(async () => (await codes(page))[0]).toBe('T011');
   await expect(table(page).locator('.hn-home-tag')).toHaveCount(0);
 });

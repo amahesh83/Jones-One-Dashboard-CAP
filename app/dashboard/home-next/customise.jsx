@@ -4,12 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { DisplaySettingsDialog } from '../compare-dialogs.jsx';
 import {
-  PART_LABELS, ROW_LABELS, defaultHomeLayout, effectiveHomeCompany, moveRow, normalizeHomeLayout,
+  PART_IDS, PART_LABELS, ROW_LABELS, defaultHomeLayout, effectiveHomeCompany, moveRow, normalizeHomeLayout,
   setPartHidden,
 } from './layout.js';
 
-// The Open Commitment by age card is not part of the new Home yet; its show/hide choice joins when the card does.
-const SHOWN_PARTS = Object.freeze(['trend', 'attention', 'mix', 'pins']);
 const LAYOUT_NOTE = 'Changes apply only after Save layout.';
 const DEFAULT_LAYOUT_NOTE = 'Default order restored in the draft.';
 
@@ -108,7 +106,7 @@ export function CustomiseHomeDialog({
         <p className="jo-dialog-status" role="status" aria-live="polite">{status}</p>
         <fieldset className="hn-customise-group">
           <legend>Show on Home</legend>
-          {SHOWN_PARTS.map((id) => (
+          {PART_IDS.map((id) => (
             <label className="hn-check" key={id}>
               <input type="checkbox" checked={!draft.hidden.includes(id)}
                 onChange={(event) => togglePart(id, event.target.checked)} />

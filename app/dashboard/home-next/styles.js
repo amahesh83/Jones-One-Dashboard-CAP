@@ -121,6 +121,18 @@ ${eurPartStyles}
 .hn-row > .hn-panel { min-width: 0; }
 .hn-order-block { display: contents; }
 .hn-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; align-items: start; }
+.hn-age-bands { display: grid; gap: 2px; margin: 12px 0 4px; }
+.hn-age-band { display: grid; grid-template-columns: 84px minmax(0, 1fr) minmax(0, auto); gap: 10px; align-items: center; padding: 5px 0; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.hn-age-band > span:first-child { color: var(--jo-sub); }
+.hn-age-track { height: 12px; border-radius: 0 4px 4px 0; background: var(--jo-mist); overflow: hidden; }
+.hn-age-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--jo-blue); }
+.hn-age-band b { min-width: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.hn-age-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--jo-line); font-variant-numeric: tabular-nums; }
+.hn-age-total > span { color: var(--jo-sub); font-weight: 600; }
+.hn-age-total b { min-width: 0; overflow-wrap: anywhere; }
+.hn-age-total-value { min-width: 0; max-width: 100%; text-align: right; }
+.hn-age-total .hn-text { display: block; flex-basis: 100%; text-align: left; }
+.hn-age .hn-text { margin-top: 8px; }
 .hn-attention ul, .hn-top, .hn-pins { margin: 8px 0; padding: 0; list-style: none; }
 .hn-attention li > :is(a, button), .hn-pins button { display: block; width: 100%; min-height: 44px; padding: 8px 0; border: 0; border-bottom: 1px solid var(--jo-line); background: none; color: var(--jo-ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .hn-attention li > :is(a, button):hover b, .hn-pins button:hover { text-decoration: underline; }

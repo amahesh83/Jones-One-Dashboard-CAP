@@ -11,6 +11,7 @@ import { EUR_SUM_NOTE, eurRateTypeChanged } from '../eur-view.js';
 import homeStyles from '../home-styles.js';
 import { notesFor } from '../report-notes.js';
 import { Attention } from './attention.jsx';
+import { ageView } from './age-model.js';
 import { mixView } from './attention-model.js';
 import { Cards } from './cards.jsx';
 import { Companies } from './companies.jsx';
@@ -44,7 +45,7 @@ function currentHostName() {
   }
 }
 
-const MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment'];
+const MEASURES = ['invoiced', 'paid', 'committed', 'open-commitment', 'commitment-ageing'];
 const SHOWN_CURRENCIES = 3;
 
 // One currency: the short amount large and the exact one below, or the other way round when the user chose exact.
@@ -196,6 +197,8 @@ const PAID_MONTHS = Object.freeze({ url: 'odata/v4/paid/monthly', periodic: true
 const COMMITTED_MONTHS = Object.freeze({ url: 'odata/v4/committed/monthly', periodic: true });
 // Line counts by origin, for the share without a PO. No money is read from it.
 const ORIGINS = Object.freeze({ url: 'odata/v4/invoiced/summary', periodic: true });
+// Open Commitment by age: one answer over the chosen companies, with its key date. No date filter applies.
+const AGEING = Object.freeze({ url: 'odata/v4/commitment-ageing/summary', periodic: false });
 
 function Loaded({
   view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies,
@@ -208,6 +211,8 @@ function Loaded({
   if (restored.current === undefined) restored.current = takeHomeReturn(returnKey);
   const [sort, setSort] = useState(() => restored.current?.sort ?? 'invoiced');
   const [expanded, setExpanded] = useState(() => Boolean(restored.current?.showAll));
+  const [chartCurrency, setChartCurrency] = useState(null);
+  const [trendCurrency, setTrendCurrency] = useState(null);
   const restoreScroll = useRef(restored.current ? restored.current.scrollY : null);
   useEffect(() => {
     noteHomeState({ key: returnKey, showAll: expanded, sort });
@@ -227,6 +232,7 @@ function Loaded({
     committed: useMeasure(COMMITTED_MONTHS, view, eur),
   };
   const [origins, retryOrigins] = useMeasure(ORIGINS, view);
+  const [ageState, retryAge] = useMeasure(AGEING, view, eur);
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
   const answered = HOME_FIGURES.map((figure) => {
     const [state, retry] = reads[figure.key];
@@ -234,6 +240,7 @@ function Loaded({
   });
   // Figures at two rate types are never shown together: all are read again, once by itself, then by the reader.
   const types = new Set(answered.flatMap(({ result }) => (result.kind === 'eur' ? [result.eur.rate_type] : [])));
+  if (eur && ageState.data?.eur?.rate_type) types.add(ageState.data.eur.rate_type);
   const mixed = types.size > 1;
   const [refreshed, setRefreshed] = useState(false);
   const triedFor = useRef(null);
@@ -244,11 +251,16 @@ function Loaded({
     triedFor.current = view;
     setRefreshed(true);
     Object.values(reads).forEach(([, retry]) => retry());
+    retryAge();
   }, [mixed, view]);
   const figures = !mixed ? answered : answered.map((item) => (item.result.kind === 'eur'
     ? { ...item, state: { loading: true }, result: { kind: 'stale' } } : item));
   const picked = companies.filter((company) => chosen.includes(company.code));
   const mix = mixView(origins, picked);
+  const ageRaw = ageView(ageState, {
+    codes: chosen, eur, currency: trendCurrency, companies, open: figures.find(({ figure }) => figure.key === 'open')?.result,
+  });
+  const age = mixed && ageRaw.kind === 'ready' && ageRaw.eurView ? { kind: 'stale' } : ageRaw;
   // Each series by month sits beside its own figure: the same version, and the same companies left out.
   const series = figures.slice(0, 3).map(({ figure, result }) => {
     const [state, retry] = monthly[figure.key];
@@ -257,7 +269,7 @@ function Loaded({
       onReload: () => { reads[figure.key][1](); retry(); },
     };
   });
-  const settled = [invoiced[0], paid[0], committed[0], open[0], origins,
+  const settled = [invoiced[0], paid[0], committed[0], open[0], origins, ageState,
     monthly.invoiced[0], monthly.paid[0], monthly.committed[0]].every((state) => !state.loading);
   // Put the reader back where they were after a report, once the page has its figures and rows again.
   useEffect(() => {
@@ -281,7 +293,8 @@ function Loaded({
         className={`hn-row${shown('trend') && shown('attention') ? '' : ' single'}`}>
         {shown('trend') && (
           <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
-            bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} eur={eur} />
+            bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} eur={eur}
+            chosen={chartCurrency} onChoose={setChartCurrency} onCurrency={setTrendCurrency} />
         )}
         {shown('attention') && (
           <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
@@ -302,10 +315,11 @@ function Loaded({
         )}
       </div>
     ),
-    cards: shown('mix') || shown('pins') ? (
+    cards: shown('mix') || shown('age') || shown('pins') ? (
       <div key="cards" className="hn-order-block" data-home-row="cards">
-        <Cards mix={mix} period={period} onRetryMix={retryOrigins} pins={pins} onNavigate={leave}
-          preferences={numberPreferences} showMix={shown('mix')} showPins={shown('pins')} />
+        <Cards mix={mix} age={age} period={period} onRetryMix={retryOrigins} onRetryAge={retryAge} pins={pins}
+          onNavigate={leave} preferences={numberPreferences} exactFirst={amountMode === 'exact'}
+          showMix={shown('mix')} showAge={shown('age')} showPins={shown('pins')} />
       </div>
     ) : null,
   };

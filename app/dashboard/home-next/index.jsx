@@ -1,10 +1,13 @@
 // The new Home, step N1, at #/home-next: heading, choices and the four figures. Not in the menu; #/home is unchanged.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { JoDialog } from '../compare-common.jsx';
 import { CoverageDialog } from '../compare-dialogs.jsx';
 import { originText, useDataOrigin } from '../data-origin.js';
 import { DataDates } from '../data-dates.jsx';
 import { datedText } from '../date-format.js';
+import { eurShortfall, usedTypes } from '../eur-figures.jsx';
+import { EurLabelLine } from '../eur-parts.jsx';
+import { EUR_SUM_NOTE, eurRateTypeChanged } from '../eur-view.js';
 import homeStyles from '../home-styles.js';
 import { notesFor } from '../report-notes.js';
 import { Attention } from './attention.jsx';
@@ -63,6 +66,22 @@ function CurrencyRows({ amounts, label, exactFirst, preferences, onOpen }) {
   );
 }
 
+// The server's EUR figure. With a line not converted it says Incomplete and what is missing, never zero.
+function EurBody({ figure, eur, preferences, ...amountProps }) {
+  const short = eur.state !== 'ready';
+  const shortfall = short ? eurShortfall({ eur, cell: eur, preferences }) : null;
+  return (
+    <>
+      {eur.total !== null && eur.total !== undefined && eur.state !== 'none'
+        && <Amount row={{ currency: 'EUR', total: eur.total }} preferences={preferences} {...amountProps} />}
+      {short && <p className="hn-short">Incomplete</p>}
+      {shortfall && <p className="hn-text">{shortfall}</p>}
+      <EurLabelLine reportId={figure.report} rateType={eur.rate_type} postingDateLines={eur.posting_date_lines}
+        usedTypes={usedTypes(eur)} />
+    </>
+  );
+}
+
 function FigureBody({ figure, result, retry, ...amountProps }) {
   const { kind } = result;
   if (kind === 'loading') {
@@ -77,6 +96,8 @@ function FigureBody({ figure, result, retry, ...amountProps }) {
     );
   }
   if (kind === 'unpublished') return <p className="hn-word">Not published</p>;
+  if (kind === 'eur-refused') return <p className="hn-text">{result.reason}</p>;
+  if (kind === 'eur') return <EurBody figure={figure} eur={result.eur} {...amountProps} />;
   if (kind === 'no-invoices') return <p className="hn-word">No invoices</p>;
   if (kind === 'no-amounts') {
     return (
@@ -155,13 +176,13 @@ const COMMITTED_MONTHS = Object.freeze({ url: 'odata/v4/committed/monthly', peri
 // Line counts by origin, for the share without a PO. No money is read from it.
 const ORIGINS = Object.freeze({ url: 'odata/v4/invoiced/summary', periodic: true });
 
-function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies, needs, pins }) {
+function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferences, onNavigate, onOpenScope, onChooseCompanies, needs, pins, eur }) {
   const [coverage, setCoverage] = useState(false);
   const history = useCompanyHistory(view, onChooseCompanies);
-  const invoiced = useMeasure(HOME_FIGURES[0], view);
-  const paid = useMeasure(HOME_FIGURES[1], view);
-  const committed = useMeasure(HOME_FIGURES[2], view);
-  const open = useMeasure(HOME_FIGURES[3], view);
+  const invoiced = useMeasure(HOME_FIGURES[0], view, eur);
+  const paid = useMeasure(HOME_FIGURES[1], view, eur);
+  const committed = useMeasure(HOME_FIGURES[2], view, eur);
+  const open = useMeasure(HOME_FIGURES[3], view, eur);
   const reads = { invoiced, paid, committed, open };
   const monthly = {
     invoiced: useMeasure(MONTHLY, view),
@@ -170,10 +191,25 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   };
   const [origins, retryOrigins] = useMeasure(ORIGINS, view);
   const period = view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates';
-  const figures = HOME_FIGURES.map((figure) => {
+  const answered = HOME_FIGURES.map((figure) => {
     const [state, retry] = reads[figure.key];
-    return { figure, state, retry, result: figureView(state, chosen), when: figure.periodic ? period : figure.dates };
+    return { figure, state, retry, result: figureView(state, chosen, eur), when: figure.periodic ? period : figure.dates };
   });
+  // Figures at two rate types are never shown together: all are read again, once by itself, then by the reader.
+  const types = new Set(answered.flatMap(({ result }) => (result.kind === 'eur' ? [result.eur.rate_type] : [])));
+  const mixed = types.size > 1;
+  const [refreshed, setRefreshed] = useState(false);
+  const triedFor = useRef(null);
+  // The sentence belongs to that refresh, so another currency or view takes it away.
+  useEffect(() => setRefreshed(false), [eur, view]);
+  useEffect(() => {
+    if (!mixed || triedFor.current === view) return;
+    triedFor.current = view;
+    setRefreshed(true);
+    Object.values(reads).forEach(([, retry]) => retry());
+  }, [mixed, view]);
+  const figures = !mixed ? answered : answered.map((item) => (item.result.kind === 'eur'
+    ? { ...item, result: { kind: 'stale' } } : item));
   const picked = companies.filter((company) => chosen.includes(company.code));
   const mix = mixView(origins, picked);
   // Each series by month sits beside its own figure: the same version, and the same companies left out.
@@ -186,21 +222,24 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
   });
   return (
     <>
+      {eur && chosen.length > 1 && <p className="hn-text">{EUR_SUM_NOTE}</p>}
+      {eur && refreshed && types.size === 1 && <p role="status" className="hn-text">{eurRateTypeChanged([...types][0])}</p>}
       <Figures figures={figures} companies={companies} chosen={chosen} amountMode={amountMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
         coverage={coverage} onCoverage={setCoverage} />
+      {eur && <p className="hn-text">The monthly trend and the company figures are not in EUR yet. Choose Company currency to see them.</p>}
       <div className="hn-row">
-      <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
-        bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} />
+      {!eur && <Trend series={series} companies={picked} exactFirst={amountMode === 'exact'} preferences={numberPreferences}
+        bars={chartMode === 'bars'} wholeMonths={cutsAMonth(view.from, view.to)} />}
       <Attention needs={needs} figures={figures.map((item) => item.result)} mix={mix} companies={picked}
         onNavigate={onNavigate} onMissing={() => setCoverage(true)} />
       </div>
-      {chosen.length === 1 && (
+      {!eur && chosen.length === 1 && (
         <Months series={series} company={companies.find((company) => company.code === chosen[0])}
           canGoBack={companies.length > 1} onBack={history.back} preferences={numberPreferences}
           wholeMonths={cutsAMonth(view.from, view.to)} />
       )}
-      {chosen.length > 1 && (
+      {!eur && chosen.length > 1 && (
         <Companies figures={figures} companies={companies.filter((company) => chosen.includes(company.code))}
           exactFirst={amountMode === 'exact'} preferences={numberPreferences} onSelectCompany={history.open} />
       )}
@@ -212,7 +251,7 @@ function Loaded({ view, companies, chosen, amountMode, chartMode, numberPreferen
 
 export function HomeNextPage({
   view, companies, companiesError, filterBar, onRetryCompanies, onShowAll, onOpenScope, onNavigate, onChooseCompanies,
-  amountMode, chartMode, numberPreferences, needs, pins = [],
+  amountMode, chartMode, numberPreferences, needs, pins = [], groupEur = false,
 }) {
   const origin = useDataOrigin(...MEASURES);
   const chosen = chosenCodes(view, companies);
@@ -248,7 +287,7 @@ export function HomeNextPage({
     body = (
       <Loaded view={view} companies={companies} chosen={chosen} amountMode={amountMode} chartMode={chartMode}
         numberPreferences={numberPreferences} onNavigate={onNavigate} onOpenScope={onOpenScope}
-        onChooseCompanies={onChooseCompanies} needs={needs} pins={pins} />
+        onChooseCompanies={onChooseCompanies} needs={needs} pins={pins} eur={groupEur} />
     );
   }
   return (
@@ -258,7 +297,8 @@ export function HomeNextPage({
         <header className="hn-head">
           <div>
             <h1>{one ? one.name || one.code : 'Home'}</h1>
-            <p>{one ? [one.code, one.currency].filter(Boolean).join(', ') : 'Company currency, no conversion'}</p>
+            <p>{groupEur ? [one?.code, 'Group currency EUR'].filter(Boolean).join(', ')
+              : one ? [one.code, one.currency].filter(Boolean).join(', ') : 'Company currency, no conversion'}</p>
           </div>
           {!denied && filterBar}
         </header>

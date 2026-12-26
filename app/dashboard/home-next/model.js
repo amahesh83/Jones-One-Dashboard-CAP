@@ -1,6 +1,9 @@
 // What each of the four figures on the new Home may show. Pure, so Node tests can read it. It never converts
 // or adds amounts: a figure over several companies comes from the server or is not shown.
 import { compareDescThenCode, isUnpublishedError } from '../compare-model.js';
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE } from '../eur-view.js';
+
+const EUR_REFUSED = Object.freeze({ EurNotAvailable: EUR_NOT_AVAILABLE, EurHeldBack: EUR_HELD_BACK });
 
 export const HOME_FIGURES = Object.freeze([
   {
@@ -32,11 +35,14 @@ export function chosenCodes(view, companies) {
 
 const listed = (codes, list) => codes.filter((code) => (Array.isArray(list) ? list : []).includes(code));
 
-export function figureView(state, codes) {
+// `eur`: the answer was asked for in group currency EUR. Its figure is the server's own, with its state.
+export function figureView(state, codes, eur = false) {
   if (!state || state.loading) return { kind: 'loading' };
   const total = codes.length;
   const { error, data } = state;
   if (error) {
+    // Both EUR refusals arrive as 424, as a report that is not published does: the code tells them apart.
+    if (eur && EUR_REFUSED[error.code]) return { kind: 'eur-refused', reason: EUR_REFUSED[error.code] };
     if (isUnpublishedError(error)) {
       const quiet = listed(codes, error.noActivity);
       return {
@@ -59,6 +65,11 @@ export function figureView(state, codes) {
   };
   if (quiet.length === total) return { ...base, kind: 'no-invoices' };
   if (missing.length === total) return { ...base, kind: 'unpublished' };
+  // Never company currency under a EUR label: without EUR figures there is no figure.
+  if (eur) {
+    if (!data?.eur) return { ...base, kind: 'error' };
+    return data.eur.companies?.length ? { ...base, kind: 'eur', eur: data.eur } : { ...base, kind: 'no-amounts' };
+  }
   const rows = (data?.totals ?? []).filter((row) => row.basis === 'LOCAL' && codes.includes(row.company_code));
   if (!rows.length) return { ...base, kind: 'no-amounts' };
   const amount = (row) => ({ currency: row.currency, total: row.total });

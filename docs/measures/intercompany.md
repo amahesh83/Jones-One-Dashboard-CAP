@@ -295,6 +295,14 @@ Exact decimal strings. Decimal places come from TCURX, as for the other measures
 in document currency and in company currency; company-currency totals are shown for one company
 currency at a time. No conversion, no total across currencies.
 
+## Export
+
+The overview's pair table can be taken as CSV or Excel, from the same answer the screen gets: the same companies,
+version and currency, and a book the person does not hold is empty. Each company's country (`T001-LAND1`) is added
+where the load holds it. In group EUR an amount that is not complete is empty and the row names it under
+`incomplete`. The file's notes say what the group partner list left out. The export is audited before it is sent.
+There is no country table, on screen or as a file.
+
 ## Parity cases
 
 `parity/intercompany/`: synthetic companies, numbers, accounts, account groups and documents. It covers

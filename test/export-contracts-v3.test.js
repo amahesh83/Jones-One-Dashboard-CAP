@@ -195,6 +195,7 @@ test('every measure export endpoint is annotated and wired; on-screen-only servi
     DiagnosticsService: ['exceptionReportCsv', 'runLogCsv'],
     DpcService: ['exportChains', 'exportChainsEur', 'exportCoverage', 'exportGroups', 'exportGroupsEur'],
     FiscalPeriodService: ['exportPeriods', 'exportPeriodsEur'],
+    IntercompanyService: ['exportPairs'],
     InvoicedService: ['exportLines', 'exportLinesEur'],
     LifecycleService: ['exportDownPayments', 'exportStatuses', 'exportStatusesEur'],
     OpenCommitmentService: ['exportGroups', 'exportGroupsEur'],

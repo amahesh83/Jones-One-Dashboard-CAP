@@ -1,5 +1,6 @@
 // What the intercompany screen says (docs/measures/intercompany.md) and how it arranges an answer. Pure functions only:
 // no amount is added up or converted here, and no document number or text is in any message.
+import { EUR_HELD_BACK, EUR_NOT_AVAILABLE, eurIncompleteText } from '../../eur-view.js';
 
 export const NATURES = [
   ['GOODS_SERVICES', 'Goods and services'], ['DIVIDEND', 'Dividend'], ['LOAN', 'Loan'], ['OTHER', 'Other'],
@@ -19,6 +20,11 @@ const REASONS = {
 const DIRECTIONS = { PAYABLE: 'payable', RECEIVABLE: 'receivable' };
 export const reasonWords = (reason) => REASONS[reason] ?? String(reason || '').toLowerCase().replaceAll('_', ' ');
 export const directionWords = (direction) => DIRECTIONS[direction] ?? String(direction || '').toLowerCase();
+
+export const lineCount = (lines) => `${lines} ${lines === 1 ? 'line' : 'lines'}`;
+
+// A line whose payment document is not in the load has no date to take a rate at: no rate is missing for it.
+export const NO_PAYMENT = 'the payment is not in this load, so there is no rate date';
 
 export const stateWords = (state) => (state === 'CONFIRMED' ? 'Confirmed' : 'To be confirmed');
 
@@ -47,6 +53,20 @@ export function pairCounts(pairs) {
   const both = compared.filter((row) => row.access === 'BOTH');
   return { agree: both.filter((row) => row.outcome === 'AGREES').length, both: both.length, one: compared.length - both.length };
 }
+
+// What an incomplete EUR figure says when some of its lines have no payment in the load: those are told apart, and only
+// the others are said to have no rate. `converted` and each `amount` are formatted money text.
+export function noPaymentDetail({ rateType, converted, rated, unpaid }) {
+  const rest = unpaid.map((item) => `${item.amount} (${lineCount(item.lines)})`).join(', ');
+  return [
+    converted === null ? 'No EUR amount.' : `${converted} converted.`,
+    rated.length ? `${eurIncompleteText({ rateType, converted: '', notConverted: rated }).replace(/^ converted\. /, '')}.` : null,
+    `Not converted: ${rest}, ${NO_PAYMENT}.`,
+  ].filter(Boolean).join(' ');
+}
+
+// In EUR the totals run over every document currency: one table for each state, and each amount is the service's figure.
+export const eurTotalRows = (totals) => totals.map(({ eur, ...row }) => ({ ...row, currency: 'EUR', amount: eur, lines: eur.lines }));
 
 // The booked invoices, one table for each company currency and state, one line for each nature (and each reason a
 // nature is not known), then all booked. Migration entries and natures with nothing are left out; "Not known" never is.
@@ -94,6 +114,8 @@ const POINTS = {
   UNKNOWN_FLAG_VALUE: 'Internal flag with an unknown value',
   UNKNOWN_IC_NUMBER: 'IC number with no company',
   UNKNOWN_FINANCE_COMPANY: 'Finance list names an unknown company',
+  OUTSIDE_BY_LIST: 'Numbers the group partner list leaves out',
+  OUTSIDE_CONFLICT: 'Numbers the group partner list marks as outside, but another sign says group company',
 };
 export const pointWords = (code) => POINTS[code] ?? String(code).toLowerCase().replaceAll('_', ' ');
 
@@ -140,11 +162,19 @@ export function natureOfLine(row) {
   return `${nature}${direction}${row.nature_proposed ? ' (proposed)' : ''}${from}`;
 }
 
+export function exportErrorWords(error) {
+  if (error?.code === 'TotalsDoNotAgree') return 'The totals do not agree with their lines, so no file was made.';
+  const words = errorWords(error);
+  return words === 'Could not load. Try again.' ? 'The file could not be made. Try again.' : words;
+}
+
 export function errorWords(error) {
   const status = error?.status;
   if (status === 401 || error?.requiresSignIn) return 'Sign in again.';
   if (status === 403) return 'You do not have access.';
   if (status === 404) return 'This item is not available.';
+  if (error?.code === 'EurNotAvailable') return EUR_NOT_AVAILABLE;
+  if (error?.code === 'EurHeldBack') return EUR_HELD_BACK;
   if (status === 409 || error?.code === 'VersionChanged') return 'The data has changed. Refresh.';
   if (status === 424) return 'The intercompany report has not been published for these companies.';
   return 'Could not load. Try again.';

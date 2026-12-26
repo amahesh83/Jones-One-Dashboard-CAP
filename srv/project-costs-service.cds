@@ -87,8 +87,37 @@ service ProjectCostsService {
     revenue_elements : many ElementRow;
   }
 
+  // A purchase order line of the fiscal year booked on a WBS element: the part of it that is on that element, in the
+  // order's currency. These do not add up to the project's figures, which also hold cost without an order.
+  type OrderLine {
+    company_code    : String(4);  // of the order, which can differ from the project's
+    document_number : String(10);
+    item            : String(5);
+    document_date   : Date;
+    supplier_code   : String(10);
+    supplier_name   : String(35); // absent without the names roles
+    currency        : String(3);
+    net             : String;
+    received        : String;     // empty: the part on this element cannot be worked out, as the three below
+    invoiced        : String;
+    open            : String;
+    shared          : Boolean;    // the line is booked elsewhere too, and only this element's part is shown
+    deleted         : Boolean;    // a deleted line counts at what was received or invoiced before
+  }
+  type OrderLines {
+    state        : String(16);    // READY, or NOT_AVAILABLE when the load has no allocation of order lines
+    version      : Integer;
+    published_at : Timestamp;
+    fiscal_year  : String(4);
+    total_lines  : Integer;       // in the companies the person holds
+    hidden_lines : Integer;       // in companies the person does not hold: the number alone
+    rows         : many OrderLine;
+    next_marker  : String;        // empty on the last page
+  }
+
   // What a person types has no length here: the handler checks it, so that no refusal repeats it.
   action projects(companies : String, expected_version : Integer, search : String, order_by : String, top : Integer,
     marker : String) returns Projects;
   action project(company : String, project : String, wbs : String, expected_version : Integer) returns Project;
+  action orderLines(company : String, project : String, wbs : String, expected_version : Integer, marker : String) returns OrderLines;
 }

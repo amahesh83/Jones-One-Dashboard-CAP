@@ -205,6 +205,56 @@ test('a selection with no lines says so and shows no amount', async ({ page }) =
   await expect(report(page).getByRole('button', { name: 'Export', exact: true })).toHaveCount(0);
 });
 
+test('a refused EUR export with version changed withholds the figures and refreshes', async ({ page }) => {
+  await serve(page, {});
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(page.getByText('Invoiced, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Invoiced in EUR by company' })).toBeVisible();
+  let refuse = true;
+  await page.route('**/odata/v4/invoiced/exportLinesEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.continue()));
+  await report(page).getByRole('tab', { name: 'Exports' }).click();
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures and exports are withheld');
+  await expect(report(page).getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
+  await expect(report(page).getByRole('button', { name: 'Export Excel' })).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures and exports are withheld');
+  await expect(page.getByText('Invoiced, group currency EUR')).toHaveCount(0);
+  await expect(report(page).getByRole('region', { name: 'Invoiced in EUR by company' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('4,321.00');
+  await expect(report(page).getByRole('button', { name: 'Export', exact: true })).toHaveCount(0);
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Invoiced, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Invoiced in EUR by company' })).toBeVisible();
+});
+
+test('a refused EUR row read with version changed withholds the figures until refreshed', async ({ page }) => {
+  await serve(page, {});
+  await openAll(page);
+  await choose(page, 'Group EUR');
+  await expect(page.getByText('Invoiced, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('row', { name: /INV-TEST-1/ })).toBeVisible();
+  let refuse = true;
+  await page.route('**/odata/v4/invoiced/LinesEur**', (route) => (refuse
+    ? route.fulfill({ status: 409, json: { error: { code: 'VersionChanged', message: 'The data version changed' } } })
+    : route.fallback()));
+  await report(page).getByRole('tab', { name: 'Rows' }).click();
+  await expect(report(page).getByRole('alert')).toContainText('Previous figures and exports are withheld');
+  await expect(report(page).getByRole('region', { name: 'Invoiced rows table' })).toHaveCount(0);
+  await expect(page.getByText('Invoiced, group currency EUR')).toHaveCount(0);
+  await report(page).getByRole('tab', { name: 'Overview' }).click();
+  await expect(report(page).getByRole('region', { name: 'Invoiced in EUR by company' })).toHaveCount(0);
+  await expect(report(page)).not.toContainText('4,321.00');
+  refuse = false;
+  await report(page).getByRole('button', { name: 'Refresh report' }).click();
+  await expect(page.getByText('Invoiced, group currency EUR').locator('..')).toContainText(/EUR\s?4,321\.00/);
+  await expect(report(page).getByRole('region', { name: 'Invoiced in EUR by company' })).toBeVisible();
+});
+
 test('a second large export in EUR is told to wait, in the words every export uses', async ({ page }) => {
   await serve(page, {});
   await page.route('**/odata/v4/invoiced/exportLinesEur**', (route) => route.fulfill({ status: 429,

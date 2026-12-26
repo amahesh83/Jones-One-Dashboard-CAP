@@ -1,6 +1,15 @@
 // The one Group EUR choice of the app (decision 37): it stays from page to page in this browser tab, and is part of
 // the address of a page that shows EUR. Pages not listed here keep their own currencies and say so.
 export const EUR_PAGES = Object.freeze(['invoiced', 'committed', 'people', 'po-overview', 'paid', 'payables-ageing', 'received', 'intercompany', 'allocation', 'open-commitment', 'fiscal-trend', 'commitment-ageing', 'supplier-classes']);
+export const EUR_AREAS = Object.freeze(['payables']);
+
+// The routes that show Group EUR figures: registered reports in EUR_PAGES, the new Home, the Action
+// centre and the area page with the incomplete-origin panel (Finance & Payables).
+export const supportsEur = (route, pageId = null) =>
+  route?.name === 'home-next'
+  || route?.name === 'needs'
+  || (route?.name === 'area' && EUR_AREAS.includes(route?.id))
+  || (route?.name === 'report' && EUR_PAGES.includes(pageId));
 
 const KEY = 'jod-group-eur';
 const PARAM = 'currency=EUR';

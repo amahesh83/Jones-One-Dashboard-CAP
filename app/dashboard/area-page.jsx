@@ -8,7 +8,8 @@
 // service returned; nothing is summed, netted, converted or averaged here, and a missing figure
 // is `—` with a reason, never zero. The only arithmetic is bar/segment width scaling from exact
 // decimal magnitudes with BigInt (presentation only). Every panel keeps its own data version,
-// coverage and error state; there is no shared cross-service snapshot and no Group EUR.
+// coverage and error state; there is no shared cross-service snapshot. Group EUR applies to the
+// incomplete-origin groups panel on Finance & Payables; the other panels show their own currencies.
 import { MIGRATED, MIGRATED_NOTE, bucketLabel } from './age-bucket.js';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { dated, text } from './api.js';
@@ -40,6 +41,9 @@ import { datedText } from './date-format.js';
 import { SUPPLIER_CLASS_ORIGIN_NOTE } from './report-notes.js';
 import { DataDates } from './data-dates.jsx';
 import { AREA_MEASURES } from './data-dates-pages.js';
+import { EUR_NOTHING_PUBLISHED, eurReason, eurRefused, useEurProbe } from './eur-figures.jsx';
+import { IncompleteOriginEurControl, OriginEurAmount } from './incomplete-origin-eur.jsx';
+import { originEurProbeUrl, readOriginEur } from './incomplete-origin-eur.js';
 
 const PAGE_TOP = 200;
 // The companies the caller may see, and the own currency of the chosen ones (AUD-48).
@@ -370,10 +374,29 @@ const FETCHERS = {
       },
     };
   },
-  'incomplete-origin': async (view, signal) => {
+  'incomplete-origin': async (view, signal, options = {}) => {
     // AUD-57: with nothing published the service is not asked; the panel says the same as its refusal would.
     if (!(await isPublished('incomplete-origin'))) {
       throw Object.assign(new Error('Incomplete-origin has not been published for this selection'), { code: 'SourceNotPublished', status: 424 });
+    }
+    if (options.eur) {
+      const { version, coverage, groups, rateType } = await readOriginEur(view.companies, signal,
+        { expectedRateType: options.expectedRateType ?? null });
+      return {
+        rows: groups,
+        coverageRows: coverage,
+        meta: {
+          version,
+          coveredFrom: null,
+          coveredTo: null,
+          asOf: null,
+          notPublished: [],
+          readiness: null,
+          eur: true,
+          rateType,
+          note: 'Incomplete-origin groups in group currency EUR, converted and added by the server; a missing origin and a line without a rate are never zero',
+        },
+      };
     }
     const companies = encodeURIComponent(view.companies);
     const coverage = await readRows(
@@ -1602,8 +1625,38 @@ const originClass = (origin) => {
 };
 const originDot = (origin) => (origin === 'PO' ? 'var(--ap-c1)' : origin === 'NON_PO' ? 'var(--ap-c2)' : 'var(--ap-c4)');
 
-function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate, onRetry }) {
+function OriginEurTable({ rows, preferences }) {
+  return (
+    <div className="area-table-wrap" role="region" aria-label="Incomplete-origin groups in EUR" tabIndex={0}
+      onKeyDown={scrollTableWithKeyboard}>
+      <table className="area-table">
+        <caption className="area-sr">Published incomplete-origin groups in group currency EUR by company: rate type,
+          expected and missing required origins, PO and non-PO totals converted and added by the server, lines and
+          lines without a rate. A missing origin and a line without a rate are never zero.</caption>
+        <thead><tr><th scope="col">Company</th><th scope="col">Rate type</th>
+          <th scope="col">Missing required origin</th><th scope="col" className="amount">PO total (EUR)</th>
+          <th scope="col" className="amount">Non-PO total (EUR)</th><th scope="col" className="amount">Lines</th>
+          <th scope="col" className="amount">Lines without EUR rate</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={`${row.company_code}|${row.rate_type}`}>
+          <th scope="row">{valueText(row.company_code)}</th>
+          <td>{valueText(row.rate_type)}</td>
+          <td>{String(row.missing_origins).split(',').map((origin) => originLabel(origin.trim())).join(', ')}</td>
+          <td className="amount"><OriginEurAmount row={row} origin="PO" preferences={preferences} /></td>
+          <td className="amount"><OriginEurAmount row={row} origin="NON_PO" preferences={preferences} /></td>
+          <td className="amount">{valueText(row.lines)}</td>
+          <td className="amount">{valueText(row.lines_without_rate)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function PayablesDashboard({
+  area, results, hasScope, view, reports, onNavigate, onRetry, groupEur = false, onGroupEurChange,
+  eurRateType = null, eurRateChanged = false, numberPreferences, eurProbe,
+}) {
   const format = useAreaFormat();
+  const probeError = eurProbe?.error?.code === 'SourceNotPublished' ? EUR_NOTHING_PUBLISHED : eurProbe?.error ?? null;
   const resultFor = (call) => results[call];
   const titleFor = (id, fallback) => reports.find((report) => report.id === id)?.title ?? fallback;
   const invoiced = resultFor('invoiced-summary');
@@ -1622,6 +1675,8 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
   const unresolvedRows = unresolved?.status === 'ready' ? unresolved.payload.rows : [];
   const unresolvedMissing = unresolvedRows.filter((row) => typeof row.missing_origins === 'string' && row.missing_origins.trim() !== '');
   const unresolvedState = panelState({ hasScope, result: unresolved, count: unresolvedRows.length });
+  const unresolvedEurRefusal = Boolean(groupEur && unresolved?.status === 'error' && eurRefused(unresolved.error));
+  const originRateType = eurRateType ?? eurProbe.rateType ?? null;
 
   return (
     <>
@@ -1683,26 +1738,39 @@ function PayablesDashboard({ area, results, hasScope, view, reports, onNavigate,
             )}
             <div className="area-origin-group">
               <p className="area-origin-group-title">Origin unresolved</p>
-                  {unresolvedState === 'ready' ? (
-                    unresolvedMissing.length > 0 ? (
-                      <>
-                        {unresolvedMissing.map((row, index) => (
-                          <p className="area-state" key={`${row.company_code}|${row.basis}|${row.currency}|${index}`}>
-                            <span className="area-badge warn">Unresolved</span>{' '}
-                            {joinLabel(row.company_code, basisLabel(row.basis), row.currency)} · missing required origin: {String(row.missing_origins).split(',').map((value) => originLabel(value.trim())).join(', ')}. No invoice share is published for an unresolved group.
-                          </p>
-                        ))}
-                        <button type="button" className="area-link-btn" onClick={() => onNavigate('needs')}>
-                          Review unresolved origins in Action centre <AreaIcon name="right" />
-                        </button>
-                      </>
-                    ) : (
-                      <p className="area-state">No unresolved origin groups were returned for this scope.</p>
-                    )
-                  ) : (
-                    <StatePanel state={unresolvedState} label="Unresolved origins" error={unresolved?.error} meta={unresolved?.payload?.meta} onRetry={onRetry} />
-                  )}
-                  <p className="area-ageing-note">Unresolved origins come from published incomplete-origin groups where a required origin is absent; no amount is shown as zero and no percentage is derived in the browser. Incomplete-origin evidence is reviewed in the Action centre; no separate unresolved-origin report route is published.</p>
+              <IncompleteOriginEurControl groupEur={groupEur} onGroupEurChange={onGroupEurChange}
+                available={eurProbe.ready} loading={eurProbe.loading}
+                error={unresolvedEurRefusal ? unresolved.error : probeError} rateType={originRateType}
+                rateChanged={eurRateChanged} showBack={groupEur && Boolean(unresolved?.error)} />
+              {groupEur && unresolvedEurRefusal ? (
+                <p role="status" className="area-state">
+                  <strong>{eurReason(unresolved.error)}.</strong> No figure is shown in Group EUR. Choose Company
+                  currency to see the incomplete-origin groups of this check.
+                </p>
+              ) : unresolvedState === 'ready' ? (
+                unresolvedMissing.length > 0 ? (
+                  <>
+                    {groupEur ? (
+                      <OriginEurTable rows={unresolvedMissing} preferences={numberPreferences} />
+                    ) : unresolvedMissing.map((row, index) => (
+                      <p className="area-state" key={`${row.company_code}|${row.basis}|${row.currency}|${index}`}>
+                        <span className="area-badge warn">Unresolved</span>{' '}
+                        {joinLabel(row.company_code, basisLabel(row.basis), row.currency)} · missing required origin: {String(row.missing_origins).split(',').map((value) => originLabel(value.trim())).join(', ')}. No invoice share is published for an unresolved group.
+                      </p>
+                    ))}
+                    <button type="button" className="area-link-btn" onClick={() => onNavigate('needs')}>
+                      Review unresolved origins in Action centre <AreaIcon name="right" />
+                    </button>
+                  </>
+                ) : (
+                  <p className="area-state">No unresolved origin groups were returned for this scope.</p>
+                )
+              ) : (
+                <StatePanel state={unresolvedState} label="Unresolved origins" error={unresolved?.error} meta={unresolved?.payload?.meta} onRetry={onRetry} />
+              )}
+              <p className="area-ageing-note">{groupEur
+                ? 'Group EUR incomplete-origin groups come from the server, which converts and adds the lines; a missing origin and a line without a rate are never shown as zero or a rate of one. Each row is one company that lacks a required origin. Incomplete-origin evidence is reviewed in the Action centre; no separate unresolved-origin report route is published.'
+                : 'Unresolved origins come from published incomplete-origin groups where a required origin is absent; no amount is shown as zero and no percentage is derived in the browser. Incomplete-origin evidence is reviewed in the Action centre; no separate unresolved-origin report route is published.'}</p>
             </div>
           </div>
           {originState === 'ready' && <p className="area-footnote">{panelFootnote(invoicedDescriptor, invoiced.payload)}</p>}
@@ -2615,7 +2683,7 @@ const AREA_REPORTING_MEASURE = Object.freeze({
   'group-finance': 'Invoiced summary and fiscal periods',
 });
 
-function ScopeBand({ area, view, hasScope, results }) {
+function ScopeBand({ area, view, hasScope, results, groupEur = false }) {
   const parsed = parseCompanyCodes(view?.companies);
   const companies = view?.companies === 'all'
     ? 'All accessible companies'
@@ -2637,7 +2705,11 @@ function ScopeBand({ area, view, hasScope, results }) {
         {' · '}<strong>Reporting:</strong> {reporting} · {AREA_REPORTING_MEASURE[area.id] ?? 'area sources'}
       </span>
       <span className="area-scope-meta"><strong>Date basis:</strong> {area.dateBasis}</span>
-      <span className="area-scope-eur"><strong>Group EUR unavailable</strong> · No approved conversion contract.</span>
+      {area.id === 'payables' ? (
+        <span className="area-scope-eur"><strong>Group EUR{groupEur ? ' applied' : ''}</strong> · incomplete-origin groups only; other panels show their own currencies.</span>
+      ) : (
+        <span className="area-scope-eur"><strong>Group EUR unavailable</strong> · No approved conversion contract.</span>
+      )}
     </div>
   );
 }
@@ -2677,6 +2749,7 @@ function ignoresDashboardDates(area) {
 export function AreaPage({
   areaId, view, reports = [], comingLater = [], onNavigate, needsYou,
   favouriteIds, onToggleFavourite, numberPreferences, companies = NO_ROWS,
+  groupEur = false, onGroupEurChange,
 }) {
   const area = areaById.get(areaId);
   const currencyContext = useMemo(
@@ -2684,33 +2757,58 @@ export function AreaPage({
     [companies, view?.companies]);
   const [results, setResults] = useState({});
   const [reload, setReload] = useState(0);
+  const [eurRateType, setEurRateType] = useState(null);
+  const [eurRateChanged, setEurRateChanged] = useState(false);
+  const eurRateTypeRef = useRef(null);
+  const payablesProbe = useEurProbe(areaId === 'payables' && view?.companies ? originEurProbeUrl(view.companies) : null);
+  const payablesProbeReloadRef = useRef(null);
+  payablesProbeReloadRef.current = payablesProbe.onRateChanged;
+  const probeKey = areaId === 'payables' && groupEur ? `${payablesProbe.loading}|${payablesProbe.rateType ?? ''}` : '';
   const hasScope = Boolean(view?.companies);
   const scopeKey = `${view?.companies ?? ''}|${view?.from ?? ''}|${view?.to ?? ''}`;
-  const retry = () => { forgetMeasures(); setReload((value) => value + 1); };
+  const retry = () => { setEurRateChanged(false); forgetMeasures(); setReload((value) => value + 1); };
   const format = useMemo(() => createAreaFormat(numberPreferences), [numberPreferences]);
   // Area drill-downs open reports through the shell's page-id route so report
   // headings receive keyboard focus like report links in the library.
   const go = (id) => { if (id && onNavigate) onNavigate(id, { focusReportHeading: true }); };
+  useEffect(() => { setEurRateChanged(false); }, [groupEur, areaId, view?.companies]);
 
   useEffect(() => {
     if (!area || !view?.companies) { setResults({}); return undefined; }
+    if (areaId === 'payables' && groupEur && payablesProbe.loading) { setResults({}); return undefined; }
     const controller = new AbortController();
     setResults({});
+    const expectedRateType = groupEur ? (eurRateTypeRef.current ?? payablesProbe.rateType) : null;
     for (const call of [...new Set((area.reads ?? []).map((read) => read.call))]) {
       const fetcher = FETCHERS[call];
       if (!fetcher) continue;
-      fetcher(view, controller.signal)
+      fetcher(view, controller.signal, {
+        eur: groupEur, expectedRateType,
+      })
         .then((payload) => {
-          if (!controller.signal.aborted) setResults((now) => ({ ...now, [call]: { status: 'ready', payload } }));
+          if (controller.signal.aborted) return;
+          if (groupEur && call === 'incomplete-origin' && payload?.meta?.eur) {
+            eurRateTypeRef.current = payload.meta.rateType ?? null;
+            setEurRateType(payload.meta.rateType ?? null);
+          }
+          setResults((now) => ({ ...now, [call]: { status: 'ready', payload } }));
         })
         .catch((error) => {
-          if (!controller.signal.aborted) setResults((now) => ({ ...now, [call]: { status: 'error', error } }));
+          if (controller.signal.aborted) return;
+          if (groupEur && call === 'incomplete-origin' && error?.code === 'RateTypeChanged') {
+            eurRateTypeRef.current = null;
+            setEurRateChanged(true);
+            payablesProbeReloadRef.current?.();
+            setReload((value) => value + 1);
+            return;
+          }
+          setResults((now) => ({ ...now, [call]: { status: 'error', error } }));
         });
     }
     return () => controller.abort();
     // scopeKey stands in for the view object so a fresh-but-equal scope does not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [areaId, scopeKey, reload]);
+  }, [areaId, scopeKey, reload, groupEur, probeKey]);
 
   if (!area) {
     return (
@@ -2729,7 +2827,10 @@ export function AreaPage({
   const title = area.title ?? area.name;
   const dateNote = hasScope && ignoresDashboardDates(area);
   const partial = hasScope && areaPartialNotice(results);
-  const dashboardProps = { area, results, hasScope, view, reports, onNavigate: go, onRetry: retry };
+  const dashboardProps = {
+    area, results, hasScope, view, reports, onNavigate: go, onRetry: retry,
+    groupEur, onGroupEurChange, eurRateType, eurRateChanged, numberPreferences, eurProbe: payablesProbe,
+  };
   let dashboard = null;
   if (area.id === 'procurement') dashboard = <ProcurementDashboard {...dashboardProps} />;
   else if (area.id === 'payables') dashboard = <PayablesDashboard {...dashboardProps} />;
@@ -2750,7 +2851,7 @@ export function AreaPage({
               <p className="area-sub">{area.blurb}</p>
             </div>
           </div>
-          <ScopeBand area={area} view={view} hasScope={hasScope} results={results} />
+          <ScopeBand area={area} view={view} hasScope={hasScope} results={results} groupEur={groupEur} />
           {!hasScope && (
             <div role="status" className="area-scope-notice">
               <strong>Choose a scope to continue.</strong> Use the scope control at the top of the page, then return — figures are only loaded for a chosen scope.

@@ -78,5 +78,7 @@ a checked full snapshot publishable; its successors keep the same company scope.
 - Finance to confirm the working rule for the required origins.
 - Not yet run on real data.
 - There is no export function and no separate unresolved-origin report route; the Action centre
-  (`app/dashboard/needs.jsx`) and the area page (`app/dashboard/area-page.jsx`) are the read destinations, and neither
-  reads `GroupsEur` yet.
+  (`app/dashboard/needs.jsx`) and the Finance & Payables area page (`app/dashboard/area-page.jsx`) are the read
+  destinations, and both read `GroupsEur` when Group EUR is selected. The Action centre and the area's
+  unresolved-origin panel switch to EUR with the rate type and translation date label; other panels on the area
+  page stay in their own currencies until built in EUR.

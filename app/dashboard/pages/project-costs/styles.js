@@ -20,4 +20,5 @@ export default `
 .project-costs-link { border: 0; background: none; padding: 0; color: var(--action); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; }
 .project-costs-link[aria-pressed="true"] { color: var(--text); text-decoration: none; }
 .project-costs-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 12px; }
+.project-costs-section h3 { margin: 14px 0 2px; font-size: 13px; }
 `;

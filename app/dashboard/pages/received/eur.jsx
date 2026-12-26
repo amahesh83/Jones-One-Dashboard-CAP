@@ -64,7 +64,7 @@ const dates = (view) => (view.from && view.to ? `,date_from=${view.from},date_to
 // The totals in EUR are also how the company-currency page learns whether EUR can be chosen.
 export const eurTotalsUrl = (view) => `${SERVICE}totalsEur(companies=${text(view.companies)}${dates(view)})`;
 
-function Exports({ view, totals, onRateChanged }) {
+function Exports({ view, totals, onRateChanged, onVersionChanged }) {
   const exporting = useExportRun();
   const [failure, setFailure] = useState('');
   async function download(format) {
@@ -76,6 +76,7 @@ function Exports({ view, totals, onRateChanged }) {
     } catch (error) {
       if (isExportBusy(error)) throw error;
       if (error.code === 'RateTypeChanged') onRateChanged();
+      else if (error.code === 'VersionChanged') onVersionChanged();
       else setFailure(error.message);
     }
   }
@@ -99,14 +100,22 @@ export default function ReceivedEur({
   frame,
 }) {
   const [sort, setSort] = useState(() => normalizeSort(null, SORT));
-  const { data } = totals;
+  // A version that changed under the page withholds the EUR figures until the report is refreshed.
+  const [stale, setStale] = useState(null);
+  const versionChanged = Boolean(stale) && stale === totals.data;
+  const data = versionChanged ? null : totals.data;
   const eur = data?.eur;
   const outside = data?.readiness === 'wrong-period';
   const figured = Boolean(data) && !outside;
+  const onVersionChanged = () => setStale(totals.data);
   const predicates = view.from && view.to ? [`posting_date ge ${view.from}`, `posting_date le ${view.to}`] : [];
   if (slice?.company_code) predicates.push(`company_code eq ${odataLiteral(slice.company_code)}`);
 
-  const status = totals.error ? (eurRefused(totals.error) ? (
+  const status = versionChanged ? (
+    <ReportStatePanel state="error" title="Version changed"
+      reason="The publication version changed while exporting. Previous figures are withheld. Refresh the report before exporting again."
+      onRetry={onReload} retryLabel="Refresh report" />
+  ) : totals.error ? (eurRefused(totals.error) ? (
     <ReportStatePanel state="unsupported" title={eurReason(totals.error)}
       reason="No figure is shown in Group EUR. Choose Company currency to see the figures of this report." />
   ) : (
@@ -148,7 +157,10 @@ export default function ReceivedEur({
       paged={paged}
       emptyMessage={NO_LINES}
       onRefresh={onReload}
-      onError={(failure) => { if (failure.code === 'RateTypeChanged') onRateChanged(); }}
+      onError={(failure) => {
+        if (failure.code === 'RateTypeChanged') onRateChanged();
+        else if (failure.code === 'VersionChanged') onVersionChanged();
+      }}
       onShowAllRows={paged ? undefined : onRows}
     />
   ) : null);
@@ -167,10 +179,10 @@ export default function ReceivedEur({
         scopeBar={(
           <div className="eur-scope">
             <p>Posting dates: <strong>{view.from && view.to ? `${datedText(view.from)} to ${datedText(view.to)}` : 'All dates'}</strong></p>
-            <EurSwitch value="eur" available={Boolean(data)} reason={totals.loading ? 'Checking whether EUR is available' : eurReason(totals.error)}
+            <EurSwitch value="eur" available={Boolean(totals.data)} reason={totals.loading ? 'Checking whether EUR is available' : eurReason(totals.error)}
               onChange={(next) => onGroupEurChange(next === 'eur')} />
             {/* The switch is off without EUR figures, so the way back has its own button. */}
-            {!data && !totals.loading && (
+            {!totals.data && !totals.loading && (
               <button type="button" className="btn sm" onClick={() => onGroupEurChange(false)}>Show company currency</button>
             )}
             {eur && <EurLabelLine reportId="received" rateType={eur.rate_type} usedTypes={usedTypes(eur)} />}
@@ -202,7 +214,8 @@ export default function ReceivedEur({
         exports={(
           <>
             {status}
-            {figured && <Exports view={view} totals={data} onRateChanged={onRateChanged} />}
+            {figured && <Exports view={view} totals={data} onRateChanged={onRateChanged}
+              onVersionChanged={onVersionChanged} />}
           </>
         )}
         footNote={data

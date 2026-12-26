@@ -35,11 +35,11 @@ test('rail report order follows the approved area.reportIds order for every area
     },
     {
       id: 'payables', label: 'Finance & Payables',
-      titles: ['Invoiced', 'Payables Ageing', 'Invoice Timing', 'Paid', 'Intercompany'],
+      titles: ['Invoiced', 'Payables Ageing', 'Recoverable money', 'Invoice Timing', 'Paid', 'Intercompany'],
     },
     {
       id: 'projects', label: 'Projects & Margins',
-      titles: ['Down Payment Chains — FY2025 activity', 'Down Payment Chain List'],
+      titles: ['Down Payment Chains — FY2025 activity', 'Down Payment Chain List', 'Project margin (draft)'],
     },
     {
       id: 'suppliers', label: 'Suppliers',

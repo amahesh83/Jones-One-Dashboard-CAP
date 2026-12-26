@@ -964,7 +964,17 @@ test('a report of loaded data shows its load time beside the title and marks uns
   await expect(page.locator('.report-title-line')).not.toContainText('As of');
   await expect(bar).toContainText('Not applied — data as loaded');
   await expect(bar).toContainText('Not applied — this report has no currency amounts');
-  await expect(bar.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+  await expect(bar.locator('.filter-segment-button').nth(2)).toHaveAttribute('title', 'No amounts in this report');
+  await expect(bar.getByText(/no approved server-side conversion contract/)).toHaveCount(0);
+  // Invoice Timing counts lines and days only: it keeps the Group EUR choice on
+  // its applied scope and says there are no amounts when that choice is on.
+  const scope = page.getByRole('region', { name: 'Applied scope' });
+  await expect(scope.getByRole('button', { name: 'Group EUR' })).toBeEnabled();
+  await expect(scope.getByRole('button', { name: 'Company currency' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(scope.getByText('No amounts in this report', { exact: true })).toHaveCount(0);
+  await scope.getByRole('button', { name: 'Group EUR' }).click();
+  await expect(scope.getByRole('button', { name: 'Group EUR' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(scope.getByText('No amounts in this report', { exact: true })).toBeVisible();
 });
 
 test('the load time label says per company when the returned times differ', async ({ page }) => {

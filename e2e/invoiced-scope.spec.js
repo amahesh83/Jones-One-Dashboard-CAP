@@ -391,15 +391,19 @@ test('company search filters by code and name and keeps a filtered selection on 
   await expect.poll(() => summaryUrls.length).toBe(1);
   expect(decodeURIComponent(summaryUrls[0])).toContain("companies='S001,S002'");
 
-  // The report's filter dialog offers Document currency inside the report
-  // only; Group EUR stays unavailable with a plain reason and is never applied.
+  // The report's filter dialog offers Document currency and Group EUR, which
+  // Invoiced supports from the server; the browser itself never converts.
   const filters = page.getByRole('region', { name: 'Report filters' });
   await expect(filters).toContainText('Company currency');
   await filters.getByRole('button', { name: 'Edit filters' }).click();
   const filterDialog = page.getByRole('dialog', { name: 'Dashboard filters' });
   await expect(filterDialog).toBeVisible();
-  await expect(filterDialog.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
-  await expect(filterDialog.getByText(/no approved server-side conversion contract/).first()).toBeVisible();
+  const invoicedGroupEur = filterDialog.getByRole('radio', { name: 'Group EUR' });
+  await expect(invoicedGroupEur).toBeEnabled();
+  await expect(invoicedGroupEur).not.toBeChecked();
+  await expect(filterDialog).toContainText('Group EUR is converted and totalled by the server');
+  await expect(filterDialog).toContainText('the browser never converts or adds amounts.');
+  await expect(filterDialog).not.toContainText('no approved server-side conversion contract');
   await filterDialog.getByRole('radio', { name: 'Document currency' }).check();
   await filterDialog.getByRole('button', { name: 'Apply filters' }).click();
   await expect(filterDialog).toHaveCount(0);

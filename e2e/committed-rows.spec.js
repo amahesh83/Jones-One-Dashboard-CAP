@@ -212,10 +212,10 @@ test('409 on later page or export withholds stale Committed rows and actions', a
   await expect(panel.getByText('Data version 7')).toBeVisible(); await page.getByRole('tab', { name: 'Rows' }).click();
   await expect(panel.getByText('Showing 1–50 of 201 rows')).toBeVisible();
   await panel.getByRole('button', { name: 'Next page' }).click();
-  await expect(panel.getByRole('alert')).toContainText('The data has changed since this view was loaded');
+  await expect(panel.getByRole('alert')).toContainText('The data version changed while this report was loading, paging, or exporting. Previous rows and actions are withheld.');
   await expect(panel.locator('tbody tr')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /Export/ })).toHaveCount(0);
-  await panel.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(panel.getByText('Data version 7')).toBeVisible();
+  await panel.getByRole('button', { name: 'Refresh report' }).click(); await expect(panel.getByText('Data version 7')).toBeVisible();
   await expect(panel.getByRole('row', { name: /5100000000/ })).toBeVisible();
   await page.unroute(/\/odata\/v4\/committed\//); await mockCommitted(page, { failExportOnce: true });
   await page.getByRole('tab', { name: 'Exports' }).click(); await panel.getByRole('button', { name: 'Export CSV' }).click();

@@ -59,7 +59,9 @@ test('Overview All: four indicators, activity, priorities, grouped money, compan
   expect(rows, 'Company performance rows cap').toBeLessThanOrEqual(5);
   await expect(perf).toContainText(/overdue|No reported/i);
   expect(text).not.toMatch(/Group EUR\s*[:(]?\s*(?:EUR|€)?\s*\d/);
-  await expect(page.getByText(/Group EUR unavailable/i).first()).toBeVisible();
+  expect(text).toContain('Group EUR (not on this page)');
+  expect(text).toContain("Group EUR is not shown on this page; amounts stay in each company's own currency and are never converted or combined.");
+  await expect(page.getByText(/Group EUR unavailable/i)).toHaveCount(0);
   // Publication/coverage detail is reachable and pins/favourites are linked.
   expect(/coverage|publication|data version/i.test(text)).toBe(true);
 });
@@ -167,7 +169,9 @@ test('Group EUR: local EUR selection keeps Group EUR unavailable with a reason a
   await openHome(page);
   await chooseScope(page, { companies: ['IE01'] });
   const text = await mainText(page);
-  expect(text).toMatch(/Group EUR unavailable/i);
+  expect(text).toContain('Group EUR (not on this page)');
+  expect(text).toContain("Group EUR is not shown on this page; amounts stay in each company's own currency and are never converted or combined.");
+  expect(text).not.toMatch(/Group EUR unavailable/i);
   expect(text).toMatch(/no approved|conversion|not convert|never converted/i);
   await expect(page.getByRole('radio', { name: /Group EUR/i }).or(page.getByRole('checkbox', { name: /Group EUR/i }))).toHaveCount(0);
   expect(state.conversionRequests).toEqual([]);

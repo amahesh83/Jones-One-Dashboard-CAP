@@ -102,9 +102,14 @@ test('Home filter keeps company-code currency, offers no Group EUR conversion an
   const help = page.getByRole('dialog', { name: 'Which currency am I seeing?' });
   await expect(help).toBeVisible();
   await expect(help).toContainText('Each company reports in its own company code currency.');
-  await expect(help).toContainText('Amounts are never converted, combined or added across currencies here.');
+  await expect(help).toContainText('Group currency EUR is converted and totalled by the server at the rate type set by an administrator');
+  await expect(help).toContainText('the browser never converts or adds amounts.');
+  await expect(help).toContainText('Missing rates are shown as Incomplete, never as zero or one.');
+  await expect(help).toContainText('Separate amounts by currency and company');
   await expect(help).toContainText('Group EUR');
-  await expect(help).toContainText('Unavailable — no approved server-side conversion contract');
+  await expect(help).toContainText('Available on Compare and the reports that show it.');
+  await expect(help).toContainText('Simple sum of the companies; trade between group companies is not removed.');
+  await expect(help).not.toContainText('no approved server-side conversion contract');
   await expect(help).toContainText('Document currency');
   await expect(help).toContainText('Available only inside supported reports');
   await help.getByRole('button', { name: 'Done' }).click();
@@ -531,6 +536,23 @@ test('Document currency is offered only inside supported reports and the chosen 
     .toHaveText('Not applied — this report has no currency amounts');
   ({ dialog } = await openFilters(page));
   await expect(dialog.getByRole('radio', { name: 'Document currency' })).toHaveCount(0);
-  await expect(dialog.getByRole('radio', { name: 'Group EUR' })).toBeDisabled();
+  const poGroupEur = dialog.getByRole('radio', { name: 'Group EUR' });
+  await expect(poGroupEur).toBeEnabled();
+  await expect(poGroupEur).not.toBeChecked();
+  await expect(dialog).not.toContainText('no approved server-side conversion contract');
+  await poGroupEur.check();
+  await dialog.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByRole('dialog', { name: 'Dashboard filters' })).toHaveCount(0);
+  bar = page.getByRole('region', { name: 'Report filters' });
+  await expect(bar.locator('.filter-segment-button').nth(2).locator('.filter-segment-value')).toHaveText('Group EUR');
+  // A counts-only report keeps the Group EUR choice on and says it has no
+  // amounts rather than inventing a figure, a rate or another currency.
+  const poScope = page.getByRole('region', { name: 'Applied scope' });
+  await expect(poScope.getByText('Counts only: no amounts or currency basis.', { exact: true })).toBeVisible();
+  await expect(poScope.getByRole('button', { name: 'Group EUR' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(poScope.getByText('No amounts in this report', { exact: true })).toBeVisible();
+  ({ dialog } = await openFilters(page));
+  await expect(dialog.getByRole('radio', { name: 'Group EUR' })).toBeChecked();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
 });

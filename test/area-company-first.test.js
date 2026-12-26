@@ -254,12 +254,12 @@ test('area-page wiring: Company First table, shared formatter, no dead allocatio
   assert.equal(helper.includes("from './number-format.js'"), true);
   assert.equal(/parseFloat\s*\(/.test(helper), false);
 
-  // All 19 business reports remain linked exactly once in their areas in registry order.
+  // All 20 business reports remain linked exactly once in their areas in registry order.
   const reportEntries = entries.filter((entry) => entry.kind === 'report');
-  assert.equal(reportEntries.length, 19);
+  assert.equal(reportEntries.length, 20);
   const linked = AREAS.flatMap((area) => area.reportIds);
-  assert.equal(linked.length, 19);
-  assert.equal(new Set(linked).size, 19);
+  assert.equal(linked.length, 20);
+  assert.equal(new Set(linked).size, 20);
   assert.deepEqual([...linked].sort(), reportEntries.map((entry) => entry.id).sort());
   const groupFinance = AREAS.find((area) => area.id === 'group-finance');
   assert.deepEqual(groupFinance.reportIds, ['invoiced-by-company', 'fiscal-trend', 'allocation']);

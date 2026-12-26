@@ -1,7 +1,7 @@
 // Company First inventory acceptance guard (lane D / package 0).
-// Asserts the frozen baseline contract: 24 registered entries (18 business
-// reports including the 18th route Allocation, one reference page and five
-// admin pages), the Allocation metadata/route/navigation wiring and that
+// Asserts the frozen baseline contract: 26 registered entries (20 business
+// reports including Allocation and Recoverable money, one reference page and
+// five admin pages), the Allocation metadata/route/navigation wiring and that
 // admin/reference routes are preserved with no duplicate routes.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ const pagesDir = fileURLToPath(new URL('../app/dashboard/pages', import.meta.url
 const appDir = fileURLToPath(new URL('../app/dashboard/', import.meta.url));
 
 const REPORT_IDS = [
-  'invoiced', 'paid', 'invoice-timing', 'payables-ageing', 'intercompany',
+  'invoiced', 'paid', 'invoice-timing', 'payables-ageing', 'recoverable-money', 'intercompany',
   'committed', 'commitment-ageing', 'open-commitment', 'received', 'po-counts', 'po-overview', 'people',
   'down-payment-summary', 'dpc-chain-list',
   'supplier-classes', 'supplier-po-counts',
@@ -28,9 +28,9 @@ const ADMIN_IDS = ['data-feeds', 'snapshots', 'admin-rules', 'admin-settings', '
 
 const pageSource = (folder) => readFileSync(join(pagesDir, folder, 'index.jsx'), 'utf8');
 
-test('registry freezes 25 entries: 19 business reports including Allocation, one reference and five admin pages', () => {
-  assert.equal(entries.length, 25);
-  assert.equal(registryById.size, 25);
+test('registry freezes 26 entries: 20 business reports including Allocation and Recoverable money, one reference and five admin pages', () => {
+  assert.equal(entries.length, 26);
+  assert.equal(registryById.size, 26);
   assert.deepEqual(entries.filter((entry) => entry.kind === 'report').map((entry) => entry.id), REPORT_IDS);
   assert.deepEqual(entries.filter((entry) => entry.kind === 'reference').map((entry) => entry.id), REFERENCE_IDS);
   assert.deepEqual(entries.filter((entry) => entry.kind === 'admin').map((entry) => entry.id), ADMIN_IDS);
@@ -109,7 +109,7 @@ test('Allocation keeps its complete contract metadata, page export and route res
   assert.deepEqual(parseHash('#/report/allocation/rows'), { name: 'report', id: 'allocation', tab: 'rows', slice: null });
 });
 
-test('area and library navigation include Allocation exactly once with all 19 reports covered', () => {
+test('area and library navigation include Allocation exactly once with all 20 reports covered', () => {
   const groupFinance = areaById.get('group-finance');
   assert.equal(areaTitle('group-finance'), 'Group finance');
   assert.deepEqual(groupFinance.reportIds, ['invoiced-by-company', 'fiscal-trend', 'allocation']);
